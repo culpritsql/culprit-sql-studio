@@ -36,8 +36,41 @@ fn scope(template: &str, selection: EligibilityScope) -> String {
         .replace("$RESOURCE_MISMATCH", mismatch)
 }
 pub(crate) fn published(catalog: &SchemaCatalog, selection: EligibilityScope) -> String {
+    publications(
+        catalog,
+        selection,
+        "CulpritPublished$SCOPEV1(contract:string,store:string,$RESOURCE_ARGcaptured_from:datetime,asof:datetime) {",
+        "ContractId == contract and RecoveryStoreId == store and $RESOURCE_FILTER",
+        "true",
+        "captured_from",
+    )
+}
+/// The publications that a query chooses. `archive` says in simple conditions where copies of a range can be, and those
+/// are compared before `chosen` takes some of the ranges: a condition on one copy must not hide that another differs.
+pub(crate) fn published_where(
+    catalog: &SchemaCatalog,
+    opening: &str,
+    archive: &str,
+    chosen: &str,
+    since: &str,
+) -> String {
+    publications(catalog, EligibilityScope::Namespace, opening, archive, chosen, since).trim_end().into()
+}
+fn publications(
+    catalog: &SchemaCatalog,
+    selection: EligibilityScope,
+    opening: &str,
+    archive: &str,
+    chosen: &str,
+    since: &str,
+) -> String {
     let schema = catalog.publication();
-    scope(include_str!("kql/published.kql"), selection)
+    let template = include_str!("kql/published.kql")
+        .replace("$OPENING", opening)
+        .replace("$ARCHIVE", archive)
+        .replace("$CHOSEN", chosen)
+        .replace("$SINCE", since);
+    scope(&template, selection)
         .replace("$PROJECTION", &schema.verification_projection())
         .replace("$COLUMNS", &columns(schema))
         .replace("$RESTORE", &restore(schema))
@@ -52,11 +85,11 @@ pub(crate) fn eligible(schema: &Schema, selection: EligibilityScope) -> String {
         "ContractId == contract and $RESOURCE_FILTER\n    | where CollectedUntil >= captured_from and CollectedUntil <= asof",
     )
 }
-/// The rows of only the published ranges that a query names. `function` is the name with its arguments.
+/// The rows of only the published ranges that a query names. `function` is the name with its arguments, and `rows` says
+/// where to look for them: a row whose range isn't among `published` never counts. This keeps nothing for a second use,
+/// because Kusto works it out again for each of them when the caller keeps the rows.
 pub(crate) fn eligible_among(schema: &Schema, function: &str, published: &str, rows: &str) -> String {
-    let opening = format!("{function} {{\nlet Reads=materialize({published});");
-    let rows = format!("{rows} and RangeId in (Reads | project RangeId)");
-    membership(schema, EligibilityScope::Namespace, &opening, "Reads", &rows)
+    membership(schema, EligibilityScope::Namespace, &format!("{function} {{"), published, rows)
 }
 fn membership(schema: &Schema, selection: EligibilityScope, opening: &str, published: &str, rows: &str) -> String {
     let template = include_str!("kql/eligible.kql")

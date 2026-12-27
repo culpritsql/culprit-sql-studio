@@ -1,10 +1,9 @@
 use super::{CollectionDescription, SnapshotDataset, source};
-use crate::telemetry::mssql_pool_current_authority;
 use crate::telemetry::{ExportedRecord, SourceObservation, StorageRead, TelemetryRecord};
 use culprit_model::Counter;
 use culprit_model::time::ResetMarker;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
-use culprit_mssql::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCES;
+use culprit_mssql::resources::pool::{self, MSSQL_POOL_OPERATIONAL_SOURCES};
 use culprit_mssql::resources::pool::{
     MSSQL_POOL_OPERATIONAL_SOURCE, MssqlPoolNativeAuthority, MssqlPoolNativeMember, MssqlPoolNativeScope,
 };
@@ -31,6 +30,7 @@ fn native_source() -> CollectionDescription {
         }],
     };
     authority.native = Some(Box::new(MssqlPoolNativeAuthority { after: before.key().unwrap(), before }));
+    original.partition = authority.partition();
     snapshot.dataset = SnapshotDataset::Operational;
     snapshot.records = 0;
     snapshot.sources = MSSQL_POOL_OPERATIONAL_SOURCES
@@ -149,10 +149,10 @@ fn hyperscale_requires_positive_native_replica_identity_not_role_name_or_startup
 }
 
 fn tempdb_row() -> crate::Observation {
-    crate::Observation::sample(
+    crate::Observation::engine_sample(
         crate::source_id::TEMP_CAPACITY,
         "shared-tempdb",
-        crate::ObservationBody::OperationalSpace(OperationalSpace {
+        crate::facts::MssqlFact::OperationalSpace(Box::new(OperationalSpace {
             kind: culprit_model::FileKind::Temp,
             scope: culprit_model::resources::FileScope::Server,
             population: StoragePopulation::SharedTempdbDataFiles,
@@ -165,7 +165,8 @@ fn tempdb_row() -> crate::Observation {
             growth_enabled: None,
             reuse_wait: None,
             parts: vec![],
-        }),
+        }))
+        .into(),
     )
 }
 fn tempdb_source() -> CollectionDescription {
@@ -185,17 +186,20 @@ fn tempdb_source() -> CollectionDescription {
 }
 
 #[test]
-fn pool_instance_report_requires_the_declared_operational_population() {
-    use crate::analysis::instance_resources::explain_source;
+fn the_report_about_a_pool_says_whether_its_read_is_complete_and_rests_on_no_file_of_tempdb() {
+    use crate::test_support::instance_report;
     let source = tempdb_source();
     let row = tempdb_row();
-    let present = explain_source(&source, std::slice::from_ref(&row), true).unwrap();
+    let present = instance_report(&source, [&row], true).unwrap();
     assert_eq!(present.read_complete, Some(true));
-
-    let partial = explain_source(&source, &[], false).unwrap();
+    let partial = instance_report(&source, [], false).unwrap();
     assert_eq!(partial.read_complete, Some(false));
-    assert!(explain_source(&source, &[], true).is_err());
-    assert!(explain_source(&source, &[row.clone(), row], false).is_err());
+
+    // The files belong to another report. Whoever lends the capture counts their rows, as the next test shows.
+    assert_eq!(instance_report(&source, [], true).unwrap(), present);
+    let mut foreign = row;
+    foreign.source = "another-read".into();
+    assert!(instance_report(&source, [&foreign], false).is_err());
 }
 
 #[test]
@@ -214,7 +218,7 @@ fn pool_file_original_requires_observed_member_id_name_and_unknown_reset() {
         panic!()
     };
     file.database = Some("anchor".into());
-    let authority = mssql_pool_current_authority(&source).unwrap().unwrap();
+    let authority = pool::recorded_authority(&source).unwrap().unwrap();
     let population = authority.operational_population(source.observation.snapshot().unwrap()).unwrap();
     assert!(population.accepts_read([&row], true));
 
@@ -268,24 +272,31 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
         .to_rfc3339();
     assert!(different.is_valid(), "a valid header can still belong to a different acquisition");
     assert!(authority.operational_population(&different).is_none());
-    let foreign_scope = crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecoveryScope);
-    let mut generic = original.clone();
-    generic.observation = SourceObservation::engine_snapshot(snapshot.clone(), foreign_scope);
-    let error = TelemetryRecord::Operational(row)
-        .into_export(&generic, crate::test_support::engine(&roster, &generic.target.engine()).spec())
-        .err()
-        .unwrap();
-    assert_eq!(
-        error.diagnostic().unwrap().locator(),
-        Some("telemetry.export.scoped_operational_fallback_excludes_pool")
-    );
+    let profile = crate::test_support::engine(&roster, &original.target.engine()).spec();
+    let record = TelemetryRecord::Operational(row);
+    record.clone().into_export(&original, profile).unwrap();
+    // The same row and the same read. Only the scope is another one, of PostgreSQL and then of SQL Server.
+    for scope in [
+        crate::facts::EngineFact::Postgres(
+            culprit_postgres_knowledge::facts::PostgresFact::ReadableSecondaryRecoveryScope,
+        ),
+        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ReadableSecondaryRecoveryScope),
+    ] {
+        let mut other = original.clone();
+        other.observation = SourceObservation::engine_snapshot(snapshot.clone(), scope);
+        let error = record.clone().into_export(&other, profile).unwrap_err();
+        assert_eq!(
+            error.diagnostic().unwrap().locator_in_test(),
+            Some("telemetry.export.scoped_operational_row_matches")
+        );
+    }
 }
 #[test]
 fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_original_and_storage_contracts() {
     let roster = culprit_portable_roster::builtin_roster();
     let source = tempdb_source();
     let row = tempdb_row();
-    let authority = mssql_pool_current_authority(&source).unwrap().unwrap();
+    let authority = pool::recorded_authority(&source).unwrap().unwrap();
     let population = authority.operational_population(source.observation.snapshot().unwrap()).unwrap();
     assert!(population.accepts_read([&row], true));
     assert!(!population.accepts_read([&row, &row], false));
@@ -321,7 +332,12 @@ fn a_selected_database_label_different_population_or_missing_pool_authority_cann
     let source = tempdb_source();
     for change in 0..7 {
         let mut row = tempdb_row();
-        let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { panic!() };
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::OperationalSpace(
+            space,
+        ))) = &mut row.body
+        else {
+            panic!()
+        };
         match change {
             0 => space.database = Some("anchor".into()),
             1 => space.native_name = Some("anchor".into()),

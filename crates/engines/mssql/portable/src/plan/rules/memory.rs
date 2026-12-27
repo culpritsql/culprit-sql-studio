@@ -1,6 +1,8 @@
 use super::*;
 use culprit_model::i18n::recipe;
+use culprit_model::plan_facts::{PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackState};
 use culprit_model::{
+    PortablePlanRule,
     i18n::{Message, MessageValue},
     message,
 };
@@ -11,10 +13,7 @@ const LARGE_GRANT_KIB: f64 = 1024.0 * 1024.0;
 const MIN_GRANT_WAIT_MS: f64 = 100.0;
 
 pub(super) fn memory_grant_feedback(cx: &Cx) -> Vec<Draft> {
-    let feedback = culprit_model::plan_facts::PlanMemoryGrantFeedback::disabled_for(cx.plan, || {
-        cx.policy.supports_memory_grant_feedback()
-    });
-    let Some(feedback) = feedback else {
+    let Some(feedback) = disabled_feedback(cx.plan) else {
         return Vec::new();
     };
     let mut concern =
@@ -31,6 +30,42 @@ pub(super) fn memory_grant_feedback(cx: &Cx) -> Vec<Draft> {
     concern.fix = message!("insight.memory_grant_feedback.fix");
     concern.verify = message!("insight.memory_grant_feedback.verify");
     vec![concern]
+}
+
+/// SQL Server's own verdict that it gave up adjusting the grant of this plan. It counts only if the plan ran: a saved
+/// property, a version, or counters of another statement in the batch don't show that.
+pub(in crate::plan) fn disabled_feedback(plan: &PortablePlan) -> Option<&PlanMemoryGrantFeedback> {
+    let feedback = plan.facts().memory_grant_feedback.as_ref()?;
+    (plan.kind == PlanKind::Actual
+        && feedback.is_valid()
+        && feedback.runtime_observed
+        && feedback.state == PlanMemoryGrantFeedbackState::DisabledUnstable
+        && plan.nodes().iter().any(|node| node.has_run()))
+    .then_some(feedback)
+}
+
+/// The pages that an exchange wrote to tempdb don't come from a memory grant, so the shared rule about spills doesn't explain
+/// them.
+pub(super) fn exchange_spill(cx: &Cx) -> Vec<Draft> {
+    cx.nodes
+        .iter()
+        .filter(|node| node.facts().exchange_spill == Some(true))
+        .map(|node| {
+            let mut concern =
+                Draft::new(PortablePlanRule::Spill.id(), InsightArea::Parallelism, cx.share(node), vec![node.id]);
+            concern.title = match culprit_model::plan::spill_pages(node) {
+                Some(pages) => {
+                    let size = format::bytes(pages * 8192.0);
+                    recipe(|| t!("insight.spill.exchange.title_size", op = &node.op, size = &size))
+                }
+                None => recipe(|| t!("insight.spill.exchange.title", op = &node.op)),
+            };
+            concern.detail = message!("insight.spill.exchange.detail");
+            concern.fix = message!("insight.spill.exchange.fix");
+            concern.verify = message!("insight.spill.exchange.verify");
+            concern
+        })
+        .collect()
 }
 
 pub(super) fn memory_grant(cx: &Cx) -> Vec<Draft> {

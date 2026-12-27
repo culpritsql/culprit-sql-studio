@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
-    EngineId, EngineOwners, EngineRefusal, Error, ErrorCode, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result, format,
+    EngineId, EngineOwners, EngineRefusal, Error, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result, format,
     i18n::CatalogKey, message, t,
 };
 
@@ -147,7 +147,6 @@ fn decode_probe_json(input: &str, positioned: bool) -> Result<Value> {
     serde_json::from_str(input).map_err(|error| {
         let reason = super::json_parse_message(&error, positioned.then_some(input.as_bytes()));
         Error::invalid(message!("plans.parse.invalid_json", reason = reason))
-            .with_hint(t!("engine.plans.unrecognized.hint"))
     })
 }
 
@@ -199,6 +198,7 @@ pub struct DeadlockRegistration {
 pub trait EventCodec: Sync {
     type Batch: EngineOwners<EngineId> + 'static;
 
+    /// Refuses limits that aren't valid, and a file above them, before it reads anything.
     fn parse(&self, bytes: &[u8], limits: &NativeLogLimits) -> Result<Self::Batch>;
 }
 
@@ -225,8 +225,24 @@ pub enum NativeRuntimeInputRelation {
 pub type NativeOperand<'a, F> = (&'a PortablePlan, Option<&'a F>);
 pub type CompareNativeInputs<F> = fn(NativeOperand<'_, F>, NativeOperand<'_, F>) -> NativeRuntimeInputRelation;
 
+/// Two plans with their names. The caller has proved that both are measured runs of one statement with the same inputs.
+pub type JudgeSameInputs = fn([(&PortablePlan, &str); 2]) -> Option<SameInputFinding>;
+
+pub struct SameInputFinding {
+    pub title: String,
+    pub detail: String,
+    /// The step that it is about in the first plan and in the second.
+    pub steps: [u32; 2],
+}
+
+/// What an engine that records the inputs of a run can say of two of them.
+pub struct RuntimeInputs<F> {
+    pub compare: CompareNativeInputs<F>,
+    pub judge_same: JudgeSameInputs,
+}
+
 pub struct PlanContributions<F> {
-    pub compare_runtime_inputs: Option<CompareNativeInputs<F>>,
+    pub runtime_inputs: Option<RuntimeInputs<F>>,
     pub insights: fn(ContributionInput<'_>, Option<&F>, &mut Vec<PlanInsight>) -> Result<()>,
     pub view: fn(ContributionInput<'_>, Option<&F>, &mut PlanView) -> Result<()>,
 }
@@ -262,15 +278,7 @@ impl PlanReadError {
     pub fn into_error(self) -> Error {
         match self {
             Self::Invalid(error) => error,
-            Self::Refused(EngineRefusal::InvalidSource | EngineRefusal::DepthLimit) => {
-                Error::invalid(t!("collection.invalid_source"))
-            }
-            Self::Refused(EngineRefusal::UnknownEngine { tag }) => {
-                Error::invalid(message!("engine.connection.unknown_engine")).with_hint(tag.into_string())
-            }
-            Self::Refused(EngineRefusal::ParserNotInstalled { id } | EngineRefusal::DriverNotInstalled { id }) => {
-                Error::new(ErrorCode::Unsupported, message!("engine.plans.unrecognized.json")).with_hint(id.to_string())
-            }
+            Self::Refused(refusal) => refusal.into(),
         }
     }
 }

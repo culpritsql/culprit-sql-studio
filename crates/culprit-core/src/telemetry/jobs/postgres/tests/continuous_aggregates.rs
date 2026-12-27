@@ -3,7 +3,8 @@ use super::{
     timescale_jobs_from_source,
 };
 use crate::telemetry::{
-    DiagnosticOriginalCondition, ExportedRecord, ProviderIncident, ProviderIncidentSource, TelemetryRecord,
+    DiagnosticOriginalCondition, EngineIncident, ExportedRecord, ProviderIncident, ProviderIncidentSource,
+    TelemetryRecord,
 };
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
@@ -35,14 +36,17 @@ fn fixture() -> (CollectionDescription, crate::Observation) {
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
         point.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
         )),
     );
     let mut source = source(&[]);
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { .. })),
+        scope:
+            Some(crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
+                ..
+            })),
     } = &mut source.observation
     else {
         panic!()
@@ -68,7 +72,7 @@ fn configuration_retains_native_nulls_and_qualified_labels_with_exact_current_so
     .unwrap();
     assert_eq!(serde_json::from_value::<ExportedRecord>(serde_json::to_value(&original).unwrap()).unwrap(), original);
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(point),
     )) = &read.observations[0].body
     else {
         panic!()
@@ -87,10 +91,9 @@ fn catalog_points_cannot_borrow_an_unavailable_view_other_engine_or_ordinary_ope
                 let SourceObservation::Snapshot {
                     header: None,
                     scope:
-                        Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
-                            metadata,
-                            ..
-                        })),
+                        Some(crate::facts::EngineFact::Postgres(
+                            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { metadata, .. },
+                        )),
                     ..
                 } = &mut source.observation
                 else {
@@ -103,7 +106,9 @@ fn catalog_points_cannot_borrow_an_unavailable_view_other_engine_or_ordinary_ope
                     snapshot,
                     header: None,
                     scope:
-                        Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { .. })),
+                        Some(crate::facts::EngineFact::Postgres(
+                            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { .. },
+                        )),
                 } = &mut source.observation
                 else {
                     panic!()
@@ -125,7 +130,9 @@ fn catalog_points_cannot_borrow_an_unavailable_view_other_engine_or_ordinary_ope
                     snapshot,
                     header: None,
                     scope:
-                        Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { .. })),
+                        Some(crate::facts::EngineFact::Postgres(
+                            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { .. },
+                        )),
                 } = source.observation.clone()
                 else {
                     panic!()
@@ -159,7 +166,10 @@ fn invalid_native_position_or_coverage_is_rejected_without_an_invented_empty_cat
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { .. })),
+        scope:
+            Some(crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
+                ..
+            })),
     } = &mut source.observation
     else {
         panic!()
@@ -175,14 +185,18 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     let (source, mut row) = fixture();
     let SourceObservation::Snapshot {
         header: None,
-        scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata, .. })),
+        scope:
+            Some(crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
+                metadata,
+                ..
+            })),
         ..
     } = &source.observation
     else {
         panic!()
     };
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleContinuousAggregate(aggregate),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(aggregate),
     )) = &mut row.body
     else {
         panic!()
@@ -218,14 +232,13 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     assert!(aggregate.behind_objective().is_none() && !aggregate.is_valid());
     aggregate.materialized_only = true;
     row.key = subject;
-    assert!(source.timescale_original().unwrap().freshness(&row).is_some());
     let healthy = TelemetryRecord::Operational(row.clone());
     assert!(
         ProviderIncidentSource::Postgres(PostgresIncidentFamily::TimescaleJobs).observes_healthy(&source, &healthy)
     );
     assert!(DiagnosticOriginalCondition::from_record(&source, &healthy).is_none());
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleContinuousAggregate(aggregate),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(aggregate),
     )) = &mut row.body
     else {
         panic!()
@@ -241,10 +254,9 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
         };
         assert!(matches!(
             incident,
-            ProviderIncident::Postgres(PostgresDiagnosticIncident::TimescaleMaterializationLate {
-                max_lag_minutes: 60,
-                ..
-            })
+            ProviderIncident::Engine(EngineIncident::Postgres(
+                PostgresDiagnosticIncident::TimescaleMaterializationLate { max_lag_minutes: 60, .. }
+            ))
         ));
         assert!(incident.original_detail(&source, record).is_some());
         assert!(
@@ -254,14 +266,17 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     let mut foreign = source.clone();
     let SourceObservation::Snapshot {
         header: None,
-        scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata, .. })),
+        scope:
+            Some(crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
+                metadata,
+                ..
+            })),
         ..
     } = &mut foreign.observation
     else {
         panic!()
     };
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.32.0".into());
-    assert!(foreign.timescale_original().and_then(|original| original.freshness(&row)).is_none());
     assert!(DiagnosticOriginalCondition::from_record(&foreign, &replay).is_none());
     assert!(
         !ProviderIncidentSource::Postgres(PostgresIncidentFamily::TimescaleJobs).observes_healthy(&foreign, &replay)

@@ -10,7 +10,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_mssql::request_work::page_waits::{
-    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution, focus,
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue;
@@ -132,6 +132,7 @@ impl Investigation {
                     source: FocusSourceState::Matched,
                     request: PageWaitRequestState::SameStatement,
                     wait: PageWaitRelation::OriginalObserved,
+                    waiters: None,
                 }),
             })),
         };
@@ -359,7 +360,7 @@ async fn authenticated_primary_cannot_replace_original_capture_manifest_scope_ro
         let original = result.focus.participant_mut();
         match field {
             "capture" => original.parent.capture.revision.as_mut().unwrap().sequence = "999999".into(),
-            "manifest" => original.parent.manifest_sha256 = digest(b"wrong parent manifest"),
+            "manifest" => original.parent.manifest_sha256 = digest(b"wrong parent manifest").into(),
             "scope" => original.parent.source_scope_id = digest(b"wrong parent scope"),
             "role" => original.database_writable = Some(false),
             "generation" => {
@@ -741,7 +742,7 @@ async fn task_investigation() -> Investigation {
             original_activity: Some(reference(&investigation.parent, &investigation.parent.records()[0]).capture_ref()),
         })),
     };
-    assert!(culprit_core::telemetry::page_wait_fits_source(page, &investigation.page_source));
+    assert!(focus::page_fits_source(page, &investigation.page_source));
     investigation
 }
 
@@ -798,7 +799,7 @@ async fn native_task_companion_requires_the_exact_declared_archive_and_native_sc
             "capture" => {
                 original_activity.as_mut().unwrap().capture.revision.as_mut().unwrap().sequence = "999999".into()
             }
-            "manifest" => original_activity.as_mut().unwrap().manifest_sha256 = digest(b"foreign manifest"),
+            "manifest" => original_activity.as_mut().unwrap().manifest_sha256 = digest(b"foreign manifest").into(),
             "scope" => original_activity.as_mut().unwrap().source_scope_id = digest(b"foreign scope"),
             "role" => *database_writable = Some(false),
             "unknown-role" => *database_writable = None,

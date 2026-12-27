@@ -1,5 +1,5 @@
 //! Shared strict representation helpers for native CDC and change-feed catalogs; no source acquisition.
-use crate::row::{NativeRow, integer, optional_text};
+use crate::row::{NativeRow, optional_text};
 use culprit_model::Result;
 pub struct TimedChange<D> {
     pub database_id: u32,
@@ -8,7 +8,7 @@ pub struct TimedChange<D> {
 }
 
 pub fn native_id(row: &NativeRow, name: &str) -> Result<u32> {
-    crate::row::narrow(integer(row, name)?)
+    crate::row::code(row, name)
 }
 pub fn native_lsn(row: &NativeRow, name: &str) -> Result<Option<String>> {
     // CDC's fixed-width native LSN values can include one terminal NUL. Preserve the LSN itself;

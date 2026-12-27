@@ -9,6 +9,7 @@ use culprit_model::plan::{NodeKind, PlanNode};
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{Engine, Environment, Metric, Profile, Unit, format, t};
 use culprit_plans::insights::PlanInput;
+use culprit_protocol::derived_diagnosis::DerivedCase;
 
 use crate::heavy_query::IdleKind;
 use crate::refine::PortableFacts;
@@ -38,6 +39,8 @@ pub struct BriefInput<'a, P, C, V, W> {
     pub plan_for_query: &'a dyn Fn(&'a QueryStat<P, C, V, W>) -> Option<PlanInput<'a>>,
     pub no_share_reason: &'a NoShareReason<'a, QueryStat<P, C, V, W>>,
     pub idle_kind: &'a dyn Fn(&'a QueryStat<P, C, V, W>) -> Option<IdleKind>,
+    /// `None` in a report from before findings had one.
+    pub case: Option<&'a DerivedCase>,
 }
 
 /// Render the markdown brief for one finding.
@@ -76,6 +79,15 @@ pub fn render_agent_brief<'a, P, C, V, W, Facts: PortableFacts>(
         let _ = writeln!(out, "{}\n", t!("view.brief.section.evidence"));
         for m in &finding.metrics {
             let _ = writeln!(out, "- {}: {}", m.label, metric_text(m, input.all_rules));
+        }
+        let _ = writeln!(out);
+    }
+
+    let who = input.case.map(crate::case::words::in_short).unwrap_or_default();
+    if !who.is_empty() {
+        let _ = writeln!(out, "{}\n", t!("view.brief.section.who"));
+        for sentence in who {
+            let _ = writeln!(out, "- {}", sentence.render());
         }
         let _ = writeln!(out);
     }

@@ -11,7 +11,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::QueryHistoryPopulationBindingEntry;
 use culprit_protocol::SourcePartition;
-use culprit_protocol::{LocalResourceReadScope, NativeSourceReadScope, QueryHistoryPopulationBinding};
+use culprit_protocol::{LocalResourceReadScope, QueryHistoryPopulationBinding};
 
 pub(crate) fn read_context() -> NativeReadContext {
     NativeReadContext {
@@ -283,7 +283,10 @@ fn an_earlier_scope_requires_exact_known_owner_role_target_and_ordered_native_bo
         assert!(!changed.matches_earlier_scope(&original), "{field}");
     }
     let unknown = NativeReadContext { database_writable: None, ..original };
-    assert!(!current.matches_earlier_scope(&unknown));
+    assert!(!current.matches_earlier_scope(&unknown) && !current.follows(&unknown));
+    let still_unknown = NativeReadContext { database_writable: None, ..current };
+    assert!(!still_unknown.matches_earlier_scope(&unknown));
+    assert!(still_unknown.follows(&unknown), "the caller knows whether there is a role");
 }
 
 #[test]
@@ -300,7 +303,7 @@ fn local_database_owner_is_not_a_global_namespace_role_or_execution_claim() {
     }
     assert!(LocalResourceReadScope::from_context(&original).is_ok());
     assert!(
-        NativeSourceReadScope::from_context(&original).is_err(),
+        !SourcePartition::Target.identifies_database(&original.target),
         "local recovery identity does not become a global logical history namespace"
     );
     for changed in ["database", "member", "epoch", "unknown", "shared"] {

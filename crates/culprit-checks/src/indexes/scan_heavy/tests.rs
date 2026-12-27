@@ -3,7 +3,7 @@ use super::*;
 use crate::tests::{COUNTS_ROWS_EXAMINED, prepared_scans};
 use culprit_check_kit::test_support::{ScanFixture, findings_prepared, plan_of, profile::PROFILE, run, step};
 use culprit_model::{
-    Profile,
+    Profile, SourceState,
     finding::Finding,
     plan::{NodeKind, PlanNode},
 };
@@ -11,11 +11,11 @@ use culprit_model::{
 const TABLE_ROWS: f64 = 100_000.0;
 const FILTERED: &str = "SELECT id FROM app.orders WHERE note LIKE '%x'";
 
-/// `orders` has 100,000 rows and was read in full 1,000 times over ten days.
+/// `orders` has 100,000 rows and was read in full 10,000 times over ten days.
 fn read_in_full(profile: &'static Profile) -> ScanFixture {
     ScanFixture::of(profile).table("orders", |table| {
-        (table.rows, table.seq_scans) = (Some(TABLE_ROWS), Some(1_000.0));
-        table.seq_rows_read = Some(1_000.0 * TABLE_ROWS);
+        (table.rows, table.seq_scans) = (Some(TABLE_ROWS), Some(10_000.0));
+        table.seq_rows_read = Some(10_000.0 * TABLE_ROWS);
     })
 }
 
@@ -110,6 +110,9 @@ fn rows_examined_need_a_table_with_rows() {
     assert_eq!(examined_reads_whole(&COUNTS_ROWS_EXAMINED, touch, TABLE_ROWS), Some(true));
     assert_eq!(examined_reads_whole(&COUNTS_ROWS_EXAMINED, touch, 0.0), None);
     assert_eq!(examined_reads_whole(&PROFILE, touch, TABLE_ROWS), None);
+    let cut = QueryStat { text_is_cut: true, ..touch.query.clone() };
+    let touch = QueryTouch { query: &cut, ..touch };
+    assert_eq!(examined_reads_whole(&COUNTS_ROWS_EXAMINED, touch, TABLE_ROWS), None, "it can name more tables");
 }
 
 /// A report that wants every row isn't a missing index.
@@ -122,11 +125,14 @@ fn reads_without_a_filter_are_on_purpose() {
         });
         found(change(scan)).pop().map(|finding| finding.summary)
     };
-    assert_eq!(every_row(1_000.0, |scan| scan), None, "they explain every full read");
-    assert!(every_row(999.0, |scan| scan).unwrap().contains("on purpose"));
-    assert!(every_row(1_000.0, |scan| scan.query("q1", FILTERED, |_| {})).unwrap().contains("on purpose"));
+    assert_eq!(every_row(10_000.0, |scan| scan), None, "they explain every full read");
+    assert!(every_row(9_999.0, |scan| scan).unwrap().contains("on purpose"));
+    assert!(every_row(10_000.0, |scan| scan.query("q1", FILTERED, |_| {})).unwrap().contains("on purpose"));
     let unplanned = |scan: ScanFixture| scan.workload(|workload| workload.queries[0].plan = None);
-    assert!(every_row(1_000.0, unplanned).unwrap().contains("on purpose"), "nothing shows how it read them");
+    assert!(every_row(10_000.0, unplanned).unwrap().contains("on purpose"), "nothing shows how it read them");
+    let cut = |scan: ScanFixture| scan.workload(|workload| workload.queries[0].text_is_cut = true);
+    let summary = every_row(10_000.0, cut).expect("its filter can be behind the cut");
+    assert!(!summary.contains("on purpose"), "{summary}");
 }
 
 /// How the summary says that statements were shown to read the table.
@@ -157,11 +163,29 @@ fn the_summary_says_how_the_reads_were_shown() {
     assert!(summary(0, &[]).contains("None of the captured statements names it"));
 }
 
+/// A statement whose text the server hides from this login can be behind the full reads.
+#[test]
+fn statements_that_the_scan_could_not_read_are_not_ruled_out() {
+    let summary = |state: SourceState, statement: Option<(&str, f64)>| {
+        let mut scan = read_in_full(&COUNTS_ROWS_EXAMINED).source("workload", state);
+        if let Some((text, rows)) = statement {
+            scan = scan.query("q1", text, |query| {
+                (query.executions, query.logical_reads) = (10.0, Some(rows * 10.0));
+            });
+        }
+        finding(scan).summary
+    };
+    for (statement, all) in [(None, "names it"), (Some((FILTERED, 1.0)), "through an index")] {
+        assert!(summary(SourceState::Collected, statement).contains(all));
+        let partly = summary(SourceState::Partial, statement);
+        assert!(partly.ends_with("but this scan couldn't read every statement."), "{partly}");
+    }
+}
+
 #[test]
 fn full_reads_are_said_as_counted_until_a_day_was_watched() {
     let hours = |hours: f64| {
-        let scan = read_in_full(&PROFILE).pressure(|pressure| pressure.uptime_hours = Some(hours));
-        let finding = finding(scan);
+        let finding = finding(read_in_full(&PROFILE).counted_for(hours));
         let has =
             |key: &str| finding.metrics.iter().any(|metric| metric.key == format!("check.scan_heavy.metric.{key}"));
         ["full_reads_per_day", "rows_read_per_day", "full_reads", "rows_read"].map(has)

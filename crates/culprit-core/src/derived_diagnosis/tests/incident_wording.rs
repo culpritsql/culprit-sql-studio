@@ -1,12 +1,16 @@
 //! A saved diagnosis is authenticated before a reader selects a language or disclosure level.
-use super::{DerivedCaller, DerivedIncident, DerivedIncidentQuery, capture, incident};
+use super::{DerivedIncident, capture, incident};
 use culprit_model::{
+    derived_diagnosis::DerivedClaimKind,
     i18n::{Message, MessageValue, scope},
     message,
-    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
-use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
+use culprit_protocol::derived_diagnosis::{DerivedClaim, messages::DerivedIncidentMessages};
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
+
+fn seen(said: Message) -> DerivedClaim {
+    DerivedClaim { kind: DerivedClaimKind::Observed, text: said.into() }
+}
 
 fn recorded() -> DerivedIncident {
     let mut row = incident();
@@ -17,12 +21,31 @@ fn recorded() -> DerivedIncident {
         capture: capture("original"),
         reference: None,
     });
-    let mechanism = message!("view.cleanup.limit.point");
-    row.mechanism = Some(mechanism.render());
-    row.messages =
-        DerivedIncidentMessages::for_entry(&row.entry, None, Some(mechanism), None, message!("view.synthesis.verify"));
+    row.case.claims.push(seen(message!("view.cleanup.limit.point")));
+    row.case.headline = Some(message!("view.incident_history.limit.predecessor").into());
+    row.case.confidence.reasons = vec![message!("view.cleanup.limit.point").into()];
+    row.messages = DerivedIncidentMessages::for_entry(&row.entry, None, None, message!("view.synthesis.verify"));
     assert!(row.is_valid());
     row
+}
+
+/// Which statement comes first is known only when the answer is finished, and only then can its hour turn out to be
+/// unusable. That costs the numbers of the hour, and never the answer.
+#[test]
+fn a_limit_that_is_found_after_the_answer_is_finished_leaves_it_usable() {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
+    let limit = message!("view.incident_history.limit.groups");
+    let mut row = recorded();
+    let before = row.entry.reasons.len();
+    for _ in 0..2 {
+        row.add_limit(limit.clone());
+        row.redact_for_grammar(grammar).unwrap();
+        assert!(row.is_valid());
+        assert_eq!(row.entry.reasons.len(), before + 1, "it is said once");
+    }
+    let read: DerivedIncident = serde_json::from_value(serde_json::to_value(&row).unwrap()).unwrap();
+    assert_eq!(read.entry.reasons.last().unwrap().as_str(), limit.render());
 }
 
 #[test]
@@ -41,11 +64,11 @@ fn historical_references_must_match_their_link_even_when_the_payload_was_not_reo
         match stale {
             "capture" => link.capture.capture = other.capture,
             "manifest" => link.capture.manifest_sha256 = other.manifest_sha256,
-            "scope" => link.capture.source_scope_id = other.manifest_sha256,
-            "row" => link.reference.as_mut().unwrap().payload_sha256.clear(),
+            "scope" => link.capture.source_scope_id = other.manifest_sha256.as_str().into(),
+            "row" => link.reference.as_mut().unwrap().payload_sha256 = Default::default(),
             "missing" => {
                 link.reference = None;
-                link.capture.manifest_sha256.clear();
+                link.capture.manifest_sha256 = Default::default();
             }
             _ => unreachable!(),
         }
@@ -69,8 +92,9 @@ fn added_context_requires_selected_receipts_before_deduplication_and_preserves_h
             ..Default::default()
         }
         .finish(
+            culprit_checks::case::Case::default().judge(culprit_check_kit::test_support::ANYBODY).verdict,
+            saved.engine.clone(),
             original.clone(),
-            Vec::new(),
             &super::description(),
             saved.database.clone(),
             saved.original_interval.clone(),
@@ -101,7 +125,9 @@ fn every_display_field_requires_its_own_recipe_on_read() {
     assert_eq!(serde_json::from_value::<DerivedIncident>(saved.clone()).unwrap(), row);
     for field in [
         "/victim_summary",
-        "/mechanism",
+        "/case/headline/text",
+        "/case/claims/0/text/text",
+        "/case/confidence/reasons/0/text",
         "/developer_action",
         "/verification",
         "/entry/title",
@@ -116,12 +142,12 @@ fn every_display_field_requires_its_own_recipe_on_read() {
         *stale.pointer_mut(field).unwrap() = serde_json::json!("unbound prose");
         assert!(serde_json::from_value::<DerivedIncident>(stale).is_err(), "{field}");
     }
-    for field in ["messages", "mechanism"] {
+    for field in ["messages", "case"] {
         let mut absent = saved.clone();
         absent.as_object_mut().unwrap().remove(field);
         assert!(serde_json::from_value::<DerivedIncident>(absent).is_err(), "{field}");
     }
-    for field in ["title", "mechanism", "verification", "reasons", "evidence"] {
+    for field in ["title", "verification", "reasons", "evidence"] {
         let mut absent = saved.clone();
         absent["messages"].as_object_mut().unwrap().remove(field);
         assert!(serde_json::from_value::<DerivedIncident>(absent).is_err(), "{field}");
@@ -209,32 +235,6 @@ fn a_reader_can_choose_a_language_without_rewriting_archived_evidence() {
 }
 
 #[test]
-fn nobody_reads_the_password_in_the_name_of_a_caller() {
-    let client = || ActivityClient {
-        application: serde_json::from_value("App=orders;Pwd=pa55".into()).unwrap(),
-        user: Some("reader".into()),
-        host: None,
-    };
-    let evidence = super::reference("original");
-    let query = DerivedIncidentQuery::from_event(
-        DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        Some(client()),
-        evidence.clone(),
-    );
-    let mut row = recorded();
-    row.caller = Some(DerivedCaller { client: Some(client()), session_context: None, evidence });
-    row.candidate_queries = vec![query.clone()];
-    row.candidate_queries[0].caller = row.caller.clone();
-    let mut read = row.clone();
-    read.refresh_for_reader().unwrap();
-    for caller in [query.caller, read.caller, read.candidate_queries.remove(0).caller] {
-        let client = caller.unwrap().client.unwrap();
-        assert_eq!(client.application.as_deref(), Some("App=orders;Pwd=…"));
-        assert_eq!(client.user.as_deref(), Some("reader"));
-    }
-}
-
-#[test]
 fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     const CANARY: &str = "private-incident-canary-23";
     let mut row = recorded();
@@ -249,13 +249,13 @@ fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     row.entry.evidence[0].label = private.clone().into();
     row.entry.evidence[0].availability = private.clone().into();
     let observed_at = "2026-10-28T11:23:15.001234567Z";
-    let timing = message!("incident.native.checksum", at = MessageValue::Timestamp(observed_at.into()));
+    let timing = message!("core.engines.postgres.checksum_failed", at = MessageValue::Timestamp(observed_at.into()));
     let mechanism = Message::sequence(vec![private.clone(), timing, message!("view.cleanup.limit.point")], "\n\n");
     row.victim_summary = private.render();
-    row.mechanism = Some(mechanism.render());
+    row.case.claims = vec![seen(mechanism)];
     row.developer_action = private.render();
     row.verification = private.render();
-    row.messages = DerivedIncidentMessages::for_entry(&row.entry, None, Some(mechanism), None, private);
+    row.messages = DerivedIncidentMessages::for_entry(&row.entry, None, None, private);
     assert!(row.is_valid());
     let saved = serde_json::to_string(&row).unwrap();
     assert!(saved.contains(CANARY));
@@ -266,7 +266,7 @@ fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     let output = serde_json::to_string(&projected).unwrap();
     assert!(!output.contains(CANARY));
     assert!(output.contains("9007199254740993"));
-    assert!(projected.mechanism.as_deref().unwrap().contains(observed_at));
+    assert!(projected.case.claims[0].text.contains(observed_at));
     assert!(projected.is_valid());
     assert_eq!(projected.entry.title.as_str(), projected.messages.title.render());
     assert_eq!(projected.entry.reasons[0].as_str(), projected.messages.reasons[0].render());
@@ -288,18 +288,13 @@ fn a_stored_incident_keeps_its_session_and_slot_and_hides_the_value_the_engine_q
     let slot = message!("incident.native.slot.reason", slot = "slot_2", reason = "row 'customer-804512' was removed");
     row.entry.title = victim.clone().into();
     row.victim_summary = victim.render();
-    row.mechanism = Some(slot.render());
-    row.messages = DerivedIncidentMessages {
-        title: victim.clone(),
-        victim_summary: victim.clone(),
-        mechanism: Some(slot),
-        ..row.messages
-    };
+    row.case.claims = vec![seen(slot)];
+    row.messages = DerivedIncidentMessages { title: victim.clone(), victim_summary: victim.clone(), ..row.messages };
     assert!(row.is_valid());
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     row.redact_for_grammar(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar()).unwrap();
     assert_eq!(row.entry.title.as_str(), victim.render());
     assert_eq!(row.victim_summary, victim.render());
-    let mechanism = row.mechanism.unwrap();
+    let mechanism = row.case.claims[0].text.text();
     assert!(mechanism.contains("slot_2") && !mechanism.contains("804512"), "{mechanism}");
 }

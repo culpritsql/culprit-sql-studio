@@ -1,4 +1,4 @@
-import { nativeSection } from "./health-report";
+import { ownSection } from "./health-report";
 import type { GaleraReport } from "../gen/GaleraReport";
 import { t } from "../lib/i18n";
 import { tableMemoryHealthReport } from "./table-memory";
@@ -22,6 +22,6 @@ export function galeraReport(index = 0): GaleraReport {
 }
 export function galeraHealthReport(reports: GaleraReport[]) {
   const report = tableMemoryHealthReport([]);
-  report.sections.push(nativeSection({ kind: "galera", body: reports }));
+  report.sections.push(ownSection({ engine: "mysql", report: { kind: "galera", body: reports } }));
   return report;
 }

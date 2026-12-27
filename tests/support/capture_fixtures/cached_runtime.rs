@@ -25,6 +25,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
             let native = CachedStatementRuntime {
                 context: CachedStatementContext {
                     identity: CachedStatementIdentity {
+                        twin: 0,
                         plan_handle: "0x01020304".into(),
                         sql_handle: "0x05060708".into(),
                         statement_start_bytes: 0,
@@ -49,7 +50,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
             let source_id = "native-completed-statement-work";
             let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
                 source_id,
-                native.context.identity.key().unwrap(),
+                native.context.identity.row_name().unwrap().into_text(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                     culprit_core::facts::MssqlFact::MssqlCachedRuntime(Box::new(native)),
                 )),

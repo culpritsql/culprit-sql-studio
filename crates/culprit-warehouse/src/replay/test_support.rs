@@ -28,7 +28,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         roster: &Roster,
     ) -> Result<Option<D::Telemetry>> {
         let qualified = D::qualify(captures, &|| Ok(()))?;
-        D::telemetry(captures, qualified, roster, &|| Ok(()))
+        D::telemetry(captures, qualified, roster, &mut Vec::new(), &|| Ok(()))
     }
 
     pub async fn first_preflight_clock_for_test(

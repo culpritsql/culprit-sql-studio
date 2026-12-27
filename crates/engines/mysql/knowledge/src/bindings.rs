@@ -1,6 +1,6 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
 
-use crate::galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint};
+use crate::galera::{ClusterHealth, GroupMember, MariadbGaleraMetadata, MariadbGaleraPoint, RecentPause};
 use crate::group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
 };
@@ -17,9 +17,14 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::own_reports::MysqlReport::export(&config).unwrap();
+    crate::own_reports::MysqlReportKind::export(&config).unwrap();
+    crate::catalog::IndexPart::export(&config).unwrap();
     crate::incidents::MysqlChannelFailure::export(&config).unwrap();
     crate::diagnostic_incident::MysqlDiagnosticIncident::export(&config).unwrap();
     crate::incidents::MysqlIncidentFamily::export(&config).unwrap();
+    crate::incidents::MysqlVerdict::export(&config).unwrap();
+    crate::own_conditions::MysqlOriginalCondition::export(&config).unwrap();
     crate::request_work::MysqlCurrentRequestWorkObservation::export(&config).unwrap();
     crate::replication_trends::MysqlReplicationGauge::export(&config).unwrap();
     crate::request_work::MysqlCurrentRequestWork::export(&config).unwrap();
@@ -35,25 +40,33 @@ fn export_engine_declarations() {
     crate::metadata_locks::MysqlMetadataLockTicket::export(&config).unwrap();
     crate::metadata_locks::MysqlMetadataTransactionEvent::export(&config).unwrap();
     crate::session_context::MysqlSessionContext::export(&config).unwrap();
+    crate::settings::MysqlSettingsFormat::export(&config).unwrap();
     crate::admission_history::MysqlStatusReading::export(&config).unwrap();
     crate::admission_history::MysqlConnectionRefusalInterval::export(&config).unwrap();
     crate::digest_history::MysqlDigestReading::export(&config).unwrap();
     crate::digest_history::MysqlDigestRegression::export(&config).unwrap();
     crate::source_question::MysqlQuestion::export(&config).unwrap();
     crate::source_question::MysqlPrerequisite::<()>::export(&config).unwrap();
-    crate::source_question::MysqlAnswer::<()>::export(&config).unwrap();
-    crate::source_question::MetadataLockContextAnswer::<()>::export(&config).unwrap();
+    crate::source_question::MysqlAnswer::export(&config).unwrap();
+    crate::source_question::MetadataLockContextAnswer::export(&config).unwrap();
     crate::capture_dataset::MysqlCaptureDataset::export(&config).unwrap();
     crate::member_history::ReplicationMemberCondition::export(&config).unwrap();
     crate::member_history::ReplicationMemberCounters::export(&config).unwrap();
     crate::member_history::ReplicationMemberIdentity::export(&config).unwrap();
     crate::member_history::ReplicationMemberInterval::export(&config).unwrap();
     crate::member_history::ReplicationMemberReading::export(&config).unwrap();
+    crate::member_log::GroupMemberLog::export(&config).unwrap();
+    crate::member_log::MemberLogAnswer::export(&config).unwrap();
+    crate::member_log::MemberLogEntry::export(&config).unwrap();
+    crate::member_log::MemberLogEvent::export(&config).unwrap();
+    crate::member_loss::GroupListRead::export(&config).unwrap();
+    crate::member_loss::GroupMemberLoss::export(&config).unwrap();
     crate::replication_reports::galera::GaleraOrigin::export(&config).unwrap();
     crate::replication_reports::galera::GaleraReport::export(&config).unwrap();
     crate::replication_reports::group_replication::GroupReplicationOrigin::export(&config).unwrap();
     crate::replication_reports::group_replication::GroupReplicationReport::export(&config).unwrap();
     MysqlGroupMember::export(&config).unwrap();
+    crate::group_replication::GroupMemberName::export(&config).unwrap();
     MysqlGroupReplicationMetadata::export(&config).unwrap();
     MysqlGroupReplicationPoint::export(&config).unwrap();
     MysqlGroupStatistics::export(&config).unwrap();
@@ -64,6 +77,8 @@ fn export_engine_declarations() {
     crate::facts::MysqlFact::<(), (), ()>::export(&config).unwrap();
     crate::jobs::MysqlEventsMetadata::export(&config).unwrap();
     MysqlScheduledEvent::export(&config).unwrap();
+    crate::jobs::recorded::EventRunIdentity::export(&config).unwrap();
+    crate::jobs::recorded::EventRunTime::export(&config).unwrap();
     crate::jobs::recorded::EventStartIdentity::export(&config).unwrap();
     crate::jobs::recorded::EventLocalTime::export(&config).unwrap();
     SessionMemoryContext::export(&config).unwrap();
@@ -71,6 +86,8 @@ fn export_engine_declarations() {
     SessionMemorySnapshot::export(&config).unwrap();
     MysqlErrorLogObservation::export(&config).unwrap();
     ClusterHealth::export(&config).unwrap();
+    GroupMember::export(&config).unwrap();
+    RecentPause::export(&config).unwrap();
     MariadbGaleraMetadata::export(&config).unwrap();
     MariadbGaleraPoint::export(&config).unwrap();
     InnodbPurgeBacklog::export(&config).unwrap();

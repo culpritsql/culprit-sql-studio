@@ -1,65 +1,54 @@
 //! Durable diagnostic state references immutable native evidence. Lifecycle and analysis are independent facts.
 #[cfg(test)]
-export_bindings!(DiagnosticSignal, DiagnosticEpisode,);
+export_bindings!(DiagnosticSignal, EngineSignal, EngineDiagnosis, DiagnosticEpisode,);
 
 use super::{
-    ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
-    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalRow, Error, ExportedRecord,
-    FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize, SnapshotCaptureHeader,
+    ActivityCaptureHeader, ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize,
+    DiagnosticFocus, DiagnosticInvestigationIntent, Error, ExportedRecord, Result, Serialize, SnapshotCaptureHeader,
     SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
+use crate::facts::EngineFact;
+use culprit_check_kit::{
+    incident_limit::{IncidentLimit, Trouble, WaitLimit},
+    own_signals::OwnSignal,
+    who,
+};
+use culprit_checks::blocking::stopped_waiting;
 use culprit_model::{
     ActivityKey, UtcInstant,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
 };
 
-pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
-use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
-pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{
-    ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    ActivityCondition, CollectionTarget, NativeRecordIdentity, SourcePartition,
+    activity::SessionKind,
+    blocking::{ClientWait, Contended, LongRuns, WaitHead},
     collector_fleet::ActivityPolicy,
 };
+use std::borrow::Cow;
 mod episode;
-mod mssql;
-mod participants;
-pub use mssql::ReportActivityEvidence;
 mod originals;
+mod participants;
 mod tasks;
-pub(super) use originals::OriginalCaptureClassifier;
 pub use originals::{
     DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind,
-    OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
-    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
-    mysql_purged_gtids_from_observation, original_revision,
+    EngineCondition, EngineConditionSource, EngineIncident, OriginalObservationVerdict, ProviderIncident,
+    ProviderIncidentSource, diagnostic_original_input_qualification, diagnostic_original_observed_until,
+    diagnostic_original_source_kind, original_revision,
 };
+pub(super) use originals::{OriginalCaptureClassifier, scope as qualified_scope};
+pub(crate) use originals::{capture_context, logged_failure, recorded_meaning, selects_execution};
 
 pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;
-pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 22;
+pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 25;
 pub use culprit_protocol::source_observation::DIAGNOSTICS_SOURCE;
 
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-
-pub type PageSelectionPrerequisite<'a> = culprit_protocol::PagePrerequisite<
-    'a,
-    DiagnosticCaptureRef,
-    NativeReadContext,
-    ActivityRequestSelector,
-    PageWaitWriterFocus,
-    PageTaskHolderFocus,
->;
-
-pub type PageFocusPrerequisite<'a> = culprit_protocol::PagePrerequisite<
-    'a,
-    ActivityRequestFocus,
-    NativeReadContext,
-    ActivityRequestSelector,
-    PageWaitWriterFocus,
-    PageTaskHolderFocus,
->;
 
 pub type DiagnosticScope = culprit_protocol::diagnostic_scope::DiagnosticScope<DiagnosticSourceKind>;
 impl CollectionDescription {
@@ -77,6 +66,7 @@ impl CollectionDescription {
             native_epoch: frame.epoch.clone(),
             population: DiagnosticPopulation::Activity { population: frame.population },
             measurement_scope: frame.scope,
+            only_writer: self.is_from_only_writer(),
         };
         if !value.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
@@ -85,6 +75,7 @@ impl CollectionDescription {
     }
 }
 
+use super::diagnostic_observation::lock_waits;
 use culprit_protocol::{
     DiagnosticAnalysisStatus,
     diagnostic_revision::{EpisodeHistory, RecoveryInventory, RevisionEpisode},
@@ -109,8 +100,8 @@ impl DiagnosticEpisode {
         frame: &super::ActivityFrameEvidence<'_>,
     ) -> bool {
         matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. })
-            && self.signal.activity_key().is_some_and(|key| frame.proves_absence(key))
             && frame.belongs_to(proof.capture())
+            && self.has_ended(frame, &lock_waits(frame))
     }
 
     /// Check only header, receipt and lifecycle compatibility. Original and activity
@@ -129,6 +120,17 @@ impl DiagnosticEpisode {
         {
             return false;
         }
+        if matches!(proof, DiagnosticRecoveryProof::QuietHours { .. } | DiagnosticRecoveryProof::HistoryReplaced { .. })
+        {
+            return intent.is_none() && self.can_end_in(source, proof) && self.accepts_recovery_receipt(proof);
+        }
+        if proof.is_by_new_process() {
+            let read = source.diagnostic_scope().ok().zip(source.looked_at());
+            let ended = read.and_then(|(scope, at)| {
+                self.history().ended_by_new_process(&scope, capture, &at, source.server_started_at())
+            });
+            return intent.is_none() && ended.as_ref() == Some(proof);
+        }
         if matches!(self.signal, DiagnosticSignal::OriginalObservation { .. }) {
             return intent.is_none_or(|intent| intent.shared_owner.is_none())
                 && source.diagnostic_scope().is_ok_and(|scope| {
@@ -141,44 +143,26 @@ impl DiagnosticEpisode {
         if !self.accepts_recovery_receipt(proof) {
             return false;
         }
-        if let Some(intent) = intent.filter(|intent| intent.shared_owner.is_some()) {
-            return self.accepts_shared_recovery(proof, source, intent);
-        }
-        if !source.target.same_resource(&self.scope.target) {
+        // An answer about another resource says nothing about whether the trouble goes on.
+        if intent.is_some_and(|intent| intent.shared_owner.is_some())
+            || !source.target.same_resource(&self.scope.target)
+        {
             return false;
         }
         match proof {
             DiagnosticRecoveryProof::ObservedHealthySubject { .. }
-            | DiagnosticRecoveryProof::ReplicationGaugeReturned { .. } => false,
+            | DiagnosticRecoveryProof::ReplicationGaugeReturned { .. }
+            | DiagnosticRecoveryProof::QuietHours { .. }
+            | DiagnosticRecoveryProof::HistoryReplaced { .. }
+            | DiagnosticRecoveryProof::ServerRestarted { .. }
+            | DiagnosticRecoveryProof::AnotherCopyTookOver { .. } => false,
             DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
                     && UtcInstant::parse(&snapshot.at).is_ok_and(|at| self.history().is_ended_by(proof, &at))
-                    && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
-                    && self.scope.can_resolve_activity(&snapshot.coverage)
+                    && source.diagnostic_scope().is_ok_and(|scope| self.history().is_known_in(&scope))
+                    && self.scope.can_resolve_activity(snapshot)
             }),
-            DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } => {
-                source.focused_page_wait().is_some_and(|result| {
-                    result.is_valid()
-                        && result.confirms_disappearance(parent, self.last_seen_at.as_str())
-                        && self.matches_page_wait_focus(&result.focus)
-                })
-            }
         }
-    }
-
-    /// A shared capture can prove disappearance only for the participant and execution that authorized it.
-    fn accepts_shared_recovery(
-        &self,
-        proof: &DiagnosticRecoveryProof,
-        source: &CollectionDescription,
-        intent: &DiagnosticInvestigationIntent,
-    ) -> bool {
-        let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof else { return false };
-        intent.matches_episode(self)
-            && intent.matches_result_source(source)
-            && source
-                .focused_page_wait()
-                .is_some_and(|result| result.confirms_disappearance(parent, self.last_seen_at.as_str()))
     }
 }
 
@@ -198,20 +182,109 @@ pub enum DiagnosticSignal {
         condition: ActivityCondition,
         policy: ActivityPolicy,
     },
-    /// A native point observation; it establishes neither a blocking duration nor an owner.
+    /// Everybody who waits behind the same session. It establishes no blocking duration.
     LockWait {
+        /// The request that waited longest when the case was opened. Others can carry the case on. If the server only counted
+        /// those who wait, it is the session that they wait for.
         key: ActivityKey,
+        /// Whom they waited for. The case goes on as long as somebody waits behind it. It can be the number alone if the
+        /// session is out of sight. `None` if the poll didn't know, and then the case ends when its request stops waiting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        head: Option<WaitHead>,
     },
+    /// Everybody whose rows the same client doesn't take.
     ClientResultOutput {
+        /// The request that showed first that the client has stopped.
         key: ActivityKey,
         statement_identity: Option<NativeIdentity>,
+        /// `None` if nothing says whose request it is. The incident is then about this request alone.
+        client: Option<ClientWait>,
     },
     #[serde(untagged)]
-    Mssql(MssqlDiagnosticSignal),
-    #[serde(untagged)]
-    Postgres(PostgresDiagnosticSignal),
+    Engine(EngineSignal),
 }
+
+culprit_knowledge_roster::engine_signals! {
+    /// A signal that only its own engine has. Its fields already say which one it is.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    pub enum EngineSignal about ActivityObservation, shown by EngineFact, read from CollectionDescription
+}
+
+impl Trouble for DiagnosticSignal {
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::OriginalObservation { condition, .. } => condition.responsible(),
+            Self::Activity { condition: ActivityCondition::LongRunning, .. } => who::LONG_REQUEST,
+            Self::Activity { condition: ActivityCondition::Blocked | ActivityCondition::IdleBlocker, .. }
+            | Self::LockWait { .. } => who::LOCK_HOLDER,
+            Self::ClientResultOutput { .. } => who::CLIENT,
+            Self::Engine(signal) => signal.responsible(),
+        }
+    }
+
+    fn trigger(&self) -> Trigger {
+        Trigger::Shared(match self {
+            Self::OriginalObservation { condition, .. } => return condition.trigger(),
+            Self::Engine(signal) => return signal.trigger(),
+            Self::Activity { condition: ActivityCondition::LongRunning, .. } => SharedTrigger::LongRequest,
+            Self::Activity { condition: ActivityCondition::Blocked | ActivityCondition::IdleBlocker, .. }
+            | Self::LockWait { .. } => SharedTrigger::LockWait,
+            Self::ClientResultOutput { .. } => SharedTrigger::ClientWait,
+        })
+    }
+
+    fn incident_limit(&self) -> Option<IncidentLimit> {
+        match self {
+            Self::LockWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
+            Self::ClientResultOutput { .. } => Some(IncidentLimit::Wait(WaitLimit::CLIENT)),
+            // The policy already says how long a request has to run or to wait for these. The others don't come from a poll.
+            Self::Activity { .. } | Self::OriginalObservation { .. } => None,
+            _ => self.of_its_engine()?.incident_limit(),
+        }
+    }
+
+    fn shared_trouble(&self) -> Option<Cow<'_, str>> {
+        match self {
+            // A poll that doesn't say whom they wait for can't say either that they wait for the same thing. The number of
+            // a session alone doesn't: in the next poll it can be another one's.
+            Self::LockWait { head, .. } => {
+                let head = head.as_ref().filter(|head| head.number().is_none())?;
+                serde_json::to_string(head).ok().map(Cow::Owned)
+            }
+            _ => self.of_its_engine()?.shared_trouble(),
+        }
+    }
+
+    fn contended(&self) -> Option<Contended> {
+        match self {
+            Self::ClientResultOutput { client, .. } => client.clone().map(Contended::Client),
+            _ => self.of_its_engine()?.contended(),
+        }
+    }
+}
+
+/// Only a request waits, and only the session that the others wait for can stand for them.
+fn shows_lock_wait(head: Option<&WaitHead>, row: &ActivityKey) -> bool {
+    row.request.is_some() || head.is_some_and(|head| head.is_session_of(row))
+}
+
 impl DiagnosticSignal {
+    pub fn own(signal: impl Into<EngineSignal>) -> Self {
+        Self::Engine(signal.into())
+    }
+
+    pub(crate) fn of_its_engine(&self) -> Option<&EngineSignal> {
+        match self {
+            Self::Engine(signal) => Some(signal),
+            Self::OriginalObservation { .. }
+            | Self::Activity { .. }
+            | Self::LockWait { .. }
+            | Self::ClientResultOutput { .. } => None,
+        }
+    }
+
     fn validate_admission_source(
         &self,
         visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
@@ -226,21 +299,23 @@ impl DiagnosticSignal {
     }
 
     fn source_produces_client_output(id: &culprit_model::EngineId) -> bool {
-        crate::engines::native_spec_for_id(id).wait_rules().client_output.is_some()
+        crate::own_policies(id).wait_rules.client_output.is_some()
     }
 
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::OriginalObservation { condition, native_key } => condition.accepts_identity(native_key),
+            Self::OriginalObservation { condition, native_key } => condition.can_open_from(native_key),
             Self::Activity { key, policy, .. } => key.is_valid() && policy.validate().is_ok(),
-            Self::LockWait { key } => key.is_valid() && key.request.is_some(),
-            Self::ClientResultOutput { key, statement_identity } => {
+            Self::LockWait { key, head } => {
+                key.is_valid() && head.as_ref().is_none_or(WaitHead::is_valid) && shows_lock_wait(head.as_ref(), key)
+            }
+            Self::ClientResultOutput { key, statement_identity, client } => {
                 key.is_valid()
                     && key.request.is_some()
                     && statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
+                    && client.as_ref().is_none_or(ClientWait::is_valid)
             }
-            Self::Mssql(signal) => signal.is_valid(),
-            Self::Postgres(signal) => signal.is_valid(),
+            Self::Engine(signal) => signal.is_valid(),
         }
     }
 
@@ -248,8 +323,8 @@ impl DiagnosticSignal {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        if let Self::OriginalObservation { condition, .. } = self
-            && let Some(key) = condition.group_digest()
+        if let Self::OriginalObservation { condition, native_key } = self
+            && let Some(key) = condition.group_digest(native_key)
         {
             return key;
         }
@@ -258,14 +333,45 @@ impl DiagnosticSignal {
     pub fn activity_key(&self) -> Option<&ActivityKey> {
         match self {
             Self::OriginalObservation { .. } => None,
-            Self::Activity { key, .. } | Self::LockWait { key } | Self::ClientResultOutput { key, .. } => Some(key),
-            Self::Mssql(signal) => Some(signal.activity_key()),
-            Self::Postgres(signal) => Some(signal.activity_key()),
+            Self::Activity { key, .. } | Self::LockWait { key, .. } | Self::ClientResultOutput { key, .. } => Some(key),
+            Self::Engine(signal) => Some(signal.activity_key()),
         }
     }
+    /// Whether a request can show that the trouble goes on. Behind a known session, or for something that many wait for,
+    /// it can be any that waits. The session itself can show it too, if the server counts those who wait for it.
+    pub(crate) fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
+        match self {
+            Self::LockWait { head: head @ Some(_), .. } => shows_lock_wait(head.as_ref(), request),
+            _ if self.contended().is_some() => request.request.is_some(),
+            _ => self.activity_key() == Some(request),
+        }
+    }
+    /// Only a poll with everybody who runs something can show that the request is gone. If nobody knew whom it waited for,
+    /// it is enough that it stopped waiting. A case about more than one request is judged by
+    /// [`DiagnosticEpisode::has_ended`].
+    pub(super) fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>) -> bool {
+        match self {
+            Self::LockWait { key, .. } => {
+                stopped_waiting(frame.index(), frame.sees_all(SessionKind::WaitsForLock), key)
+            }
+            _ => self.activity_key().is_some_and(|key| frame.proves_absence(key)),
+        }
+    }
+    /// What every engine can say of a request: it ran for long, or something blocked it.
+    pub(crate) fn request_condition(&self) -> Option<ActivityCondition> {
+        match self {
+            Self::Activity { condition, .. } => Some(*condition),
+            Self::LockWait { .. } => Some(ActivityCondition::Blocked),
+            _ => None,
+        }
+    }
+    /// A request that nobody waits for, and that waits for nobody. It only runs for long.
+    pub fn is_only_slow(&self) -> bool {
+        self.request_condition() == Some(ActivityCondition::LongRunning)
+    }
     fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
-        if let Some(task) = self.task_point() {
-            return task.page == reference;
+        if let Some(seen) = self.seen_by_read() {
+            return seen.row == reference;
         }
         match self {
             Self::OriginalObservation { condition, native_key } => {
@@ -273,7 +379,7 @@ impl DiagnosticSignal {
                     && (condition.groups_originals() || native_key == &reference.native_key)
             }
             _ => {
-                matches!(&reference.native_key, NativeRecordIdentity::Activity(key) if Some(key) == self.activity_key())
+                matches!(&reference.native_key, NativeRecordIdentity::Activity(key) if self.can_be_shown_by(key))
             }
         }
     }
@@ -286,6 +392,26 @@ impl DiagnosticSignal {
 pub struct DiagnosticEpisode(
     pub(crate) EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport, SourceReadStages>,
 );
+
+impl DiagnosticEpisode {
+    /// See [`DiagnosticSignal::can_be_shown_by`]. A case about work that takes too long goes on with every run of it, and
+    /// one of a queue with whoever waits in it.
+    pub(crate) fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
+        let by_any_request = self.repeated_runs().is_some() || self.queue.is_some();
+        by_any_request && request.request.is_some() || self.signal.can_be_shown_by(request)
+    }
+
+    /// `None` as well for a case about one request that nobody can recognize.
+    pub(super) fn repeated_runs(&self) -> Option<&LongRuns> {
+        self.long_runs().filter(|case| !case.keys.is_empty())
+    }
+
+    fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
+        self.signal.matches_reference(reference)
+            || (self.repeated_runs().is_some() || self.queue.is_some())
+                && matches!(&reference.native_key, NativeRecordIdentity::Activity(key) if self.can_be_shown_by(key))
+    }
+}
 
 impl std::ops::Deref for DiagnosticEpisode {
     type Target = EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport, SourceReadStages>;
@@ -306,6 +432,11 @@ impl DiagnosticEpisode {
         self.0
     }
 
+    /// What opened the case.
+    pub fn trigger(&self) -> Trigger {
+        self.signal.trigger()
+    }
+
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.scope.target.engine())
     }
@@ -319,27 +450,30 @@ impl DiagnosticEpisode {
 }
 
 pub type DiagnosticReport =
-    culprit_protocol::diagnostic_revision::DiagnosticReport<OriginalObservationVerdict, NativeDiagnosticReport>;
+    culprit_protocol::diagnostic_revision::DiagnosticReport<OriginalObservationVerdict, EngineDiagnosis>;
 
-enum ReportRows<'a> {
+culprit_knowledge_roster::engine_diagnoses! {
+    /// What a question found that only its own engine asks. Its fields already say which one it is.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    pub enum EngineDiagnosis about EngineSignal
+}
+
+enum ReportRows {
     Original,
     Blocking,
     CurrentRequestWork,
-    Page(ReportActivityEvidence<'a>),
-    RequestMemory,
-    CompilationAdmission,
+    /// Everything that the read of an engine's own question brought back.
+    OwnAnswer,
 }
 
 impl DiagnosticEpisode {
+    /// As far as this one row shows it. [`Self::verify_focused_rows`] checks the whole read.
     pub fn report_matches_observation(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
         self.report_rows(source, &row.record).is_some()
     }
 
-    fn report_rows<'a>(
-        &'a self,
-        source: &'a CollectionDescription,
-        record: &'a TelemetryRecord,
-    ) -> Option<ReportRows<'a>> {
+    fn report_rows(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<ReportRows> {
         let answer = self.report.as_ref().filter(|answer| answer.is_valid())?;
         match (answer, &source.observation, record) {
             (DiagnosticReport::OriginalObservation { observation, verdict, .. }, _, record) => (observation
@@ -360,60 +494,40 @@ impl DiagnosticEpisode {
                 DiagnosticReport::CurrentRequestWork { .. },
                 SourceObservation::Snapshot {
                     snapshot,
-                    header:
-                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
+                    header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                     scope: None,
                 },
                 TelemetryRecord::Operational(row),
             ) if row.body.engine_fact().is_some_and(|fact| fact.is_current_request_work()) => {
                 (result.focus.as_deref().is_some_and(|focus| self.matches_current_request_work_focus(focus))
                     && result.binding == FocusedRequestBinding::Matched
-                    && row.fits_current_request_work_source(source)
+                    && row.fits_request_read(source)
                     && (self.analysis != DiagnosticAnalysisStatus::Analyzed
                         || snapshot
                             .coverage_state()
                             .is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected)))
                 .then_some(ReportRows::CurrentRequestWork)
             }
-            (DiagnosticReport::Native(report), _, TelemetryRecord::Operational(point)) => {
-                self.native_report_rows(report, source, point)
+            (DiagnosticReport::Native(answer), ..) => {
+                self.answer_can_be_about(answer, source, record).then_some(ReportRows::OwnAnswer)
             }
             _ => None,
         }
     }
 
+    /// Whether the earlier row that the report names is the one that its question was made from.
     pub(crate) fn report_matches_prerequisite(
         &self,
         primary: (&CollectionDescription, &TelemetryRecord),
         prerequisite: (&CollectionDescription, &TelemetryRecord),
     ) -> bool {
         let Some(receipt) = self.report.as_ref().and_then(DiagnosticReport::prerequisite) else { return false };
-        let Some(ReportRows::Page(page)) = self.report_rows(primary.0, primary.1) else { return false };
-        page.matches_related_page(prerequisite.0, prerequisite.1, receipt)
-    }
-}
-
-impl CollectionDescription {
-    pub fn matches_compiler_admission_input(
-        &self,
-        answer: &DiagnosticReport,
-        rows: &[DiagnosticOriginalRow<'_>],
-    ) -> bool {
-        let DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report }) = answer else {
-            return false;
-        };
-        answer.is_valid() && self.matches_compiler_report(report, rows)
-    }
-
-    /// A focused grant report retains every declared raw participant from the same authenticated input.
-    pub fn matches_request_memory_input(&self, answer: &DiagnosticReport, rows: &[DiagnosticOriginalRow<'_>]) -> bool {
-        let DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { observation, peers }) = answer else {
-            return false;
-        };
-        answer.is_valid()
-            && self
-                .request_memory_input(&observation.capture_ref(), rows)
-                .is_ok_and(|(_, receipts)| receipts.is_some_and(|receipts| receipts.matches(observation, peers)))
+        if matches!(self.report, Some(DiagnosticReport::OriginalObservation { .. })) {
+            return self.report_compares(primary, prerequisite);
+        }
+        let Some(question) = primary.0.diagnostic_focus() else { return false };
+        self.report_rows(primary.0, primary.1).is_some()
+            && question.is_contradicted_by(receipt, prerequisite.0, prerequisite.1) == Some(false)
     }
 }
 

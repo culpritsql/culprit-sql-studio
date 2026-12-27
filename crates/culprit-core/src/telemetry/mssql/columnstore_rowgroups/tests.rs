@@ -1,18 +1,17 @@
-use super::{CollectionDescription, NativeReadContext, columnstore_point_fits_source};
-use crate::telemetry::SourceObservation;
+use crate::telemetry::{CollectionDescription, SourceObservation};
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, ExportedRecord, FocusedRecipeKind, RecipeSelector, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
-use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
 use culprit_mssql::columnstore_rowgroups::MssqlColumnstoreRowgroup;
 use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
+use culprit_mssql::columnstore_rowgroups::{self, ColumnstoreSelection};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
-use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
 pub(super) fn target() -> MssqlColumnstoreTarget {
     MssqlColumnstoreTarget {
@@ -115,7 +114,7 @@ fn exact_quantities_nulls_zero_and_original_source_roundtrip_without_rowgroup_co
     .unwrap();
     assert_ne!(first.record_id, later.record_id);
     assert_eq!(serde_json::from_value::<ExportedRecord>(serde_json::to_value(&first).unwrap()).unwrap(), first);
-    assert!(columnstore_point_fits_source(&point, &source));
+    assert!(columnstore_rowgroups::point_fits_source(&point, &source));
     assert_eq!(point.size_bytes, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert_eq!(point.deleted_rows, Some(culprit_model::Counter::new(0)));
 }
@@ -159,7 +158,7 @@ fn native_scope_target_role_source_family_and_clock_contradictions_are_refused()
                 }
             }
         }
-        assert!(!columnstore_point_fits_source(&point, &source), "{change}");
+        assert!(!columnstore_rowgroups::point_fits_source(&point, &source), "{change}");
     }
 }
 #[test]
@@ -221,10 +220,10 @@ fn required_nullable_native_quantities_cannot_be_silently_filled_from_missing_js
 fn a_partial_source_with_no_records_does_not_authorize_a_rowgroup() {
     let point = point();
     let mut source = source(&point);
-    assert!(columnstore_point_fits_source(&point, &source));
+    assert!(columnstore_rowgroups::point_fits_source(&point, &source));
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::observed(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), 0, false)];
     assert!(source.partition_is_consistent());
-    assert!(!columnstore_point_fits_source(&point, &source));
+    assert!(!columnstore_rowgroups::point_fits_source(&point, &source));
 }

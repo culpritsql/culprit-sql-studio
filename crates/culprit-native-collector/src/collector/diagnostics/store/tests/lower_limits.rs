@@ -28,7 +28,11 @@ async fn limits_without_room_for_the_waiting_diagnoses_are_refused_and_the_least
     for lower in [OutboxLimits { max_captures: 6, ..usual.clone() }, few_bytes] {
         let refused = outbox.set_limits(&lower).await.unwrap_err();
         assert_eq!(refused.detail, Some(ErrorDetail::Outbox(OutboxProblem::InvalidLimits)), "{lower:?}");
-        assert_eq!(refused.diagnostic().unwrap().locator(), Some("outbox.limits.finish_the_queue"), "{lower:?}");
+        assert_eq!(
+            refused.diagnostic().unwrap().locator_in_test(),
+            Some("outbox.limits.finish_the_queue"),
+            "{lower:?}"
+        );
     }
     outbox.set_limits(&OutboxLimits { max_captures: 7, ..usual }).await.unwrap();
     let policies = DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default());

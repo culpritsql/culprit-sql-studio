@@ -19,7 +19,8 @@ impl NewIndexAdvice {
         include: &[String],
         writes: Option<IndexWriteCost>,
     ) -> Self {
-        Self { sql: target.create(server, keys, include, None), writes, engine_cost: policies.new_index_cost(server) }
+        let engine_cost = policies.new_index_cost(server, target.kind);
+        Self { sql: target.create(server, keys, include, None), writes, engine_cost }
     }
 
     pub(super) fn has_sql(&self) -> bool {

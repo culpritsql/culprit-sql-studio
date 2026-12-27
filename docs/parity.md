@@ -48,7 +48,7 @@ Actual availability always depends on server version, enabled telemetry sources 
 | Offline SQL migration linting (SARIF) | ✓ | ✓ | ✓ hypertable-aware | ✓ DocDB-aware | ✓ | ✓ | ✓ | — |
 | Offline log / `.xel` diagnostics | ✓ `.xel` & XML | ✓ JSON & CSV | ✓ JSON & CSV | — | — | — | ✓ framework / JSONL | — |
 | Cloud auth & managed posture | ✓ Entra / Azure / RDS | ✓ AWS IAM / Entra | ◐ PostgreSQL auth | — | ✓ AWS IAM / Entra | ✓ AWS IAM / RDS | — | — |
-| Background fleet collector (ADX / CH) | ✓ | ✓ (24 datasets) | ◐ PostgreSQL base | ✓ (16 datasets) | ✓ | ✓ + `mariadb.galera` | ✓ (10 datasets) | ✓ operational + focus |
+| Background fleet collector (ADX / CH) | ✓ | ✓ (24 datasets) | ◐ PostgreSQL base | ✓ (16 datasets) | ✓ | ✓ + `mariadb.galera` | ◐ 10 datasets on a schedule of your own, no incidents | ✓ operational + focus |
 | SSH jump hosts (`--ssh`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
 
 Saved scans, offline replay, plan comparison, schema drift, SARIF migration linting (`culprit lint-sql`), Markdown/JSON exports and [MCP agent guardrails](agents.md) work identically across providers.
@@ -57,7 +57,7 @@ Saved scans, offline replay, plan comparison, schema drift, SARIF migration lint
 
 Unavailable or permission-denied sources never silently become `0` or a clean bill of health: Culprit locks only the affected checks and explains which view, extension or `GRANT` was missing. Cumulative counters, sampled sessions, retained event buffers and current storage allocations keep their own timestamps, reset epochs and units.
 
-Per-day rates require at least one hour of dated window (labeled "a day" only after 20 hours), and unused-index verdicts require at least seven days of continuous index-usage counters. Counted on one server only, they are Low, ask to check the replicas and offer no statement. Two-period comparisons verify matching database identity, contributor roster and counter reset history before computing deltas. Read the shared [evidence rules](providers/coverage.md) for the exact thresholds behind every check.
+Per-day rates require at least one hour of dated window (labeled "a day" only after 20 hours), and unused-index verdicts require at least seven days of index-usage counters. A scan needs them without a break, and a collector adds them up over the restarts of the server. Counted on one server only, they are Low, ask to check the replicas and offer no statement. Two-period comparisons verify matching database identity, contributor roster and counter reset history before computing deltas. Read the shared [evidence rules](providers/coverage.md) for the exact thresholds behind every check.
 
 <a id="verified-on"></a>
 <a id="versions"></a>

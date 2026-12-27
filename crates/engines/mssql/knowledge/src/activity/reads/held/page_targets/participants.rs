@@ -5,6 +5,7 @@ use crate::request_work::page_waits::{PageWaitRecheck, PageWaitRelation, PageWai
 use crate::row::NativeRow;
 use crate::row::{optional_counter, optional_text};
 use culprit_model::wait_resources::ObservedWaitResource;
+use culprit_protocol::activity::RequestWork;
 
 pub struct CheckedParticipant {
     pub request: Check,
@@ -18,6 +19,8 @@ struct TaskPoint {
     execution_context: String,
     wait_type: Option<String>,
     resource: Option<String>,
+    /// Whether SQL Server was asked for the list of waiting tasks. Otherwise a missing wait means nothing.
+    listed: bool,
 }
 
 impl TaskPoint {
@@ -30,6 +33,7 @@ impl TaskPoint {
             execution_context: optional_counter(row, "checked_task_execution_context_id")?.ok_or_else(invalid_data)?,
             wait_type: optional_text(row, "checked_task_wait_type")?,
             resource: optional_text(row, "checked_task_resource")?,
+            listed: crate::row::boolean(row, "waits_listed")?,
         }))
     }
 
@@ -48,6 +52,7 @@ impl TaskPoint {
             return PageWaitRelation::Unqualified;
         }
         match self.wait_type.as_deref() {
+            None if !self.listed => PageWaitRelation::Unqualified,
             None => PageWaitRelation::NoLongerObserved,
             Some(wait_type) => {
                 let Some(current) =
@@ -85,13 +90,11 @@ impl CheckedParticipant {
         task: Option<&MssqlPageTaskWait>,
     ) -> PageWaitRecheck {
         let original = &record.facts;
-        let state = match (&original.statement_identity, task) {
+        let state = match (original.work(), task) {
             // The tasks of one request can disagree about its statement. Then none is named, which isn't the same as
             // having none.
-            (None, Some(_)) => RequestState::Unverified,
-            (identity, _) => {
-                self.request.verified_state(&original.key, identity.as_ref(), original.query_hash.as_deref())
-            }
+            (RequestWork::Unnamed, Some(_)) => RequestState::Unverified,
+            (work, _) => self.request.verified_state(&original.key, work, original.query_hash.as_deref()),
         };
         let wait_type = original.wait.as_ref().and_then(|wait| wait.native_type.as_deref());
         self.task_recheck(self.request.recheck_request(state, wait_type, resource), task)
@@ -99,7 +102,7 @@ impl CheckedParticipant {
 
     pub fn recheck_holder(&self, lookup: &crate::request_work::page_waits::holders::HolderLookup) -> PageWaitRecheck {
         let origin = lookup.origin.as_origin();
-        let state = self.request.verified_state(origin.actor, origin.statement_identity, lookup.query_hash.as_deref());
+        let state = self.request.verified_state(origin.actor, origin.work(), lookup.query_hash.as_deref());
         let checked =
             self.request.recheck_request(state, lookup.participant_wait_type.as_deref(), &lookup.task.resource);
         self.task_recheck(checked, Some(&lookup.task))
@@ -159,7 +162,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let mut checked = BTreeMap::new();
         for row in &rows {
-            let ordinal = crate::row::narrow::<usize>(crate::row::integer(row, "ordinal")?)?;
+            let ordinal = crate::row::code::<usize>(row, "ordinal")?;
             let participant = CheckedParticipant::decode(row, tasks.contains_key(&ordinal))?;
             if !indices.contains(&ordinal) || checked.insert(ordinal, participant).is_some() {
                 return Err(invalid_data());
@@ -179,7 +182,7 @@ impl Check {
         lookup: &crate::request_work::page_waits::capture::PageWaitLookup,
     ) -> PageWaitRecheck {
         let origin = lookup.origin.as_origin();
-        let state = self.verified_state(origin.actor, origin.statement_identity, lookup.query_hash.as_deref());
+        let state = self.verified_state(origin.actor, origin.work(), lookup.query_hash.as_deref());
         self.recheck_request(state, Some(&lookup.wait_type), &lookup.resource)
     }
 

@@ -1,7 +1,7 @@
 //! Native binding of the fixed publication context.
 use crate::telemetry::{CollectionDescription, DiagnosticScope, NativeDataset, SnapshotDataset, publication};
 use culprit_evidence::analytical::publication::CaptureContext;
-use culprit_evidence::analytical::publication::PublishedSource;
+use culprit_evidence::analytical::{publication::PublishedSource, schema::cell};
 use culprit_model::{Result, SourceContinuity};
 use culprit_protocol::{SourcePartition, source_observation::SourceObservationEnvelope};
 
@@ -27,5 +27,7 @@ impl PublishedSource for CollectionDescription {
 }
 
 pub fn capture_context(manifest: &super::RangeManifest, manifest_digest: &str) -> Result<CaptureContext> {
-    culprit_evidence::analytical::publication::capture_context(manifest, manifest_digest, publication::lineage)
+    culprit_evidence::analytical::publication::capture_context(manifest, manifest_digest, |investigation| {
+        cell(&publication::lineage(investigation)?)
+    })
 }

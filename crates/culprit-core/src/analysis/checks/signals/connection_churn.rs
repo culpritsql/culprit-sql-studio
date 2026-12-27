@@ -21,26 +21,28 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
     context.evaluate(&bind(context.source, context.base()))
 }
 
+/// The rate that the scan's own row of counters gives. `None` if there is no such row, or if it names no reset: the
+/// total of new connections then says itself since when it counts. `Some(None)` for a row that proves nothing here.
 fn connection_period(
     snapshot: &crate::SnapshotDraft,
     engine: Engine,
 ) -> Option<Option<culprit_model::resources::ConnectionOutcomeRate>> {
-    snapshot.pressure.as_ref()?.native.connection_outcomes.as_ref().map(|read| {
-        if !snapshot.compare_target_namespace(&read.target).allows_comparison() {
-            return None;
-        }
-        read.rate_in(culprit_model::resources::ConnectionOutcomeMetricKind::SessionsEstablished, engine)
-    })
+    let read = snapshot.pressure.as_ref()?.native.connection_outcomes.as_ref()?;
+    if !snapshot.compare_target_namespace(&read.target).allows_comparison() {
+        return Some(None);
+    }
+    let established = culprit_model::resources::ConnectionOutcomeMetricKind::SessionsEstablished;
+    (!read.is_undated(established, engine)).then(|| read.rate_in(established, engine))
 }
 
 #[cfg(test)]
 mod native_period_tests {
     use super::{ConnectionChurnCheck, connection_period, t};
     use crate::{Pressure, SnapshotDraft as Snapshot};
-    use culprit_model::SignalScope;
     use culprit_model::{
-        Severity,
+        CounterStart, Severity, SignalScope,
         resources::{Signal, SignalUnit},
+        time::ResetMarker,
     };
 
     fn snapshot() -> Snapshot {
@@ -50,7 +52,6 @@ mod native_period_tests {
         snapshot.bind_identity(read.target.database().unwrap().clone());
         snapshot.pressure = Some(Pressure {
             base: culprit_model::resources::Pressure {
-                uptime_hours: Some(10000.0),
                 signals: vec![Signal::new(
                     culprit_model::resources::signal_id::NEW_CONNECTIONS,
                     "controlled-legacy-rate",
@@ -84,20 +85,36 @@ mod native_period_tests {
         assert_eq!(finding.severity, Severity::Low);
         assert!(!finding.summary.contains("60,000"), "recorded state time is not completed-session latency");
         assert!(finding.summary.contains("2020-01-01T00:00:00Z"));
-        assert!(!finding.caveats.contains(&t!("check.connection_churn.caveat.since_startup")));
+        assert!(!finding.caveats.contains(&t!("check.connection_churn.caveat.average")));
+    }
+
+    /// Nobody ever reset these statistics, so the row itself names no time. The server still knows when its data was set
+    /// up, and the total says so.
+    #[test]
+    fn counters_that_were_never_reset_count_since_the_servers_data_was_set_up() {
+        let mut never_reset = snapshot();
+        let pressure = never_reset.pressure.as_mut().unwrap();
+        for counter in &mut pressure.native.connection_outcomes.as_mut().unwrap().observations[0].counters.counters {
+            counter.reset = ResetMarker::Unknown;
+        }
+        let found = |snapshot: &Snapshot| crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, snapshot);
+        assert!(found(&never_reset).is_empty(), "nobody says since when");
+
+        crate::dated_counters::counted_for(&mut never_reset, 48.0);
+        let total = &mut never_reset.pressure.as_mut().unwrap().signals[0];
+        total.counted_from.as_mut().unwrap().proof = CounterStart::ServerSetUp;
+        let [finding] = found(&never_reset).try_into().unwrap();
+        assert!(finding.summary.contains("999 new connections a second"), "{}", finding.summary);
+        assert!(finding.summary.contains("in the 2 days since the server's data was set up"), "{}", finding.summary);
+        assert!(finding.caveats.contains(&t!("check.connection_churn.caveat.average")));
     }
 
     #[test]
-    fn unknown_or_invalid_native_evidence_never_borrows_legacy_rate_age_or_another_database() {
-        for change in ["reset", "clock", "header", "identity", "database", "engine", "incarnation"] {
+    fn invalid_native_evidence_never_borrows_a_total_or_another_database() {
+        for change in ["clock", "header", "identity", "database", "engine", "incarnation"] {
             let mut snapshot = snapshot();
             let read = snapshot.pressure.as_mut().unwrap().native.connection_outcomes.as_mut().unwrap();
             match change {
-                "reset" => {
-                    for counter in &mut read.observations[0].counters.counters {
-                        counter.reset = culprit_model::time::ResetMarker::Unknown;
-                    }
-                }
                 "clock" => {
                     read.observations[0].counters.properties.remove("counter_observed_at");
                 }

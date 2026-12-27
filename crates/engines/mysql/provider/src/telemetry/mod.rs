@@ -2,7 +2,7 @@
 mod activity;
 mod blocking;
 #[cfg(feature = "native-test-support")]
-pub use blocking::acquire_blocking_fixture;
+pub use blocking::{RowHolder, acquire_blocking_fixture, acquire_row_lock_fixture};
 mod database;
 use culprit_mysql_knowledge::reads::capture::{
     database::ScheduledEvents, events::DeadlockHistory, runtime_distributions::RuntimeDistributions,
@@ -12,7 +12,8 @@ use culprit_mysql_knowledge::reads::capture::{events, runtime_distributions};
 mod instance;
 #[cfg(test)]
 mod native_tests;
-use culprit_mysql_knowledge::reads::capture::paged::PagedRead;
+use culprit_mysql_knowledge::reads::capture::activity::EarlierPolls;
+use culprit_mysql_knowledge::reads::capture::paged::{EarlierDigests, PagedRead};
 mod resources;
 #[cfg(test)]
 mod settings_profile;
@@ -30,13 +31,13 @@ use culprit_model::{Error, ErrorCode};
 use culprit_mysql_knowledge::paged_capture::{
     MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow,
 };
-use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::{CollectionBudget, SourceShutdown};
+use culprit_protocol::{CollectionBudget, SourceShutdown, list_parts::Took, read_metrics::ClientReadMetrics};
 #[cfg(test)]
 use culprit_protocol::{CollectionStop, SnapshotScope};
 use culprit_protocol::{SnapshotRecheck, SnapshotRecord};
 use culprit_read::{NativePagedCapture, ReadBatch};
 use std::sync::Arc;
+use tokio::time::Instant;
 
 pub type FrozenReader = Box<
     dyn culprit_read::NativeFrozenCapture<
@@ -63,12 +64,13 @@ pub(crate) fn open_capture(
     connector: Arc<Connector>,
     selection: culprit_mysql_knowledge::read_request::CaptureSelection,
     budget: &CollectionBudget,
+    remembered: Remembered,
 ) -> Result<MysqlNativeSource> {
     use culprit_mysql_knowledge::read_request::CaptureSelection;
 
     selection.validate_target(connector.target())?;
     let reader = match selection {
-        CaptureSelection::Activity => activity::native_source(connector, budget),
+        CaptureSelection::Activity => activity::native_source(connector, budget, remembered.polls),
         CaptureSelection::DeadlockHistory { from, until } => {
             database::source(connector, DeadlockHistory { from, until }, budget)
         }
@@ -76,29 +78,56 @@ pub(crate) fn open_capture(
         CaptureSelection::CurrentRequestWork(request) => crate::progress::native_source(connector, *request, budget),
         CaptureSelection::RuntimeDistributions => database::source(connector, RuntimeDistributions, budget),
         CaptureSelection::Jobs => database::source(connector, ScheduledEvents, budget),
+        CaptureSelection::GroupMemberLog(read) => database::source(connector, *read, budget),
         CaptureSelection::Instance { identity, read } => instance::source(connector, identity, read, budget)?,
         CaptureSelection::Paged(kind) => {
-            return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget)));
+            return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget, remembered.digests)));
         }
     };
     Ok(MysqlNativeSource::Frozen(reader))
 }
 
-fn paged_native_source(connector: Arc<Connector>, kind: MysqlSnapshotKind, budget: &CollectionBudget) -> PagedReader {
+fn paged_native_source(
+    connector: Arc<Connector>,
+    kind: MysqlSnapshotKind,
+    budget: &CollectionBudget,
+    last: LastDigests,
+) -> PagedReader {
     Box::new(MysqlSnapshotReader {
         io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
-        read: PagedRead::new(kind, budget),
+        read: PagedRead::new(kind, budget).after(last.get()),
+        last,
+        began: Instant::now(),
     })
 }
 
 pub(crate) use resources::discover;
+
+/// What the reads of one provider leave for the next ones.
+#[derive(Clone, Default)]
+pub(crate) struct Remembered {
+    digests: LastDigests,
+    polls: LastPolls,
+}
+
+type LastPolls = culprit_read::LastRead<EarlierPolls>;
+
+/// The last complete read of the statement counters. Without one a read lists every digest.
+pub(crate) type LastDigests = culprit_read::LastRead<EarlierDigests>;
+
 struct MysqlSnapshotReader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
     read: PagedRead,
+    last: LastDigests,
+    /// When it sent its last statement.
+    began: Instant,
 }
 impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
+    fn took(&self) -> Took {
+        Took { statement: self.began.elapsed(), read: self.io.elapsed() }
+    }
     fn check_held_profile(&self) -> Result<()> {
         self.connector.check_profile()?;
         let generation = self.io.snapshot_generation();
@@ -133,13 +162,15 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
         loop {
             self.check_held_profile()?;
             if let Some(statement) = self.read.next_statement()? {
+                tokio::time::sleep(statement.pause).await;
+                self.began = Instant::now();
                 self.io.begin_stream(&statement.sql, statement.parameters, statement.row_limit).await?;
                 self.check_held_profile()?;
             }
             let batch = match self.io.next_batch().await {
                 Ok(batch) => batch,
                 Err(error) => {
-                    let complete = self.read.finish_stream(Err(error))?;
+                    let complete = self.read.finish_stream(Err(error), self.took())?;
                     self.check_held_profile()?;
                     if complete {
                         return Ok(ReadBatch { rows: vec![], complete });
@@ -148,13 +179,9 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
                 }
             };
             self.check_held_profile()?;
-            let rows = batch
-                .rows
-                .iter()
-                .map(|row| self.read.decode(row, self.connector.owner.grammar()))
-                .collect::<Result<Vec<_>>>()?;
-            let complete = batch.complete && self.read.finish_stream(Ok(()))?;
-            if batch.complete && !complete && rows.is_empty() {
+            let rows = self.read.decode(batch.rows, batch.complete, self.connector.owner.grammar())?;
+            let complete = batch.complete && self.read.finish_stream(Ok(()), self.took())?;
+            if rows.is_empty() && !complete {
                 continue;
             }
             return Ok(ReadBatch { rows, complete });
@@ -164,6 +191,12 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
         self.check_held_profile()?;
         let verified = self.read.recheck(&mut self.io, self.connector.as_ref()).await?;
         self.check_held_profile()?;
+        // Until a read is complete, the next one compares itself with the one before.
+        if verified.unchanged
+            && let Some(read) = self.read.remembered()
+        {
+            self.last.set(read);
+        }
         Ok(verified)
     }
     fn query_count(&self) -> u32 {
@@ -171,6 +204,9 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
     }
     fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.read_metrics()
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.io.stopped_read()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

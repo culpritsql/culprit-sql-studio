@@ -1,11 +1,16 @@
 //! A section that is only labels and values needs no type, text or screen of its own. Its owner declares it here.
 
 use super::{SectionDecl, SectionTitle, generic};
+use crate::{
+    own_reports::{Explained, Refused, ReportContext},
+    presentation::section::{SectionMask, brief_json},
+};
 use culprit_model::i18n::{CatalogKey, Message};
 use culprit_model::{
-    GenericSection, LocalizedText, SectionBody, SectionProvenance, SectionStatus, SectionValue, SourceId,
-    SourceOutcome, SourceState, UtcInstant, message,
+    GenericSection, LocalizedText, Result, SectionBody, SectionProvenance, SectionStatus, SectionValue, SourceId,
+    SourceOutcome, SourceState, UtcInstant, coverage::same_source, disclosure::SqlDisclosure, message,
 };
+use serde_json::Value;
 
 pub struct GenericDecl {
     pub id: &'static str,
@@ -52,6 +57,39 @@ impl GenericDecl {
             section.header.limitations.push(self.invalid().into());
         }
         section
+    }
+
+    /// What a scan says here. A read that doesn't hold up is refused, and the section says so in its place. `None` is a
+    /// scan that holds no read of the source: then the section says how the read ended, if the scan knows it.
+    pub fn explained(
+        &self,
+        context: &ReportContext<'_>,
+        section: Result<Option<GenericSection>>,
+    ) -> Explained<Box<GenericSection>> {
+        let (outcome, refused) = match section {
+            Ok(Some(section)) => return Explained { report: Some(Box::new(section)), refused: Vec::new() },
+            Ok(None) => (context.source(self.source).cloned(), Vec::new()),
+            Err(_) => {
+                let refused = Refused { source: self.source.to_owned(), reason: self.invalid() };
+                (Some(self.unavailable(self.invalid())), vec![refused])
+            }
+        };
+        let report = outcome.zip(context.section_origin().ok());
+        let report = report.map(|(outcome, origin)| Box::new(self.without_read(origin, &outcome)));
+        Explained { report, refused }
+    }
+
+    /// The source as one that nothing could be read from.
+    pub fn unavailable(&self, reason: Message) -> SourceOutcome {
+        SourceOutcome { source: self.source_id(), state: SourceState::Unavailable, reason: Some(reason.into()) }
+    }
+
+    /// Its brief JSON. `None` is the operator who saved the read.
+    pub fn shown(&self, section: &GenericSection, policy: Option<SqlDisclosure>) -> Value {
+        let Some(policy) = policy else { return brief_json(section) };
+        let mut section = section.clone();
+        SectionMask::new(policy, &|_, source| same_source(self.source, source)).section(&mut section);
+        brief_json(&section)
     }
 }
 

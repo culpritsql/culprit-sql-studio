@@ -28,8 +28,14 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 const USER: &str = "culprit_fixture";
 const PASSWORD: &str = "owned-fixture-password";
+mod analyses;
+mod arrivals;
+mod contradictions;
 mod evidence;
+mod open_incidents;
 mod query_store;
+mod several_analyses;
+mod source_rhythm;
 mod waits;
 struct Server {
     origin: String,
@@ -96,6 +102,12 @@ impl Server {
             .await
             .unwrap_or_else(|error| panic!("owned warehouse query failed ({context}): {error}"))
             .rows
+    }
+    /// Asks as Grafana does. It may set the limits that the text of an alarm names, and the app's client may not.
+    fn asked_by_grafana(&self, query: &str) -> Vec<Vec<Value>> {
+        let settings = [("readonly", "2"), ("output_format_json_quote_64bit_integers", "0")];
+        let answer = self.send(&format!("{query} FORMAT JSONCompactEachRow"), &settings, 30);
+        answer.lines().map(|row| serde_json::from_str(row).unwrap()).collect()
     }
     fn scope(&self, range: &CommittedRange) -> BTreeMap<String, String> {
         BTreeMap::from([

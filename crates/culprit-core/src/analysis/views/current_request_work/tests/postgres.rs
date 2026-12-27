@@ -1,18 +1,16 @@
 use super::{
-    ActivityKey, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
-    DefinitionPayload, EngineFact, FocusedRequestMembership, NativeActivityIdentity, PayloadUnavailable,
-    SourcePartition, StateSourceCoverage, Unit, explain, metric, snapshot, t,
+    ActivityKey, ActivityScopeBasis, CurrentRequestWorkSnapshot, DatabaseIdentity, DefinitionPayload, EngineFact,
+    FocusedRequestMembership, NativeActivityIdentity, PayloadUnavailable, SourcePartition, StateSourceCoverage, Unit,
+    explain, metric, snapshot, t,
 };
-use crate::facts::PostgresFact;
-use crate::telemetry::bind_postgres_copy;
 use culprit_model::Counter;
 use culprit_model::format;
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress};
 
 fn copy() -> CurrentRequestWorkSnapshot {
     let mut input = snapshot();
-    input.profile = CurrentRequestWorkProfile::PostgresCopy;
     input.source = "pg_stat_progress_copy".into();
     input.coverage.source = input.source.clone();
     input.context.target =
@@ -52,7 +50,11 @@ fn copy() -> CurrentRequestWorkSnapshot {
             tuples_skipped: None,
         }),
     };
-    input.observations = vec![bind_postgres_copy(obs, input.source.clone()).unwrap()];
+    input.observations = vec![crate::Observation::engine_sample(
+        input.source.as_str(),
+        obs.key().unwrap(),
+        culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(Box::new(obs)).into(),
+    )];
     input
 }
 
@@ -146,6 +148,7 @@ fn copy_empty_and_missing_body_keep_their_declared_source_meaning_without_a_miss
     assert_eq!(empty.summary, t!("view.current_request_work.copy.summary.not_observed"));
     assert_ne!(empty.summary, t!("view.current_request_work.summary.not_observed"));
     assert!(empty.limitations.iter().any(|text| text.as_str() == t!("view.current_request_work.copy.limit.scope")));
-    input.profile = CurrentRequestWorkProfile::MysqlStatementEvent;
-    assert!(explain(&input, true).is_err(), "an incompatible profile cannot reinterpret an empty COPY read");
+    input.source = "mysql-current-request-work".into();
+    input.coverage.source.clone_from(&input.source);
+    assert!(explain(&input, true).is_err(), "another engine's source cannot reinterpret an empty COPY read");
 }

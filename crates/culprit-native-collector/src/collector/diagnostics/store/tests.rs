@@ -1,4 +1,4 @@
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::{mutations::Fence, recovery::RecoveryOrder};
 use culprit_model::{
@@ -13,15 +13,23 @@ use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, CollectionBudget,
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
     NativeRecordIdentity, OutboxLimits, SourceWorkState,
+    blocking::{RecordedCrowd, WaitCrowd},
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    diagnostic_revision::Recorded,
 };
 mod beside;
 mod canonical_rows;
 mod events;
+mod failing;
 mod focus;
+mod given_up;
+mod long_runs;
 #[cfg(feature = "analytical-delivery")]
 mod lower_limits;
+mod original_groups;
+mod page_originals;
 mod page_writers;
+mod quarantined;
 mod refused;
 mod request_memory;
 mod retirement;
@@ -30,6 +38,8 @@ mod shared;
 mod shared_source_read;
 mod task_holders;
 mod uncertain;
+mod unplanned;
+mod worker_queue;
 use super::*;
 use crate::collector::delivery::{recovery::*, sink::*};
 use std::sync::Arc;
@@ -47,7 +57,7 @@ pub(super) fn activity(id: &str) -> ActivityObservation {
         idle: false,
         database: Some("db".into()),
         command: Some("SELECT".into()),
-        elapsed_ms: Some(culprit_model::Counter::new(90_000)),
+        elapsed_ms: Some(culprit_model::Counter::new(390_000)),
         last_request_age_ms: None,
         open_transactions: Some(0),
         transaction_age_ms: None,
@@ -56,13 +66,20 @@ pub(super) fn activity(id: &str) -> ActivityObservation {
         wait: None,
         query_hash: None,
         statement_identity: None,
+        code: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        previous: None,
         statement_maintenance: None,
         blocking_status: ActivityBlockingStatus::Known,
         waiting_on_lock: None,
     }
 }
+/// So many seconds after the first poll.
+fn polled_at(second: u32) -> String {
+    format!("2026-11-14T{:02}:{:02}:{:02}Z", 8 + second / 3600, second / 60 % 60, second % 60)
+}
+
 pub(super) fn baseline(
     files: &mut Files,
     rows: Vec<ActivityObservation>,
@@ -93,11 +110,12 @@ pub(super) fn baseline(
             database_writable: None,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             epoch: Some("native-epoch".into()),
-            observed_from: format!("2026-11-14T08:00:{second:02}Z"),
-            observed_until: format!("2026-11-14T08:00:{:02}Z", second + 1),
-            at: format!("2026-11-14T08:00:{second:02}Z"),
+            observed_from: polled_at(second),
+            observed_until: polled_at(second + 1),
+            at: polled_at(second),
             scope: culprit_model::MeasurementScope::Database,
             native_rows: rows.len() as u32,
+            counted: Default::default(),
             observations: rows.len() as u32,
             coverage: StateSourceCoverage::observed("activity".into(), rows.len() as u32, complete),
         }),
@@ -132,6 +150,11 @@ fn start(input: &DiagnosticInput) -> DiagnosticUpdate {
     )
     .unwrap();
     update(input, vec![episode], "initial")
+}
+/// This state of an incident as the step after `before`.
+fn after(before: &DiagnosticEpisode, mut next: DiagnosticEpisode) -> DiagnosticEpisode {
+    assert!(next.come_after(before, None::<&DiagnosticInvestigationEvent>));
+    next
 }
 fn update(input: &DiagnosticInput, episodes: Vec<DiagnosticEpisode>, step: &str) -> DiagnosticUpdate {
     let at = culprit_model::UtcInstant::parse("2026-11-14T08:03:00Z").unwrap();
@@ -168,6 +191,9 @@ fn update(input: &DiagnosticInput, episodes: Vec<DiagnosticEpisode>, step: &str)
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: input.source.target.clone(),
             input: input.parent.clone(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: episodes.into_iter().filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
         },
     }
@@ -188,7 +214,7 @@ fn only_exact_committed_analysis_acknowledgement_establishes_input_consumption()
         DiagnosticInputState::Pending
     );
     let mut wrong = input.parent.clone();
-    wrong.manifest_sha256 = digest(b"another immutable manifest");
+    wrong.manifest_sha256 = digest(b"another immutable manifest").into();
     assert!(files.diagnostic_input_state(&wrong, DIAGNOSTIC_CONTROLLER_VERSION).is_err());
     assert!(files.diagnostic_input_state(&input.parent, DIAGNOSTIC_CONTROLLER_VERSION + 1).is_err());
     let mut unknown = input.parent.clone();
@@ -276,7 +302,7 @@ fn the_active_checkpoint_rejects_a_valid_but_substituted_episode_set_or_capture_
         })
         .unwrap();
     let mut other: DiagnosticCaptureRef = decode(&receipt).unwrap();
-    other.manifest_sha256 = digest(b"another sealed diagnostic capture");
+    other.manifest_sha256 = digest(b"another sealed diagnostic capture").into();
     assert!(other.is_valid());
     for (checkpoint, capture) in [(encode(&empty).unwrap(), receipt.clone()), (body.clone(), encode(&other).unwrap())] {
         assert_eq!(
@@ -320,16 +346,19 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: partial.source.target.clone(),
             input: partial.parent.clone(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: vec![],
         },
     };
     assert!(files.commit_diagnostics(partial.clone(), forged.clone()).is_err());
     assert!(files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_some());
-    let mut resolved = partial.checkpoint.as_ref().unwrap().episodes[0].clone();
-    resolved.revision = "2".parse().unwrap();
+    let open = partial.checkpoint.as_ref().unwrap().episodes[0].clone();
+    let mut resolved = open.clone();
     resolved.lifecycle = DiagnosticLifecycle::Resolved;
     resolved.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: partial.parent.clone() });
-    forged = update(&partial, vec![resolved], "false-recovery");
+    forged = update(&partial, vec![after(&open, resolved)], "false-recovery");
     assert!(files.commit_diagnostics(partial, forged).is_err(), "unknown native visibility cannot prove resolution");
 }
 #[test]
@@ -486,7 +515,7 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     wrong.native_key = original.rows[1].reference.native_key.clone();
     assert!(crate::collector::delivery::diagnostic_recovery::verify_reference(committed.manifest(), &wrong).is_err());
     wrong = reference;
-    wrong.manifest_sha256 = digest(b"different raw manifest");
+    wrong.manifest_sha256 = digest(b"different raw manifest").into();
     assert!(crate::collector::delivery::diagnostic_recovery::verify_reference(committed.manifest(), &wrong).is_err());
 
     let attempt = DeliveryAttempt::new(1).unwrap();
@@ -587,20 +616,20 @@ fn recovery_before_enrichment_retains_pending_analysis_and_a_later_result_does_n
     files.commit_diagnostics(input.clone(), start(&input)).unwrap();
     let empty = baseline(&mut files, vec![], true, 10);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
-    let mut episode = input.checkpoint.as_ref().unwrap().episodes[0].clone();
-    let last_seen = episode.last_seen_at.clone();
-    episode.revision = "2".parse().unwrap();
+    let open = input.checkpoint.as_ref().unwrap().episodes[0].clone();
+    let (mut episode, last_seen) = (open.clone(), open.last_seen_at.clone());
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.parent.clone() });
-    files.commit_diagnostics(input.clone(), update(&input, vec![episode], "resolved-pending")).unwrap();
+    files.commit_diagnostics(input.clone(), update(&input, vec![after(&open, episode)], "resolved-pending")).unwrap();
     let input = files.diagnostic_input(&empty.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let mut episode = input.checkpoint.as_ref().unwrap().episodes[0].clone();
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     assert_eq!(episode.last_seen_at, last_seen);
-    episode.revision = "3".parse().unwrap();
+    let before = episode.clone();
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
+    let episode = after(&before, episode);
     let closed = files.commit_diagnostics(input.clone(), update(&input, vec![episode], "no-more-evidence")).unwrap();
     // With no row or current episode left, the revision must still protect the inventory
     // that proved the request absent until this particular result has been archived.
@@ -651,13 +680,13 @@ fn moved_history_asks_for_a_fresh_read_while_changed_evidence_still_stops() {
             error.detail,
             Some(culprit_model::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Conflict))
         );
-        error.diagnostic().unwrap().code_rule().unwrap().as_str().to_owned()
+        error.diagnostic().unwrap().locator_in_test().unwrap().to_owned()
     };
     let input = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let update = start(&input);
     let (mut parent, mut source, mut checkpoint, mut history) =
         (input.clone(), input.clone(), input.clone(), input.clone());
-    parent.parent.manifest_sha256 = digest(b"another-manifest");
+    parent.parent.manifest_sha256 = digest(b"another-manifest").into();
     source.source.source.push_str("-changed");
     for (changed, expected) in [(parent, "diagnostic.commit.parent"), (source, "diagnostic.commit.source")] {
         let refused = files.commit_if_current(changed, update.clone()).err().unwrap();
@@ -694,24 +723,38 @@ fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversiz
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: input.source.target.clone(),
         input: input.parent,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     };
     for number in 0..100 {
         let mut episode = original.clone();
-        episode.signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
+        episode.signal = DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: episode.signal.activity_key().unwrap().clone(),
             statement_identity: None,
+            code: None,
             resource: culprit_model::wait_resources::ObservedWaitResource {
                 kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
                 native: NativeIdentity::new(format!("native-resource-{number}")),
             },
-        });
+        }));
         episode.id = episode.expected_id().unwrap();
         checkpoint.episodes.push(episode);
     }
+    // What the polls remember nearly fills the first part, so every incident is in another one.
+    let at = checkpoint.episodes[0].last_seen_at.clone();
+    let crowds = (0..11).map(|number| {
+        Recorded::Crowd(RecordedCrowd {
+            scope: digest(b"scope"),
+            source: "statement-history".into(),
+            crowd: WaitCrowd { trouble: format!("{number:x<900}"), at: at.clone() },
+        })
+    });
+    checkpoint.recorded = crowds.collect();
     let budget = CollectionBudget { page_bytes: 16 * 1024, ..Default::default() };
-    let parts = super::writer::checkpoint_parts(&checkpoint, &budget).unwrap();
-    assert!(parts.len() > 1);
+    let parts = super::room::checkpoint_parts(&checkpoint, &budget).unwrap();
+    assert!(parts.len() > 2 && parts[0].episodes.is_empty());
     assert!(parts.iter().all(|part| serde_json::to_vec(part).unwrap().len() < budget.page_bytes as usize));
     assert_eq!(DiagnosticCheckpointPart::assemble(parts).unwrap(), checkpoint);
 }
@@ -776,10 +819,11 @@ fn a_complete_inventory_cannot_resolve_a_present_actor_whose_required_measuremen
     unknown.blocking_status = ActivityBlockingStatus::Unknown;
     baseline(&mut files, vec![unknown], true, 10);
     let current = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
-    let mut episode = current.checkpoint.as_ref().unwrap().episodes[0].clone();
+    let open = current.checkpoint.as_ref().unwrap().episodes[0].clone();
+    let mut episode = open.clone();
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: current.parent.clone() });
-    episode.revision = "2".parse().unwrap();
+    let episode = after(&open, episode);
     assert!(
         files.commit_diagnostics(current.clone(), update(&current, vec![episode], "false-present-recovery")).is_err()
     );

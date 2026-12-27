@@ -167,7 +167,7 @@ impl<'a, Read: SavedCapture> CaptureHistory<'a, Read> {
 /// One bounded interpretation of the shared replay policy; families own admission and every message.
 pub fn explain<'a, Read: SavedCapture + 'a, R>(
     originals: impl IntoIterator<Item = &'a RecordedRead<Read>>,
-    interpret: fn(&RecordedRead<Read>) -> Result<R>,
+    interpret: impl Fn(&RecordedRead<Read>) -> Result<R>,
     unavailable: fn(&culprit_model::i18n::Message) -> R,
     invalid: culprit_model::i18n::Message,
     overflow: impl FnOnce(usize, usize) -> culprit_model::i18n::Message,
@@ -179,7 +179,7 @@ pub fn explain<'a, Read: SavedCapture + 'a, R>(
 
 pub fn explain_entries<Read, R>(
     entries: Vec<Result<&RecordedRead<Read>>>,
-    interpret: fn(&RecordedRead<Read>) -> Result<R>,
+    interpret: impl Fn(&RecordedRead<Read>) -> Result<R>,
     unavailable: fn(&culprit_model::i18n::Message) -> R,
     invalid: culprit_model::i18n::Message,
     overflow: impl FnOnce(usize, usize) -> culprit_model::i18n::Message,
@@ -191,7 +191,7 @@ pub fn explain_entries<Read, R>(
     let mut reports = entries
         .into_iter()
         .take(MAX_RECORDED_OPERATIONAL_READS)
-        .map(|entry| entry.and_then(interpret).unwrap_or_else(|_| unavailable(&invalid)))
+        .map(|entry| entry.and_then(&interpret).unwrap_or_else(|_| unavailable(&invalid)))
         .collect::<Vec<_>>();
     if count > MAX_RECORDED_OPERATIONAL_READS {
         reports.push(unavailable(&overflow(MAX_RECORDED_OPERATIONAL_READS, count)));

@@ -20,6 +20,8 @@ use culprit_check_kit::engine_policy::{AnalysisPolicies, ForeignKeyWords};
 pub struct KeyRead<'a, Query> {
     pub query: &'a Query,
     pub plan_reads_child: bool,
+    /// Its plan also shows that an index on the key would spare it most of what it reads.
+    pub misses_index: bool,
 }
 
 /// Missing measurements cannot prove rates. Contradictory catalog rows
@@ -81,20 +83,36 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> Diagnosis for ForeignKe
         let unindexed = self.catalog.review.unindexed_keys(enforced.iter().copied(), &self.covered, |key| {
             base.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows))
         });
-        let mut cases = Vec::new();
-        for key in &unindexed {
-            if let Some(rows) = key.large_table() {
-                let finding = unindexed_key(&self.catalog, key, rows, profile, self.plans, self.words.opt_in.is_some());
-                cases.push(UnindexedFk::Key(Box::new(finding)));
-            }
-        }
+        let on_large_tables = unindexed.iter().filter_map(|key| Some((key, key.large_table()?)));
+        let mut keys: Vec<_> = on_large_tables
+            .map(|(key, rows)| {
+                unindexed_key(&self.catalog, key, rows, profile, self.plans, self.words.opt_in.is_some())
+            })
+            .collect();
+        keys.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| b.score.total_cmp(&a.score)));
+        let mut cases: Vec<_> = keys.into_iter().map(|key| UnindexedFk::Key(Box::new(key))).collect();
         cases
             .extend(unindexed_fk_pattern(&self.catalog, &unindexed, enforced.len(), profile).map(UnindexedFk::Pattern));
         if self.catalog.available {
-            cases.extend(fk_type_mismatches(base, profile, &enforced).into_iter().map(UnindexedFk::TypeMismatch));
-            cases.extend(uuid_text_indexed_columns(base, profile).into_iter().map(UnindexedFk::UuidText));
+            let rows = |mismatch: &TypeMismatch<'_>| base.table(mismatch.child_table.0, mismatch.child_table.1)?.rows;
+            let mismatches = largest_first(fk_type_mismatches(base, profile, &enforced), rows);
+            cases.extend(mismatches.into_iter().map(UnindexedFk::TypeMismatch));
+            let texts = largest_first(uuid_text_indexed_columns(base, profile), |column| Some(column.rows));
+            cases.extend(texts.into_iter().map(UnindexedFk::UuidText));
         }
         Ok(cases.into_iter().map(decision).collect())
+    }
+
+    /// A schema that never indexed its keys, or chose one wrong type for all of them, has one habit and not hundreds of
+    /// problems.
+    fn list(&self, case: &Self::Case<'_>) -> Option<WorstCases> {
+        let of = match case.value {
+            UnindexedFk::Key(_) => "without-index",
+            UnindexedFk::TypeMismatch(_) => "type-mismatch",
+            UnindexedFk::UuidText(_) => "uuid-text",
+            UnindexedFk::Pattern(_) => return None,
+        };
+        Some(WorstCases { most: MOST_LISTED, of })
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -129,6 +147,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::UnindexedForeignKey,
         Category::Indexes,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::IndexCatalog, Requirement::ForeignKeys],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.unindexed_fk.info.title"),
@@ -532,7 +551,7 @@ fn word_uuid_text(u: &UuidText<'_>) -> Words {
             rows = format::count(rows),
             column_type = &col.data_type
         ),
-        t!("check.unindexed_fk.summary.uuid_text_cost", engine = u.native.cost_context),
+        culprit_model::i18n::t(u.native.cost, &[]),
     ]
     .join(" ");
     words.fix = Some(Fix {
@@ -610,7 +629,6 @@ fn unindexed_key<'s>(
 ) -> UnindexedKey<'s> {
     let base = catalog.base;
     let fk = missing.key;
-    let counter = catalog.reading;
     let mut touching = catalog.review.key_reads(
         fk,
         &base.fields().server.database,
@@ -624,6 +642,7 @@ fn unindexed_key<'s>(
         .map(|t| (t.schema.as_str(), t.name.as_str()))
         .unwrap_or((fk.schema.as_str(), fk.table.as_str()));
     let parent = base.table(&fk.ref_schema, &fk.ref_table);
+    let counter = catalog.reading.of_table(parent, base.fields().taken_at.as_str());
     let parent_table =
         parent.map(|t| (t.schema.as_str(), t.name.as_str())).unwrap_or((fk.ref_schema.as_str(), fk.ref_table.as_str()));
     let quiet_parent = parent_quiet(parent.map(|row| (row.deletes, row.updates)), fk, catalog.usage().covers_week());
@@ -657,6 +676,7 @@ fn unindexed_key<'s>(
     // their database time is its weight too, graded by the same amount rule. Only those whose plan shows it: naming the
     // key in the text isn't enough, since another index can serve the statement or the column can be another table's.
     let slowed: Vec<_> = touching.iter().filter(|read| read.plan_reads_child).map(|read| read.query).collect();
+    let is_missed = touching.iter().any(|read| read.misses_index);
     let impact = catalog.impact(&slowed).filter(|i| i.share >= 0.01);
     if let Some(impact) = &impact {
         score = (impact.share.clamp(0.0, 1.0).sqrt() * 100.0).max(score);
@@ -683,7 +703,9 @@ fn unindexed_key<'s>(
         slowed,
         impact,
         listed,
-        confidence: if quiet_parent.is_some() { Confidence::Low } else { Confidence::High },
+        // Something has to show that the index is missed. A parent whose deletes nobody counted shows no more than one
+        // that deleted nothing.
+        confidence: if parent_deletes.is_some() || is_missed { Confidence::High } else { Confidence::Low },
         quiet_parent,
         lookup_parent_rows: lookup_parent_rows(parent),
         filtered_index: missing.filtered_index(base),
@@ -1251,13 +1273,14 @@ impl CatalogReview<'_> {
                 if !culprit_check_kit::index_findings::uses_foreign_key_in(grammar, text, key) {
                     return None;
                 }
-                let relevant = match plan {
+                let misses_index = match plan {
                     Some(input) => reads_whole(&target, text, input, &key.columns, |name| {
                         by_name.get(&name.to_ascii_lowercase()) == Some(&true)
-                    }),
-                    None => target.mentioned_in(text, grammar),
+                    })?,
+                    None if target.mentioned_in(text, grammar) => false,
+                    None => return None,
                 };
-                relevant.then_some(KeyRead { query, plan_reads_child: plan.is_some() })
+                Some(KeyRead { query, plan_reads_child: plan.is_some(), misses_index })
             })
             .collect()
     }
@@ -1265,13 +1288,14 @@ impl CatalogReview<'_> {
 
 /// A plan must show a selective full read, a seek past this key on a nonunique
 /// index when local filters are omitted, or an automatic index on this key.
+/// `false` for a read that may not need one: another index serves it, or nobody knows how much of the table it kept.
 fn reads_whole(
     target: &culprit_check_kit::statement_handle::TableTarget,
     query_text: &str,
     input: culprit_plans::insights::PlanInput<'_>,
     columns: &[String],
     is_non_unique_index: impl Fn(&str) -> bool,
-) -> bool {
+) -> Option<bool> {
     let plan = input.wire();
     let names = |text: &str, valued: bool| {
         let text = text.to_ascii_lowercase();
@@ -1294,13 +1318,17 @@ fn reads_whole(
         })
     };
     let omits_filter_predicates = input.policy().plan_omits_filter_predicates();
-    let by_key = |n: &culprit_model::plan::PlanNode| {
+    let scans_by_key = |n: &culprit_model::plan::PlanNode| {
         let names_key = if omits_filter_predicates {
             names(query_text, true)
         } else {
             [n.predicate.as_deref(), n.seek_predicate.as_deref()].into_iter().flatten().any(|f| names(f, false))
         };
-        names_key && n.kept_share().is_none_or(|k| k <= culprit_model::plan::INDEX_KEEPS_AT_MOST)
+        let kept = n.kept_share();
+        let is_worth_it = kept.is_none_or(|kept| kept <= culprit_model::plan::INDEX_KEEPS_AT_MOST);
+        // SQLite's plans never say how many rows a read keeps. That it reads the whole table by the key is all they show.
+        let is_shown = kept.is_some() || n.facts().estimated_rows_unavailable;
+        (n.kind == culprit_model::plan::NodeKind::Scan && names_key && is_worth_it).then_some(is_shown)
     };
     let searches_past_key = |n: &culprit_model::plan::PlanNode| {
         omits_filter_predicates
@@ -1310,17 +1338,19 @@ fn reads_whole(
             && names(query_text, true)
     };
     let grammar = input.policy().grammar();
-    plan.nodes().into_iter().any(|n| {
+    let reads = plan.nodes().into_iter().filter_map(|n| {
         if !n.names.relation.as_ref().is_some_and(|name| target.matches_relation_for_grammar(name, grammar)) {
-            return false;
+            return None;
         }
         if n.facts().automatic_index.is_some() {
-            return n.automatic_index_target().is_some_and(|(_, keys)| {
-                keys.len() >= columns.len() && keys.iter().zip(columns).all(|(k, c)| k.eq_ignore_ascii_case(c))
-            });
+            let (_, keys) = n.automatic_index_target()?;
+            let is_on_key =
+                keys.len() >= columns.len() && keys.iter().zip(columns).all(|(k, c)| k.eq_ignore_ascii_case(c));
+            return is_on_key.then_some(true);
         }
-        (n.kind == culprit_model::plan::NodeKind::Scan && by_key(n)) || searches_past_key(n)
-    })
+        scans_by_key(n).or_else(|| searches_past_key(n).then_some(false))
+    });
+    reads.max()
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
-use super::{CachedRuntimeRead, CollectionDescription, SnapshotDataset, SourceObservation};
-use crate::telemetry::NativeDataset;
-use crate::telemetry::StateSnapshotDescription;
-use crate::telemetry::suspect_page_observation;
+use crate::telemetry::{
+    CachedRuntimeRead, CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription,
+};
 use culprit_model::Counter;
 use culprit_model::error::ErrorCode;
 use culprit_model::{CaptureIdentity, plan::digest, valid_digest};
@@ -27,6 +27,7 @@ fn read() -> CachedRuntimeRead {
     let runtime = CachedStatementRuntime {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x0102".into(),
                 sql_handle: "0x0304".into(),
                 statement_start_bytes: 0,
@@ -80,10 +81,11 @@ fn read() -> CachedRuntimeRead {
                 .unwrap(),
         },
         read_complete: true,
+        statements: Default::default(),
         description,
         observations: vec![crate::Observation::sample(
             "native-plan-cache",
-            runtime.context.identity.key().unwrap(),
+            runtime.context.identity.row_name().unwrap().into_text(),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedRuntime(Box::new(runtime)),
             )),
@@ -140,7 +142,7 @@ fn a_query_hash_never_collapses_distinct_entries_or_repairs_a_duplicate_native_k
         panic!()
     };
     runtime.context.identity.plan_generation = "2".into();
-    next.key = runtime.context.identity.key().unwrap();
+    next.key = runtime.context.identity.row_name().unwrap().into_text();
     read.observations.push(next);
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut read.description.observation else {
         panic!()
@@ -288,7 +290,7 @@ fn snapshot(read: CachedRuntimeRead) -> crate::SnapshotDraft {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read))).unwrap();
+    culprit_mssql::facts::scan::set_cached_runtime(&mut snapshot, Some(Box::new(read))).unwrap();
     snapshot
 }
 
@@ -326,15 +328,33 @@ fn a_shared_runtime_read_is_shown_as_it_was_taken() {
     assert!(read.is_valid());
     let original = snapshot(read);
     let first = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let shared = crate::facts::mssql::cached_runtime(&first).unwrap();
+    let shared = culprit_mssql::facts::scan::cached_runtime(&first).unwrap();
     assert!(shared.is_valid());
-    assert_eq!(Some(shared), crate::facts::mssql::cached_runtime(&original));
+    assert_eq!(Some(shared), culprit_mssql::facts::scan::cached_runtime(&original));
     assert_eq!(
-        crate::facts::mssql::cached_runtime(
+        culprit_mssql::facts::scan::cached_runtime(
             &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &first)).unwrap()
         ),
-        crate::facts::mssql::cached_runtime(&first)
+        culprit_mssql::facts::scan::cached_runtime(&first)
     );
+}
+
+#[test]
+fn counters_that_say_the_role_of_their_database_are_read_and_shared_like_the_others() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut read = read();
+    let plain = read.description.observation.snapshot().unwrap().clone();
+    read.description.observation = SourceObservation::local_resource(plain.clone(), false);
+    assert!(read.is_valid());
+    let original = snapshot(read.clone());
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    let shared = culprit_mssql::facts::scan::cached_runtime(&shared).unwrap();
+    assert_eq!(shared.description.observation.local_resource_writable().map(|(_, writable)| writable), Some(false));
+
+    let grants = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants));
+    let grants = StateSnapshotDescription { dataset: grants, ..plain };
+    read.description.observation = SourceObservation::local_resource(grants, false);
+    assert!(!read.description.partition_is_consistent(), "statistics of grants don't record a role");
 }
 
 #[test]
@@ -345,26 +365,25 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         if malformed_key {
             read.observations[0].key = digest(b"changed-original-key");
         } else {
-            read.observations[0].body = suspect_page_observation(
-                culprit_mssql::suspect_pages::sample(
-                    culprit_mssql::suspect_pages::SuspectPageRow {
-                        database: "private-foreign-cache-fact".into(),
-                        native_database_id: 7,
-                        database_writable: Some(true),
-                        active_rows: culprit_model::Counter::new(1),
-                        retained_rows: culprit_model::Counter::new(1),
-                        last_reported_time_without_offset: None,
-                    },
-                    culprit_model::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
-                )
-                .unwrap(),
-            )
-            .body;
+            let another = culprit_mssql::suspect_pages::sample(
+                culprit_mssql::suspect_pages::SuspectPageRow {
+                    database: "private-foreign-cache-fact".into(),
+                    native_database_id: 7,
+                    database_writable: Some(true),
+                    active_rows: culprit_model::Counter::new(1),
+                    retained_rows: culprit_model::Counter::new(1),
+                    last_reported_time_without_offset: None,
+                    pages: Vec::new(),
+                },
+                culprit_model::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
+            );
+            let another = crate::facts::MssqlFact::SuspectPages(Box::new(another.unwrap()));
+            read.observations[0].body = crate::ObservationBody::Engine(another.into());
         }
         assert!(!read.is_valid());
         let original = snapshot(read);
         let first = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-        assert!(crate::facts::mssql::cached_runtime(&first).is_none());
+        assert!(culprit_mssql::facts::scan::cached_runtime(&first).is_none());
         assert!(first.sources.iter().any(|source| source.source == CACHED_RUNTIME_READ_SOURCE
             && source.state == culprit_model::coverage::SourceState::Unavailable));
         assert!(!serde_json::to_string(&first).unwrap().contains("private-foreign-cache-fact"));
@@ -372,7 +391,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         let gap = second.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap();
         assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
         assert_eq!(gap.reason_text(), Some(culprit_model::t!("view.completed_spills.invalid").as_str()));
-        assert!(crate::facts::mssql::cached_runtime(&second).is_none());
+        assert!(culprit_mssql::facts::scan::cached_runtime(&second).is_none());
     }
 }
 

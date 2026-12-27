@@ -672,7 +672,7 @@ fn drop_index_advice<'s>(
         &ix.table,
         name,
     )?;
-    if input.optimizer.catalog.covered_drop(position)? {
+    if input.optimizer.catalog.covered_drop(position)? || !culprit_check_kit::index_findings::may_go(existing) {
         return None;
     }
     let disable_sql = (input.optimizer.catalog.all_read_members() && input.can_change_index(&ix.schema, &ix.table))
@@ -723,11 +723,7 @@ pub(super) fn drop_index_words(d: &DropIndex<'_>, taken_at: &str) -> Words {
 }
 
 fn unpartitioned_workload(fields: &SnapshotBaseFields) -> Option<&Workload> {
-    let workload = fields.workload.as_ref()?;
-    let catalog = workload.population_catalog.as_ref()?;
-    (workload.kind() == Some(WorkloadKind::IntervalHistory)
-        && QueryStoreScope::Local.qualifies(catalog, workload.population.as_ref()))
-    .then_some(workload)
+    fields.workload.as_ref().filter(|workload| QueryStoreScope::Local.covers(workload))
 }
 
 impl CreateIndex<'_> {

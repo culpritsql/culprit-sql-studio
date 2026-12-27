@@ -8,7 +8,7 @@ export type MysqlEventsMetadata = {
  */
 scheduler_setting: MysqlEventSchedulerSetting | null, scheduler_observed_at: string, 
 /**
- * Direct native global/schema EVENT privileges prove visibility; role-only grants remain unknown.
+ * Whether the login is known to see every event of the database.
  */
 database_event_visibility: boolean, layout: MysqlEventCatalogLayout, 
 /**

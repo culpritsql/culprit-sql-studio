@@ -62,13 +62,13 @@ async fn focused_and_history_cost_evidence_survives_restart_until_the_exact_queu
         let owner = store.acquire().await.unwrap();
         let (mut runtime, intent) = enrolled_question(&owner, history).await;
         let before = runtime.native_calls();
-        runtime.fixture.outbox.pin_investigation_parent(&intent).await.unwrap();
+        runtime.fixture.outbox.pin_investigation_parent(&intent).await.unwrap().unwrap();
         let cost = archived_cost(&mut runtime, &intent, &store, &owner, &contract).await;
         let key = intent.key().unwrap();
         let mut runtime = restart(runtime, 0).await;
         assert_eq!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap(), vec![key.clone()]);
         assert!(!runtime.fixture.outbox.delivery().evict(&cost).await.unwrap());
-        runtime.fixture.outbox.pin_investigation_parent(&intent).await.unwrap();
+        runtime.fixture.outbox.pin_investigation_parent(&intent).await.unwrap().unwrap();
         runtime.fixture.outbox.release_investigation_parent(&key).await.unwrap();
         runtime.fixture.outbox.release_investigation_parent(&key).await.unwrap();
         assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());

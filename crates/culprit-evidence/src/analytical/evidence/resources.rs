@@ -1,6 +1,6 @@
 //! Publication search yields opaque hints. Only the existing committed-manifest/publication verifier grants labels.
-use super::{CollectedEvidenceMetrics, EvidenceReadBudget};
-use crate::delivery::contract::Contract;
+use super::{CollectedEvidenceMetrics, DamagedRowSet, EvidenceReadBudget, damaged::Listed};
+use crate::{analytical::ranked_answers::AnalysisRules, delivery::contract::Contract};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
@@ -37,13 +37,15 @@ pub enum PublishedResourceClock {
 pub enum PublishedResourceContent {
     All,
     DerivedDiagnosis,
+    /// The analyses with the newest finding of each early warning that still stands at the end of the window.
+    EarlyWarnings,
     QueryHistory,
 }
 impl PublishedResourceContent {
     pub fn observation_kind(self) -> Option<&'static str> {
         match self {
             Self::All => None,
-            Self::DerivedDiagnosis => Some("derived-diagnosis"),
+            Self::DerivedDiagnosis | Self::EarlyWarnings => Some("derived-diagnosis"),
             Self::QueryHistory => Some("query-history"),
         }
     }
@@ -54,7 +56,7 @@ impl PublishedResourceContent {
 
         match self {
             Self::All => true,
-            Self::DerivedDiagnosis => source.observation_envelope().diagnosis().is_some(),
+            Self::DerivedDiagnosis | Self::EarlyWarnings => source.observation_envelope().diagnosis().is_some(),
             Self::QueryHistory => matches!(source.observation_envelope(), SourceObservationEnvelope::QueryHistory(_)),
         }
     }
@@ -76,12 +78,14 @@ pub struct PublishedResourceQuery {
     pub database: Option<IncidentDatabaseSelector>,
     pub clock: PublishedResourceClock,
     pub content: PublishedResourceContent,
+    /// Those of the reader. Of several analyses of one read, theirs count first.
+    pub rules: AnalysisRules,
 }
 impl PublishedResourceQuery {
     pub fn key(&self, contract: &Contract) -> Result<String> {
         Ok(digest(
             &serde_json::to_vec(&(
-                "published-resource-selection-v3",
+                "published-resource-selection-v4",
                 contract.id()?,
                 &self.recovery_store_id,
                 &self.selection.as_of,
@@ -89,6 +93,7 @@ impl PublishedResourceQuery {
                 &self.database,
                 self.clock,
                 self.content,
+                &self.rules,
             ))
             .map_err(|_| locate_error!(invalid()))?,
         ))
@@ -96,8 +101,9 @@ impl PublishedResourceQuery {
     pub fn validate(&self, contract: &Contract) -> Result<()> {
         contract.validate()?;
         self.selection.validate()?;
-        if self.clock == PublishedResourceClock::NativeWindowCandidates
-            && (self.database.is_none() || self.selection.window.is_none())
+        let needs_a_window = self.clock == PublishedResourceClock::NativeWindowCandidates
+            || self.content == PublishedResourceContent::EarlyWarnings;
+        if needs_a_window && (self.database.is_none() || self.selection.window.is_none())
             || !valid_digest(&self.recovery_store_id)
             || self
                 .selection
@@ -197,19 +203,18 @@ pub struct ResourceDiscoveryPage {
     pub candidates: Vec<PublishedResourceHint>,
     pub next: Option<PublishedResourceCursor>,
     pub charged_candidate_rows: u32,
+    pub damaged: DamagedRowSet,
     pub metrics: CollectedEvidenceMetrics,
 }
 pub(super) fn page(
     contract: &Contract,
     request: &PublishedResourceQuery,
-    mut candidates: Vec<PublishedResourceHint>,
-    metrics: CollectedEvidenceMetrics,
+    page: Listed<PublishedResourceHint>,
 ) -> Result<ResourceDiscoveryPage> {
+    let Listed { rows: mut candidates, has_more, charged_rows: charged_candidate_rows, damaged, metrics } = page;
     request.validate(contract)?;
-    if candidates.len() > request.selection.page_rows as usize + 1 {
-        return Err(locate_error!(invalid()));
-    }
-    let charged_candidate_rows = candidates.len() as u32;
+    // Two copies of one row that differ are next to each other. They name the same original, which tells what is right.
+    candidates.dedup_by(|later, earlier| later.position == earlier.position);
     let mut previous = request.selection.after.as_ref().map(|cursor| &cursor.position);
     for candidate in &candidates {
         if previous.is_some_and(|position| position >= &candidate.position) {
@@ -217,16 +222,14 @@ pub(super) fn page(
         }
         previous = Some(&candidate.position);
     }
-    let next = if candidates.len() > request.selection.page_rows as usize {
-        candidates.pop();
-        Some(PublishedResourceCursor {
-            selection_key: request.key(contract)?,
-            position: candidates.last().ok_or_else(|| locate_error!(invalid()))?.position.clone(),
-        })
-    } else {
-        None
+    // Without a row that can be read there is no place to go on from.
+    let next = match candidates.last().filter(|_| has_more) {
+        Some(last) => {
+            Some(PublishedResourceCursor { selection_key: request.key(contract)?, position: last.position.clone() })
+        }
+        None => None,
     };
-    Ok(ResourceDiscoveryPage { candidates, next, charged_candidate_rows, metrics })
+    Ok(ResourceDiscoveryPage { candidates, next, charged_candidate_rows, damaged, metrics })
 }
 
 fn overlaps(a: &culprit_protocol::PublishedResourceWindow, b: &culprit_protocol::PublishedResourceWindow) -> bool {

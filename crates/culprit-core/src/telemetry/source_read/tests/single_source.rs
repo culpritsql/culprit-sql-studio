@@ -11,7 +11,7 @@ use culprit_protocol::{NativeReadContext, SourcePartition};
 fn the_selected_worker_source_cannot_change_in_an_empty_or_provisional_response() {
     let context = crate::telemetry::native_read_context::tests::read_context();
     let question = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
-    let source = crate::source_id::WORKER_QUEUE;
+    let source = culprit_mssql::read_sources::activity::WORKER_QUEUE.id;
     assert_eq!(question.selector(), RecipeSelector::source(question.collection(), source));
     assert_only_source(question, &context, source);
 }
@@ -22,7 +22,7 @@ fn selecting_the_whole_profile_collection_still_requires_its_native_source() {
     assert_collection_source(
         SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
         &context,
-        crate::source_id::CURRENT_EXECUTION_PROFILE,
+        culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE,
     );
 }
 
@@ -47,7 +47,7 @@ fn secondary_recovery_uses_the_same_fixed_source_for_both_supported_engines() {
 
 fn assert_only_source(question: SourceReadQuestion, context: &NativeReadContext, expected: &str) {
     let dataset = question.dataset().unwrap();
-    let other = crate::source_id::PENDING_GRANTS;
+    let other = culprit_mssql::read_sources::activity::PENDING_GRANTS.id;
     for provisional in [false, true] {
         let response = |source: &str, declared: &[&str]| {
             let key = digest(b"controlled-source-focus");

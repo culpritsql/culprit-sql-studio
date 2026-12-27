@@ -74,9 +74,11 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
     let maintenance_rows = if case == MaintenanceBlockingCase::ProgressUnavailable {
         vec![]
     } else {
-        vec![TelemetryRecord::Operational(
-            culprit_core::telemetry::bind_postgres_maintenance(point, "pg_stat_progress_create_index").unwrap(),
-        )]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+            "pg_stat_progress_create_index",
+            point.key().unwrap(),
+            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
+        ))]
     };
     let coverage = if case == MaintenanceBlockingCase::ProgressUnavailable {
         StateSourceCoverage::unavailable(
@@ -92,7 +94,7 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
         partition: original_closure.partition.clone(),
         source: "postgres-maintenance-progress".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::maintenance_progress(
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: at.into(),

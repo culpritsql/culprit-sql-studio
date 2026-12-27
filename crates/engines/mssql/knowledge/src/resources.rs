@@ -9,6 +9,7 @@ pub mod database_history;
 pub mod files;
 pub mod history;
 pub mod instance;
+mod load_check;
 pub mod log_rates;
 pub mod managed_instance;
 pub mod memory_clerks;
@@ -108,7 +109,7 @@ impl HistoryTable {
 /// Inventory counts say whether an exact retained window can be read, independently of any sample value.
 pub fn retention_counts(row: &crate::row::NativeRow, maximum: u32) -> culprit_model::Result<(u32, i64)> {
     use crate::row::{integer, invalid_data};
-    let selected = crate::row::narrow::<u32>(integer(row, "selected_count")?)?;
+    let selected = crate::row::code::<u32>(row, "selected_count")?;
     let retained = integer(row, "retained_count")?;
     if retained > i64::from(maximum) {
         return Err(culprit_protocol::CollectionStop::RowLimit.error());

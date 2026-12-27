@@ -1,7 +1,7 @@
 //! Bind native session authority and its display projection to shared read accounting.
 
-mod mssql;
-pub use mssql::{MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, ReadPhaseAccounting};
+mod session_work;
+pub use session_work::NativeSessionReadWork;
 
 pub type ReadWorkMetrics = culprit_protocol::read_metrics::ReadWorkMetrics<NativeSessionReadWork>;
 pub type NativeSessionSummary = <NativeSessionReadWork as culprit_protocol::read_metrics::NativeWork>::Summary;

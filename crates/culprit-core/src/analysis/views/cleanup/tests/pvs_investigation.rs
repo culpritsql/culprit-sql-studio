@@ -1,6 +1,6 @@
 use super::{
-    CleanupMechanism, MssqlPersistentVersionStore, SourceState, horizon, native_reference, native_report, persistent,
-    pvs, source, t, transaction,
+    CleanupMechanism, MssqlPersistentVersionStore, SourceState, horizon, native_report, persistent, pvs, reference,
+    source, t, transaction,
 };
 use culprit_model::Counter;
 
@@ -45,7 +45,7 @@ fn each_positive_native_skip_reason_selects_only_its_qualified_follow_up() {
         let [entry] = report.entries.as_slice() else { panic!("one original native PVS row") };
         assert_eq!(entry.mechanisms, [CleanupMechanism::PersistentVersionStore, mechanism]);
         assert_eq!(entry.investigation, culprit_model::i18n::t(message, &[]));
-        assert_eq!(entry.reference, native_reference(&row));
+        assert_eq!(entry.reference, reference(&row));
         assert!(entry.explanation.contains("9007199254740993"));
         assert_eq!(entry.verify, t!("view.cleanup.pvs.verify"));
         assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.source_partial")));

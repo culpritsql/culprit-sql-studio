@@ -3,6 +3,7 @@
 //! text into identifiers. Wire admission and in-memory disclosure use the same tree check.
 
 use super::{Message, MessageValue};
+use crate::i18n::catalog_key_text;
 
 const MAX_DEPTH: usize = 128;
 const MAX_NODES: usize = 512;
@@ -25,7 +26,7 @@ impl MessageSlot {
             return false;
         };
         let mut nodes = 0;
-        self.permits_root(key) && valid_tree(message, 0, &mut nodes)
+        self.permits_root(catalog_key_text(key)) && valid_tree(message, 0, &mut nodes)
     }
 
     fn permits_root(self, key: &str) -> bool {
@@ -103,7 +104,9 @@ fn valid_tree(message: &Message, depth: usize, nodes: &mut usize) -> bool {
         used.contains(name)
             && match value {
                 MessageValue::Message(nested) => {
-                    nested.as_catalog().is_some_and(|(child, _)| permits_child(key, name, child))
+                    nested
+                        .as_catalog()
+                        .is_some_and(|(child, _)| permits_child(catalog_key_text(key), name, catalog_key_text(child)))
                         && valid_tree(nested, depth + 1, nodes)
                 }
                 _ => true,

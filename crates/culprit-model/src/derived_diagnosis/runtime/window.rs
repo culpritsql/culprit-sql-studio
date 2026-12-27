@@ -3,7 +3,7 @@
 //! plan to its original definition after ranking.
 use crate::{
     Result,
-    derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, runtime::RuntimeSummary},
+    derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, LimitedPart, runtime::RuntimeSummary},
     error_detail::DeliveryProblem,
     locate_error,
     workload::{PlanVariant, QueryStat},
@@ -43,7 +43,10 @@ pub fn combine_disjoint<P, C, R: Clone, W>(
     })) else {
         admit_limit(
             limitations,
-            CollectedAnalysisLimitation::new(Some(id.into()), CollectedAnalysisLimit::CounterPrecision),
+            CollectedAnalysisLimitation::new(
+                Some(LimitedPart::Query(id.into())),
+                CollectedAnalysisLimit::CounterPrecision,
+            ),
         );
         return Ok(None);
     };
@@ -55,7 +58,10 @@ pub fn combine_disjoint<P, C, R: Clone, W>(
     } else {
         admit_limit(
             limitations,
-            CollectedAnalysisLimitation::new(Some(id.into()), CollectedAnalysisLimit::MetricNotProjected),
+            CollectedAnalysisLimitation::new(
+                Some(LimitedPart::Query(id.into())),
+                CollectedAnalysisLimit::MetricNotProjected,
+            ),
         );
         None
     };
@@ -92,7 +98,10 @@ fn plans<'a, R: Clone + 'a>(
         ) else {
             admit_limit(
                 limitations,
-                CollectedAnalysisLimitation::new(Some(id.into()), CollectedAnalysisLimit::CounterPrecision),
+                CollectedAnalysisLimitation::new(
+                    Some(LimitedPart::Query(id.into())),
+                    CollectedAnalysisLimit::CounterPrecision,
+                ),
             );
             continue;
         };
@@ -112,7 +121,10 @@ fn plans<'a, R: Clone + 'a>(
             plan.page_server_reads = None;
             admit_limit(
                 limitations,
-                CollectedAnalysisLimitation::new(Some(id.into()), CollectedAnalysisLimit::MetricNotProjected),
+                CollectedAnalysisLimitation::new(
+                    Some(LimitedPart::Query(id.into())),
+                    CollectedAnalysisLimit::MetricNotProjected,
+                ),
             );
         }
         if parts.iter().any(|part| part.compiled != first.compiled) {
@@ -147,7 +159,7 @@ fn endpoint<'a>(values: impl IntoIterator<Item = Option<&'a str>>, order: Orderi
 }
 
 pub fn admit_limit(limits: &mut Vec<CollectedAnalysisLimitation>, next: CollectedAnalysisLimitation) {
-    if !limits.iter().any(|known| known.record_id == next.record_id && known.reason == next.reason) {
+    if !limits.iter().any(|known| known.about == next.about && known.reason == next.reason) {
         limits.push(next);
     }
 }

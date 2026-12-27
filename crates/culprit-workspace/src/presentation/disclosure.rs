@@ -22,13 +22,8 @@ use culprit_model::{
 };
 
 use crate::presentation::findings;
-use crate::presentation::mask::{mask_localized_text, project_generic_section, shown_wait};
-
-fn mask_opt_string(value: &mut Option<String>, policy: SqlDisclosure) {
-    if let Some(text) = value {
-        *text = policy.opaque(text).into();
-    }
-}
+use crate::presentation::mask::{project_generic_section, shown_wait};
+use culprit_check_kit::presentation::mask::mask_localized_text;
 
 fn withhold_invalid_instant(value: &mut String) {
     if !value.is_empty() && culprit_model::parse_utc_instant(value).is_err() {
@@ -116,6 +111,7 @@ fn project_refinement(decisions: &mut [RefinementDecision], policy: SqlDisclosur
             RefinementOutcome::FixWithheld { basis } => public(basis),
             RefinementOutcome::HistoricalVerification => {}
             RefinementOutcome::Presentation { aspect } => public(aspect),
+            RefinementOutcome::BeforeFix { first } => public(first),
             RefinementOutcome::Absorbed { into } => public(into),
             RefinementOutcome::EvidenceTransferred { into, queries } => public((into, queries)),
             RefinementOutcome::ColumnsCovered { by, columns } => public((by, columns)),
@@ -182,8 +178,10 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
             statement.cost = workload.cost_of(query);
         }
     }
-    for CheckAssessment { check, title, status, reason, reason_about, assessed_queries, unlisted } in assessments {
-        public((check, title, status, reason_about, assessed_queries, unlisted));
+    for CheckAssessment { check, title, status, reason, reason_about, assessed_queries, unlisted, limits } in
+        assessments
+    {
+        public((check, title, status, reason_about, assessed_queries, unlisted, limits));
         if let Some(reason) = reason.as_mut().filter(|_| !policy.allows_original()) {
             reason.share(policy.grammar());
         }
@@ -407,10 +405,8 @@ pub fn changes(
         }
         if let Some(culprit_model::changes::PlanSwitch { from, to, from_label, to_label, at, what }) = plan_switch {
             public((from, to));
-            mask_opt_string(from_label, policy);
-            mask_opt_string(to_label, policy);
             withhold_invalid_instant_opt(at);
-            mask_opt_string(what, policy);
+            [from_label, to_label, what].into_iter().flatten().for_each(share);
         }
         [&mut *headline].into_iter().chain(reason).for_each(share);
         for culprit_model::events::EventLink { event, why, strong } in context {
@@ -513,7 +509,8 @@ pub fn query_progress(
     *current_work = None;
     *current_work_report = None;
     *session_context = None;
-    *request_key = request_key.as_deref().map(|name| without_secrets(name).into_owned());
+    // It covers the server's own name of the statement, and that can be made of the text with its values.
+    *request_key = None;
     Ok(())
 }
 
@@ -537,7 +534,8 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
         notes,
         taken_at,
         sessions,
-        finished: culprit_core::model::FinishedRead { idle_in_transaction, blocking_incomplete, notes_beside_blocking },
+        finished:
+            culprit_core::model::FinishedRead { idle_in_transaction, blocking_incomplete, notes_beside_blocking, shortages },
         waits,
         session_actions,
         session_actions_note,
@@ -560,7 +558,11 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
     for session in sessions {
         live_session(session, policy);
     }
-    for chain in blocking.iter_mut().flat_map(|blocking| &mut blocking.chains) {
+    shortages.iter_mut().for_each(|shortage| live_shortage(shortage, policy));
+    let Some(culprit_core::Blocking { chains, waiting, note }) = blocking else { return };
+    public(waiting);
+    *note = note.as_ref().map(|note| policy.report_text(note));
+    for chain in chains {
         let culprit_core::BlockingChain {
             head,
             head_kind,
@@ -574,7 +576,11 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
             headline,
             advice,
             tree,
+            case,
         } = chain;
+        if let Some(case) = case.as_deref_mut().filter(|_| !policy.allows_original()) {
+            case.redact_for_grammar(policy.grammar());
+        }
         public((head_kind, head_ms, transaction_ms, waiters, longest_wait_ms, status, wait_type));
         hide_secrets([head]);
         *lock = None;
@@ -582,6 +588,24 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
         *advice = policy.report_text(advice);
         block_node(tree, policy);
     }
+}
+
+fn live_shortage(shortage: &mut culprit_protocol::blocking::LiveShortage, policy: SqlDisclosure) {
+    let culprit_protocol::blocking::LiveShortage {
+        waited_for,
+        headline,
+        waiters,
+        longest_wait_ms,
+        status,
+        advice,
+        notes,
+        case,
+    } = shortage;
+    public((waited_for, waiters, longest_wait_ms, status));
+    for said in std::iter::once(headline).chain(advice).chain(notes) {
+        *said = policy.report_text(said);
+    }
+    case.redact_for_grammar(policy.grammar());
 }
 
 fn block_node(node: &mut culprit_core::BlockNode, policy: SqlDisclosure) {
@@ -622,22 +646,26 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure) 
         cpu_ms,
         reads,
         sql,
+        code,
+        sql_unavailable,
         maintenance,
+        blocking_status,
         waiting_on_lock,
     } = session;
     public((resource_usage, progress_eligible, state, command, wait, wait_ms));
-    public((elapsed_ms, transaction_ms, cpu_ms, reads));
+    public((wait_resources, elapsed_ms, transaction_ms, cpu_ms, reads, sql_context, sql_unavailable));
     // These sessions were read just now, and a client's name is cleaned as it is read.
-    public((user, application, host, maintenance, waiting_on_lock));
-    *sql_context = None;
+    public((user, application, host, maintenance, blocking_status, waiting_on_lock));
     *activity_key = None;
     *action_target = None;
-    *wait_resources = None;
     hide_secrets([id]);
     *blocked_by = blocked_by.as_deref().map(|name| without_secrets(name).into_owned());
     *database = database.as_deref().map(|name| without_secrets(name).into_owned());
     if let Some(sql) = sql {
         *sql = policy.sql(sql).into_owned();
+    }
+    if let Some(code) = code.as_mut().filter(|_| !policy.allows_original()) {
+        code.redact_for_grammar(policy.grammar());
     }
 }
 
@@ -685,6 +713,36 @@ mod tests {
     }
 
     #[test]
+    fn the_batch_of_a_request_loses_its_values_and_a_module_keeps_its_name() {
+        use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let shown = |content, policy| {
+            let mut session: culprit_protocol::Session =
+                serde_json::from_value(serde_json::json!({"id": "51", "state": "running"})).unwrap();
+            session.code = Some(RequestCode {
+                identity: CodeIdentity::new(NativeIdentity::new("02AB")),
+                content,
+                phase: CodePhase::Unknown,
+            });
+            live_session(&mut session, policy);
+            assert!(session.sql.is_none());
+            session.code.unwrap().content
+        };
+        let text = "SELECT 1; DELETE FROM orders WHERE card = 'tenant_private_literal'";
+        let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text(text.into()) };
+        let masked = shown(batch.clone(), SqlDisclosure::redacted(owner));
+        let CodeContent::Batch { text: DefinitionPayload::Available { text, .. } } = &masked else {
+            panic!("{masked:?}")
+        };
+        assert!(text.contains("DELETE FROM orders") && !text.contains("tenant_private_literal"), "{text}");
+        let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
+        assert_eq!(shown(module.clone(), SqlDisclosure::redacted(owner)), module);
+    }
+
+    #[test]
     fn a_statement_that_was_cut_is_not_shown_and_a_whole_one_loses_its_values() {
         use culprit_model::workload::StatementOrigin;
         use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
@@ -710,6 +768,31 @@ mod tests {
         let shown = query_store_preview(&statement, policy).unwrap();
         assert_eq!(shown, policy.sql(complete));
         assert!(!shown.contains("tenant_private_literal"));
+    }
+
+    /// The statement of whoever has the memory holds a value, and so does a sentence that the server wrote.
+    #[test]
+    fn a_shortage_hides_the_values_and_keeps_who_is_responsible() {
+        use culprit_core::model::live_fixture::{HAS_MEMORY, waits_for_query_memory};
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let census = waits_for_query_memory("SELECT name FROM people WHERE card = 'secret-card' ORDER BY name");
+        let mut seen: culprit_core::LiveState = serde_json::from_value(serde_json::json!({
+            "sessions": [], "notes": [], "waits": [], "taken_at": "2026-01-01T00:00:00Z", "session_actions": [],
+            "blocking": null, "activity_census": census,
+        }))
+        .unwrap();
+        seen.finish_read(engine.spec());
+        seen.finished.shortages[0].notes.push("near 'secret-card'".into());
+        assert!(serde_json::to_string(&seen.finished).unwrap().contains("secret-card"));
+
+        let whole = seen.finished.shortages[0].clone();
+        live(&mut seen, SqlDisclosure::redacted(engine));
+        let shown = serde_json::to_string(&seen).unwrap();
+        assert!(!shown.contains("secret-card") && shown.contains("FROM people"), "{shown}");
+        let masked = &seen.finished.shortages[0];
+        assert_eq!((&masked.headline, &masked.advice), (&whole.headline, &whole.advice));
+        assert!(masked.case.headline.as_ref().unwrap().text().contains(HAS_MEMORY));
     }
 
     #[test]
@@ -811,6 +894,9 @@ mod tests {
                 recent_share: 0.0,
                 plan_switch: Some(culprit_model::changes::PlanSwitch {
                     at: Some("not-a-time".into()),
+                    from_label: Some(culprit_model::message!("engine.trends.step", operator = "Index Seek").into()),
+                    to_label: Some(culprit_model::message!("engine.trends.step", operator = "Scan of 'lost'").into()),
+                    what: Some(ReportText::display_only("read out of 'lost'")),
                     ..Default::default()
                 }),
                 same_plan: false,
@@ -827,7 +913,10 @@ mod tests {
         assert_eq!(changes.baseline.start, "…");
         assert_eq!(changes.baseline.end, kept_at);
         assert_eq!(changes.recent.start, kept_at);
-        assert_eq!(changes.queries[0].plan_switch.as_ref().unwrap().at.as_deref(), Some("…"));
+        let switch = changes.queries[0].plan_switch.as_ref().unwrap();
+        assert_eq!(switch.at.as_deref(), Some("…"));
+        assert_eq!((switch.from_label.as_deref(), switch.what.as_deref()), (Some("Index Seek"), Some("…")));
+        assert!(!switch.to_label.as_deref().unwrap().contains("lost"), "{:?}", switch.to_label);
         assert_eq!(changes.events[0].mark_id, None);
         assert_eq!(changes.events[0].at, "…");
         assert_eq!(changes.events[0].after.as_deref(), Some("…"));
@@ -1003,6 +1092,10 @@ mod tests {
             session: Some(name("session")),
             victim: true,
             statement: Some(sql("statement")),
+            statement_is_cut: true,
+            // Its type takes nothing but a hash.
+            query_hash: culprit_model::QueryHash::read("0xEF52B103E8B9B8CA"),
+            is_only_batch: true,
             procedure: Some(value("procedure")),
             login: client("login"),
             host: client("host"),
@@ -1076,6 +1169,7 @@ mod tests {
         }
         assert!(!masked.contains("VALUE_"), "{masked}");
         assert!(masked.contains("SELECT id FROM dbo.orders WHERE note = "), "{masked}");
+        assert!(masked.contains(r#""query_hash":"EF52B103E8B9B8CA""#), "{masked}");
         let recorded = [
             "id",
             "statement",
@@ -1207,6 +1301,67 @@ mod tests {
             assert!(shared.findings.iter().map(|f| &f.id).eq(original.findings.iter().map(|f| &f.id)));
             assert!(serde_json::to_value(&shared.snapshot).unwrap().get("redaction_stamps").is_none());
         }
+    }
+
+    #[test]
+    fn a_shared_finding_names_what_it_is_about_and_hides_the_values_of_its_text() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let query = serde_json::json!({"query_id": "2041", "qualifiers": {"query_hash": "0A"}});
+        let hour = serde_json::json!({
+            "interval": {"native_id": "71", "from": "2030-05-06T04:00:00Z", "until": "2030-05-06T05:00:00Z"},
+            "intervals": 1,
+            "work": culprit_model::workload::family::RecordedWork::nothing(),
+        });
+        let recorded: culprit_model::finding::FindingStatement = serde_json::from_value(serde_json::json!({
+            "statement": {
+                "id": {"kind": "hash-only", "hash": "0A", "schema": null},
+                "basis": "query-hash-only",
+                "text_digest": null,
+                "differs_in": [],
+                "also_in_callers": false,
+                "members": [{
+                    "query": query,
+                    "object": "app.save_order",
+                    "plans": [{"plan_id": "3307", "query": query, "qualifiers": {}}],
+                    "periods": [hour],
+                }],
+                "omitted": null,
+            },
+            "shares": [],
+            "over_day": [],
+            "call_pattern": null,
+            "omitted_plans": 0,
+        }))
+        .unwrap();
+        let finding = report.findings.iter_mut().find(|finding| !finding.queries.is_empty()).unwrap();
+        finding.facts.recorded_statement = Some(Box::new(recorded.clone()));
+        let row: culprit_model::finding::OriginalRow = serde_json::from_value(serde_json::json!({
+            "engine": culprit_portable_roster::engine_ids::MSSQL,
+            "source": culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id,
+            "capture": {"observation_id": "grant-read", "revision": null},
+            "named_by": {"plan_handle": {"original": "0x0102"}, "statement_start_bytes": "0"},
+            "snapshot_key": "grant-read-key",
+            "observation_key": "grant-row-key",
+        }))
+        .unwrap();
+        finding.facts.original_row = Some(Box::new(row.clone()));
+        let group = culprit_model::plan::deadlock::DeadlockGroup {
+            pattern: culprit_model::deadlock::DeadlockPattern::KeyLookup,
+            objects: vec!["app.items".into(), "app.orders".into()],
+        };
+        finding.facts.deadlock_group = Some(group.clone());
+        let (id, query) = (finding.id.clone(), finding.queries[0].id.clone());
+        let text = "UPDATE app.orders SET note = 'private-note' WHERE id = 7";
+        let queries = &mut report.snapshot.workload.as_mut().unwrap().queries;
+        queries.iter_mut().find(|other| other.id == query).unwrap().text = text.into();
+        let shared = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
+        let finding = shared.findings.iter().find(|finding| finding.id == id).unwrap();
+        assert_eq!(finding.facts.recorded_statement.as_deref(), Some(&recorded));
+        assert_eq!(finding.facts.original_row.as_deref(), Some(&row));
+        assert_eq!(finding.facts.deadlock_group, Some(group));
+        assert!(!serde_json::to_string(&shared).unwrap().contains("private-note"));
     }
 
     /// What a new scan says about a fix is our own wording, so an agent reads what the person who asked reads.

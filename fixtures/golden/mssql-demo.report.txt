@@ -36,6 +36,12 @@ brief:
     - Rows per run: 1
     - CPU share of its time: <1%
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - No row shows that this statement did so much work itself. A statement that waits for locks takes time without working, and no reading shows who had them.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `138` — 34% of database time, 4 runs over the last 5 hours, 28.7 s average:
@@ -86,6 +92,12 @@ brief:
     - Didn't finish: 100%
     - Cancelled: 6
     - Cancelled after: 15.0 s
+
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - The error says what failed. It doesn't say whether the statement, its values or something else on the server caused it.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -146,6 +158,12 @@ brief:
     - Runs: 200
     - Didn't finish: 25%
     - Errors: 50
+
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - The error says what failed. It doesn't say whether the statement, its values or something else on the server caused it.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -209,6 +227,12 @@ brief:
     - Recorded lock waits: 2 min
     - Recorded lock waits per execution: 28.7 s
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - The database measured how long this statement waited for locks. It doesn't say who had them. If a poll saw one of these waits, its incident names the session.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `138` — 34% of database time, 4 runs over the last 5 hours, 28.7 s average:
@@ -265,6 +289,13 @@ brief:
     - Share of database time: 27%
     - Share of the plan's work: 100%
     - Average duration: 15.0 s
+
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -324,6 +355,13 @@ brief:
     - Share of database time: 27%
     - Average duration: 15.0 s
 
+    ## Who is responsible
+
+    - Statements that may be responsible are known. None of them is confirmed.
+    - This statement may be responsible.
+    - The check found the problem in this statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `263` — 27% of database time, 6 runs over the last 5 hours, 15.0 s average:
@@ -382,6 +420,12 @@ brief:
     - Rows returned per run: 1
     - CPU share of its time: <1%
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - No row shows that this statement did so much work itself. A statement that waits for locks takes time without working, and no reading shows who had them.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `143` — 21% of database time, 3 runs over the last 5 hours, 23.9 s average:
@@ -430,6 +474,12 @@ brief:
 
     - Recorded lock waits: 1 min
     - Recorded lock waits per execution: 23.9 s
+
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - The database measured how long this statement waited for locks. It doesn't say who had them. If a poll saw one of these waits, its incident names the session.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -483,6 +533,12 @@ brief:
 
     - Share of executions: 84%
     - Average duration: 0.01 ms
+
+    ## Who is responsible
+
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -538,6 +594,12 @@ brief:
     - Average duration: 18 ms
     - Column: customers.email
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - No row that measured this statement can be shown, so its part in the work isn't confirmed.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `7` — 7% of database time, 1.2K runs over the last 5 hours, 18 ms average:
@@ -563,7 +625,7 @@ brief:
 === finding missing-index:shop.order_items(order_id)
 Needs attention · medium severity · high confidence · indexes
 title: order_items is searched by order_id without a supporting index
-summary: 20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the recorded counters. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.
+summary: 20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the hour since the server last restarted. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.
 impact: 20.3 s of database time over the last 5 hours (6%) · 6.0% of database time
 metrics:
   - Share of database time: 6%
@@ -575,9 +637,12 @@ fix: Create an index on order_id.
       CREATE NONCLUSTERED INDEX [IX_order_items_order_id]
           ON [shop].[order_items] ([order_id])
           WITH (ONLINE = ON);
+  cost: shop.order_items had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
 verify:
-  1. Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
-  2. Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
+  1. SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+      SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
+  2. Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
+  3. Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
 caveats:
   - Missing-index suggestions are per-query and ignore the cost of maintaining the index; review overlapping suggestions together.
 queries:
@@ -590,7 +655,7 @@ brief:
 
     ## What's happening
 
-    20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the recorded counters. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.
+    20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the hour since the server last restarted. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.
 
     ## Evidence
 
@@ -627,8 +692,12 @@ brief:
         WITH (ONLINE = ON);
     ```
 
+    Cost: shop.order_items had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
+
     ## How to verify
 
+    - SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+    SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
     - Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
     - Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
 
@@ -716,6 +785,12 @@ brief:
     - Started: Oct 11, 10:45 UTC
     - Plan change: 8 → 47
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - No row that measured this statement can be shown, so its part in the work isn't confirmed.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `8` — 1% of database time, 300 runs over the last 5 hours, 17 ms average:
@@ -743,7 +818,7 @@ brief:
     The fix's Query Store procedure runs against the database (Query Store keeps the plan it forces or the hint it sets), not in the application's code: run it there. After any change is live, run `culprit scan mssql-demo` and check `regression:8` the way *How to verify* says.
 
 === finding unindexed-fk:shop.ticket_events(ticket_id)
-Optional improvement · low severity · high confidence · indexes
+Optional improvement · low severity · low confidence · indexes
 title: ticket_events has no index on ticket_id, its foreign key to support_tickets
 summary: Deleting a row from shop.support_tickets, or changing its key, makes the database look for matching rows in shop.ticket_events (800K rows) without an index, which means reading the whole table. Queries that load ticket_events rows for one support_tickets row can't seek either.
 impact: 800K rows unindexed
@@ -755,12 +830,15 @@ fix: Index the foreign key column on shop.ticket_events.
       CREATE NONCLUSTERED INDEX [IX_ticket_events_ticket_id]
           ON [shop].[ticket_events] ([ticket_id])
           WITH (ONLINE = ON);
+  cost: shop.ticket_events had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
 verify:
-  1. Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table.
+  1. SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+      SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
+  2. Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table.
 brief:
     # ticket_events has no index on ticket_id, its foreign key to support_tickets
 
-    Database: **mssql-demo** (SQL Server 2022, database `culprit_demo`, local environment). Finding `unindexed-fk:shop.ticket_events(ticket_id)`: Optional improvement, low impact, high confidence. Scanned 2026-10-11T12:13:47Z.
+    Database: **mssql-demo** (SQL Server 2022, database `culprit_demo`, local environment). Finding `unindexed-fk:shop.ticket_events(ticket_id)`: Optional improvement, low impact, low confidence. Scanned 2026-10-11T12:13:47Z.
 
     ## What's happening
 
@@ -781,8 +859,12 @@ brief:
         WITH (ONLINE = ON);
     ```
 
+    Cost: shop.ticket_events had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
+
     ## How to verify
 
+    - SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+    SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
     - Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table.
 
     ## What to do in the codebase
@@ -792,7 +874,7 @@ brief:
 === finding missing-index:shop.orders(shipped_at)
 Optional improvement · low severity · high confidence · indexes
 title: orders is searched by shipped_at without a supporting index
-summary: 5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the recorded counters. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.
+summary: 5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the hour since the server last restarted. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.
 impact: 5.0 s of database time over the last 5 hours (1%) · 1.5% of database time
 metrics:
   - Share of database time: 1%
@@ -805,9 +887,12 @@ fix: Create an index on shipped_at, including total.
           ON [shop].[orders] ([shipped_at])
           INCLUDE ([total])
           WITH (ONLINE = ON);
+  cost: shop.orders had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
 verify:
-  1. Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
-  2. Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
+  1. SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+      SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
+  2. Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
+  3. Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
 caveats:
   - Missing-index suggestions are per-query and ignore the cost of maintaining the index; review overlapping suggestions together.
 queries:
@@ -819,7 +904,7 @@ brief:
 
     ## What's happening
 
-    5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the recorded counters. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.
+    5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the hour since the server last restarted. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.
 
     ## Evidence
 
@@ -849,8 +934,12 @@ brief:
         WITH (ONLINE = ON);
     ```
 
+    Cost: shop.orders had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
+
     ## How to verify
 
+    - SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+    SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
     - Test the candidate index with representative parameters and load, then capture a newly compiled plan. Old stored suggestions need not disappear.
     - Check whether the queries listed here use the new index and compare reads and execution time under equivalent parameters and load, including index storage and write cost.
 
@@ -986,6 +1075,12 @@ brief:
 
     - Rows per run: 20K
     - Runs: 25
+
+    ## Who is responsible
+
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -1149,6 +1244,13 @@ brief:
 
     With LAST_QUERY_PLAN_STATS on, SQL Server can keep the real row counts and timings of an eligible cached query's most recent run. Complex or resource-intensive queries can then show where they actually spent their time, operator by operator, without running them again. Simple transactional queries may retain only the root operator; plans that aren't cached or have been evicted retain no last-run data. Without retained runtime data, the saved estimated plan cannot confirm a row misestimate. (Trace flag 2451 turns the same on for the whole server; if it is set, actual plans are kept already.)
 
+    ## Who is responsible
+
+    - Setting LAST_QUERY_PLAN_STATS is responsible.
+    - The check read its value from the server and found the problem in it.
+    - What is responsible is known, and it isn't a statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Suggested fix
 
     Turn it on for this database.
@@ -1196,6 +1298,12 @@ brief:
 
     - Weighted sum of native used-page observations: 56
     - Native bytes per page: 8.0 KB
+
+    ## Who is responsible
+
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 
@@ -1350,6 +1458,12 @@ brief:
 
     - Recorded lock escalations: 5
 
+    ## Who is responsible
+
+    - What was recorded doesn't show who or what is responsible.
+    - SQL Server counts how often it locked a whole table instead of its rows. It doesn't say for which statement.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
+
     ## Queries involved
 
     Query `10` — 2% of database time, 4.0K runs over the last 5 hours, 1.4 ms average:
@@ -1484,6 +1598,12 @@ brief:
     - Log written: 232 MB
     - Share of log: 83%
     - Per row: 7.9 KB
+
+    ## Who is responsible
+
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
+    - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
 

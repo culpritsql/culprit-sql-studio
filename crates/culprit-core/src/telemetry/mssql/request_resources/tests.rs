@@ -1,4 +1,4 @@
-use super::{ExecutionGrantObservation, NativeReadContext, RequestMemorySnapshot};
+use super::{ExecutionGrantObservation, RequestMemorySnapshot};
 use crate::telemetry::TelemetryRecord;
 use culprit_model::Counter;
 use culprit_model::MeasurementScope;
@@ -10,7 +10,7 @@ use culprit_mssql::request_work::memory::{
     ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState, RequestGrantAssociation,
 };
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 pub(super) fn context(at: &str) -> NativeReadContext {
     NativeReadContext {
@@ -192,6 +192,7 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
         sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        is_cut: false,
     };
     value.request.as_mut().unwrap().client = Some(ActivityClient {
         application: Some("application-name".into()),
@@ -236,23 +237,23 @@ fn detached_request_sharing_cannot_borrow_a_database_from_a_collapsed_label() {
     };
     assert!(read.is_valid());
     assert!(!read.is_valid_for_database(&snapshot.server.database));
-    snapshot.pressure.get_or_insert_default().native.request_memory = Some(read);
+    culprit_mssql::facts::scan::set_request_memory(&mut snapshot, Some(read)).unwrap();
     let share = |input: &crate::SnapshotDraft| {
         crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap()
     };
     let shared = share(&snapshot);
-    assert!(shared.pressure.as_ref().unwrap().native.request_memory.is_none());
+    assert!(culprit_mssql::facts::scan::request_memory(&shared).is_none());
     assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));
     let gap = shared.sources.iter().find(|source| source.source == crate::source_id::CURRENT_REQUEST_MEMORY).unwrap();
     assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
     assert_eq!(gap.reason_text(), Some(culprit_model::t!("view.request_memory.invalid_capture").as_str()));
     assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(share(&shared)).unwrap());
 
-    let request = &mut snapshot.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap().observations[0];
-    request.request.as_mut().unwrap().database = Some(snapshot.server.database.clone());
-    let read = snapshot.pressure.as_ref().unwrap().native.request_memory.as_ref().unwrap();
+    let database = snapshot.server.database.clone();
+    let read = culprit_mssql::facts::scan::request_memory_mut(&mut snapshot).unwrap();
+    read.observations[0].request.as_mut().unwrap().database = Some(database);
     assert!(!read.is_valid(), "the request is now foreign to its original read context");
-    assert!(share(&snapshot).pressure.as_ref().unwrap().native.request_memory.is_none());
+    assert!(culprit_mssql::facts::scan::request_memory(&share(&snapshot)).is_none());
 }
 
 #[test]
@@ -272,22 +273,24 @@ fn a_shared_memory_grant_shows_its_client_and_hides_the_values_of_its_statement(
         sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        is_cut: false,
     };
     request.client = Some(ActivityClient {
         application: Some("private-application-canary".into()),
         user: Some("private-user-canary".into()),
         host: Some("private-host-canary".into()),
     });
-    snapshot.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
+    let read = RequestMemorySnapshot {
         context: context(&value.observed_at),
         source: value.source.clone(),
         observed_at: value.observed_at.clone(),
         observations: vec![value.clone()],
-    });
+    };
+    culprit_mssql::facts::scan::set_request_memory(&mut snapshot, Some(read)).unwrap();
 
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-query-canary"));
-    let grants = shared.pressure.as_ref().unwrap().native.request_memory.as_ref().unwrap();
+    let grants = culprit_mssql::facts::scan::request_memory(&shared).unwrap();
     assert!(grants.is_valid_for_database(&shared.server.database));
     let shared_grant = &grants.observations[0];
     assert_eq!(shared_grant.source, grants.source);
@@ -297,7 +300,7 @@ fn a_shared_memory_grant_shows_its_client_and_hides_the_values_of_its_statement(
     assert_eq!(shared_grant.scope, value.scope);
     assert_eq!(shared_grant.requested_kibibytes, value.requested_kibibytes);
     assert_eq!(shared_grant.resource_observation, value.resource_observation);
-    assert_eq!(snapshot.pressure.as_ref().unwrap().native.request_memory.as_ref().unwrap().observations[0], value);
+    assert_eq!(culprit_mssql::facts::scan::request_memory(&snapshot).unwrap().observations[0], value);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(

@@ -1,7 +1,7 @@
 //! Immutable owner events describe admission and attempt history; they never approve native source work.
 use super::FocusIntent;
 use crate::{
-    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, SourceWorkState, capture_digest,
+    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, SourceWorkState, capture_digest, capture_id,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
     invalid_page,
     source_read::ObservationOrdinal,
@@ -10,14 +10,25 @@ use culprit_model::{Result, error_detail::CollectionStop, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+/// After a refusal the collector may ask the same question again. After any other stop it doesn't.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api=culprit_model,id=culprit_model::EngineId)]
 pub enum DiagnosticInvestigationOutcome {
     Admitted,
-    Stopped { issue: DiagnosticAnalysisIssue },
-    Captured { capture: DiagnosticCaptureRef },
+    Stopped {
+        issue: DiagnosticAnalysisIssue,
+    },
+    Refused {
+        issue: DiagnosticAnalysisIssue,
+    },
+    Captured {
+        capture: DiagnosticCaptureRef,
+        /// How often the follow-up found what it looked for in this incident. None if its report says it, or if the
+        /// read didn't see everything.
+        found: Option<u32>,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -33,13 +44,21 @@ pub struct DiagnosticInvestigationEvent<Intent> {
 }
 
 impl DiagnosticInvestigationOutcome {
-    /// Before interpreting a retained answer, a source read records only the attempt's native result.
-    pub fn source_read_state<Answer>(&self) -> crate::source_read::SourceReadStageState<Answer> {
+    /// The stage of a source read whose attempt began or stopped. A stored result says nothing until it is an answer.
+    pub fn source_read_state<Answer>(&self) -> Option<crate::source_read::SourceReadStageState<Answer>> {
         use crate::source_read::SourceReadStageState;
-        match self {
+        Some(match self {
             Self::Admitted => SourceReadStageState::Collecting,
-            Self::Captured { capture } => SourceReadStageState::Captured { capture: capture.clone() },
+            Self::Captured { .. } => return None,
             Self::Stopped { issue } => SourceReadStageState::Stopped { issue: issue.clone() },
+            Self::Refused { issue } => SourceReadStageState::Refused { issue: issue.clone() },
+        })
+    }
+
+    pub fn captured(&self) -> Option<&DiagnosticCaptureRef> {
+        match self {
+            Self::Captured { capture, .. } => Some(capture),
+            Self::Admitted | Self::Stopped { .. } | Self::Refused { .. } => None,
         }
     }
 }
@@ -53,12 +72,14 @@ impl<Intent: FocusIntent> DiagnosticInvestigationEvent<Intent> {
             DiagnosticInvestigationOutcome::Admitted => {
                 self.attempt.is_none() && self.source_work == SourceWorkState::NotStarted
             }
-            DiagnosticInvestigationOutcome::Stopped { .. } => match self.source_work {
-                SourceWorkState::NotStarted | SourceWorkState::Unconfirmed => true,
-                SourceWorkState::Quiescent => self.attempt.is_some(),
-                SourceWorkState::Active => false,
-            },
-            DiagnosticInvestigationOutcome::Captured { capture } => {
+            DiagnosticInvestigationOutcome::Stopped { .. } | DiagnosticInvestigationOutcome::Refused { .. } => {
+                match self.source_work {
+                    SourceWorkState::NotStarted | SourceWorkState::Unconfirmed => true,
+                    SourceWorkState::Quiescent => self.attempt.is_some(),
+                    SourceWorkState::Active => false,
+                }
+            }
+            DiagnosticInvestigationOutcome::Captured { capture, .. } => {
                 self.source_work == SourceWorkState::Quiescent
                     && capture.is_valid()
                     && self.attempt.as_ref().is_some_and(|attempt| {
@@ -69,12 +90,12 @@ impl<Intent: FocusIntent> DiagnosticInvestigationEvent<Intent> {
         }
     }
 
-    /// Exact immutable identity, including native accounting, outcome, attempt and the complete admitted intent.
+    /// Names the event by its accounting, outcome, attempt and the complete admitted intent.
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        crate::capture_digest(&("diagnostic-investigation-event-v1", self))
+        crate::capture_id(&("diagnostic-investigation-event-v1", self))
     }
 
     /// The preceding episode owns the question. The successor must retain the outcome of that exact attempt.
@@ -130,7 +151,7 @@ pub fn population_stage_key<Selector: Serialize>(
     if !requires_original_population || !original.is_valid() {
         return Err(culprit_model::locate_error!(invalid_page()));
     }
-    capture_digest(&("diagnostic-activity-population-stage-v1", original, selector, execution_target.telemetry_id()?))
+    capture_id(&("diagnostic-activity-population-stage-v1", original, selector, execution_target.telemetry_id()?))
 }
 
 /// A recorded execution that has aged out cannot be collected again by retrying the same question.
@@ -155,20 +176,22 @@ pub fn record_investigation_attempt<Intent: FocusIntent + Clone>(
 }
 
 /// A retained execution is itself the answer. Other captures still need analysis of their original rows.
+/// `known` is why it had no answer so far.
 pub fn primary_investigation_progress(
     is_recorded_execution: bool,
     outcome: &DiagnosticInvestigationOutcome,
+    known: Option<&DiagnosticAnalysisIssue>,
 ) -> (DiagnosticAnalysisStatus, Option<DiagnosticAnalysisIssue>) {
     match (is_recorded_execution, outcome) {
         (true, DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::NativeContextGone }) => {
             (DiagnosticAnalysisStatus::Unresolved, Some(DiagnosticAnalysisIssue::NativeContextGone))
         }
         (true, DiagnosticInvestigationOutcome::Captured { .. }) => (DiagnosticAnalysisStatus::Analyzed, None),
-        (_, DiagnosticInvestigationOutcome::Stopped { issue }) => {
+        (_, DiagnosticInvestigationOutcome::Stopped { issue } | DiagnosticInvestigationOutcome::Refused { issue }) => {
             (DiagnosticAnalysisStatus::Deferred, Some(issue.clone()))
         }
         (_, DiagnosticInvestigationOutcome::Admitted | DiagnosticInvestigationOutcome::Captured { .. }) => {
-            (DiagnosticAnalysisStatus::Collecting, None)
+            (DiagnosticAnalysisStatus::Collecting, DiagnosticAnalysisIssue::while_asked(known))
         }
     }
 }

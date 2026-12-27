@@ -11,10 +11,11 @@ use culprit_protocol::{NativeReadContext, activity::ActivityWaitOwner};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{WorkerContributionKind, WorkerStarvationEvidence};
+use super::{WorkerBlockingOwner, WorkerContributionKind, WorkerHolder, WorkerStarvationEvidence};
 
 /// Bounded Gold query detail; the entire native point remains retained and independently readable.
-pub const MAX_PRESENTED_WORKER_ACTORS: usize = (culprit_protocol::derived_diagnosis::MAX_DERIVED_QUERIES - 1) / 4;
+pub const MAX_PRESENTED_WORKER_ACTORS: usize =
+    (culprit_protocol::derived_diagnosis::participants::MAX_PARTICIPANTS - 1) / 4;
 
 /// The same source-free explanation is used by durable incident history and every Gold consumer.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -39,7 +40,7 @@ pub(crate) fn render(
     source_state: SourceState,
     evidence: WorkerStarvationEvidence<ActivityWaitOwner>,
 ) -> WorkerStarvationReport {
-    let mut mechanisms = Vec::new();
+    let mut mechanisms = Vec::from_iter(holder(&evidence));
     for kind in [
         WorkerContributionKind::AssignedParallelWorkers,
         WorkerContributionKind::PreemptiveAssignedWorkers,
@@ -94,6 +95,27 @@ pub(crate) fn summary<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> Mess
     )
 }
 
+/// The one who has the workers, or that nobody stands out. `None` if the read shows nobody's workers.
+pub(crate) fn holder<Owner: WorkerBlockingOwner>(evidence: &WorkerStarvationEvidence<Owner>) -> Option<Message> {
+    Some(match evidence.holder()? {
+        WorkerHolder::Blocker { owner, workers, total } => message!(
+            "view.worker_starvation.holder.blocker",
+            session = MessageValue::Digits(owner.session()?.id),
+            workers = workers,
+            total = total
+        ),
+        WorkerHolder::Request { request, workers, total } => message!(
+            "view.worker_starvation.holder.request",
+            session = MessageValue::Digits(request.session.id.clone()),
+            workers = workers,
+            total = total
+        ),
+        WorkerHolder::ManyRequests { requests } => {
+            message!("view.worker_starvation.holder.many", requests = requests)
+        }
+    })
+}
+
 pub(crate) fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> Vec<Message> {
     let mut reasons = vec![
         message!("view.worker_starvation.scope"),
@@ -104,8 +126,16 @@ pub(crate) fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> 
     if evidence.tasks_limited || evidence.waits_limited {
         reasons.push(message!("view.worker_starvation.limited"));
     }
+    if evidence.partly_visible {
+        reasons.push(message!("view.worker_starvation.partly_visible"));
+        reasons.push(crate::activity::reads::visibility::missing_right());
+    }
     if evidence.unassigned_threadpool_waits > 0 {
         reasons.push(message!("view.worker_starvation.unassigned", count = evidence.unassigned_threadpool_waits));
+    }
+    if let Some(longest) = evidence.longest_unassigned_wait_ms {
+        let longest = MessageValue::Duration(longest.get() as f64);
+        reasons.push(message!("view.worker_starvation.unassigned_longest", longest = longest));
     }
     if evidence.impacted_schedulers.is_empty() {
         reasons.push(message!("view.worker_starvation.scheduler_unknown"));
@@ -152,12 +182,15 @@ mod tests {
             assigned_workers: 0,
             observed_threadpool_waits: 1,
             unassigned_threadpool_waits: 1,
+            longest_unassigned_wait_ms: None,
             affected_requests: vec![],
             impacted_schedulers: vec![],
+            request_workers: vec![],
             contributions: vec![],
             blocking: vec![],
             tasks_limited: true,
             waits_limited: false,
+            partly_visible: false,
             unqualified_requests: 1,
             unverified_worker_bindings: 0,
         }
@@ -199,6 +232,16 @@ mod tests {
         let partial = ReportText::from(message!("view.worker_starvation.partial"));
         assert!(limits(SourceState::Partial).contains(&partial));
         assert!(!limits(SourceState::Collected).contains(&partial));
+    }
+
+    #[test]
+    fn a_part_of_the_workers_is_named_with_the_right_that_shows_them_all() {
+        let mut evidence = partial_actor_evidence();
+        let part = message!("view.worker_starvation.partly_visible");
+        let right = crate::activity::reads::visibility::missing_right();
+        assert!(!limitations(&evidence).contains(&part) && !limitations(&evidence).contains(&right));
+        evidence.partly_visible = true;
+        assert!(limitations(&evidence).contains(&part) && limitations(&evidence).contains(&right));
     }
 
     #[test]

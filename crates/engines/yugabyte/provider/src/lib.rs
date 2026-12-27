@@ -1,10 +1,14 @@
 //! Native YSQL catalogs and DocDB measurements, sharing only PostgreSQL wire transport and SQL execution.
+mod approval;
 mod collect;
 #[cfg(test)]
 mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+#[cfg(test)]
+#[path = "../../../../../tests/support/leaving.rs"]
+mod leaving;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
 use culprit_yugabyte_knowledge::reads::{history, probe, trust};
 pub use native_plan::YugabytePlan;
@@ -13,6 +17,7 @@ mod progress;
 mod read;
 #[cfg(test)]
 mod row;
+pub mod safety;
 mod sessions;
 pub use culprit_yugabyte_knowledge::scan_sources as sources;
 mod telemetry;
@@ -41,7 +46,8 @@ use culprit_model::{
 };
 use culprit_model::{ErrorCode, Profile};
 use culprit_pgwire_host::{BorrowedQuery, Connector, INTERACTIVE, SqlExecutor};
-use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec, query_definitions::seen::SeenStatements};
+use culprit_read::LastRead;
 use culprit_yugabyte_knowledge::interactive::{YsqlProgress, YsqlSessions};
 use culprit_yugabyte_knowledge::scan::YugabyteAcquisition;
 
@@ -64,6 +70,10 @@ pub struct YugabyteProvider {
     connector: Connector,
     execution: SqlExecutor,
     environment: Environment,
+    last_statements: paged::LastStatements,
+    last_blockers: telemetry::activity::LastBlockers,
+    /// What the reads before have learned, wherever the host keeps it.
+    seen: LastRead<dyn SeenStatements>,
 }
 
 impl YugabyteProvider {
@@ -85,6 +95,9 @@ impl YugabyteProvider {
             execution: SqlExecutor::with_connector(&spec, connector.clone()),
             connector,
             environment: spec.environment,
+            last_statements: Default::default(),
+            last_blockers: Default::default(),
+            seen: Default::default(),
         })
     }
 
@@ -148,6 +161,21 @@ impl YugabyteProvider {
 
     pub fn source_shutdown(&self) -> SourceShutdown {
         self.connector.source_shutdown()
+    }
+
+    pub fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.connector.journal_sessions(journal);
+    }
+
+    pub fn remember_statements(&self, seen: std::sync::Arc<dyn SeenStatements>) {
+        self.seen.set(seen);
+    }
+
+    pub async fn lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        self.connector.check_lost_read(sessions).await
     }
 
     pub async fn probe(&self) -> Result<ServerInfo> {
@@ -229,6 +257,7 @@ impl YugabyteProvider {
     }
 }
 
+pub use approval::ReadApproval;
 pub use culprit_yugabyte_knowledge::paged_capture::{PageRead, SchemaRead};
 pub use culprit_yugabyte_knowledge::reads::recipes;
 pub use paged::PageReader;
@@ -236,11 +265,17 @@ pub use progress::ProgressReader;
 pub use telemetry::activity::ActivityReader;
 pub use telemetry::operational::OperationalReader;
 impl YugabyteProvider {
-    pub fn read_page_stream(&self, read: PageRead, budget: &culprit_protocol::CollectionBudget) -> PageReader {
-        PageReader::new(self.connector.clone(), read, budget)
+    pub fn read_page_stream(
+        &self,
+        read: PageRead,
+        budget: &culprit_protocol::CollectionBudget,
+        approval: ReadApproval,
+    ) -> PageReader {
+        PageReader::new(self.connector.clone(), read, budget, approval, self.last_statements.clone(), self.seen.get())
     }
-    pub fn read_activity(&self, budget: &culprit_protocol::CollectionBudget) -> ActivityReader {
-        ActivityReader::new(self.connector.clone(), budget)
+    pub fn read_activity(&self, budget: &culprit_protocol::CollectionBudget, approval: ReadApproval) -> ActivityReader {
+        let last = self.last_blockers.clone();
+        ActivityReader::new(self.connector.clone(), budget, approval, last, self.seen.get())
     }
     pub fn read_progress(
         &self,
@@ -249,8 +284,12 @@ impl YugabyteProvider {
     ) -> ProgressReader {
         ProgressReader::new(self.connector.clone(), origin, budget)
     }
-    pub fn read_operational(&self, budget: &culprit_protocol::CollectionBudget) -> OperationalReader {
-        OperationalReader::new(self.connector.clone(), budget)
+    pub fn read_operational(
+        &self,
+        budget: &culprit_protocol::CollectionBudget,
+        approval: ReadApproval,
+    ) -> OperationalReader {
+        OperationalReader::new(self.connector.clone(), budget, approval)
     }
 }
 

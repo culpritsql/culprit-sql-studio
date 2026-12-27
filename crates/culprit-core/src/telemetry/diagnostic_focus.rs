@@ -8,14 +8,10 @@ pub use analysis::ReferencedObservation;
 pub(crate) use analysis::{FocusedAnalysis, FocusedAnalysisInput};
 mod blocking;
 mod current_request_work;
-mod mssql;
+mod own_answer;
 pub use blocking::analyze_diagnostic_blocking;
 pub use current_request_work::analyze_diagnostic_current_request_work;
-pub(crate) use mssql::MssqlFocusFact;
-pub use mssql::{
-    analyze_diagnostic_compilation_admission, analyze_diagnostic_memory, analyze_diagnostic_page_task_holders,
-    analyze_diagnostic_page_wait, analyze_diagnostic_page_writers,
-};
+pub use own_answer::analyze_diagnostic_own_answer;
 
 pub type DiagnosticFocusUpdate = culprit_protocol::diagnostic_revision::DiagnosticCommit<
     crate::telemetry::DiagnosticEpisode,

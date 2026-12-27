@@ -1,12 +1,16 @@
 //! Selected-database catalog facts retain their native clock and scope independently of current scan ownership.
 use crate::{
-    facts::{MssqlFact, snapshot::SnapshotSample},
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, SnapshotSample},
+    },
     operations::current::points::CurrentPoint,
 };
 use culprit_model::{Error, Result, StateSourceCoverage, plan::digest, time::ObservationBounds};
 use culprit_protocol::captured_snapshot::OperationalSource;
 use culprit_protocol::source_observation::CollectionSource;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
+use culprit_protocol::{own_rows::HostRow, saved_report::OwnRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -22,23 +26,34 @@ pub use integrity::IntegrityCheck;
 pub use replica_role::{MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable};
 pub use report::{DatabasePropertiesReport, DatabasePropertyField, explain, missing_original};
 
-/// Independent observations from the database property and session encryption reads.
+/// Independent observations from the database property, session encryption and audit reads.
 pub struct DatabasePosture {
     pub unencrypted_sessions: Option<u64>,
+    pub auditing_enabled: Option<bool>,
     pub integrity_check: Option<IntegrityCheck>,
 }
 
 impl DatabasePosture {
-    pub fn observed(unencrypted_sessions: Option<u64>, integrity_check: Option<IntegrityCheck>) -> Option<Self> {
-        (unencrypted_sessions.is_some() || integrity_check.is_some())
-            .then_some(Self { unencrypted_sessions, integrity_check })
+    pub fn observed(
+        unencrypted_sessions: Option<u64>,
+        auditing_enabled: Option<bool>,
+        integrity_check: Option<IntegrityCheck>,
+    ) -> Option<Self> {
+        (unencrypted_sessions.is_some() || auditing_enabled.is_some() || integrity_check.is_some()).then_some(Self {
+            unencrypted_sessions,
+            auditing_enabled,
+            integrity_check,
+        })
     }
 
     pub fn snapshot(&self) -> culprit_model::PostureSnapshot {
-        let mut posture =
-            culprit_model::PostureSnapshot { unencrypted_sessions: self.unencrypted_sessions, ..Default::default() };
+        let mut posture = culprit_model::PostureSnapshot {
+            unencrypted_sessions: self.unencrypted_sessions,
+            auditing_enabled: self.auditing_enabled,
+            ..Default::default()
+        };
         if let Some(check) = self.integrity_check {
-            check.record(&mut posture);
+            posture.record(check.reading());
         }
         posture
     }
@@ -351,11 +366,24 @@ impl DatabasePropertiesRead {
         Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row>> + 'row,
     {
         let (coverage, observation) = DatabasePropertiesObservation::recorded(source, rows)?;
-        let context = ObservationReadContext::Native { context: Box::new(source.operational_context()?) };
+        Self::at(source.operational_context()?, coverage, observation, read_complete)
+    }
+
+    pub fn from_read<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<Self> {
+        let (coverage, observation) = DatabasePropertiesObservation::lent(read)?;
+        Self::at(read.context.clone(), coverage, observation, read.is_complete())
+    }
+
+    fn at(
+        context: NativeReadContext,
+        source: StateSourceCoverage,
+        observation: Option<DatabasePropertiesObservation>,
+        read_complete: bool,
+    ) -> Result<Self> {
         let read = Self {
-            target: source.target_partition().0.clone(),
-            context,
-            source: coverage,
+            target: context.target.clone(),
+            context: ObservationReadContext::Native { context: Box::new(context) },
+            source,
             observation: observation.map(Box::new),
             read_complete,
         };

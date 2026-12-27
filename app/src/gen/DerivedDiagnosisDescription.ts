@@ -7,14 +7,28 @@ import type { DerivedDiagnosisCounts } from "./DerivedDiagnosisCounts";
 import type { DerivedDisplayContext } from "./DerivedDisplayContext";
 import type { DerivedFindingEvaluations } from "./DerivedFindingEvaluations";
 import type { DerivedInputReference } from "./DerivedInputReference";
+import type { DerivedLeftOut } from "./DerivedLeftOut";
 import type { DerivedOutputCoverageSet } from "./DerivedOutputCoverageSet";
 
 export type DerivedDiagnosisDescription = { analysis_id: string, analyzer: ComponentVersion, rules_version: string, language: string, 
 /**
  * Explicitly approved labels remain available even when evaluation emits no rows.
  */
-display: DerivedDisplayContext, recorded_at: string, observed_from: string, observed_until: string, inputs: Array<DerivedInputReference>, origin: AnalysisOrigin, 
+display: DerivedDisplayContext, recorded_at: string, 
+/**
+ * When it happened: the server's time of what was judged. Older captures that it's compared with don't move it. Only
+ * with [`DerivedContextIssue::UnknownServerTime`], it's the time of the read.
+ */
+observed_from: string, observed_until: string, 
+/**
+ * When the collector read what was judged, which says how fresh the answer is.
+ */
+judged_read_from: string, judged_read_until: string, inputs: Array<DerivedInputReference>, origin: AnalysisOrigin, 
 /**
  * Completeness of the explicitly selected original inputs, never a healthy native population verdict.
  */
-input_read_complete: boolean, counts: DerivedDiagnosisCounts, output_coverage: DerivedOutputCoverageSet, finding_evaluations: DerivedFindingEvaluations, change_evaluations: Array<DerivedChangeEvaluation>, context_issues: Array<DerivedContextIssue>, };
+input_read_complete: boolean, counts: DerivedDiagnosisCounts, output_coverage: DerivedOutputCoverageSet, finding_evaluations: DerivedFindingEvaluations, change_evaluations: Array<DerivedChangeEvaluation>, context_issues: Array<DerivedContextIssue>, 
+/**
+ * What the analysis found and couldn't save.
+ */
+left_out?: DerivedLeftOut, };

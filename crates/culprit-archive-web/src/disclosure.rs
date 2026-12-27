@@ -50,8 +50,11 @@ pub(crate) fn export_diff(request: ExportDiffBody, roster: &Roster) -> Result<cu
     )
 }
 
-pub(crate) fn schema(schema: &mut culprit_core::WindowSchemaCatalog) {
-    schema.redact_unauthenticated();
+/// The tables and indexes of a window, masked as in a shared scan of their engine.
+pub(crate) fn schema(schema: &mut culprit_core::WindowSchemaCatalog, roster: &Roster) -> Result<()> {
+    let owner = roster.require(&schema.engine)?;
+    schema.redact_for_sharing(owner.grammar());
+    Ok(())
 }
 
 pub(super) fn verify_blocking_targets(

@@ -8,6 +8,7 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::operational_history::OperationalChange;
 use culprit_mysql_knowledge::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT};
+use culprit_mysql_knowledge::own_histories::MysqlChange;
 use culprit_protocol::SourcePartition;
 
 fn history_length(second: u32, length: u64, limit: Option<u64>, instance: &str, complete: bool) -> Frame {
@@ -82,12 +83,17 @@ async fn undo_history_must_cross_the_same_native_target_on_the_same_instance_and
         history_length(22, 12, Some(3), "second", true),
     ];
     let mut previous = None;
+    let mut opened = None;
+    // The incident goes on with the second read above the limit. Without a limit nobody can tell, and two reads below it end
+    // the incident.
+    let later =
+        [(2, DiagnosticLifecycle::Active), (3, DiagnosticLifecycle::Uncertain), (5, DiagnosticLifecycle::Resolved)];
     for (index, frame) in frames.into_iter().enumerate() {
         let capture = history.capture(frame).await;
         let revisions = history.analyze_and_replay(&capture).await;
         if index == 1 {
             let [revision] = revisions.as_slice() else { panic!("expected one purge target crossing") };
-            let Some(CounterIncidentInterval::MysqlOperational(OperationalChange::PurgeBacklog(change))) =
+            let Some(CounterIncidentInterval::Mysql(MysqlChange::Operational(OperationalChange::PurgeBacklog(change)))) =
                 revision.episode.signal.counter_interval()
             else {
                 panic!("expected purge history")
@@ -97,6 +103,10 @@ async fn undo_history_must_cross_the_same_native_target_on_the_same_instance_and
             assert_eq!(change.after.history_length.get(), cap + 1);
             assert_eq!(revision.episode.scope.measurement_scope, MeasurementScope::Server);
             assert!(revision.inputs.contains(&change.before.reference));
+            opened = Some(revision.episode.id.clone());
+        } else if let Some((_, lifecycle)) = later.iter().find(|(at, _)| *at == index) {
+            let [revision] = revisions.as_slice() else { panic!("the same incident at {index}") };
+            assert_eq!((&revision.episode.lifecycle, Some(&revision.episode.id)), (lifecycle, opened.as_ref()));
         } else {
             assert!(revisions.is_empty(), "unexpected incident at {index}");
         }

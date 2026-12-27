@@ -122,7 +122,7 @@ fn the_parts_of_a_count_give_the_row_that_sql_server_makes_of_them() {
         ],
     );
     let QueryStoreFragment::QueryWaits(row) = &count else { panic!("a wait count") };
-    assert_eq!(row.total, MeasurementValue::count(5_102));
+    assert_eq!(row.total, Some(MeasurementValue::count(5_102)));
     near(row.average, Some(1_020.4));
     near(row.standard_deviation, Some(1_264.766_239_271_115_2));
     assert_eq!(row.last, Some(MeasurementValue::count(0)));
@@ -178,8 +178,17 @@ fn what_the_parts_do_not_say_together_is_unavailable() {
         assert_eq!(row.average.is_some(), !last, "{row:?}");
         assert_eq!(row.standard_deviation.is_some(), !last, "{row:?}");
         assert_eq!(row.last.is_some(), last, "{row:?}");
-        assert!(row.total.integer().unwrap() >= 20);
+        assert!(row.total.as_ref().unwrap().integer().unwrap() >= 20);
     }
+}
+
+#[test]
+fn a_total_that_one_part_lacks_is_unknown_for_the_count() {
+    let known = wait(20, 10.0, 15, 5.0);
+    let lacking = replace(&known, &[("total_query_wait_time_ms", Val::Int(-1))]);
+    let QueryStoreFragment::QueryWaits(row) = sum(QueryWaits, [&known, &lacking]) else { panic!("a wait count") };
+    assert_eq!((row.total, row.average), (None, None));
+    assert_eq!(row.maximum, Some(MeasurementValue::count(15)));
 }
 
 #[test]

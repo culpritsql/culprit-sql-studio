@@ -7,7 +7,7 @@ use crate::{Applicability, CheckDecl, SharedCheck};
 use culprit_model::{
     QueryFamilyGrouping,
     finding::{Category, ElapsedTimeExplanation},
-    i18n::Message,
+    i18n::{Message, MessageValue},
     message,
 };
 
@@ -28,7 +28,7 @@ pub const fn fewest_copies(grouping: QueryFamilyGrouping) -> f64 {
 pub fn families_left_out(grouping: QueryFamilyGrouping, copies: impl ExactSizeIterator<Item = f64>) -> Option<Message> {
     let full = copies.len() >= FAMILIES_READ;
     (full && copies.min_by(f64::total_cmp) >= Some(fewest_copies(grouping)))
-        .then(|| message!("evidence.families_left_out", count = FAMILIES_READ.to_string()))
+        .then(|| message!("evidence.families_left_out", count = MessageValue::Count(FAMILIES_READ as f64)))
 }
 
 /// The subject of the check's finding about the whole plan cache. Nobody can judge that one without the cache's totals.
@@ -40,6 +40,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::QueryFamily,
         Category::Queries,
+        crate::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::FamiliesOrPlanCache)],
         || crate::CheckText {
             title: culprit_model::t!("check.query_family.info.title"),
@@ -91,5 +92,7 @@ mod tests {
             assert!(!left_out(grouping, 15, fewest));
         }
         assert!(families_left_out(QueryFamilyGrouping::CachedStatements, std::iter::empty()).is_none());
+        let said = families_left_out(QueryFamilyGrouping::CachedStatements, [500.0; 16].into_iter()).unwrap();
+        assert_eq!(crate::test_support::unsorted_in(&said), Vec::<String>::new());
     }
 }

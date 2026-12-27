@@ -23,7 +23,7 @@ fn snapshot(name: &str) -> Snapshot {
 fn ten_days(mut s: Snapshot) -> Snapshot {
     s.server.started_at = Some("2026-10-01T12:00:00Z".into());
     s.taken_at = "2026-10-11T12:00:00Z".into();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     crate::check_analysis::counter_age::digests_counted_since_the_start(&mut s);
     s
 }
@@ -182,7 +182,7 @@ fn mysql_rows_read_without_an_index_count_as_full_reads() {
     let t = s.tables.iter_mut().find(|t| t.rows.unwrap_or(0.0) >= 50_000.0).expect("a large table");
     t.name = "events".into();
     t.seq_scans = None;
-    t.seq_rows_read = Some(t.rows.unwrap() * 2000.0);
+    t.seq_rows_read = Some(t.rows.unwrap() * 20_000.0);
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1343,6 +1343,9 @@ fn an_index_that_lacks_only_the_range_is_named() {
     assert!(fix.summary.contains("does not establish enough measured work"));
 }
 
+/// What a fix that builds an index says before everything else.
+const LOOK_FOR_A_BUILD: &str = "SQL Server doesn't list an index until it's built";
+
 // A widen rebuilds an existing index under its own name: the verify names it, not "the new index".
 #[test]
 fn a_widen_is_verified_on_the_index_it_rebuilds() {
@@ -1355,11 +1358,13 @@ fn a_widen_is_verified_on_the_index_it_rebuilds() {
     };
     let f = report.findings.iter().find(|f| f.id == ASKED).expect("the request");
     assert!(super::granted_fix(&report.snapshot.server.engine, f).unwrap().contains("DROP_EXISTING"), "{:?}", f.fix);
+    let [look, verify @ ..] = &f.verify[..] else { panic!("nothing to verify") };
+    assert!(look.starts_with(LOOK_FOR_A_BUILD), "{look}");
     assert_eq!(
-        f.verify,
-        vec![
-            "After testing the rebuild of ix_support_tickets_open, capture a newly compiled plan under representative load. A stored suggestion can remain in old plan XML.".to_string(),
-            "Check whether the queries listed here use ix_support_tickets_open and compare reads and execution time under equivalent parameters and load, including index storage and write cost.".to_string(),
+        verify,
+        [
+            "After testing the rebuild of ix_support_tickets_open, capture a newly compiled plan under representative load. A stored suggestion can remain in old plan XML.",
+            "Check whether the queries listed here use ix_support_tickets_open and compare reads and execution time under equivalent parameters and load, including index storage and write cost.",
         ]
     );
     let advice = {
@@ -1649,12 +1654,11 @@ fn a_low_azure_score_gives_way_to_a_heavy_statement_on_its_keys() {
         heavy.summary
     );
     assert!(heavy.queries.iter().any(|q| q.id == "777"), "{:?}", heavy.queries);
+    let [look, verify] = &heavy.verify[..] else { panic!("{:#?}", heavy.verify) };
+    assert!(look.starts_with(LOOK_FOR_A_BUILD), "{look}");
     assert_eq!(
-        heavy.verify,
-        vec![
-            "Re-scan a day later: the recommendation is gone, and query 777 reads far fewer than 750 pages a run."
-                .to_string()
-        ]
+        verify,
+        "Re-scan a day later: the recommendation is gone, and query 777 reads far fewer than 750 pages a run."
     );
 
     // A statement on the keys that takes little time doesn't outweigh Azure's score; and its runs, measured fast,

@@ -5,7 +5,7 @@ use crate::request_work::compiler::{
     CompilationWaitRequest, CompilerGatewayFacts, CompilerParticipants, CompilerWaiterObservation,
     MAX_FOCUSED_COMPILER_GATEWAYS,
 };
-use culprit_model::{NativeIdentity, ObservationBounds, Result, native_counters::NativeCounterSet};
+use culprit_model::{ObservationBounds, Result, native_counters::NativeCounterSet};
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, request_work::RequestOrigin};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -19,6 +19,14 @@ use ts_rs::TS;
 pub struct CompilationAdmissionReport {
     pub observation: DiagnosticEvidenceRef,
     pub gateways: Vec<DiagnosticEvidenceRef>,
+}
+
+/// A row of an answer about the compile gateways: the waiting request, or one of the gateways.
+pub fn is_compiler_receipt(reference: &DiagnosticEvidenceRef) -> bool {
+    reference.is_valid()
+        && reference.row_ordinal as usize <= MAX_FOCUSED_COMPILER_GATEWAYS
+        && matches!(&reference.native_key, NativeRecordIdentity::Operational { source, .. }
+            if source == COMPILATION_GATEWAYS.id)
 }
 
 impl CompilationAdmissionReport {
@@ -66,7 +74,7 @@ impl<Request> CompilerInput<'_, Request> {
 pub struct CompilerPoint<'a> {
     waiter: Option<RequestOrigin<'a>>,
     bounds: ObservationBounds,
-    gateways: &'a [NativeIdentity],
+    gateways: u32,
 }
 
 impl<'a> CompilerPoint<'a> {
@@ -75,15 +83,13 @@ impl<'a> CompilerPoint<'a> {
         from: &str,
         until: &str,
         expects_waiter: bool,
-        gateways: &'a [NativeIdentity],
+        gateways: u32,
     ) -> Option<Self> {
-        let mut identities = BTreeSet::new();
         if matched.is_some_and(|origin| {
             origin.target.engine() != crate::ID || ObservationBounds::new(origin.observed_at, from).is_none()
         }) || expects_waiter && matched.is_none()
-            || !expects_waiter && !gateways.is_empty()
-            || gateways.len() > MAX_FOCUSED_COMPILER_GATEWAYS
-            || !gateways.iter().all(|identity| identity.is_valid() && identities.insert(identity))
+            || !expects_waiter && gateways > 0
+            || gateways as usize > MAX_FOCUSED_COMPILER_GATEWAYS
         {
             return None;
         }
@@ -97,7 +103,7 @@ impl<'a> CompilerPoint<'a> {
             CompilerInput::Waiter(waiter) => {
                 waiter.is_valid()
                     && waiter.request.key() == original.actor
-                    && waiter.request.statement_identity() == original.statement_identity
+                    && original.work().goes_on_as(waiter.request.work())
                     && original
                         .target
                         .database()
@@ -105,7 +111,7 @@ impl<'a> CompilerPoint<'a> {
                     && self.bounds.contains(&waiter.observed_at)
             }
             CompilerInput::Gateway(counters) => {
-                self.gateways.contains(&counters.identity) && CompilerGatewayFacts::from_counters(counters).is_ok()
+                self.gateways > 0 && CompilerGatewayFacts::from_counters(counters).is_ok()
             }
         }
     }
@@ -125,7 +131,7 @@ impl<'a> CompilerPoint<'a> {
         let mut gateways = Vec::new();
         for (index, row) in rows.into_iter().enumerate() {
             let (reference, input) = row?;
-            if index > self.gateways.len() || !self.accepts(&input) {
+            if index > self.gateways as usize || !self.accepts(&input) {
                 return Err(invalid());
             }
             input.record(&mut participants);
@@ -153,26 +159,17 @@ mod tests {
     const AT: &str = "2099-01-01T00:00:00Z";
 
     #[test]
-    fn a_point_names_each_gateway_once_and_no_more_than_were_read() {
+    fn a_point_has_gateways_only_beside_the_request_that_waits_for_them() {
         let focus = writer().0.waiter.participant;
         let origin = focus.request_origin();
-        let accepted = |matched: bool, expects_waiter, gateways: &[NativeIdentity]| {
+        let accepted = |matched: bool, expects_waiter, gateways| {
             CompilerPoint::new(matched.then_some(origin), AT, AT, expects_waiter, gateways).is_some()
         };
-        let mut gateways: Vec<_> =
-            (0..MAX_FOCUSED_COMPILER_GATEWAYS).map(|gateway| NativeIdentity::new(gateway.to_string())).collect();
-        assert!(accepted(true, true, &gateways));
-        assert!(!accepted(true, false, &gateways), "gateways are read only beside the request that waits for them");
-        assert!(accepted(true, false, &[]) && accepted(false, false, &[]));
-        assert!(!accepted(false, true, &[]), "nobody can wait in a read of another server");
-
-        gateways[1] = gateways[0].clone();
-        assert!(!accepted(true, true, &gateways));
-        gateways[1] = NativeIdentity::new("");
-        assert!(!accepted(true, true, &gateways));
-        gateways[1] = NativeIdentity::new("1");
-        gateways.push(NativeIdentity::new("one more"));
-        assert!(!accepted(true, true, &gateways));
-        assert!(CompilerPoint::new(Some(origin), "2000-01-01T00:00:00Z", AT, true, &[]).is_none(), "read before it");
+        let most = MAX_FOCUSED_COMPILER_GATEWAYS as u32;
+        assert!(accepted(true, true, most) && !accepted(true, true, most + 1));
+        assert!(!accepted(true, false, 1), "gateways are read only beside the request that waits for them");
+        assert!(accepted(true, false, 0) && accepted(false, false, 0));
+        assert!(!accepted(false, true, 0), "nobody can wait in a read of another server");
+        assert!(CompilerPoint::new(Some(origin), "2000-01-01T00:00:00Z", AT, true, 0).is_none(), "read before it");
     }
 }

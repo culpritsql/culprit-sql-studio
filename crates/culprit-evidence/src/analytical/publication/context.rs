@@ -2,7 +2,9 @@
 use crate::delivery::range::{RangeDomain, RangeManifest};
 use culprit_model::{Result, SourceContinuity, error_detail::DeliveryProblem};
 use culprit_protocol::{
-    CollectionTarget, DatasetFields, SourcePartition, TelemetryRange, source_observation::SourceObservationEnvelope,
+    CollectionTarget, DatasetFields, SourcePartition, TelemetryRange,
+    derived_diagnosis::{DerivedDiagnosisDescription, JUDGED_INPUT},
+    source_observation::SourceObservationEnvelope,
 };
 use serde_json::{Value, json};
 
@@ -67,6 +69,50 @@ pub struct OptionalDimensions {
     pub dataset: Value,
     #[serde(skip_serializing_if = "Value::is_null")]
     pub investigation: Value,
+    /// Only the publication has these. The rows of an analysis carry them from its description.
+    #[serde(skip)]
+    pub analysis: PublishedAnalysis,
+}
+
+/// What the publication of an analysis says without its description: the labels, which read it judged, until when that
+/// read lasted, what it could judge, and which rules made it when. A view that looks for one analysis among many doesn't
+/// open the others for it.
+/// All are null for a read of a database.
+#[derive(Clone, Debug, Default)]
+pub struct PublishedAnalysis {
+    pub connection_alias: Value,
+    pub database_name: Value,
+    pub environment: Value,
+    pub judged_source_id: Value,
+    pub judged_read_until: Value,
+    pub output_coverage: Value,
+    pub analysis_id: Value,
+    pub recorded_at: Value,
+    pub analyzer: Value,
+    pub rules_version: Value,
+    /// A finding that one of these checks doesn't list isn't there.
+    pub conclusive_checks: Value,
+}
+
+impl PublishedAnalysis {
+    fn of(description: &DerivedDiagnosisDescription) -> Result<Self> {
+        let judged = description.inputs.get(usize::from(JUDGED_INPUT)).ok_or_else(|| {
+            culprit_model::locate_error!(DeliveryProblem::Integrity.error(), "evidence.capture_context.judged_read")
+        })?;
+        Ok(Self {
+            connection_alias: json!(description.display.connection_alias),
+            database_name: json!(description.display.database_name),
+            environment: json!(description.display.environment),
+            judged_source_id: json!(judged.capture.source_scope_id),
+            judged_read_until: json!(description.judged_read_until),
+            output_coverage: json!(description.output_coverage),
+            analysis_id: json!(description.analysis_id),
+            recorded_at: json!(description.recorded_at),
+            analyzer: json!(description.analyzer),
+            rules_version: json!(description.rules_version),
+            conclusive_checks: json!(description.finding_evaluations.conclusive_checks(description.left_out.as_ref())),
+        })
+    }
 }
 
 impl OptionalDimensions {
@@ -100,6 +146,7 @@ impl OptionalDimensions {
             Env::DerivedDiagnosis(description) => {
                 self.observed_from = json!(description.observed_from);
                 self.observed_until = json!(description.observed_until);
+                self.analysis = PublishedAnalysis::of(description)?;
             }
             Env::Diagnostics(description) => self.diagnostic = description.published_context()?,
             Env::QueryHistory(_) => (),

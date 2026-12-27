@@ -16,7 +16,7 @@ fn batch() -> PopulationSnapshots {
     ));
     let catalog = RuntimePopulationCatalog {
         membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
-        source: crate::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         partitioned: true,
         requires_selection: true,
         populations: ["1", "7"]

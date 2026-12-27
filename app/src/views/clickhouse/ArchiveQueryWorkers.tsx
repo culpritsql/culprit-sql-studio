@@ -12,6 +12,7 @@ import { bytes, count, duration } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { Id } from "../../components/ui/Id";
 import { queryRef } from "./query-ref";
+import { clickHouseCaptures } from "./recorded-captures";
 
 type ArchiveMember = { id: string; label: string; selector: PublishedResourceSelector };
 type MemberResult = {
@@ -46,7 +47,7 @@ export function ArchiveQueryWorkers({
   publications,
   read,
 }: ArchiveLookupProps) {
-  const requests = coordinatorExecutions(report.telemetry?.clickhouse ?? []);
+  const requests = coordinatorExecutions(clickHouseCaptures(report.telemetry));
   const [index, setIndex] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
   const [results, setResults] = useState<MemberResult[]>([]);
@@ -68,7 +69,7 @@ export function ArchiveQueryWorkers({
         const visited = await read(member.selector, owner.signal);
         if (owner.signal.aborted) return;
         const evidence = workerEvidence(
-          visited.telemetry?.clickhouse ?? [],
+          clickHouseCaptures(visited.telemetry),
           original,
           visited.discovery_complete && visited.gaps.length === 0,
         );

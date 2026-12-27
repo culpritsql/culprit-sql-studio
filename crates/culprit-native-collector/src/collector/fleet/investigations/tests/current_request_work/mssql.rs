@@ -11,7 +11,7 @@ use culprit_protocol::{
 
 fn original_activity() -> Frame {
     let (detail, _) = mssql_current_work_evidence(MssqlWorkCase::Observed);
-    let (_, _, result) = detail.observation.current_request_work_result().unwrap();
+    let (_, result) = detail.observation.current_request_work_result().unwrap();
     let focus = result.focus.as_ref().unwrap();
     let source = CollectionDescription {
         target: focus.target.clone(),
@@ -27,22 +27,21 @@ fn original_activity() -> Frame {
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(focus.source.clone(), 1),
         }),
     };
     let mut original = focus.original.clone();
-    original.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+    original.elapsed_ms = Some(culprit_model::Counter::new(420_000));
     original.state = "running".into();
     original.idle = false;
     Frame { source, records: vec![TelemetryRecord::Activity(Box::new(original))] }
 }
 fn current_frame(focus: &ActivityRequestFocus, case: MssqlWorkCase) -> Frame {
     let (mut source, records) = mssql_current_work_evidence(case);
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
-    } = &mut source.observation
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. } =
+        &mut source.observation
     else {
         panic!()
     };
@@ -107,6 +106,7 @@ async fn unobserved_mssql_request_is_persisted_as_unknown_evidence_without_endin
     assert_eq!(runtime.native_calls(), calls);
 }
 
-mod execution_profiles;
+pub(in crate::collector::fleet::investigations::tests) mod ended;
+pub(in crate::collector::fleet::investigations::tests) mod execution_profiles;
 mod profile_preference;
-mod relational_inputs;
+pub(in crate::collector::fleet::investigations::tests) mod relational_inputs;

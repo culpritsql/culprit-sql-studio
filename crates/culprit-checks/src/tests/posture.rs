@@ -1,4 +1,7 @@
-use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings_prepared, run, severity};
+use culprit_check_kit::{
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+    test_support::{ScanFixture, assert_reports, findings_prepared, profile::PROFILE, run, severity},
+};
 use culprit_model::{Environment, PostureSnapshot, Severity};
 
 use crate::posture::{self, PostureInput};
@@ -18,7 +21,7 @@ macro_rules! posture {
 fn posture_checks_report() {
     assert_reports(
         "audit-disabled:orders",
-        Severity::Medium,
+        Severity::Low,
         posture!(audit_disabled, Production, auditing_enabled: false),
     );
     assert_reports(
@@ -48,6 +51,27 @@ fn posture_checks_report() {
     );
 }
 
+/// How to turn an audit log on differs by engine. One that names no way gets no advice, not another engine's.
+#[test]
+fn each_engine_says_how_it_audits() {
+    static AUDITED: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        audit_log: Some(culprit_model::catalog_key!("check.audit_disabled.verify")),
+        ..EngineAnalysisPolicy::default_for(PROFILE.id)
+    };
+    let fix = |owner| {
+        let fixture = ScanFixture::healthy().admit().with_policies(AnalysisPolicies::new([owner]).unwrap());
+        let seen = PostureSnapshot { auditing_enabled: Some(false), ..Default::default() };
+        let found = findings_prepared(&fixture, |fixture| {
+            run(fixture, &posture::audit_disabled::bind(PostureInput::bind(fixture.base(), Some(&seen))))
+        });
+        let [finding] = <[_; 1]>::try_from(found).unwrap();
+        finding.fix.map(|fix| fix.summary)
+    };
+    static SILENT: EngineAnalysisPolicy = EngineAnalysisPolicy::default_for(PROFILE.id);
+    assert_eq!(fix(&AUDITED), Some(culprit_model::t!("check.audit_disabled.verify")));
+    assert_eq!(fix(&SILENT), None);
+}
+
 /// The database's age must not read as the time since a check.
 #[test]
 fn a_database_without_a_recorded_check_is_told_so() {
@@ -56,6 +80,19 @@ fn a_database_without_a_recorded_check_is_told_so() {
     assert_eq!(finding.title, "No integrity check is recorded for orders");
     assert!(finding.summary.contains("which is 400 days old"), "{}", finding.summary);
     assert_eq!(finding.metrics[0].label, "Database age");
+}
+
+/// The server never says so by itself, so this is all that a person can read about it.
+#[test]
+fn pages_without_a_checksum_are_told_and_never_called_overdue() {
+    assert!(posture!(integrity_check_overdue, Production, page_checksums: true).is_empty());
+    let found = posture!(integrity_check_overdue, Production, page_checksums: false);
+    let [finding] = found.as_slice() else { panic!("{found:?}") };
+    assert_eq!(
+        (finding.severity, finding.title.as_str()),
+        (Severity::Low, "Nobody would notice a damaged page of orders")
+    );
+    assert!(finding.metrics.is_empty());
 }
 
 /// Each row is a rule's last value that is fine and the first that isn't, in production and in development.
@@ -71,7 +108,7 @@ fn posture_is_graded_by_age_and_environment() {
     }
 
     assert_eq!(graded!(audit_disabled, auditing_enabled: true), [None, None]);
-    assert_eq!(graded!(audit_disabled, auditing_enabled: false), [Some(Medium), Some(Low)]);
+    assert_eq!(graded!(audit_disabled, auditing_enabled: false), [Some(Low), Some(Low)]);
     assert_eq!(graded!(password_auth_enabled, password_auth_enabled: false), [None, None]);
     assert_eq!(graded!(password_auth_enabled, password_auth_enabled: true), [Some(Medium), Some(Low)]);
     assert_eq!(graded!(public_endpoint, public_network_access: false), [None, None]);

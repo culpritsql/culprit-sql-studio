@@ -1,6 +1,7 @@
 //! Controlled native facts test structural retention; the fixture issues no archive authentication.
-use crate::analysis::labelled::captured_coverage;
 use crate::telemetry::NativeDataset;
+use crate::test_support::captured_labels;
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
 use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
@@ -12,7 +13,7 @@ use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, State
 use culprit_model::{
     CaptureIdentity, CaptureRevision, StateSourceCoverage, error::ErrorCode, error_detail::DeliveryProblem,
 };
-use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_model::{MeasurementScope, SectionStatus, coverage::SourceState};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
 use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
@@ -43,14 +44,18 @@ fn read() -> CapturedOperationalRead {
             observed_until: "2026-11-18T12:00:00.000000009Z".into(),
             records: 3,
             sources: vec![
-                StateSourceCoverage::collected(crate::source_id::MEMORY_CLERKS.into(), 2),
+                StateSourceCoverage::collected(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 2),
                 StateSourceCoverage::collected("unrelated-private-native-source".into(), 1),
             ],
         }),
     };
     let observations = (0..3)
         .map(|index| {
-            let source = if index < 2 { crate::source_id::MEMORY_CLERKS } else { "unrelated-private-native-source" };
+            let source = if index < 2 {
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id
+            } else {
+                "unrelated-private-native-source"
+            };
             let sample = if index < 2 { memory_clerk(index) } else { unrelated_group() };
             crate::Observation::sample(
                 source,
@@ -130,7 +135,7 @@ fn bind_original(
     let roster = culprit_portable_roster::builtin_roster();
     let capture = DiagnosticCaptureRef {
         capture: identity.clone(),
-        manifest_sha256: digest(b"original-immutable-manifest"),
+        manifest_sha256: digest(b"original-immutable-manifest").into(),
         source_scope_id: description.captured_range().unwrap().scope_id,
     };
     let positions = observations
@@ -171,15 +176,40 @@ fn all_original_sources_positions_and_exact_values_survive_roundtrip_without_nat
     assert_eq!(context.target, original.description.target);
     assert_eq!(context.partition, original.description.partition);
     assert_eq!(context.observed_from, "2026-11-18T12:00:00.000000001Z");
-    assert_eq!(restored.source_coverage(crate::source_id::MEMORY_CLERKS).unwrap().records, 2);
-    assert!(captured_coverage(LabelledSection::MemoryClerks, &restored).is_ok());
+    assert_eq!(restored.source_coverage(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).unwrap().records, 2);
+    assert!(captured_labels(MssqlReportKind::MemoryClerks, &restored).is_ok());
     assert!(!String::from_utf8(bytes).unwrap().contains("native-read"));
     let crate::ObservationBody::CounterSet(sample) = &restored.observations[0].body else { panic!() };
     assert_eq!(sample.counters[0].value.integer(), Some(9_007_199_254_740_993));
 }
 
+/// A reader without the originals gets no digest at all. A copy with some of them isn't one that Culprit wrote.
 #[test]
-fn checking_all_operational_rows_selects_the_sample_policy_once() {
+fn a_copy_without_its_digests_can_be_opened_and_one_with_some_of_them_can_not() {
+    let original = read();
+    let copy = culprit_model::advice_sql::for_any_reader(|| serde_json::to_value(&original)).unwrap();
+    let opened = |copy: &serde_json::Value| serde_json::from_value::<CapturedOperationalRead>(copy.clone()).unwrap();
+    let read = opened(&copy);
+    assert!(read.is_valid());
+    let references = read.captured_references().unwrap();
+    assert_eq!(references.len(), 3);
+    assert!(references.iter().all(|reference| reference.can_be_opened() && !reference.is_valid()));
+
+    let whole = serde_json::to_value(&original).unwrap();
+    for digest in ["/origin/capture/manifest_sha256", "/origin/source_sha256", "/origin/positions/1/payload_sha256"] {
+        let mut half = copy.clone();
+        let known = whole.pointer(digest).unwrap();
+        assert_ne!(half.pointer(digest), Some(known), "{digest} is withheld");
+        *half.pointer_mut(digest).unwrap() = known.clone();
+        assert!(!opened(&half).is_valid(), "{digest}");
+    }
+    let mut twice = copy;
+    *twice.pointer_mut("/origin/positions/1/row_ordinal").unwrap() = 0.into();
+    assert!(!opened(&twice).is_valid(), "two rows can't have one place");
+}
+
+#[test]
+fn checking_all_operational_rows_looks_up_no_policy_for_each_row() {
     use culprit_model::lookup_observer::observe_policy;
     use culprit_protocol::captured_snapshot::CapturedPopulation;
 
@@ -188,7 +218,7 @@ fn checking_all_operational_rows_selects_the_sample_policy_once() {
     let (result, _, native, _) =
         observe_policy(|| original.description.validate_population(&original.observations, original.read_complete));
     result.unwrap();
-    assert_eq!(native, 1);
+    assert_eq!(native, 0);
 }
 
 #[test]
@@ -210,12 +240,12 @@ fn a_filtered_body_cannot_claim_complete_and_a_partial_body_preserves_original_o
     partial.read_complete = false;
     assert!(partial.is_valid());
     assert_eq!(partial.description.observation.snapshot().unwrap().records, 3);
-    assert_eq!(partial.source_coverage(crate::source_id::MEMORY_CLERKS).unwrap().records, 2);
+    assert_eq!(partial.source_coverage(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).unwrap().records, 2);
     assert_eq!(
         partial.captured_references().unwrap().iter().map(|row| row.row_ordinal).collect::<Vec<_>>(),
         vec![0, 2]
     );
-    assert!(captured_coverage(LabelledSection::MemoryClerks, &partial).is_ok());
+    assert!(captured_labels(MssqlReportKind::MemoryClerks, &partial).is_ok());
 }
 
 #[test]
@@ -264,14 +294,18 @@ fn changed_descriptor_or_proof_cannot_rebind_original_rows() {
                 else {
                     panic!()
                 };
-                header.sources[0] = StateSourceCoverage::observed(crate::source_id::MEMORY_CLERKS.into(), 2, false);
+                header.sources[0] = StateSourceCoverage::observed(
+                    culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
+                    2,
+                    false,
+                );
             }
             "source" => changed.description.source = "replacement-reader".into(),
             "manifest" => changed.origin.capture.manifest_sha256 = "invalid-manifest-digest".into(),
             "capture" => changed.origin.capture.capture.revision.as_mut().unwrap().sequence = "5".into(),
-            "source_digest" => changed.origin.source_sha256 = digest(b"other-descriptor"),
+            "source_digest" => changed.origin.source_sha256 = digest(b"other-descriptor").into(),
             "ordinal" => changed.origin.positions[0].row_ordinal = 3,
-            "position_digest" => changed.origin.positions[0].payload_sha256 = digest(b"other-original-row"),
+            "position_digest" => changed.origin.positions[0].payload_sha256 = digest(b"other-original-row").into(),
             _ => unreachable!(),
         }
         assert!(!changed.is_valid(), "{field}");
@@ -285,15 +319,18 @@ fn rejected_original_positions_distinguish_the_rule_and_keep_the_shared_error() 
     let mut wrong_ordinal = original.clone();
     wrong_ordinal.origin.positions[0].row_ordinal = u32::MAX;
     let ordinal_error = wrong_ordinal.captured_references().unwrap_err();
-    let ordinal_locator = ordinal_error.diagnostic().unwrap().locator().unwrap();
+    let ordinal_locator = ordinal_error.diagnostic().unwrap().locator_in_test().unwrap();
     let (module, line) = ordinal_locator.rsplit_once(':').unwrap();
     assert_eq!(module, "culprit_protocol::captured_snapshot");
     assert!(line.parse::<u32>().unwrap() > 0);
 
     let mut wrong_digest = original;
-    wrong_digest.origin.positions[0].payload_sha256 = digest(b"other-original-row");
+    wrong_digest.origin.positions[0].payload_sha256 = digest(b"other-original-row").into();
     let digest_error = wrong_digest.captured_references().unwrap_err();
-    assert_eq!(digest_error.diagnostic().unwrap().locator(), Some("telemetry.captured_snapshot.payload_digest"));
+    assert_eq!(
+        digest_error.diagnostic().unwrap().locator_in_test(),
+        Some("telemetry.captured_snapshot.payload_digest")
+    );
 
     let original_error = serde_json::to_value(CollectionStop::InvalidPage.error()).unwrap();
     for error in [ordinal_error, digest_error] {
@@ -333,17 +370,21 @@ fn native_partial_unavailable_and_unknown_member_are_independent_from_body_compl
     else {
         panic!()
     };
-    header.sources[0] = StateSourceCoverage::observed(crate::source_id::MEMORY_CLERKS.into(), 2, false);
+    header.sources[0] =
+        StateSourceCoverage::observed(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 2, false);
     let partial = bind(original.description, original.observations, true);
-    assert_eq!(captured_coverage(LabelledSection::MemoryClerks, &partial).unwrap().state, SourceState::Partial);
+    assert_eq!(captured_labels(MssqlReportKind::MemoryClerks, &partial).unwrap().header.status, SectionStatus::Partial);
     assert!(partial.read_complete);
     let mut description = partial.description;
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut description.observation
     else {
         panic!()
     };
-    header.sources[0] =
-        StateSourceCoverage::unavailable(crate::source_id::MEMORY_CLERKS.into(), ErrorCode::PermissionDenied, None);
+    header.sources[0] = StateSourceCoverage::unavailable(
+        culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
+        ErrorCode::PermissionDenied,
+        None,
+    );
     header.records = 1;
     description.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
     assert!(
@@ -357,7 +398,10 @@ fn native_partial_unavailable_and_unknown_member_are_independent_from_body_compl
     };
     header.sources[1] = StateSourceCoverage::observed(header.sources[1].source.clone(), 1, false);
     let unavailable = bind(description, vec![partial.observations[2].clone()], true);
-    assert_eq!(captured_coverage(LabelledSection::MemoryClerks, &unavailable).unwrap().state, SourceState::Unavailable);
+    assert_eq!(
+        captured_labels(MssqlReportKind::MemoryClerks, &unavailable).unwrap().header.status,
+        SectionStatus::Unavailable
+    );
     assert!(!unavailable.context().unwrap().has_qualified_local_owner());
     assert!(unavailable.read_complete, "all original selected bodies remain retained despite partial native scope");
     let header = unavailable.description.observation.snapshot().unwrap();
@@ -419,7 +463,7 @@ fn generic_operational_capture_is_not_a_clerk_read_when_scope_dataset_or_family_
         } else {
             let other = bind(description, observations, true);
             assert!(other.is_valid());
-            assert!(captured_coverage(LabelledSection::MemoryClerks, &other).is_err());
+            assert!(captured_labels(MssqlReportKind::MemoryClerks, &other).is_err());
         }
     }
 }
@@ -447,7 +491,7 @@ fn the_generic_carrier_preserves_other_operational_snapshot_domains_without_gran
         assert_eq!(retained.description.observation.snapshot().unwrap().dataset, dataset);
         assert_eq!(retained.source_coverage("declared-native-family").unwrap().state, SourceState::Unavailable);
         assert!(
-            captured_coverage(LabelledSection::MemoryClerks, &retained).is_err(),
+            captured_labels(MssqlReportKind::MemoryClerks, &retained).is_err(),
             "a shared physical stream does not grant another report family"
         );
     }
@@ -513,11 +557,11 @@ fn an_unrelated_sample_cannot_borrow_a_native_snapshot_source_or_dataset() {
     let original = &database.observations[0];
     for (dataset, source, owner) in [
         (MssqlDataset::HyperscaleLogComponents, HYPERSCALE_LOG_COMPONENTS_SOURCE, &database),
-        (MssqlDataset::QueryCompilation, crate::source_id::QUERY_COMPILATION, &database),
-        (MssqlDataset::PlanCacheSummary, crate::source_id::PLAN_CACHE_USE, &database),
-        (MssqlDataset::MissingIndexes, crate::source_id::MISSING_INDEXES, &database),
+        (MssqlDataset::QueryCompilation, culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id, &database),
+        (MssqlDataset::PlanCacheSummary, culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id, &database),
+        (MssqlDataset::MissingIndexes, culprit_mssql::read_sources::catalog::MISSING_INDEXES.id, &database),
         (MssqlDataset::IndexOperations, INDEX_OPERATIONS_SOURCE, &database),
-        (MssqlDataset::MemoryFailures, crate::source_id::MEMORY_FAILURES, &shared),
+        (MssqlDataset::MemoryFailures, culprit_mssql::read_sources::resources::MEMORY_FAILURES.id, &shared),
     ] {
         let mut description = owner.description.clone();
         let SourceObservation::Snapshot { snapshot, .. } = &mut description.observation else { panic!() };
@@ -559,7 +603,7 @@ fn a_shared_scan_keeps_a_captured_read_and_the_live_counters_beside_it() {
         properties: Default::default(),
     };
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![live]);
-    crate::facts::mssql::set_saved_section(&mut snapshot, LabelledSection::MemoryClerks, Some(Box::new(read())))
+    culprit_mssql::facts::scan::set_saved_section(&mut snapshot, LabelledSection::MemoryClerks, Some(Box::new(read())))
         .unwrap();
     let shared = crate::test_support::shared(&snapshot);
     let live = |snapshot: &crate::SnapshotDraft| {
@@ -567,8 +611,8 @@ fn a_shared_scan_keeps_a_captured_read_and_the_live_counters_beside_it() {
     };
     assert_eq!(live(&shared), live(&snapshot));
     assert_eq!(
-        crate::facts::mssql::saved_section(&shared, LabelledSection::MemoryClerks),
-        crate::facts::mssql::saved_section(&snapshot, LabelledSection::MemoryClerks)
+        culprit_mssql::facts::scan::saved_section(&shared, LabelledSection::MemoryClerks),
+        culprit_mssql::facts::scan::saved_section(&snapshot, LabelledSection::MemoryClerks)
     );
 }
 
@@ -576,7 +620,8 @@ fn a_shared_scan_keeps_a_captured_read_and_the_live_counters_beside_it() {
 fn counters_only_projection_never_includes_captured_proof_or_rows() {
     let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    crate::facts::mssql::set_saved_section(&mut snap, LabelledSection::MemoryClerks, Some(Box::new(read()))).unwrap();
+    culprit_mssql::facts::scan::set_saved_section(&mut snap, LabelledSection::MemoryClerks, Some(Box::new(read())))
+        .unwrap();
     let encoded = serde_json::to_string(&snap.counters_summary()).unwrap();
     for private in ["memory_clerks", "origin", "source_sha256", "original-private", "private-native-group"] {
         assert!(!encoded.contains(private), "{private}");

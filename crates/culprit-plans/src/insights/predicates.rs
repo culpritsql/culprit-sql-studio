@@ -8,7 +8,7 @@ use culprit_model::plan::ConversionCall;
 use culprit_model::plan::{INDEX_KEEPS_AT_MOST, NodeKind, PlanNode, PortablePlan as Plan};
 use culprit_model::sql::{balanced_parens as balanced, split_top_level_and as top_level_and};
 
-use super::{Cx, MANY_ROWS, conditions, rows_read};
+use super::{Cx, SCAN_ROWS, conditions};
 
 pub(super) use culprit_model::plan::predicates::{filter_columns, identifiers};
 
@@ -106,7 +106,7 @@ pub(super) fn filter_keeps(cx: &Cx, n: &PlanNode) -> Option<f64> {
 
 /// Whether an index could pay off for a scan, judged from the plan's own numbers. Every rule that advises an index, or
 /// a rewrite that lets one be used, from a scan passes this: a scan (a seek already uses an index) of rowstore data (a
-/// columnstore index is read by segments and batches, not seeks), reading at least `MANY_ROWS` rows, whose filter keeps
+/// columnstore index is read by segments and batches, not seeks), reading at least `SCAN_ROWS` rows, whose filter keeps
 /// at most `INDEX_KEEPS_AT_MOST` of them. When the plan can't tell how much the filter keeps, none of them speaks.
 ///
 /// A SQL Server scan whose filter probes a hash join's bitmap (`PROBE([Opt_Bitmap1005], …)`) keeps what the join lets
@@ -117,20 +117,20 @@ pub(super) fn index_could_pay(cx: &Cx, n: &PlanNode) -> bool {
     n.kind == NodeKind::Scan
         && !n.facts().storage.as_ref().is_some_and(|s| s.eq_ignore_ascii_case("ColumnStore"))
         && !n.facts().join_buffer.is_some()
-        && rows_read(n) >= MANY_ROWS
+        && n.rows_read_or_out() >= SCAN_ROWS
         && !conditions(n).to_ascii_lowercase().contains("probe(")
         && filter_keeps(cx, n).is_some_and(|k| k <= INDEX_KEEPS_AT_MOST)
 }
 
 /// Whether a broader composite index could pay off for a seek that still discards >= 90% of the rows it reads via a
 /// residual filter (`PlanWarning::ResidualPredicate`). Requires a seek with a known `seek_predicate` that reads at
-/// least `MANY_ROWS` rows and keeps at most `INDEX_KEEPS_AT_MOST` of them.
+/// least `SCAN_ROWS` rows and keeps at most `INDEX_KEEPS_AT_MOST` of them.
 pub(super) fn seek_filter_could_pay(cx: &Cx, n: &PlanNode) -> bool {
     n.kind == NodeKind::Seek
         && n.seek_predicate.is_some()
         && !n.facts().storage.as_ref().is_some_and(|s| s.eq_ignore_ascii_case("ColumnStore"))
         && !n.facts().join_buffer.is_some()
-        && rows_read(n) >= MANY_ROWS
+        && n.rows_read_or_out() >= SCAN_ROWS
         && !conditions(n).to_ascii_lowercase().contains("probe(")
         && filter_keeps(cx, n).is_some_and(|k| k <= INDEX_KEEPS_AT_MOST)
 }
@@ -614,7 +614,8 @@ mod relocated_predicate_tests {
         maintenance: None,
         redact_template_leads: &["SELECT"],
         redact_ddl_modifiers: &[],
-        declares_parameters: None,
+        redact_definition_kinds: &[],
+        own_syntax: None,
         redact_explain_forms: &[&[]],
         redact_explain_paren_options: &[],
         redact_known_non_template_leads: &[],

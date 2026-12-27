@@ -18,6 +18,8 @@ pub enum MaintenanceKind {
     Statistics,
     TableOptimize,
     TableRepair,
+    Backup,
+    IntegrityCheck,
 }
 
 impl MaintenanceKind {
@@ -34,6 +36,8 @@ impl MaintenanceKind {
             Self::Statistics => crate::t!("view.maintenance.kind.statistics"),
             Self::TableOptimize => crate::t!("view.maintenance.kind.table_optimize"),
             Self::TableRepair => crate::t!("view.maintenance.kind.table_repair"),
+            Self::Backup => crate::t!("view.maintenance.kind.backup"),
+            Self::IntegrityCheck => crate::t!("view.maintenance.kind.integrity_check"),
         }
     }
 }

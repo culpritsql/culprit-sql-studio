@@ -3,6 +3,7 @@
 mod actor;
 mod metadata_context;
 mod replication;
+mod row_owners;
 pub mod scheduled_events;
 pub use crate::collect::scan_fixture::acquire_scan_fixture;
 use crate::connect::Connector;
@@ -10,7 +11,7 @@ use crate::connect::Connector;
 pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
 pub use crate::progress::test_support::acquire_current_request_fixture;
 pub use crate::read::native_acceptance::CancellationWitness;
-pub use crate::telemetry::acquire_blocking_fixture;
+pub use crate::telemetry::{RowHolder, acquire_blocking_fixture, acquire_row_lock_fixture};
 use actor::Actor;
 use culprit_model::Result;
 use culprit_protocol::{CollectionStop, connection::ConnectionSpec};
@@ -19,6 +20,7 @@ pub use replication::{
     ClusterWitness, ServerWitness, channel_fixture_witness, galera_witness, group_replication_witness,
     moving_replica_identity, witnessed_show,
 };
+pub use row_owners::LeftRow;
 use std::{panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -27,6 +29,18 @@ const DEFAULT_RECOVERY_TIMEOUT: Duration = Duration::from_secs(420);
 const ORACLE_INTERVAL: Duration = Duration::from_millis(250);
 const ORACLE_OBSERVATIONS: u32 = 400;
 static CASE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// One statement through the collector's own reader, which writes its session down first.
+pub async fn read(
+    provider: &crate::MysqlProvider,
+    sql: &str,
+    budget: culprit_protocol::CollectionBudget,
+) -> culprit_model::Result<()> {
+    use crate::read::QueryRead as _;
+    let mut reader = crate::read::ReadSession::new(provider.connector.clone(), budget, crate::connect::Scope::Server);
+    let result = reader.read(sql, vec![], 100_000).await.map(drop);
+    culprit_protocol::confirm_shutdown(reader.close().await, result)
+}
 
 pub struct BlockingFixture {
     pub specification: ConnectionSpec,
@@ -40,6 +54,12 @@ pub struct BlockingFixture {
     holder: Actor,
     waiter: Actor,
     affected: Option<Actor>,
+    /// The others who wait for the same row.
+    crowd: Vec<Actor>,
+    /// The transaction that nobody works in any more. The server keeps it until somebody ends it by this name.
+    prepared: Option<String>,
+    /// Finds the waiter behind the holder, and says for how many seconds it has waited.
+    oracle: String,
     table_created: bool,
     pub oracle_observations: u32,
     pub native_relation_observed: bool,
@@ -89,7 +109,7 @@ impl BlockingFixture {
                 "native_relation_observed":self.native_relation_observed,
                 "fixture_dispatches":self.fixture_dispatches(),
                 "oracle_observations":self.oracle_observations,"oracle_observation_cap":ORACLE_OBSERVATIONS,
-                "fixture_actor_connection_cap":if self.affected.is_some() {8}else {6},"source_read_and_oracle_connections_paid_separately":true,"case_deadline_seconds":timeout.as_secs(),
+                "fixture_actor_connection_cap":6 + 2 * (self.affected.iter().chain(&self.crowd).count()),"source_read_and_oracle_connections_paid_separately":true,"case_deadline_seconds":timeout.as_secs(),
                 "measured_cpu":null,"measured_cost_qualification":false,
             }),
         )
@@ -128,6 +148,9 @@ impl BlockingFixture {
             holder,
             waiter,
             affected: None,
+            crowd: vec![],
+            prepared: None,
+            oracle: String::new(),
             table_created: false,
             oracle_observations: 0,
             native_relation_observed: false,
@@ -136,13 +159,36 @@ impl BlockingFixture {
     fn active(&self) -> Result<()> {
         if self.cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
     }
+    /// An idle session holds the metadata lock that a schema change waits for.
     pub async fn prepare(&mut self) {
+        self.prepare_instruments().await;
+        self.prepare_table().await.unwrap();
+        self.oracle = format!(
+            "SELECT COUNT(*),COALESCE(MAX(wt.PROCESSLIST_TIME),0) FROM performance_schema.metadata_locks p JOIN performance_schema.metadata_locks g ON g.OBJECT_TYPE=p.OBJECT_TYPE AND g.OBJECT_SCHEMA=p.OBJECT_SCHEMA AND g.OBJECT_NAME=p.OBJECT_NAME JOIN performance_schema.threads wt ON wt.THREAD_ID=p.OWNER_THREAD_ID JOIN performance_schema.threads bt ON bt.THREAD_ID=g.OWNER_THREAD_ID WHERE p.OBJECT_TYPE='TABLE' AND p.OBJECT_SCHEMA='culprit_smoke' AND p.OBJECT_NAME='{}' AND p.LOCK_STATUS='PENDING' AND p.LOCK_TYPE='EXCLUSIVE' AND g.LOCK_STATUS='GRANTED' AND wt.PROCESSLIST_ID={} AND bt.PROCESSLIST_ID={}",
+            self.table, self.waiter_id, self.holder_id
+        );
+        self.start_schema_statement().unwrap();
+    }
+    /// An idle session changed the row that another update waits for.
+    pub async fn prepare_row_lock(&mut self) {
+        self.prepare_instruments().await;
+        self.prepare_table().await.unwrap();
+        self.holder.execute(&self.row_update()).await.unwrap();
+        self.waiter.execute("SET SESSION innodb_lock_wait_timeout=170").await.unwrap();
+        self.oracle = format!(
+            "SELECT COUNT(*),COALESCE(MAX(t.PROCESSLIST_TIME),0) FROM information_schema.INNODB_TRX w JOIN information_schema.INNODB_TRX h JOIN performance_schema.threads t ON t.PROCESSLIST_ID=w.trx_mysql_thread_id WHERE w.trx_state='LOCK WAIT' AND w.trx_mysql_thread_id={} AND h.trx_mysql_thread_id={}",
+            self.waiter_id, self.holder_id
+        );
+        self.waiter.start_workload(self.row_update()).unwrap();
+    }
+    fn row_update(&self) -> String {
+        format!("UPDATE `{}` SET value=value+1 WHERE id=1", self.table)
+    }
+    async fn prepare_instruments(&mut self) {
         self.active().unwrap();
         self.admin.guard(&self.owner).await.unwrap();
         self.admin.execute("UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME IN ('global_instrumentation','thread_instrumentation','events_statements_current')").await.unwrap();
         self.admin.execute("UPDATE performance_schema.setup_instruments SET ENABLED='YES',TIMED='YES' WHERE NAME='wait/lock/metadata/sql/mdl'").await.unwrap();
-        self.prepare_table().await.unwrap();
-        self.start_schema_statement().unwrap();
     }
     async fn prepare_table(&mut self) -> Result<()> {
         self.active()?;
@@ -167,19 +213,15 @@ impl BlockingFixture {
         self.admin.dispatches()
             + self.holder.dispatches()
             + self.waiter.dispatches()
-            + self.affected.as_ref().map_or(0, Actor::dispatches)
+            + self.affected.iter().chain(&self.crowd).map(Actor::dispatches).sum::<u32>()
     }
-    /// A bounded, independent P_S oracle proves the real pending/granted metadata relation and native wait age.
+    /// A bounded, independent P_S oracle proves the real relation and the native wait age.
     /// It is fixture work, not a source query or an engine permission receipt.
     pub async fn wait_for_default_attention(&mut self) {
         for _ in 0..ORACLE_OBSERVATIONS {
             self.active().unwrap();
             self.oracle_observations += 1;
-            let sql = format!(
-                "SELECT COUNT(*),COALESCE(MAX(wt.PROCESSLIST_TIME),0) FROM performance_schema.metadata_locks p JOIN performance_schema.metadata_locks g ON g.OBJECT_TYPE=p.OBJECT_TYPE AND g.OBJECT_SCHEMA=p.OBJECT_SCHEMA AND g.OBJECT_NAME=p.OBJECT_NAME JOIN performance_schema.threads wt ON wt.THREAD_ID=p.OWNER_THREAD_ID JOIN performance_schema.threads bt ON bt.THREAD_ID=g.OWNER_THREAD_ID WHERE p.OBJECT_TYPE='TABLE' AND p.OBJECT_SCHEMA='culprit_smoke' AND p.OBJECT_NAME='{}' AND p.LOCK_STATUS='PENDING' AND p.LOCK_TYPE='EXCLUSIVE' AND g.LOCK_STATUS='GRANTED' AND wt.PROCESSLIST_ID={} AND bt.PROCESSLIST_ID={}",
-                self.table, self.waiter_id, self.holder_id
-            );
-            let observed: Option<(u64, u64)> = self.admin.one(&sql).await.unwrap();
+            let observed: Option<(u64, u64)> = self.admin.one(&self.oracle).await.unwrap();
             if observed.is_some_and(|(count, seconds)| count > 0 && seconds >= 30) {
                 self.native_relation_observed = true;
                 return;
@@ -189,14 +231,14 @@ impl BlockingFixture {
                 _=tokio::time::sleep(ORACLE_INTERVAL)=>{}
             }
         }
-        panic!("bounded native metadata-lock oracle did not observe default attention");
+        panic!("bounded native lock oracle did not observe default attention");
     }
     pub async fn release_and_complete(&mut self) {
         self.active().unwrap();
         self.holder.execute("ROLLBACK").await.unwrap();
-        self.waiter.finish_original().await.unwrap();
-        if let Some(affected) = &mut self.affected {
-            affected.finish_original().await.unwrap();
+        self.end_prepared().await.unwrap();
+        for waiting in std::iter::once(&mut self.waiter).chain(&mut self.affected).chain(&mut self.crowd) {
+            waiting.finish_original().await.unwrap();
         }
     }
     pub async fn source_cancellation(&self) -> CancellationWitness {
@@ -211,6 +253,10 @@ impl BlockingFixture {
         let waiter = Box::pin(self.waiter.retire()).await;
         let holder = Box::pin(self.holder.retire()).await;
         let mut settled = affected && waiter && holder;
+        for waiting in &mut self.crowd {
+            settled &= Box::pin(waiting.retire()).await;
+        }
+        settled = settled && self.end_prepared().await.is_ok();
         if settled && self.table_created {
             settled = self.admin.guard(&self.owner).await.is_ok();
             if settled {
@@ -258,19 +304,23 @@ pub async fn require_owned_settings(specification: &ConnectionSpec, owner: &str)
         || context.server_name != format!("culprit-smoke-mysql-{owner}")
         || context.database_name != "culprit_smoke"
         || context.read_only
-        || !crate::native_profile::supported(context.flavor, &context.version)
+        || !culprit_mysql_knowledge::reads::capture::profile::supported(context.flavor, &context.version)
     {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(())
 }
 
+/// Each test has a directory of its own, because several of them can run on one server.
 pub fn automatic_directory() -> std::io::Result<PathBuf> {
     let root = PathBuf::from(
         std::env::var("CULPRIT_NATIVE_SAFETY_RECEIPT_DIR")
             .map_err(|_| std::io::Error::other("explicit private native receipt directory required"))?,
     );
-    let directory = root.join("mysql-builtin-blocking");
+    let thread = std::thread::current();
+    let test =
+        thread.name().and_then(|name| name.rsplit("::").next()).ok_or_else(|| std::io::Error::other("no test"))?;
+    let directory = root.join("mysql-builtin-blocking").join(test);
     std::fs::create_dir_all(&directory)?;
     Ok(directory)
 }

@@ -40,6 +40,8 @@ impl Original {
             source: "original-query-history".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 interval: TelemetryInterval {
                     native_id: "1".into(),
@@ -81,6 +83,7 @@ impl Original {
                 executions: culprit_model::Counter::new(9_007_199_254_740_993),
                 metrics: vec![],
                 page_server_reads: None,
+                is_forced: None,
                 first_execution_at: Some("2020-01-01T00:01:00.123456789Z".into()),
                 last_execution_at: None,
             }),
@@ -129,7 +132,7 @@ fn resolved_originals_require_the_existing_strict_reference_and_never_fall_back(
     let mut original = Original::runtime(true, 1);
     assert!(matches!(original.reference(0).unwrap(), CapturedRecordReference::Diagnostic { .. }));
     for record_id in [None, Some(digest(b"different-semantic-id"))] {
-        original.row.record_id = record_id;
+        original.row.record_id = record_id.map(Into::into);
         assert!(original.reference(0).is_err());
     }
     let original = Original::runtime(true, 1);
@@ -137,7 +140,7 @@ fn resolved_originals_require_the_existing_strict_reference_and_never_fall_back(
         position: CapturedPosition {
             stream: TelemetryStream::QueryRuntime,
             row_ordinal: 0,
-            payload_sha256: original.row.payload_sha256().unwrap(),
+            payload_sha256: original.row.payload_sha256().unwrap().into(),
         },
     };
     assert!(informational.validate_canonical_record(&original.parent, &original.source, &original.row.record).is_err());
@@ -162,7 +165,7 @@ fn original_bytes_namespace_and_capture_are_not_repaired_or_substituted() {
             }
             2 => source.source = "foreign-source".into(),
             3 => parent.capture.observation_id = "another-capture".into(),
-            4 => parent.source_sha256 = digest(b"another-description"),
+            4 => parent.source_sha256 = digest(b"another-description").into(),
             5 => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
                 database.incarnation = Some("another-incarnation".into());
@@ -194,7 +197,7 @@ fn original_stream_counts_distinguish_empty_uncaptured_and_missing_bodies() {
 fn invalid_resolved_references_and_informational_stream_changes_are_rejected() {
     let original = Original::runtime(true, 1);
     let CapturedRecordReference::Diagnostic { mut reference } = original.reference(0).unwrap() else { panic!() };
-    reference.record_id = digest(b"forged-semantic-id");
+    reference.record_id = digest(b"forged-semantic-id").into();
     let reference = CapturedRecordReference::Diagnostic { reference };
     assert!(reference.validate_canonical_record(&original.parent, &original.source, &original.row.record).is_err());
     let original = Original::runtime(false, 1);
@@ -214,7 +217,7 @@ fn original_export_envelopes_are_validated_before_an_informational_position_is_r
             1 => row.batch_id = digest(b"another-batch"),
             2 => row.format_version += 1,
             3 => row.representation_version += 1,
-            _ => row.record_id = Some(digest(b"invented-semantic-id")),
+            _ => row.record_id = Some(digest(b"invented-semantic-id").into()),
         }
         assert!(
             CapturedRecordReference::from_export(&original.parent, &original.source, &row, 0).is_err(),
@@ -239,7 +242,7 @@ fn unresolved_waits_keep_their_original_unit_and_position_too() {
             },
             category: "Lock".into(),
             unit: RuntimeMetricUnit::Milliseconds,
-            total: MeasurementValue::count(9_007_199_254_740_993),
+            total: Some(MeasurementValue::count(9_007_199_254_740_993)),
             average: None,
             minimum: None,
             maximum: None,

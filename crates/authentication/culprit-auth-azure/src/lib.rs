@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, SystemTime},
 };
-use tokio::time::Instant;
+use tokio::{sync::OwnedMutexGuard, time::Instant};
 
 pub mod cli;
 mod endpoint;
@@ -110,10 +110,32 @@ fn database_resource(engine: Engine) -> Result<&'static str> {
     engine.spec().connection.authentication.and_then(|policy| policy.entra_resource).ok_or_else(configuration_error)
 }
 
+/// The monotonic clock stands still while the machine is paused, and somebody can set the other one back. A token has
+/// expired as soon as one of them says so.
+#[derive(Clone, Copy)]
+struct Moment {
+    monotonic: Instant,
+    wall: SystemTime,
+}
+impl Moment {
+    fn now() -> Self {
+        Self { monotonic: Instant::now(), wall: SystemTime::now() }
+    }
+}
+type Clock = dyn Fn() -> Moment + Send + Sync;
+
 struct AccessToken {
     value: culprit_model::Secret,
     refresh_at: Instant,
-    expires_at: Instant,
+    expires_at: Moment,
+}
+impl AccessToken {
+    fn is_valid(&self, now: Moment) -> bool {
+        now.monotonic < self.expires_at.monotonic && now.wall < self.expires_at.wall
+    }
+    fn is_fresh(&self, now: Moment) -> bool {
+        now.monotonic < self.refresh_at && self.is_valid(now)
+    }
 }
 #[derive(Default)]
 struct CachedIdentity {
@@ -121,21 +143,73 @@ struct CachedIdentity {
     failure: Option<(Instant, Error)>,
 }
 impl CachedIdentity {
-    fn token_until(&self, end: fn(&AccessToken) -> Instant) -> Option<culprit_model::Secret> {
-        self.token.as_ref().filter(|token| Instant::now() < end(token)).map(|token| token.value.copy_secret())
-    }
     /// The identity service can be away for a few minutes, and the last token works until it expires.
-    fn token_until_expiry(&self) -> Option<culprit_model::Secret> {
-        self.token_until(|token| token.expires_at)
+    fn valid(&self, now: Moment) -> Option<culprit_model::Secret> {
+        self.token.as_ref().filter(|token| token.is_valid(now)).map(|token| token.value.copy_secret())
+    }
+    /// What a caller gets as long as nobody has to ask the identity service.
+    fn answer(&self, now: Moment) -> Option<Result<culprit_model::Secret>> {
+        if self.token.as_ref().is_some_and(|token| token.is_fresh(now)) {
+            return self.valid(now).map(Ok);
+        }
+        let recent = |(at, _): &&(Instant, Error)| now.monotonic.duration_since(*at) < FAILURE_BACKOFF;
+        let (_, failure) = self.failure.as_ref().filter(recent)?;
+        Some(self.valid(now).ok_or_else(|| failure.clone()))
     }
 }
-type AudienceCache = Arc<tokio::sync::Mutex<CachedIdentity>>;
+#[derive(Default)]
+struct AudienceCache {
+    known: Mutex<CachedIdentity>,
+    /// Whoever holds it asks the identity service, so that there is one request at a time.
+    turn: Arc<tokio::sync::Mutex<()>>,
+}
+impl AudienceCache {
+    fn known(&self) -> Result<MutexGuard<'_, CachedIdentity>> {
+        self.known.lock().map_err(|_| configuration_error())
+    }
+}
+
+/// One request for the next token.
+struct Renewal {
+    request: IdentityRequest,
+    endpoint: Arc<dyn IdentityEndpoint>,
+    clock: Arc<Clock>,
+    cache: Arc<AudienceCache>,
+    _turn: OwnedMutexGuard<()>,
+}
+impl Renewal {
+    async fn run(self) -> Result<culprit_model::Secret> {
+        let started = (self.clock)();
+        // Whoever had the turn before may have brought it already.
+        let answer = self.cache.known()?.answer(started);
+        if let Some(answer) = answer {
+            return answer;
+        }
+        let audience = self.request.audience.clone();
+        let reply = self.endpoint.request(self.request).await;
+        let now = (self.clock)();
+        let result = reply.and_then(|reply| parse_token(reply, &audience, started, now));
+        let mut known = self.cache.known()?;
+        match result {
+            Ok(token) => {
+                let value = token.value.copy_secret();
+                *known = CachedIdentity { token: Some(token), failure: None };
+                Ok(value)
+            }
+            Err(error) => {
+                known.failure = Some((now.monotonic, error.clone()));
+                Err(error)
+            }
+        }
+    }
+}
 
 /// One configured identity owns its audience caches. Changing identity requires a new credential owner.
 pub struct AzureCredential {
     config: IdentityConfig,
     endpoint: Arc<dyn IdentityEndpoint>,
-    audiences: Mutex<BTreeMap<Audience, AudienceCache>>,
+    clock: Arc<Clock>,
+    audiences: Mutex<BTreeMap<Audience, Arc<AudienceCache>>>,
 }
 /// Exhaustive check (no wildcard arm): adding a secret-bearing variant forces a compile error here and enforces `0o077 == 0`.
 #[cfg(unix)]
@@ -216,36 +290,38 @@ impl AzureCredential {
     }
     fn with_endpoint(config: IdentityConfig, endpoint: Arc<dyn IdentityEndpoint>) -> Result<Self> {
         config.validate()?;
-        Ok(Self { config, endpoint, audiences: Mutex::new(BTreeMap::new()) })
+        Ok(Self { config, endpoint, clock: Arc::new(Moment::now), audiences: Mutex::new(BTreeMap::new()) })
     }
+    /// A token that is still valid is handed out while the next one is on its way. Only a caller without one waits.
     pub async fn token(&self, audience: &Audience) -> Result<culprit_model::Secret> {
         let cache = self.audience(audience)?;
-        let mut cache = cache.lock().await;
-        if let Some(token) = cache.token_until(|token| token.refresh_at) {
+        let now = (self.clock)();
+        let answer = cache.known()?.answer(now);
+        if let Some(answer) = answer {
+            return answer;
+        }
+        let valid = cache.known()?.valid(now);
+        if let Some(token) = valid {
+            if let Ok(turn) = cache.turn.clone().try_lock_owned() {
+                let renewal = self.renewal(audience, cache, turn);
+                let language = culprit_model::i18n::LanguageContext::current();
+                tokio::spawn(async move { language.run_async(renewal.run()).await });
+            }
             return Ok(token);
         }
-        if let Some((at, failure)) = &cache.failure
-            && at.elapsed() < FAILURE_BACKOFF
-        {
-            return cache.token_until_expiry().ok_or_else(|| failure.clone());
-        }
-        let started = Instant::now();
-        let request = IdentityRequest { config: self.config.clone(), audience: audience.clone() };
-        let result = self.endpoint.request(request).await.and_then(|reply| parse_token(reply, audience, started));
-        match result {
-            Ok(token) => {
-                let value = token.value.copy_secret();
-                cache.token = Some(token);
-                cache.failure = None;
-                Ok(value)
-            }
-            Err(error) => {
-                cache.failure = Some((Instant::now(), error.clone()));
-                cache.token_until_expiry().ok_or(error)
-            }
+        let turn = cache.turn.clone().lock_owned().await;
+        self.renewal(audience, cache, turn).run().await
+    }
+    fn renewal(&self, audience: &Audience, cache: Arc<AudienceCache>, turn: OwnedMutexGuard<()>) -> Renewal {
+        Renewal {
+            request: IdentityRequest { config: self.config.clone(), audience: audience.clone() },
+            endpoint: self.endpoint.clone(),
+            clock: self.clock.clone(),
+            cache,
+            _turn: turn,
         }
     }
-    fn audience(&self, audience: &Audience) -> Result<AudienceCache> {
+    fn audience(&self, audience: &Audience) -> Result<Arc<AudienceCache>> {
         let mut caches = self.audiences.lock().map_err(|_| configuration_error())?;
         if !caches.contains_key(audience) && caches.len() >= MAX_AUDIENCES {
             return Err(configuration_error());
@@ -264,7 +340,12 @@ impl AzureCredential {
     }
 }
 
-fn parse_token(reply: endpoint::IdentityReply, audience: &Audience, started: Instant) -> Result<AccessToken> {
+fn parse_token(
+    reply: endpoint::IdentityReply,
+    audience: &Audience,
+    started: Moment,
+    now: Moment,
+) -> Result<AccessToken> {
     if reply.status != 200 {
         return Err(authentication_error().with_class(culprit_model::error::FailureClass::Http(reply.failure)));
     }
@@ -285,20 +366,16 @@ fn parse_token(reply: endpoint::IdentityReply, audience: &Audience, started: Ins
         .ok_or_else(authentication_error)?;
     let mut lifetime = reply.expires_in.map(Duration::from_secs).ok_or_else(authentication_error)?;
     if let Some(expires_on) = reply.expires_on.map_err(|()| authentication_error())? {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| authentication_error())?
-            .as_secs();
-        lifetime = lifetime.min(Duration::from_secs(expires_on.saturating_sub(now)));
+        let since_epoch = started.wall.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| authentication_error())?;
+        lifetime = lifetime.min(Duration::from_secs(expires_on.saturating_sub(since_epoch.as_secs())));
     }
     if lifetime.is_zero() || lifetime > MAX_TOKEN_LIFETIME {
         return Err(authentication_error());
     }
-    let refresh_at = started + lifetime - REFRESH_MARGIN.min(lifetime / 5);
-    if Instant::now() >= refresh_at {
-        return Err(authentication_error());
-    }
-    Ok(AccessToken { value, refresh_at, expires_at: started + lifetime })
+    let expires_at = Moment { monotonic: started.monotonic + lifetime, wall: started.wall + lifetime };
+    let refresh_at = expires_at.monotonic - REFRESH_MARGIN.min(lifetime / 5);
+    let token = AccessToken { value, refresh_at, expires_at };
+    if token.is_fresh(now) { Ok(token) } else { Err(authentication_error()) }
 }
 fn configuration_error() -> Error {
     Error::invalid(t!("engine.identity.invalid_configuration"))

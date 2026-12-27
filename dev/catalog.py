@@ -28,7 +28,6 @@ import catalog_ownership
 ROOT = Path(__file__).resolve().parent.parent
 LOCALES = ROOT / "locales"
 OWNERSHIP = ROOT / "dev/catalog-owners.toml"
-BROWSER_MANIFEST = ROOT / "crates/culprit-model/browser-catalog.keys"
 
 
 BROWSER_CATALOG_RAW = {
@@ -42,10 +41,10 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-model/src/plan_leaves.rs": ("i18n::t(key)", "i18n::t(key)"),
     "crates/culprit-model/src/capability.rs": ("i18n::t(key)",),
     "crates/culprit-model/src/span.rs": ("Message::catalog(key)",),
+    # The engine that has the setting gives a checked key. A saved one is shown only if its sentence is one of ours.
+    "crates/culprit-model/src/error/refusal.rs": ("Message::catalog(borrow_catalog_key(&self.words))",),
     # Native report readers. Source.reads is a CatalogKey, and workload selects from two checked literals.
-    "crates/culprit-model/src/coverage.rs": (
-        "i18n::t(self.reads)", "Message::catalog(source.reads)", "Message::catalog(source.reads)",
-    ),
+    "crates/culprit-model/src/coverage.rs": ("i18n::t(self.reads)", "Message::catalog(self.reads)"),
     "crates/culprit-model/src/workload.rs": ("Message::catalog(key)",),
     # Unit/month dispatch and previously recorded, locally built messages.
     "crates/culprit-model/src/format.rs": ("i18n::t(UNITS[unit])", "i18n::t(name)"),
@@ -285,7 +284,7 @@ if __name__ == "__main__":
         status()
     elif args and args[0] in {"ownership", "bundle"} and args[1:] in (["--check"], ["--write"]):
         try:
-            catalog_ownership.check(LOCALES, OWNERSHIP, BROWSER_MANIFEST, root=ROOT, write=args[1] == "--write", check_inputs=True)
+            catalog_ownership.check(LOCALES, OWNERSHIP, root=ROOT, write=args[1] == "--write", check_inputs=True)
         except (OSError, ValueError) as error:
             sys.exit(f"catalog ownership: {error}")
     elif args[:1] == ["stale"] and len(args) <= 3:

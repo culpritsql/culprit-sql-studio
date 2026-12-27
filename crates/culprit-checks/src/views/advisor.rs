@@ -3,11 +3,13 @@
 //! cleanups, table advice, and advisor notes.
 
 use crate::heavy_query::RewriteCatalog;
+use crate::index_changes::{IndexChange, IndexChanges};
 use crate::indexes::{catalog::CatalogReview, filter_groups::ScanGroup, foreign_keys::FK_OWN_FINDING_ROWS};
 use crate::refine::{RefinableFinding, RefinePlan, RefineTable};
 use crate::table_catalog::TableCatalogIndex;
 use crate::workload_evidence::RecordedStatements;
 use culprit_model::finding::{FindingRole, SubjectKind};
+use culprit_model::refinement::BeforeFix;
 use culprit_model::{
     Capability, LocalizedText, ServerInfo, SourceOutcome,
     i18n::{Message, ReportText},
@@ -209,17 +211,30 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         );
         let skipped = admission::prune_and_rank(observed, self.findings, &statements, &mut candidates);
         let since = self.reading.period.say();
+        let changes = IndexChanges::observe(profile, self.server.wire(), self.catalog.taken_at);
+        for candidate in &mut candidates {
+            let Some(sql) = &candidate.sql else { continue };
+            let change = IndexChange::by_adding(sql, profile.grammar());
+            let table = observed.unique(&candidate.schema, &candidate.table);
+            match changes.as_ref().and_then(|changes| changes.before(&change, table)) {
+                Some((BeforeFix::EndIndexOperation, first)) => {
+                    candidate.reason = [first.render(), candidate.reason.to_string()].join(" ").into();
+                }
+                Some((BeforeFix::LookForBuild, look)) => candidate.verify.insert(0, look.into()),
+                None => {}
+            }
+        }
         let mut cleanups = cleanup::index_cleanups(
             self.catalog,
             self.server.wire(),
             &since,
             &candidates,
-            |schema, table| observed.unique(schema, table).and_then(|row| row.kind.as_deref()),
+            changes.as_ref(),
+            |row| observed.unique(&row.index.schema, &row.index.table),
             &links,
         );
         cleanups.retain(|row| !observed.ambiguous(&row.schema, &row.table));
-        let tables =
-            tables::table_advice(self.catalog, observed.roots(), self.findings, &statements, self.reading, &since);
+        let tables = tables::table_advice(self.catalog, observed.roots(), self.findings, &statements, self.reading);
         let unjudged = self.unjudged(plans_read > 0);
         let mut advice = IndexAdvice {
             connection: self.connection.to_owned(),
@@ -266,7 +281,11 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             });
         let tables = if !counted {
             Some((AdviceGap::NoUsageCounters, message!("view.advisor.unjudged.no_table_usage")))
-        } else if self.reading.days.is_none() {
+        } else if self
+            .tables
+            .roots()
+            .all(|row| self.reading.of_table(Some(row.table_stat()), self.catalog.taken_at).days.is_none())
+        {
             Some((AdviceGap::YoungUsageCounters, message!("view.advisor.unjudged.young_table_usage")))
         } else {
             None

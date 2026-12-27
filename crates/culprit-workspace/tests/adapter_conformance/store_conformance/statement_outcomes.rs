@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -71,7 +70,6 @@ pub async fn schema_count_unit_clock_and_scope_tampering_cannot_change_the_origi
 >() {
     let (source, records) = crate::capture_fixtures::statement_work::statement_outcome_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let details = column(&fixture, "Details");
     for (pointer, changed) in [
@@ -85,18 +83,6 @@ pub async fn schema_count_unit_clock_and_scope_tampering_cannot_change_the_origi
         let mut body: Value = serde_json::from_str(rows[0][details].as_str().unwrap()).unwrap();
         *body.pointer_mut(pointer).expect("native counter field") = changed;
         rows[0][details] = json!(serde_json::to_string(&body).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                FAMILY,
-                EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }

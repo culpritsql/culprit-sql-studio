@@ -10,13 +10,13 @@ use crate::{Finding, FindingFacts};
 use crate::{QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use culprit_check_kit::index_findings::subject;
-use culprit_model::EngineId;
 #[cfg(test)]
 use culprit_model::Severity;
 #[cfg(test)]
 use culprit_model::finding::{
     Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole, Impact, Subject,
 };
+use culprit_model::{CountedFrom, EngineId};
 
 use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_check_kit::lock_advice::LockHolder;
@@ -110,21 +110,19 @@ pub(crate) fn large_includes_in(
     )
 }
 
-/// [`large_includes_in`], and the sentence that says what was left out.
-pub(crate) fn drop_large_includes_in(
-    snapshot: &Snapshot,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-    id: &EngineId,
-    schema: &str,
-    table: &str,
-    include: &mut Vec<String>,
-) -> Option<String> {
-    large_includes_in(snapshot, policies, id, schema, table, include).map(|message| message.render())
+/// The start that the usage counters of all tables share.
+pub(crate) fn tables_counted_from(snapshot: &Snapshot) -> Option<&CountedFrom> {
+    CountedFrom::shared(snapshot.tables.iter().map(|table| table.counted_from.as_ref()))
+}
+
+#[cfg(test)]
+fn counter_hours(snapshot: &Snapshot) -> Option<f64> {
+    tables_counted_from(snapshot)?.hours_until(&snapshot.taken_at)
 }
 
 #[cfg(test)]
 pub(crate) fn counter_days(snapshot: &Snapshot) -> Option<f64> {
-    culprit_check_kit::settings::counter_days(snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours))
+    culprit_check_kit::settings::counter_days(counter_hours(snapshot))
 }
 
 #[cfg(test)]
@@ -147,7 +145,7 @@ pub(crate) fn counter_period_in(
     culprit_check_kit::settings::CounterClock::observed(
         &snapshot.server,
         snapshot.workload.as_ref(),
-        snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
+        tables_counted_from(snapshot),
         &snapshot.taken_at,
         engine.profile(),
     )
@@ -192,10 +190,9 @@ pub fn watched_days_in(snapshot: &Snapshot, profile: &culprit_model::Profile) ->
     culprit_check_kit::settings::watched_days(
         &snapshot.server,
         snapshot.workload.as_ref(),
-        snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
         &snapshot.taken_at,
         &snapshot.sources,
-        crate::engines::native_spec_for_id(profile.id).evidence().policy().per_node_index_usage_source,
+        crate::own_policies(profile.id).evidence.per_node_index_usage_source,
         snapshot.indexes.iter().filter(|i| i.reads.is_some()).map(|i| i.counters_since.as_deref()),
         profile,
     )
@@ -232,12 +229,12 @@ pub fn scans_sentence(snapshot: &Snapshot, q: &QueryStat, of: &str) -> Option<St
 
 #[cfg(test)]
 pub fn counter_days_for_rate(snapshot: &Snapshot) -> Option<f64> {
-    culprit_check_kit::settings::counter_days_for_rate(snapshot.pressure.as_ref().and_then(|p| p.uptime_hours))
+    culprit_check_kit::settings::counter_days_for_rate(counter_hours(snapshot))
 }
 
 #[cfg(test)]
 pub fn counter_rate_per_day(snapshot: &Snapshot, total: f64) -> Option<f64> {
-    culprit_check_kit::settings::counter_rate_per_day(snapshot.pressure.as_ref().and_then(|p| p.uptime_hours), total)
+    culprit_check_kit::settings::counter_rate_per_day(counter_hours(snapshot), total)
 }
 
 #[cfg(test)]

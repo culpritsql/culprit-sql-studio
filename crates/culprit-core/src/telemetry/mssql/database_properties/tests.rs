@@ -1,4 +1,4 @@
-use super::super::CollectionDescription;
+use crate::telemetry::CollectionDescription;
 use crate::telemetry::SnapshotDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, StateSourceCoverage};

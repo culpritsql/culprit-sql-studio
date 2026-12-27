@@ -27,6 +27,8 @@ heavy-query       Queries that dominate database time
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Single queries that take a large share of database time, with what their plan spends it on.
 internal-retries  Internal statement retries
                   YugabyteDB · Finds statement populations with frequent database-internal retry attempts across recorded calls.
+terminated-queries  Queries that the server ended
+                  YugabyteDB · Queries that YugabyteDB ended itself: their process crashed or was killed, or they wrote more temporary files than allowed. A crash or a kill counts from the first time, the limit for temporary files from five times.
 chatty-query      Chatty queries
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, ClickHouse · Tiny queries executed so often that the round trips cost more than the work, typically a loop in application code.
 plan-warnings     Plan warnings
@@ -47,6 +49,10 @@ temp-spill        Temporary resource work
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Recorded temporary I/O, internal table creation and space use, without inferring elapsed cost or a memory shortage.
 clickhouse-health  ClickHouse operational failures
                   ClickHouse · Initial query exceptions, failed mutations, replica faults and rejected asynchronous inserts recorded by the observed node.
+disk-space        Free disk space
+                  ClickHouse · Reports local disks that are at least 80% full, and earlier ones that the last days show filling up. From 95% on somebody has to act.
+part-limit        Too many parts
+                  ClickHouse · Reports tables with so many active parts in one partition that inserts wait or soon fail. If the last days show that a table gets there within a week, it's reported earlier.
 stale-stats       Stale statistics
                   SQL Server, PostgreSQL · Tables whose optimizer statistics are far behind their data, which leads to bad row estimates and plans.
 heap-table        Large tables without a clustered index
@@ -66,15 +72,19 @@ unencrypted-connections  Unencrypted client connections
 password-auth-enabled  Password authentication enabled
                   SQL Server, PostgreSQL, MySQL/MariaDB · Local SQL password logins remain enabled where short-lived cloud identity tokens (Microsoft Entra ID or AWS IAM) are supported.
 audit-disabled    Database auditing disabled
-                  SQL Server, PostgreSQL, MySQL/MariaDB · Server or database security audit logging and log export are turned off.
+                  SQL Server, PostgreSQL, MySQL/MariaDB · The server keeps no record of who changed its rights and objects.
 backup-retention-short  Short backup retention or stale backup
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB · Point-in-time backup retention is shorter than policy or no recent full backup has completed.
 integrity-check-overdue  Physical integrity check overdue
-                  SQL Server, PostgreSQL, MySQL/MariaDB · Physical page consistency verification (DBCC CHECKDB / checksum validation) has not run within the last 14 days.
+                  SQL Server, PostgreSQL, MySQL/MariaDB · Nobody would notice pages that the disk damaged: no integrity check ran within the last 14 days, or the server writes its pages without a checksum.
+damaged-pages     Damaged pages in the database
+                  SQL Server · Pages that SQL Server couldn't read, or read with the wrong content, while msdb still lists them as damaged. Restored, repaired and deallocated pages don't count.
 deadlocks         Deadlocks
                   SQL Server, PostgreSQL, MySQL/MariaDB · Deadlocks in the last day, grouped by pattern (key lookup, opposite order, read-then-update, lock escalation, parallelism) with the fix that removes them. SQL Server reads system_health, Azure SQL Database an explicitly configured database-scoped event session, MySQL the latest InnoDB report, and PostgreSQL only keeps a counter.
 memory-grant      Recorded memory grant/use imbalance
                   SQL Server · Native cache entries whose recorded mean grant is large relative to mean use. These lifetime counters do not identify a current pressure cause.
+query-spills      Statements that keep running out of memory
+                  SQL Server · Statements that needed more memory than SQL Server had reserved for them, and wrote the rest to tempdb. Counts from five runs and 64 MB a run on average.
 memory-queue      Queries waiting in line for memory
                   SQL Server · Waiting for memory takes a real amount of time (a minute an hour or more), or queries in this database were queueing for a memory grant when the scan ran.
 compile-pressure  Instance compilation context
@@ -90,13 +100,15 @@ worker-pressure   Running out of workers or connections
 held-cleanup      A long open transaction holds cleanup back
                   SQL Server, PostgreSQL, MySQL/MariaDB · The transaction that holds this database's cleanup back: one with uncommitted changes or row versions here (SQL Server), the oldest snapshot, replication slot or prepared transaction behind VACUUM's horizon (PostgreSQL), or the oldest read view behind InnoDB's purge (MySQL).
 network-wait      Queries with recorded network waits
-                  SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Statements with material recorded network waits. These totals do not by themselves identify a slow client, transport problem or responsible component.
+                  SQL Server, ClickHouse · Statements with material recorded network waits. These totals do not by themselves identify a slow client, transport problem or responsible component.
 tier-limit        Resource use near the cloud tier's limits
                   SQL Server · Azure SQL Database resources (CPU, data IO, log writes, workers) persistently near their limits in the available selected-period samples.
 checkpoint-pressure  Requested checkpoints
                   PostgreSQL · The server's requested checkpoints, with the possible causes and the evidence needed before changing WAL settings.
 row-lock-waits    Transactions waiting for row locks
                   MySQL/MariaDB · InnoDB row-lock waits add up to real time (a minute an hour or more across the server), from long transactions or updates that scan instead of using an index.
+metadata-lock-waits  Sessions waiting for metadata locks
+                  MySQL/MariaDB · Waits for metadata locks add up to real time (a minute an hour or more across the server), often because an open transaction holds up a change to a table.
 storage-capacity  Files and logs near their allocation limits
                   SQL Server · Current database file and transaction-log capacity, log reuse reasons, and shared tempdb allocation. Autogrowth room is distinguished from a hard limit.
 log-reuse-blocked  Transaction log reuse held back near capacity
@@ -105,8 +117,8 @@ sequence-capacity  Identity and sequence allocation limits
                   SQL Server, PostgreSQL, MySQL/MariaDB · Non-cycling identities, sequences and auto-increment columns approaching their numeric bounds; cache allocation is not a forecast of remaining requests.
 operational-errors  Archive, replication and redo failures
                   SQL Server, PostgreSQL, MySQL/MariaDB · WAL archive failures, logical subscription errors, standby recovery cancellations, InnoDB redo buffer waits, connection handshake failures, and storage page checksum or I/O corruption errors. Counter history is kept separate from newly observed errors.
-cluster-health    Galera node readiness and flow control
-                  MySQL/MariaDB · The current readiness, connectivity and primary-component verdict reported by a Galera node; its historical flow-control fraction is context, not database-specific pressure.
+cluster-health    Health of a Galera node or a replication group
+                  MySQL/MariaDB · Whether a Galera node says that it can serve, how much flow control pauses its cluster, and whether every member of a MySQL replication group is online.
 sqlite-wal        SQLite WAL file size and growth
                   SQLite · Read-only WAL sidecar metadata and changes between scans; retained allocation is not inferred to be a checkpoint backlog or a blocked reader.
 failing-query     Queries that fail or time out
@@ -119,6 +131,16 @@ log-volume        Writes that produce most of the log
                   SQL Server, PostgreSQL · Statements that write a large share of the WAL (PostgreSQL 13+) or transaction log (SQL Server 2017+), or many kilobytes of it per row changed. Log volume drives replication lag, backup size and checkpoints. MySQL keeps no redo bytes per statement.
 lock-time         Queries with material recorded lock waits
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Statements with material recorded lock waits. Totals can accumulate across workers and do not identify the lock resource or blocking request.
+work-share        Statements with most of one kind of recorded work
+                  SQL Server, MySQL/MariaDB · A statement that had at least half of all recorded run time, CPU time, page reads or waits of one kind. It can need little time overall, so a list of the most expensive statements doesn't show it.
+contention-share  Statements that wait for each other
+                  SQL Server, MySQL/MariaDB · A day in which statements waited for each other, for example for a lock, for at least a quarter of their run time. More load makes this worse quickly. Waits for storage don't count.
+growing-work      Work that grows from week to week
+                  SQL Server, MySQL/MariaDB · A statement, or all statements together, that ran for at least 1.5 times as long as on the same days of the weeks before, on three days in a row and for at least 10 minutes more a day. One known week is not enough, because it can have been a holiday.
+repeated-wait     Many sessions that wait for the same thing again and again
+                  SQL Server · Something that at least five sessions waited for at the same moment, such as a page in memory, in at least three hours of the last day. Only the collector keeps the hours for this, so a single scan doesn't judge it.
+sampled-share     Statements that were active for much longer than before
+                  YugabyteDB · A statement whose sessions were active for at least a quarter of an hour's sampled time, for at least six minutes, and at least twice as long as in any hour of the day before. The time is estimated from the server's own samples. Only the collector keeps the hours for this, so a single scan doesn't judge it.
 big-result        Queries that return huge results
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB · Reads that send tens of thousands of rows to the application on every run, with an estimate in bytes from the plan's row width where the engine gives one.
 hot-rows          Rows that many sessions fight over
@@ -138,7 +160,7 @@ table-bloat       Tables that are mostly empty space
 large-rows        Tables whose rows are mostly large values
                   SQL Server, PostgreSQL · Tables whose rows average many kilobytes, most of it in large values kept apart from the rows (SQL Server's LOB pages, PostgreSQL's TOAST): every statement that reads whole rows pulls them in, every write that sets them writes them again. From the catalog's page counts; no data is read.
 slow-storage      Storage that's slow to read or write
-                  SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Recorded timing per native storage operation, with each source’s scope and reset period. Cache pages, remote page responses and log-service accounting remain separate.
+                  SQL Server, PostgreSQL, MySQL/MariaDB, ClickHouse · Recorded timing per native storage operation, with each source’s scope and reset period. Cache pages, remote page responses and log-service accounting remain separate.
 connection-churn  Applications that connect for every request
                   SQL Server, PostgreSQL, MySQL/MariaDB · New connections per second since startup (SQL Server logins, PostgreSQL 14+ sessions, MySQL and MariaDB Connections), with how long sessions last and how many came from a pool where the engine says.
 replica-lag       Replicas that fall behind
@@ -180,6 +202,7 @@ SQL Server
   sequence_capacity         sequence and identity allocation limits · adds detail
   suspect_pages             retained suspect-page records · adds detail
   query_store               Query Store · Query Store
+  query-store-timeline      the workload's time per interval · adds detail
   query_waits               Query Store statement waits · adds detail
   plan_cache                plan cache statistics · Plan cache statistics
   tables                    table statistics · Table statistics
@@ -216,8 +239,10 @@ SQL Server
   database settings         database configuration and status · adds detail
   database-properties       Selected database catalog · adds detail
   unencrypted-sessions      the number of unencrypted sessions · adds detail
+  audit-trail               whether the server keeps an audit trail · adds detail
   database scoped settings  database scoped configurations · adds detail
   server settings           configured and active server settings · adds detail
+  server-start              when the server started · adds detail
   query store settings      Query Store configuration and status · adds detail
   pool-resource-governance-settings Current native user-resource-pool settings through a verified member · adds detail
   processor topology        host processors and online SQL scheduler topology · adds detail
@@ -255,6 +280,7 @@ PostgreSQL
   workload                  pg_stat_statements · pg_stat_statements
   tables                    table statistics · Table statistics, Optimizer statistics
   indexes                   index statistics · Index usage statistics
+  sizes                     exact sizes of tables and indexes · adds detail
   columns                   columns · adds detail
   foreign_keys              foreign keys · adds detail
   settings                  settings · adds detail
@@ -263,6 +289,7 @@ PostgreSQL
   connection-use            connections in use and their limit · adds detail
   wal-buffers               how often the WAL buffers were full (14+) · adds detail
   unencrypted-sessions      the number of unencrypted sessions · adds detail
+  audit-trail               whether the server keeps an audit trail · adds detail
   open transactions         open transactions · adds detail
   cleanup slots             replication slots retaining row or catalog cleanup · adds detail
   cleanup prepared          prepared transactions retaining cleanup · adds detail
@@ -270,6 +297,7 @@ PostgreSQL
   query costs               statement costs · adds detail
   query_families            query families · adds detail
   table storage             table storage · adds detail
+  server-set-up             when the server's data was set up · adds detail
   bloat-estimate            estimated table bloat · adds detail
   constraints               constraints · adds detail
   advice settings           the settings advice depends on · adds detail
@@ -305,9 +333,13 @@ MySQL
   cluster_health            Galera readiness and flow control (where enabled) · adds detail
   sequence_capacity         auto-increment allocation limits · adds detail
   live_locks                InnoDB lock relationships · adds detail
-  metadata_locks            sys.schema_table_lock_waits (metadata lock dependencies; sys schema and enabled metadata-lock instrumentation required) · adds detail
+  metadata_locks            performance_schema.metadata_locks (who waits for a table, a schema or the whole server, and who is in front; enabled metadata-lock instrumentation required) · adds detail
   workload                  statement digests · performance_schema statement digests, Query plans
+  sample-statements         sample statements to plan · adds detail
   tables                    tables · Table statistics
+  table-writes              rows inserted, updated and deleted per table · adds detail
+  full-scans                rows read by full table scans · adds detail
+  innodb-statistics         InnoDB's statistics of tables and indexes · adds detail
   columns                   columns · adds detail
   indexes                   indexes · Index usage statistics
   foreign_keys              foreign keys · adds detail
@@ -316,16 +348,25 @@ MySQL
   global status             global status · adds detail
   running-statements        the number of running statements · adds detail
   connection-limit          the connection limit · adds detail
+  own-sessions              how many connections are Culprit's own · adds detail
+  connection-peak           when the most connections were open · adds detail
   undo-history              the length of the undo history · adds detail
   open transactions         open transactions · adds detail
   signals                   the signals' connection · adds detail
   query errors              statement errors · adds detail
+  error-codes               the error codes of each statement · adds detail
   histograms                column statistics · adds detail
   triggers                  triggers · adds detail
+  routines                  procedures and functions · adds detail
   partitions                partitions · adds detail
   file latency              file latency · adds detail
   connections               connection counters · adds detail
   server variables          server variables · adds detail
+  audit-trail               whether the server keeps an audit trail · adds detail
+  server-start              when the server started · adds detail
+  platform                  whether the server is Amazon Aurora · adds detail
+  server-role               whether the server is a replica · Index usage statistics
+  userstat                  whether MariaDB counts index reads (userstat) · Index usage statistics
   replication               replica status · adds detail
 SQLite
   catalog                   the file's catalog · Table statistics
@@ -334,6 +375,7 @@ SQLite
   settings                  file settings · adds detail
   query log                 the application's query log · Application query log
   wal_file                  WAL sidecar file size (metadata only) · adds detail
+  foreign-key-check         the rows that break a declared foreign key · adds detail
 ClickHouse
   tables                    table statistics (system.tables) · Table statistics
   columns                   column definitions (system.columns) · adds detail
@@ -351,6 +393,7 @@ ClickHouse
   system.query_log.execution-pressure resource pressure events during query execution (system.query_log) · adds detail
   system.query_log.exceptions query exceptions (system.query_log) · adds detail
   system.parts              active data parts by partition (system.parts) · adds detail
+  system.parts.limits       partitions with many active parts, and how many they can have (system.parts) · adds detail
   system.merges             merges in progress (system.merges) · adds detail
   system.mutations          table mutation status (system.mutations) · adds detail
   system.replicas           replica status (system.replicas) · adds detail
@@ -363,6 +406,7 @@ ClickHouse
   system.parts.removal      removal status of inactive data parts (system.parts) · adds detail
   system.query_log.plan-comparison recorded query plans for comparison (system.query_log) · adds detail
   system.query_log.families History includes visible initial queries that accessed only this database on the observed node. Logging settings and retention determine coverage. · adds detail
+  file latency              timings of the local disks (system.metric_log) · adds detail
 $ culprit --format text deadlocks --file -
 The source returned 1 recorded deadlock graph.
 The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.
@@ -382,12 +426,12 @@ error: Name a connection, or pass --file with a saved deadlock
 [exit 1]
 $ culprit --format text deadlocks x --since soon
 [stderr]
-error: Can't read `[redacted]` as a time span
+error: Can't read `soon` as a time span
 hint: Use 90m, 24h or 7d.
 [exit 1]
 $ culprit --format text deadlocks x --since 3w
 [stderr]
-error: Unknown time unit `[redacted]`
+error: Unknown time unit `w`
 hint: Use 90m, 24h or 7d.
 [exit 1]
 $ culprit --format text deadlocks x --since 0h
@@ -452,14 +496,14 @@ Note: Query attribution includes observed totals; missing categories are not mea
 
 Note: PostgreSQL records per-statement I/O totals, which can overlap across parallel workers. CPU and lock waits remain unknown; use Right now to sample current sessions.
 
-Health ("since start" covers 6 h 59 min)
-    Reads served from shared_buffers         55.29%  since start Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage.
-    Temporary files written since reset      661 MB  since start Temporary data written by this database over its statistics period. This amount alone does not establish a performance problem; the findings identify costly spills.
-    Commits                                   0.7/s  since start
-    Transactions rolled back                  0.25%  since start Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests.
-    Deadlocks                                     1  since start A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
-    Checkpoints (whole server)                   32  since start
-    Checkpoints forced early (whole server)     15.62%  since start Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
+Health
+    Reads served from shared_buffers         55.29%  recorded counters Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage.
+    Temporary files written since reset      661 MB  recorded counters Temporary data written by this database over its statistics period. This amount alone does not establish a performance problem; the findings identify costly spills.
+    Commits                                   0.7/s  recorded counters
+    Transactions rolled back                  0.25%  recorded counters Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests.
+    Deadlocks                                     1  recorded counters A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
+    Checkpoints (whole server)                   32  recorded counters
+    Checkpoints forced early (whole server)     15.62%  recorded counters Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
     Connections in use (whole server)         6.19%  when scanned under 80% of max_connections is healthy
     Oldest transaction holding cleanup        4.2 s  when scanned A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan.
 
@@ -478,13 +522,13 @@ hint: SARIF is available for lint-sql, drift, scan, findings and analyze; use --
 [exit 1]
 $ culprit --format text --lang xx plan show nowhere
 [stderr]
-culprit: no language [redacted] (known: en, de, es, fr, pt-BR, ru, ja, zh-Hans, ko); writing English
+culprit: no language xx (known: en, de, es, fr, pt-BR, ru, ja, zh-Hans, ko); writing English
 error: No file 'nowhere'
 hint: Pass a plan file, `-` for stdin, or <connection>:<query_id>[:<plan_id>]
 [exit 1]
 $ culprit --format text changes x --recent soon
 [stderr]
-error: invalid value '[redacted]' for '--recent <RECENT>': Can't read `[redacted]` as a time span. Use 90m, 24h or 7d.
+error: invalid value 'soon' for '--recent <RECENT>': Can't read `soon` as a time span. Use 90m, 24h or 7d.
 
 For more information, try '--help'.
 [exit 2]

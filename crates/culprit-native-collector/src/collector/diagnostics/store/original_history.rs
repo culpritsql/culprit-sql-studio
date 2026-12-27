@@ -1,13 +1,14 @@
 //! Native-group hints and selected reconciliation reuse the current journal and immutable artifact reader.
 
 use super::*;
+use crate::collector::outbox::is_missing;
 use culprit_core::telemetry::original_revision;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
     error_detail::{DeliveryProblem, OutboxProblem},
 };
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, TelemetryStream};
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 impl CaptureStore {
     pub(super) fn original_history_witness(&self) -> Result<crate::collector::outbox::OriginalHistoryWitness> {
@@ -29,15 +30,9 @@ impl CaptureStore {
         super::input::count_reference_body_reads(|| self.original_group_references(keys))
     }
 
-    pub(super) fn original_history_episodes(
-        &mut self,
-        source: &CollectionDescription,
-        parent: &DiagnosticCaptureRef,
-        rows: &[DiagnosticInputRow],
-        reconciled: Option<&BTreeMap<String, Option<DiagnosticEvidenceRef>>>,
-    ) -> Result<Vec<DiagnosticEpisode>> {
-        let Some(reconciled) = reconciled else { return Ok(vec![]) };
-        let keys = original_keys(source, parent, rows)?;
+    pub(super) fn original_history_episodes(&mut self, input: &DiagnosticInput) -> Result<Vec<DiagnosticEpisode>> {
+        let Some(reconciled) = &input.original_history else { return Ok(vec![]) };
+        let keys = input.original_evidence()?.group_keys()?;
         Ok(self.original_history_selection(&keys, Some(reconciled))?.episodes)
     }
 
@@ -47,10 +42,8 @@ impl CaptureStore {
         archived: Option<&BTreeMap<String, Option<DiagnosticEvidenceRef>>>,
     ) -> Result<OriginalHistorySelection> {
         culprit_evidence::delivery::originals::validate_original_group_keys(keys)?;
-        let own = keys.iter().collect::<BTreeSet<_>>();
-        if archived.is_some_and(|entries| entries.keys().any(|key| !own.contains(key))) {
-            return Err(locate_error!(integrity()));
-        }
+        // The archive can have answered about more groups than these. If a read before this one was damaged since then, its
+        // counters can't be compared any more.
         let mut captures = BTreeMap::<String, OriginalCaptureRequests>::new();
         for key in keys {
             let hint = self.journal.with_conn(|conn| stored::original_group(conn, key))?;
@@ -66,13 +59,22 @@ impl CaptureStore {
             }
         }
         let mut selected = BTreeMap::<String, (DiagnosticEvidenceRef, DiagnosticEpisode)>::new();
+        let mut lost = BTreeSet::new();
         for (capture, requested) in captures {
             // Native local hints still require the complete sealed local artifact, exactly as before. Archived
             // candidates use the existing authenticated restored-body path. Neither body survives this iteration.
             let original = if requested.local.is_empty() {
-                self.diagnostic_reference_rows(&capture)?
+                self.diagnostic_reference_rows(&capture)
             } else {
-                self.canonical_diagnostic_reference_rows(&capture)?
+                self.canonical_diagnostic_reference_rows(&capture)
+            };
+            let original = match original {
+                Err(error) if is_missing(&error) => {
+                    lost.extend(requested.local.into_iter().map(|(key, _)| key));
+                    lost.extend(requested.archived.into_iter().map(|(key, _)| key));
+                    continue;
+                }
+                original => original?,
             };
             if original.source.source != DIAGNOSTICS_SOURCE {
                 return Err(locate_error!(integrity()));
@@ -100,9 +102,11 @@ impl CaptureStore {
                 select_original(&mut selected, &key, &reference, &row.row)?;
             }
         }
-        // A group that the caller doesn't list has lost its history in the archive. It isn't a new one.
+        // A group that the caller doesn't list has lost its history in the archive. It isn't a new one, and neither is
+        // one whose capture is in quarantine here.
         let references = keys
             .iter()
+            .filter(|key| !lost.contains(*key))
             .filter(|key| selected.contains_key(*key) || archived.is_none_or(|entries| entries.contains_key(*key)))
             .map(|key| (key.clone(), selected.get(key).map(|(reference, _)| reference.clone())))
             .collect();
@@ -149,7 +153,7 @@ impl CaptureStore {
             return Ok(HistoryStep::Stale(moved));
         }
         let mut input = self.diagnostic_input_base(observation, DIAGNOSTIC_CONTROLLER_VERSION)?;
-        let keys = original_keys(&input.source, &input.parent, &input.rows)?;
+        let keys = input.original_evidence()?.group_keys()?;
         let OriginalHistorySelection { references, episodes: historical } =
             self.original_history_selection(&keys, Some(&reconciled))?;
         reconciled = references;
@@ -161,7 +165,7 @@ impl CaptureStore {
                 continue;
             }
             // The checkpoint that owes this incident an answer is lost, so the incident can't go on from here.
-            if episode.retained_in_checkpoint() {
+            if episode.goes_on() {
                 reconciled.remove(&episode.original_group_key()?.ok_or_else(|| locate_error!(integrity()))?);
             } else {
                 closed.push(episode);
@@ -207,7 +211,7 @@ struct OriginalCaptureRequests {
     local: Vec<(String, u32)>,
     archived: Vec<(String, DiagnosticEvidenceRef)>,
 }
-fn select_original(
+pub(super) fn select_original(
     selected: &mut BTreeMap<String, (DiagnosticEvidenceRef, DiagnosticEpisode)>,
     key: &str,
     reference: &DiagnosticEvidenceRef,
@@ -222,6 +226,13 @@ fn select_original(
     }
     if let Some((_, before)) = selected.get(key) {
         use culprit_protocol::diagnostic_revision::RevisionEpisode;
+        // The archive can still name the incident of an earlier time, while the queue already has the next one.
+        if let Some(is_later) = episode.history().happened_after(before.history()) {
+            if is_later {
+                selected.insert(key.to_owned(), (reference.clone(), episode.clone()));
+            }
+            return Ok(());
+        }
         before.history().check_origin(episode.history()).map_err(|_| locate_error!(integrity()))?;
         let now = episode.revision;
         let previous = before.revision;
@@ -234,18 +245,6 @@ fn select_original(
     }
     selected.insert(key.to_owned(), (reference.clone(), episode.clone()));
     Ok(())
-}
-
-pub(crate) fn original_keys(
-    source: &CollectionDescription,
-    parent: &DiagnosticCaptureRef,
-    rows: &[DiagnosticInputRow],
-) -> Result<Vec<String>> {
-    let rows = rows
-        .iter()
-        .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
-        .collect::<Vec<_>>();
-    DiagnosticOriginalEvidence::new(source, parent, &rows)?.group_keys()
 }
 
 pub(super) fn record_original_groups(

@@ -14,8 +14,8 @@ impl CatalogRecipe for Columns {
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
         Ok((MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize), reader.engine()))
     }
-    fn query(&self, (limit, _): &Self::Layout) -> String {
-        column_window(*limit, CatalogWindow::Seek)
+    fn query(&self, (limit, _): &Self::Layout, window: CatalogWindow) -> String {
+        column_window(*limit, window)
     }
     fn decode(&self, row: &NativeRow, (limit, engine): &Self::Layout) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::Column(Box::new(

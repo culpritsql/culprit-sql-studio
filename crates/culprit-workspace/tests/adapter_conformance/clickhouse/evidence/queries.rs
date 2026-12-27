@@ -1,8 +1,5 @@
 use super::*;
-use culprit_model::{
-    error_detail::DeliveryProblem,
-    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
-};
+use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetricKey};
 use culprit_protocol::TelemetryStream;
 
 #[tokio::test]
@@ -47,13 +44,7 @@ async fn changing_or_removing_a_native_cohort_cannot_pass_the_original_row_recei
         for changed in [json!(serde_json::to_string(&cohort).unwrap()), Value::Null] {
             let mut rows = fixture.rows.clone();
             rows[0][column] = changed;
-            fixture.replies(vec![rows]);
-            let error = fixture
-                .reader
-                .read_capture(&fixture.range, &[family], EvidenceReadBudget::default(), None)
-                .await
-                .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_changes_cost_only_themselves(&fixture, &[family], &rows).await;
         }
     }
 }
@@ -73,17 +64,7 @@ async fn changed_wait_last_deviation_or_native_descriptions_cannot_pass_the_orig
         let column = schema.columns().iter().position(|column| column.name == name).unwrap();
         let mut rows = original.clone();
         rows[0][column] = changed;
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader
-            .read_capture(&fixture.range, &[EvidenceFamily::QueryWaits], EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{name}"
-        );
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::QueryWaits], &rows).await;
     }
 }
 
@@ -151,12 +132,6 @@ async fn nullable_runtime_means_keep_exact_bigint_endpoints_counts_and_native_re
         let mut metrics: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         metrics[0]["last"]["value"] = json!("9007199254740992");
         rows[0][column] = json!(serde_json::to_string(&metrics).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader
-            .read_capture(&fixture.range, &[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::QueryRuntime], &rows).await;
     }
 }

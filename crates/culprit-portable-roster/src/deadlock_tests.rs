@@ -412,12 +412,12 @@ Each transaction locked one thing and then wanted what the other had already loc
 
 ## EngineId("mssql") escalation: LockEscalation
 A table-wide lock on shop.orders (lock escalation) collided with another transaction; session 61's transaction was rolled back.
-SQL Server turned thousands of row locks into one lock on the whole table to save memory. That table lock blocks everyone touching the table, so an otherwise harmless overlap became a cycle.
-- Change fewer rows per statement | Modify in batches (for example 2,000 rows at a time) and index the WHERE columns, so SQL Server keeps row locks instead of locking the whole table. | - | -
+The server turned thousands of row locks into one lock on the whole table to save memory. That table lock blocks everyone touching the table, so an otherwise harmless overlap became a cycle.
+- Change fewer rows per statement | Modify in batches (for example 2,000 rows at a time) and index the WHERE columns, so the server keeps row locks instead of locking the whole table. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
 ## EngineId("mssql") parallelism: Parallelism
-A parallel query deadlocked with its own threads; SQL Server broke the cycle, but the query lost time.
+A parallel query deadlocked with its own threads; the server broke the cycle, but the query lost time.
 Threads of the same parallel plan exchange rows and waited on each other. These are usually a symptom of a plan that goes parallel when it shouldn't (a scan that an index would avoid).
 - Fix the plan that goes parallel | Find the query in Queries: usually a scan an index would avoid. As a stopgap, OPTION (MAXDOP 1) on that query, or raise cost threshold for parallelism if it is still 5. | - | config:cost-threshold-for-parallelism
 

@@ -500,6 +500,10 @@ mod tests {
         fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
             TEST_GRAMMAR.quote_strict(ident)
         }
+
+        fn is_generated_primary_key_name(&self, name: &str) -> bool {
+            name.starts_with("PK__")
+        }
     }
 
     pub(super) static TEST_GRAMMAR: GrammarProfile = GrammarProfile {
@@ -553,7 +557,8 @@ mod tests {
         maintenance: None,
         redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "VALUES", "TABLE"],
         redact_ddl_modifiers: &["UNIQUE"],
-        declares_parameters: None,
+        redact_definition_kinds: &[],
+        own_syntax: None,
         redact_explain_forms: &[&[]],
         redact_explain_paren_options: &[],
         redact_known_non_template_leads: &[&["EXPLAIN"], &["SET"]],
@@ -589,16 +594,15 @@ mod tests {
         native_plan_extension: None,
         native_plan_save_label: "core.engines.refusal.cant",
         native_plan_save_hint: "core.engines.refusal.cant",
-        at_prefixed_compiled_parameters: false,
+        captured_parameters: None,
         primary_key_size_note: None,
         distributed_query_workers: false,
         plans_may_be_generic: false,
         plan_omits_filter_predicates: true,
         supports_plan_trigger_timings: false,
-        deadlock_key_lookup_uses_rcsi: false,
+        deadlock_key_lookup_avoided_by_row_versions: false,
         deadlock_write_lock_hint_sql: "",
         has_uncosted_plan_sort_and_temp_steps: false,
-        supports_memory_grant_feedback: false,
         nested_loop_conditions_support_cross_join_inference: false,
         preserve_subplan_references: true,
         redact_parameter_type: Some(|_| Some("[app].[TenantType]".into())),

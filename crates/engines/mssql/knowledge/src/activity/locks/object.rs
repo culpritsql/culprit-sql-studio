@@ -10,7 +10,7 @@ pub use modes::MssqlObjectLockMode;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct MssqlObjectLockResource {
     pub resource_type: String,
     pub subtype: Option<String>,
@@ -138,6 +138,8 @@ pub enum MssqlObjectLockAvailability {
     Observed,
     PermissionDenied,
     Limited,
+    /// The server holds more locks than Culprit lists.
+    TooManyLocks,
     Unsupported,
     Unavailable,
 }
@@ -172,9 +174,7 @@ pub struct MssqlObjectLockPoint {
     pub blockers: Vec<MssqlObjectLockBlocker>,
 }
 impl MssqlObjectLockPoint {
-    pub fn queue_point<Resource: From<MssqlObjectLockResource>>(
-        &self,
-    ) -> culprit_protocol::blocking::queue::QueuePoint<Resource> {
+    pub fn queue_point(&self) -> culprit_protocol::blocking::queue::QueuePoint<MssqlObjectLockResource> {
         use culprit_model::blocking::MetadataQueueIssue;
         use culprit_protocol::blocking::queue::{QueueEdge, QueuePoint};
 
@@ -187,15 +187,12 @@ impl MssqlObjectLockPoint {
                 MssqlObjectLockAvailability::Observed => None,
                 MssqlObjectLockAvailability::PermissionDenied => Some(MetadataQueueIssue::NativeVisibilityUnavailable),
                 MssqlObjectLockAvailability::Limited => Some(MetadataQueueIssue::LockEvidenceLimited),
+                MssqlObjectLockAvailability::TooManyLocks => Some(MetadataQueueIssue::TooManyLocks),
                 MssqlObjectLockAvailability::Unsupported | MssqlObjectLockAvailability::Unavailable => {
                     Some(MetadataQueueIssue::NativeDetailsNotRecorded)
                 }
             },
-            resource: self
-                .resource
-                .clone()
-                .filter(|resource| resource.created_without_offset.is_some())
-                .map(Resource::from),
+            resource: self.resource.clone().filter(|resource| resource.created_without_offset.is_some()),
             requested_mode: self.requested_mode.as_ref().map(|mode| mode.native().into()),
             snapshot_rows: self.snapshot_rows,
             snapshot_limit: self.snapshot_limit,

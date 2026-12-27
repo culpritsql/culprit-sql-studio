@@ -1,12 +1,14 @@
 //! Bounded warehouse windows and their admitted report slots.
 use crate::{
-    CollectedComparisonGap, CollectedEvidenceMetrics, DiagnosticCaptureRef, EvidenceGap, PublishedResourceCursor,
-    PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow,
+    CollectedComparisonGap, CollectedEvidenceMetrics, DamagedRows, DiagnosticCaptureRef, EvidenceGap,
+    EvidenceGapReason, PublishedResourceCursor, PublishedResourceGap, PublishedResourceRequest,
+    PublishedResourceSelector, PublishedResourceWindow,
+    derived_diagnosis::{DerivedAnswerKind, RankedAnswers},
     published_resources::field,
 };
 use culprit_model::{
     Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
-    error_detail::DeliveryProblem,
+    error_detail::DeliveryProblem, format::short_when, i18n::MessageValue, message,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -21,11 +23,25 @@ pub const MAX_WAREHOUSE_WINDOW_PAGE_ROWS: u32 = 8;
 pub enum WarehouseWindowView {
     /// Already-published answers with exact authenticated lineage; raw workload is not implicitly reconstructed.
     PublishedAnswers,
-    /// Full compatible native workload interpretation, within the SAME unchanged action limits.
+    /// Of those only the findings about what may cause trouble later, and only if the newest analysis that could look
+    /// still found them.
+    EarlyWarnings,
+    /// Everything that was measured in the window. Its query history is read whole, and the rest as far as the unchanged
+    /// limits reach, the most useful captures first.
     CompatibleWorkload,
     /// Interpret only published query history intervals. Activity and other sources
     /// are outside the requested population and must not consume this read's budget.
     QueryHistory,
+}
+
+impl WarehouseWindowView {
+    /// Whether it reads stored analyses, page by page.
+    pub fn is_paged(self) -> bool {
+        match self {
+            Self::PublishedAnswers | Self::EarlyWarnings => true,
+            Self::CompatibleWorkload | Self::QueryHistory => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
@@ -46,7 +62,7 @@ impl WarehouseWindowQuery {
     pub fn validate(&self) -> Result<()> {
         self.resource.validate()?;
         field("page_rows", (1..=MAX_WAREHOUSE_WINDOW_PAGE_ROWS).contains(&self.page_rows))?;
-        field("after", self.view == WarehouseWindowView::PublishedAnswers || self.after.is_none())?;
+        field("after", self.view.is_paged() || self.after.is_none())?;
         PublishedResourceRequest {
             as_of: self.as_of.clone(),
             window: Some(self.window.clone()),
@@ -132,8 +148,38 @@ pub enum WindowNativeClock {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum WarehouseWindowGap {
     NoPublishedOriginals,
+    /// Nobody looked at the window, and nothing is known to be on its way.
     NoPublishedAnalyses,
+    /// Data about the window is there without any analysis of it. Every capture gets one, so it is still to come.
+    DataWithoutAnalysis,
+    /// Nothing about the window is there, and the newest data of the database is older than its end.
+    DataEndsEarlier {
+        until: UtcInstant,
+    },
+    /// The next interval of the query history is about this window, is over and isn't there.
+    HistoryNotArrived {
+        /// The history that is there ends here.
+        until: UtcInstant,
+        /// When the next interval is usually there, by the newest ones of this database. `None` if there are too few.
+        expected_by: Option<UtcInstant>,
+        /// That time had passed when the window was read.
+        is_late: bool,
+    },
     MorePublishedAnalyses,
+    /// The window has so many more cases than this page and the ones before it tell or name.
+    MoreCases {
+        cases: u32,
+    },
+    /// The page has this case, but not the newest answer about it.
+    UnreadCase {
+        case: Box<UnreadCase>,
+    },
+    /// So many analyses of the window announce more than the warehouse has of them.
+    UnreadAnalyses {
+        analyses: u32,
+    },
+    /// The page ends here because one read may not cost more.
+    ReadLimitReached,
     PublicationDiscovery {
         gaps: Vec<PublishedResourceGap>,
     },
@@ -148,11 +194,7 @@ pub enum WarehouseWindowGap {
     UnplacedNativeClock {
         original: DiagnosticCaptureRef,
     },
-    RawWithoutPublishedAnalysis {
-        original: DiagnosticCaptureRef,
-    },
-    /// Only published answers were asked for, and the warehouse holds this many collected query-history intervals of the
-    /// window that no published analysis covers.
+    /// The warehouse holds this many collected query-history intervals of the window that no published analysis covers.
     UnanalyzedIntervals {
         intervals: u32,
     },
@@ -166,7 +208,80 @@ pub enum WarehouseWindowGap {
     NotVisibleYet {
         capture: DiagnosticCaptureRef,
     },
+    /// So many indexes of the catalog have `?` in place of a column, because the window has no complete read of the
+    /// columns of their tables.
+    IndexColumnsNotRead {
+        indexes: u32,
+    },
+    /// The answer leaves out so many damaged rows of the archive.
+    DamagedRows {
+        damaged: DamagedRows,
+    },
 }
+/// A case whose newest answer this page can't show. Whoever reads the page still learns which one it is, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct UnreadCase {
+    pub kind: DerivedAnswerKind,
+    pub case_id: String,
+    /// `None` if not even its analysis was there.
+    pub title: Option<String>,
+    pub seen_from: UtcInstant,
+    pub seen_until: UtcInstant,
+    pub reason: UnreadReason,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum UnreadReason {
+    /// One read may not cost more.
+    NoRoom,
+    /// What is missing only waits for its publication.
+    NotVisibleYet,
+    /// The archive lacks something that the answer rests on.
+    Unavailable { gaps: Vec<EvidenceGap> },
+    /// What the archive has of it is damaged or contradicts itself.
+    Damaged,
+}
+
+impl UnreadReason {
+    pub fn of(gaps: &[EvidenceGap]) -> Self {
+        if gaps.iter().all(|gap| gap.reason == EvidenceGapReason::Damaged) {
+            return Self::Damaged;
+        }
+        match EvidenceGap::not_visible_yet(gaps) {
+            true => Self::NotVisibleYet,
+            false => Self::Unavailable { gaps: gaps.to_vec() },
+        }
+    }
+}
+
+impl UnreadCase {
+    fn explanation(&self) -> String {
+        let named = || MessageValue::keyword(if self.title.is_some() { "yes" } else { "no" });
+        let title = || MessageValue::name(self.title.as_deref().unwrap_or_default());
+        let id = || MessageValue::name(&self.case_id);
+        let at = || MessageValue::Timestamp(self.seen_until.to_string());
+        let said = match &self.reason {
+            UnreadReason::NoRoom => {
+                message!("window.reader.unread_case.no_room", named = named(), title = title(), id = id(), at = at())
+            }
+            UnreadReason::NotVisibleYet => {
+                message!("window.reader.unread_case.waiting", named = named(), title = title(), id = id(), at = at())
+            }
+            UnreadReason::Unavailable { .. } => {
+                message!("window.reader.unread_case.missing", named = named(), title = title(), id = id(), at = at())
+            }
+            UnreadReason::Damaged => {
+                message!("window.reader.unread_case.damaged", named = named(), title = title(), id = id(), at = at())
+            }
+        };
+        said.render()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 #[ts(rename = "WarehouseWindowReportFields", export_to = "protocol/")]
@@ -176,6 +291,8 @@ pub struct WarehouseWindowReport<Collection, Analysis, Incident, Limitation, Pub
     pub discovery_complete: bool,
     pub originals: Vec<WindowOriginal<Collection>>,
     pub workload: WindowWorkload<Analysis>,
+    /// What is wrong in this window, the worst first, from the incidents and the findings below.
+    pub answers: RankedAnswers,
     pub next: Option<PublishedResourceCursor>,
     pub incidents: Incident,
     pub incident_limitations: Vec<Limitation>,
@@ -230,6 +347,12 @@ pub struct WindowWaitInterval {
     pub waits: Vec<WindowWaitDelta>,
 }
 
+/// Whether something that went on from the first to the second time belongs to a window. An hour that ended when the window
+/// begins belongs to the one before, and a single moment to the window that begins with it.
+pub fn is_in_window<T: Ord>([from, until]: [&T; 2], [window_from, window_until]: [&T; 2]) -> bool {
+    from < window_until && (until > window_from || from >= window_from)
+}
+
 impl WindowNativeClock {
     /// Bounds supplied by the existing authenticated source, preserving their clock basis.
     pub fn from_bounds(from: &str, until: &str, interval: bool) -> Self {
@@ -251,7 +374,7 @@ impl WindowNativeClock {
         if from > until || start >= end {
             return Err(DeliveryProblem::Integrity.error());
         }
-        Ok(Some(if from == until { from >= start && from < end } else { from < end && until > start }))
+        Ok(Some(is_in_window([&from, &until], [&start, &end])))
     }
 }
 
@@ -277,7 +400,33 @@ impl WarehouseWindowGap {
         match self {
             Self::NoPublishedOriginals => culprit_model::t!("window.reader.no_originals"),
             Self::NoPublishedAnalyses => culprit_model::t!("window.reader.no_answers"),
+            Self::DataWithoutAnalysis => culprit_model::t!("window.reader.data_without_analysis"),
+            Self::DataEndsEarlier { until } => {
+                culprit_model::t!("window.reader.data_ends_earlier", until = short_when(until.as_str()))
+            }
+            Self::HistoryNotArrived { until, expected_by, is_late } => {
+                let until = short_when(until.as_str());
+                match expected_by.as_ref().map(|expected| short_when(expected.as_str())) {
+                    None => culprit_model::t!("window.reader.history_missing", until = until),
+                    Some(expected) if *is_late => {
+                        culprit_model::t!("window.reader.history_late", until = until, expected = expected)
+                    }
+                    Some(expected) => {
+                        culprit_model::t!("window.reader.history_expected", until = until, expected = expected)
+                    }
+                }
+            }
             Self::MorePublishedAnalyses => culprit_model::t!("window.reader.more"),
+            Self::MoreCases { cases } => {
+                let count = culprit_model::format::count(f64::from(*cases));
+                culprit_model::t!("window.reader.more_cases", n = *cases, count = count)
+            }
+            Self::UnreadCase { case } => case.explanation(),
+            Self::UnreadAnalyses { analyses } => {
+                let count = culprit_model::format::count(f64::from(*analyses));
+                culprit_model::t!("window.reader.unread_analyses", n = *analyses, count = count)
+            }
+            Self::ReadLimitReached => culprit_model::t!("window.reader.read_limit"),
             Self::PublicationDiscovery { gaps }
                 if gaps.iter().all(|gap| *gap == PublishedResourceGap::NotPublished) =>
             {
@@ -288,7 +437,6 @@ impl WarehouseWindowGap {
             Self::UnsupportedOriginal { .. } => culprit_model::t!("window.reader.unsupported"),
             Self::OriginalUnavailable { .. } => culprit_model::t!("window.reader.unavailable"),
             Self::UnplacedNativeClock { .. } => culprit_model::t!("window.reader.unplaced"),
-            Self::RawWithoutPublishedAnalysis { .. } => culprit_model::t!("window.reader.raw_only"),
             Self::UnanalyzedIntervals { intervals } => {
                 let intervals = culprit_model::format::count(f64::from(*intervals));
                 culprit_model::t!("window.reader.unanalyzed", intervals = intervals)
@@ -296,6 +444,11 @@ impl WarehouseWindowGap {
             Self::UnavailableAnalysisInputs { .. } => culprit_model::t!("window.reader.unavailable_inputs"),
             Self::IncompletePublishedAnalysis { .. } => culprit_model::t!("window.reader.incomplete"),
             Self::NotVisibleYet { .. } => culprit_model::t!("window.reader.not_visible_yet"),
+            Self::IndexColumnsNotRead { indexes } => {
+                let count = culprit_model::format::count(f64::from(*indexes));
+                culprit_model::t!("window.reader.index_columns_not_read", n = *indexes, count = count)
+            }
+            Self::DamagedRows { damaged } => damaged.explanation(),
         }
     }
 }
@@ -373,6 +526,16 @@ pub struct WindowReplicationPoint {
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
     pub report: crate::reports::replication_report::ReplicationReport,
+}
+
+/// One capture that its engine explains with a report of its own.
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowEngineReport<Report> {
+    pub original: DiagnosticCaptureRef,
+    pub native_clock: WindowNativeClock,
+    pub read_complete: bool,
+    pub report: Report,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]

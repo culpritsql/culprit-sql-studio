@@ -5,19 +5,20 @@ use super::{
     NativeIdentity, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, actor,
-    analyze_diagnostic_page_wait, digest, focus_frame, frame, observe,
+    analyze_diagnostic_own_answer, digest, focus_frame, frame, observe,
 };
+use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS,
-    PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector,
-    analyze_diagnostic_page_writers, plan_page_wait_writer_focus,
+    PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector, plan_from_later_row,
 };
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusUpdate};
-use crate::telemetry::{DiagnosticOriginalRow, NativeDiagnosticReport};
+use crate::telemetry::{DiagnosticOriginalRow, EngineDiagnosis};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
-use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
+use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope, focus};
 use culprit_mssql::request_work::page_waits::{
     PageWaitAddress, PageWaitRecheck,
     writers::{
@@ -33,6 +34,7 @@ use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::SourceWorkState;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
+use culprit_protocol::own_focus::OwnAnswer;
 
 type Baseline = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
@@ -51,21 +53,25 @@ fn scenario(peers: usize) -> Scenario {
 }
 
 fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
-    scenario_of(actor(), peers, role)
+    scenario_of(actor(), peers, 1, role)
 }
 
-fn scenario_of(mut waiter: ActivityObservation, peers: usize, role: Option<bool>) -> Scenario {
+/// The first `blockers` of the peers are the ones that the waiter names.
+fn scenario_of(mut waiter: ActivityObservation, peers: usize, blockers: usize, role: Option<bool>) -> Scenario {
+    let session = |index: usize| NativeActivityIdentity {
+        id: (52 + index).to_string(),
+        generation: format!("2020-01-01T07:{:02}:{:02}.1533333", (52 + index) / 60, (52 + index) % 60),
+    };
     waiter.command = None;
-    waiter.wait.as_mut().unwrap().owners =
-        vec![ActivityWaitOwner::Session { id: "52".into(), generation: Some("2020-01-01T07:00:52.1533333".into()) }];
+    waiter.wait.as_mut().unwrap().owners = (0..blockers)
+        .map(session)
+        .map(|owner| ActivityWaitOwner::Session { id: owner.id, generation: Some(owner.generation) })
+        .collect();
     let rows = std::iter::once(waiter).chain((0..peers).map(|index| {
-        let id = (52 + index).to_string();
         let mut row = actor();
         row.command = None;
-        row.key.session = NativeActivityIdentity {
-            id: id.clone(),
-            generation: format!("2020-01-01T07:{:02}:{:02}.1533333", (52 + index) / 60, (52 + index) % 60),
-        };
+        row.key.session = session(index);
+        let id = row.key.session.id.clone();
         row.key.request.as_mut().unwrap().generation = format!("request-generation-{id}");
         row.statement_identity = Some(NativeIdentity::new(format!("statement-{id}")));
         row.wait = None;
@@ -97,14 +103,14 @@ fn scenario_of(mut waiter: ActivityObservation, peers: usize, role: Option<bool>
         vec![page],
     );
     let rows = [DiagnosticOriginalRow { reference: &focused.2[0].0, record: &super::page_record(&focused.2[0].1) }];
-    let mapped = analyze_diagnostic_page_wait(
+    let mapped = analyze_diagnostic_own_answer(
         &focused.0,
         &focused.1,
         &rows,
         &observed.checkpoint,
         "2020-01-01T00:02:03Z",
         None,
-        None,
+        Some(&frame_evidence(&baseline, true)),
     )
     .unwrap();
     Scenario {
@@ -138,7 +144,7 @@ fn rebind(baseline: &mut Baseline) {
 fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
     let statement_identity = original.participant().statement_identity.clone();
     PageWaitObservation {
-        source: crate::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         observed_from: "2020-01-01T00:02:00Z".into(),
         observed_until: "2020-01-01T00:02:01Z".into(),
         request: original.participant().original.clone(),
@@ -191,7 +197,31 @@ fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
             }),
         })),
         index_operations: None,
+        read_once: None,
     }
+}
+
+/// The incident with the page that was found, and then with those who may have written it.
+pub(super) fn answered() -> (DiagnosticEpisode, DiagnosticEpisode) {
+    let scenario = scenario(2);
+    let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
+    let rows = [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row) }];
+    let page = &scenario.mapped.checkpoint;
+    let writers =
+        analyze_diagnostic_own_answer(&source, &input, &rows, page, "2020-01-01T00:04:00Z", None, None).unwrap();
+    (page.episodes[0].clone(), writers.checkpoint.episodes[0].clone())
+}
+
+/// Who blocked the waiter, as the answer about the page says.
+fn blockers(episode: &DiagnosticEpisode) -> Vec<DiagnosticEvidenceRef> {
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
+        blocking_contexts,
+        ..
+    }))) = &episode.report
+    else {
+        panic!("expected a mapped page")
+    };
+    blocking_contexts.clone()
 }
 
 fn frame_evidence(baseline: &Baseline, read_complete: bool) -> ActivityFrameEvidence<'_> {
@@ -203,21 +233,26 @@ fn frame_evidence(baseline: &Baseline, read_complete: bool) -> ActivityFrameEvid
     ActivityFrameEvidence::new(&baseline.0, &rows, read_complete).unwrap()
 }
 
+fn writers_of(
+    source: &CollectionDescription,
+    page: &PageWaitObservation,
+    reference: &DiagnosticEvidenceRef,
+    poll: &ActivityFrameEvidence<'_>,
+) -> culprit_model::Result<DiagnosticFocusPlan> {
+    plan_from_later_row(source, &super::page_record(page), reference, poll)
+}
+
 fn writer_focus(scenario: &Scenario) -> PageWaitWriterFocus {
     let frame = frame_evidence(&scenario.baseline, true);
     let DiagnosticFocusPlan::Ready(focus) = scenario.mapped.checkpoint.episodes[0]
-        .plan_page_wait_writers(
-            &scenario.page_source,
-            &super::page_record(&scenario.page),
-            &scenario.page_ref,
-            &scenario.original,
-            &frame,
-        )
+        .plan_from_later_row(&scenario.page_source, &super::page_record(&scenario.page), &scenario.page_ref, &frame)
         .unwrap()
     else {
         panic!("a mapped qualified rowstore page owes a distinct writer question")
     };
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) = *focus else {
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus })) =
+        *focus
+    else {
         panic!()
     };
     *focus
@@ -344,7 +379,7 @@ fn a_mapped_rowstore_page_advances_the_same_incident_to_a_bounded_original_write
     assert!(focus.candidates.iter().all(|candidate| candidate.parent.capture_ref() == scenario.baseline.1));
     assert!(focus.matches_page(&scenario.page_source, &scenario.page, &scenario.page_ref));
     let question =
-        DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(focus) });
+        DiagnosticFocus::own(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(focus) });
     assert_eq!(
         question.selector(),
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
@@ -358,25 +393,39 @@ fn a_mapped_rowstore_page_advances_the_same_incident_to_a_bounded_original_write
 fn a_waiter_between_commands_leaves_only_the_other_requests_as_possible_writers() {
     let mut waiter = actor();
     waiter.statement_identity = None;
-    let scenario = scenario_of(waiter.clone(), 2, Some(true));
+    let scenario = scenario_of(waiter.clone(), 2, 1, Some(true));
     let mapped = &scenario.mapped.checkpoint.episodes[0];
     assert!(mapped.report.is_some(), "the page of the wait is reported without a statement");
     let focus = writer_focus(&scenario);
     assert_eq!(focus.candidates.iter().map(|writer| writer.key.session.id.as_str()).collect::<Vec<_>>(), ["52", "53"]);
     assert!(focus.is_valid());
 
-    let alone = scenario_of(waiter, 0, Some(true));
+    let alone = scenario_of(waiter, 0, 1, Some(true));
     assert_eq!(
-        plan_page_wait_writer_focus(
-            &alone.page_source,
-            &super::page_record(&alone.page),
-            &alone.page_ref,
-            &alone.original,
-            &frame_evidence(&alone.baseline, true),
-        )
-        .unwrap(),
+        writers_of(&alone.page_source, &alone.page, &alone.page_ref, &frame_evidence(&alone.baseline, true)).unwrap(),
         DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable),
         "nobody is left to ask about, and no later request is asked instead"
+    );
+}
+
+/// SQL Server hides the text of an encrypted procedure. That is a gap in the answer and no damaged evidence, which would
+/// stop the collector.
+#[test]
+fn a_page_wait_whose_statement_text_is_hidden_has_no_writer_question() {
+    let scenario = scenario(2);
+    let mut page = scenario.page;
+    (page.statement_identity, page.plan_identity) = (None, None);
+    let focused = focus_frame(
+        scenario.original.clone(),
+        PageWaitRequestState::SameStatement,
+        PageWaitRelation::OriginalObserved,
+        vec![page],
+    );
+    let (reference, page) = &focused.2[0];
+    let frame = frame_evidence(&scenario.baseline, true);
+    assert_eq!(
+        writers_of(&focused.0, page, reference, &frame).unwrap(),
+        DiagnosticFocusPlan::from(culprit_protocol::collector_fleet::MissingIdentity::Statement),
     );
 }
 
@@ -401,8 +450,7 @@ fn a_mapped_header_for_another_page_cannot_start_a_writer_investigation() {
     );
     let frame = frame_evidence(&scenario.baseline, true);
     assert_eq!(
-        plan_page_wait_writer_focus(&focused.0, &super::page_record(page), reference, &scenario.original, &frame)
-            .unwrap(),
+        writers_of(&focused.0, page, reference, &frame).unwrap(),
         DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported),
     );
 }
@@ -418,14 +466,7 @@ fn unknown_original_updateability_cannot_authorize_or_advertise_a_writer_questio
         Err(DiagnosticAnalysisIssue::EvidenceUnavailable)
     );
     assert_eq!(
-        plan_page_wait_writer_focus(
-            &scenario.page_source,
-            &super::page_record(&scenario.page),
-            &scenario.page_ref,
-            &scenario.original,
-            &frame,
-        )
-        .unwrap(),
+        writers_of(&scenario.page_source, &scenario.page, &scenario.page_ref, &frame).unwrap(),
         DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable),
     );
     let mut known = writer_focus(&scenario_with_role(2, Some(true)));
@@ -479,7 +520,7 @@ fn unsupported_outside_io_and_allocation_questions_do_not_become_missing_role_wr
         let frame = frame_evidence(&baseline, true);
         let (reference, page) = &focused.2[0];
         assert_eq!(
-            plan_page_wait_writer_focus(&focused.0, &super::page_record(page), reference, original, &frame).unwrap(),
+            writers_of(&focused.0, page, reference, &frame).unwrap(),
             DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported),
             "{kind} retains its independent original question, without acquiring writer scope or a role",
         );
@@ -495,43 +536,16 @@ fn another_page_receipt_or_modified_original_frame_cannot_authorize_a_writer_que
     let scenario = scenario(2);
     let frame = frame_evidence(&scenario.baseline, true);
     let mut receipt = scenario.page_ref.clone();
-    receipt.payload_sha256 = digest(b"changed mapped page");
-    assert!(
-        plan_page_wait_writer_focus(
-            &scenario.page_source,
-            &super::page_record(&scenario.page),
-            &receipt,
-            &scenario.original,
-            &frame
-        )
-        .is_err()
-    );
+    receipt.payload_sha256 = digest(b"changed mapped page").into();
+    assert!(writers_of(&scenario.page_source, &scenario.page, &receipt, &frame).is_err());
     let mut other = scenario.baseline.clone();
     other.2[0].1.statement_identity = Some(NativeIdentity::new("replacement-statement"));
     rebind(&mut other);
     let other_frame = frame_evidence(&other, true);
-    assert!(
-        plan_page_wait_writer_focus(
-            &scenario.page_source,
-            &super::page_record(&scenario.page),
-            &scenario.page_ref,
-            &scenario.original,
-            &other_frame,
-        )
-        .is_err()
-    );
+    assert!(writers_of(&scenario.page_source, &scenario.page, &scenario.page_ref, &other_frame).is_err());
     let mut other_page = scenario.page.clone();
     other_page.target.as_mut().unwrap().header.page_id += 1;
-    assert!(
-        plan_page_wait_writer_focus(
-            &scenario.page_source,
-            &super::page_record(&other_page),
-            &scenario.page_ref,
-            &scenario.original,
-            &frame,
-        )
-        .is_err()
-    );
+    assert!(writers_of(&scenario.page_source, &other_page, &scenario.page_ref, &frame).is_err());
 }
 
 #[test]
@@ -541,14 +555,7 @@ fn a_missing_original_on_an_incomplete_archive_is_unavailable_without_substituti
     incomplete.2.remove(0);
     let frame = frame_evidence(&incomplete, false);
     assert_eq!(
-        plan_page_wait_writer_focus(
-            &scenario.page_source,
-            &super::page_record(&scenario.page),
-            &scenario.page_ref,
-            &scenario.original,
-            &frame
-        )
-        .unwrap(),
+        writers_of(&scenario.page_source, &scenario.page, &scenario.page_ref, &frame).unwrap(),
         DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable),
     );
     assert_eq!(scenario.mapped.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Active);
@@ -582,13 +589,20 @@ fn a_focused_page_report_requires_its_single_exact_reopened_observation() {
         EngineFact::Mssql(MssqlFact::PageWait(Box::new(page.clone()))),
     ));
     let row = || DiagnosticOriginalRow { reference: &scenario.page_ref, record: &record };
+    let poll = frame_evidence(&scenario.baseline, true);
     let verify =
-        |rows: &[DiagnosticOriginalRow<'_>]| episode.verify_focused_rows(&scenario.page_source, rows).map(|_| ());
+        |rows: &[DiagnosticOriginalRow<'_>]| episode.verify_focused_rows(&scenario.page_source, rows, Some(&poll));
     verify(&[row()]).unwrap();
+    let Some(DiagnosticReport::Native(answer)) = &episode.report else { panic!("expected a mapped page") };
+    assert!(episode.answer_can_be_about(answer, &scenario.page_source, &record));
+    assert!(
+        episode.verify_focused_rows(&scenario.page_source, &[row()], None).is_err(),
+        "one row that fits proves nothing about those who blocked the waiter"
+    );
     assert!(verify(&[]).is_err());
     assert!(verify(&[row(), row()]).is_err());
     let mut substituted = scenario.page_ref.clone();
-    substituted.payload_sha256 = digest(b"a different mapped page");
+    substituted.payload_sha256 = digest(b"a different mapped page").into();
     assert!(substituted.is_valid());
     assert!(verify(&[DiagnosticOriginalRow { reference: &substituted, record: &record }]).is_err());
     let mut different = record.clone();
@@ -599,41 +613,40 @@ fn a_focused_page_report_requires_its_single_exact_reopened_observation() {
 
 #[test]
 fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
-    use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal};
+    use crate::telemetry::{DiagnosticSignal, EngineSignal, MssqlDiagnosticSignal};
     let scenario = scenario(2);
     let mut episode = scenario.mapped.checkpoint.episodes[0].clone();
     assert!(episode.is_valid());
     let Some(DiagnosticReport::Native(answer)) = &episode.report else { panic!("expected a mapped page") };
-    let DiagnosticSignal::Mssql(signal) = &episode.signal else { panic!("expected a native wait") };
+    let DiagnosticSignal::Engine(signal) = &episode.signal else { panic!("expected a native wait") };
     assert!(answer.answers(signal));
-    let MssqlDiagnosticSignal::PageWait { key, statement_identity, .. } = signal else {
+    let EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait { key, statement_identity, .. }) = signal else {
         panic!("expected a page wait")
     };
-    let grant =
-        MssqlDiagnosticSignal::RequestMemory { key: key.clone(), statement_identity: statement_identity.clone() };
+    let grant = EngineSignal::Mssql(MssqlDiagnosticSignal::RequestMemory {
+        key: key.clone(),
+        statement_identity: statement_identity.clone(),
+        code: None,
+    });
     assert!(!answer.answers(&grant));
-    episode.signal = DiagnosticSignal::Mssql(grant);
+    episode.signal = DiagnosticSignal::Engine(grant);
     assert!(!episode.is_valid());
 }
 
 #[test]
 fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_without_resolving_the_wait() {
-    let mut scenario = scenario(2);
+    let scenario = scenario(2);
     let blocker = scenario.baseline.2[1].0.clone();
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { blocking_contexts, .. })) =
-        &mut scenario.mapped.checkpoint.episodes[0].report
-    else {
-        panic!()
-    };
-    blocking_contexts.push(blocker.clone());
+    assert_eq!(blockers(&scenario.mapped.checkpoint.episodes[0]), std::slice::from_ref(&blocker));
     let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let rows = [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }];
-    let update = analyze_diagnostic_page_writers(
+    let update = analyze_diagnostic_own_answer(
         &source,
         &input,
         &rows,
         &scenario.mapped.checkpoint,
         "2020-01-01T00:04:00Z",
+        None,
         None,
     )
     .unwrap();
@@ -647,7 +660,8 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
     let report = episode.report.as_ref().unwrap();
     let record = TelemetryRecord::Operational(row);
     let primary = || DiagnosticOriginalRow { reference: &reference, record: &record };
-    episode.verify_focused_rows(&source, &[primary()]).unwrap();
+    let poll = frame_evidence(&scenario.baseline, true);
+    episode.verify_focused_rows(&source, &[primary()], Some(&poll)).unwrap();
     assert_eq!(report.references().filter(|candidate| **candidate == blocker).count(), 1);
     assert!(report.references().any(|candidate| *candidate == scenario.page_ref));
     assert!(report.references().all(|candidate| update.revisions[0].inputs.contains(candidate)));
@@ -656,17 +670,53 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
     assert_eq!(restored, update.checkpoint);
     let restored_report = restored.episodes[0].report.as_ref().unwrap();
     let restored_episode = &restored.episodes[0];
-    restored_episode.verify_focused_rows(&source, &[primary()]).unwrap();
-    assert!(restored_episode.verify_focused_rows(&source, &[primary(), primary()]).is_err());
-    let mut incomplete = restored_report.clone();
-    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { candidates, .. }) = &mut incomplete else {
-        panic!()
-    };
-    assert!(candidates.pop().is_some());
-    assert!(incomplete.is_valid());
-    let mut changed = restored_episode.clone();
-    changed.report = Some(incomplete);
-    assert!(changed.verify_focused_rows(&source, &[primary()]).is_err());
+    restored_episode.verify_focused_rows(&source, &[primary()], Some(&poll)).unwrap();
+    assert!(restored_episode.verify_focused_rows(&source, &[primary(), primary()], Some(&poll)).is_err());
+    assert!(restored_episode.verify_focused_rows(&source, &[primary()], None).is_err());
+    for left_out in ["candidate", "blocker"] {
+        let mut incomplete = restored_report.clone();
+        let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
+            candidates,
+            blocking_contexts,
+            ..
+        })) = &mut incomplete
+        else {
+            panic!()
+        };
+        let role = if left_out == "candidate" { candidates } else { blocking_contexts };
+        assert!(role.pop().is_some());
+        assert!(incomplete.is_valid());
+        let mut changed = restored_episode.clone();
+        changed.report = Some(incomplete);
+        assert!(changed.verify_focused_rows(&source, &[primary()], Some(&poll)).is_err(), "{left_out}");
+    }
+}
+
+#[test]
+fn a_saved_answer_still_has_its_rows_when_the_same_rows_lead_to_another_verdict() {
+    let scenario = scenario(2);
+    let poll = frame_evidence(&scenario.baseline, true);
+    let (source, _, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
+    let (page, writers) = answered();
+    let of_page = super::page_record(&scenario.page);
+    let of_writers = TelemetryRecord::Operational(row);
+    let whole = (DiagnosticAnalysisStatus::Analyzed, None);
+    // The page alone doesn't say who may have written it, so its answer still leaves something open.
+    let open = (DiagnosticAnalysisStatus::Partial, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+    for (episode, today, before, source, reference, record) in [
+        (page, &open, &whole, &scenario.page_source, &scenario.page_ref, &of_page),
+        (writers, &whole, &open, &source, &reference, &of_writers),
+    ] {
+        assert_eq!((episode.analysis, &episode.issue), (today.0, &today.1));
+        let mut judged_before = episode.clone();
+        (judged_before.analysis, judged_before.issue) = before.clone();
+        assert!(judged_before.is_valid());
+        for saved in [episode, judged_before] {
+            saved
+                .verify_focused_rows(source, &[DiagnosticOriginalRow { reference, record }], Some(&poll))
+                .unwrap_or_else(|error| panic!("{:?}: {error:?}", saved.analysis));
+        }
+    }
 }
 
 #[test]
@@ -681,12 +731,13 @@ fn missing_current_requests_changed_mapping_and_partial_visibility_never_supply_
         let (source, input, reference, row) = writer_read(&scenario, state, complete);
         let rows =
             [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }];
-        let update = analyze_diagnostic_page_writers(
+        let update = analyze_diagnostic_own_answer(
             &source,
             &input,
             &rows,
             &scenario.mapped.checkpoint,
             "2020-01-01T00:04:00Z",
+            None,
             None,
         )
         .unwrap();
@@ -705,11 +756,14 @@ fn an_absent_writer_body_preserves_the_question_but_a_page_row_cannot_answer_it(
 
     let scenario = scenario(2);
     let (source, _, _, writer) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
-    let (_, PageFollowup::Writers { focus, observation: Some(_) }) = source.page_followup(Some(&writer)).unwrap()
+    let (_, PageFollowup::Writers { focus, observation: Some(_) }) =
+        focus::recorded_followup(&source, Some(&writer)).unwrap()
     else {
         panic!()
     };
-    let (_, PageFollowup::Writers { focus: missing, observation: None }) = source.page_followup(None).unwrap() else {
+    let (_, PageFollowup::Writers { focus: missing, observation: None }) =
+        focus::recorded_followup(&source, None).unwrap()
+    else {
         panic!()
     };
     assert_eq!(missing, focus);
@@ -720,7 +774,7 @@ fn an_absent_writer_body_preserves_the_question_but_a_page_row_cannot_answer_it(
         page.key().unwrap(),
         EngineFact::Mssql(MssqlFact::PageWait(Box::new(page))),
     );
-    assert!(source.page_followup(Some(&unrelated)).is_err());
+    assert!(focus::recorded_followup(&source, Some(&unrelated)).is_err());
 }
 
 #[test]
@@ -736,26 +790,28 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
     };
     point.candidates.swap(0, 1);
     assert!(
-        analyze_diagnostic_page_writers(
+        analyze_diagnostic_own_answer(
             &source,
             &input,
             &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(changed.clone()) }],
             &scenario.mapped.checkpoint,
             "2020-01-01T00:04:00Z",
             None,
+            None
         )
         .is_err()
     );
     let mut forged = reference.clone();
-    forged.payload_sha256 = digest(b"forged writer payload");
+    forged.payload_sha256 = digest(b"forged writer payload").into();
     assert!(
-        analyze_diagnostic_page_writers(
+        analyze_diagnostic_own_answer(
             &source,
             &input,
             &[DiagnosticOriginalRow { reference: &forged, record: &TelemetryRecord::Operational(row.clone()) }],
             &scenario.mapped.checkpoint,
             "2020-01-01T00:04:00Z",
             None,
+            None
         )
         .is_err()
     );
@@ -805,12 +861,13 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     )
     .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, 0).unwrap();
-    let update = analyze_diagnostic_page_writers(
+    let update = analyze_diagnostic_own_answer(
         &source,
         &input,
         &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }],
         &scenario.mapped.checkpoint,
         "2020-01-01T00:04:00Z",
+        None,
         None,
     )
     .unwrap();
@@ -820,14 +877,17 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(episode.latest, scenario.before.episodes[0].latest);
     assert!(episode.recovery.is_none());
-    episode
-        .verify_focused_rows(&source, &[DiagnosticOriginalRow { reference: &reference, record: &exported.record }])
-        .unwrap();
+    let rows = [DiagnosticOriginalRow { reference: &reference, record: &exported.record }];
+    episode.verify_focused_rows(&source, &rows, Some(&frame_evidence(&scenario.baseline, true))).unwrap();
 }
 
 #[test]
 fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_input_policy() {
-    let scenario = scenario(culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS + 1);
+    use culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS as LIMIT;
+    let scenario = scenario_of(actor(), LIMIT + 1, LIMIT, Some(true));
+    let mut contexts = blockers(&scenario.mapped.checkpoint.episodes[0]);
+    assert_eq!(contexts.len(), LIMIT);
+    contexts.push(scenario.baseline.2[LIMIT + 1].0.clone());
     let (source, _, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let SourceObservation::Snapshot {
         header: None,
@@ -837,15 +897,18 @@ fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_in
     else {
         panic!()
     };
-    let mut report = DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+    let mut report = DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
         observation: reference.clone(),
         page: Box::new(scenario.page_ref.clone()),
         candidates: focus.candidates.iter().map(|candidate| candidate.parent.clone()).collect(),
-        blocking_contexts: scenario.baseline.2[1..].iter().map(|(reference, _)| reference.clone()).collect(),
-    });
+        blocking_contexts: contexts,
+    }));
     assert!(report.references().count() < MAX_DIAGNOSTIC_INPUTS);
     assert!(!report.is_valid(), "the separate historical-context role remains bounded");
-    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { blocking_contexts, .. }) = &mut report
+    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
+        blocking_contexts,
+        ..
+    })) = &mut report
     else {
         panic!()
     };
@@ -853,12 +916,8 @@ fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_in
     assert!(report.is_valid());
     let mut checked = scenario.mapped.checkpoint.episodes[0].clone();
     checked.report = Some(report);
-    checked
-        .verify_focused_rows(
-            &source,
-            &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row) }],
-        )
-        .unwrap();
+    let rows = [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row) }];
+    checked.verify_focused_rows(&source, &rows, Some(&frame_evidence(&scenario.baseline, true))).unwrap();
 }
 
 #[test]
@@ -891,7 +950,7 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
             manifest_sha256: Some(input.manifest_sha256.clone()),
         }),
         source_work: SourceWorkState::Quiescent,
-        outcome: DiagnosticInvestigationOutcome::Captured { capture: input.clone() },
+        outcome: DiagnosticInvestigationOutcome::Captured { capture: input.clone(), found: None },
     };
     let captured = DiagnosticRevision::with_investigation(
         &admitted.episode,
@@ -915,7 +974,7 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
     };
     native.database_writable = Some(true);
     rebind(&mut empty);
-    let recovered = observe(&empty, Some(&pending));
+    let recovered = observe(&empty, Some(&super::after_fifteen_quiet_minutes(&pending)));
     assert!(recovered.focuses.is_empty(), "recovery does not nominate any new native question");
     let [original] = recovered.checkpoint.episodes.as_slice() else {
         panic!("only admitted captured analysis is owed")
@@ -929,13 +988,14 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
     assert_eq!(original.investigation_event, captured.episode.investigation_event);
     assert_eq!(original.recovery, Some(DiagnosticRecoveryProof::CompleteScope { capture: empty.1.clone() }));
 
-    let update = analyze_diagnostic_page_writers(
+    let update = analyze_diagnostic_own_answer(
         &source,
         &input,
         &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }],
         &recovered.checkpoint,
         "2020-01-01T01:05:00Z",
         Some(&intent),
+        None,
     )
     .unwrap();
     assert!(update.checkpoint.episodes.is_empty(), "completed history stays in the immutable revision");
@@ -956,11 +1016,10 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
     assert!(!finished.has_owed_question());
     assert_eq!(
         finished
-            .plan_page_wait_writers(
+            .plan_from_later_row(
                 &scenario.page_source,
                 &super::page_record(&scenario.page),
                 &scenario.page_ref,
-                &scenario.original,
                 &frame_evidence(&scenario.baseline, true),
             )
             .unwrap(),

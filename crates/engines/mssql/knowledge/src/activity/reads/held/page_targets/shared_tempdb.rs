@@ -42,6 +42,7 @@ impl Context {
         expected: &SharedResourceIdentity,
         page_info_available: bool,
     ) -> Result<Self> {
+        authority.require_server()?;
         // No Azure tempdb/instance identity is inferred from a database route, role or database_id=2.
         let instance = authority.instance.as_ref().ok_or_else(unsupported)?;
         if !authority.is_qualified()
@@ -239,7 +240,8 @@ impl Context {
 
 pub(crate) fn metadata_sql() -> String {
     // Exact known tempdb row and only files selected from observed mapped pages; no file/page enumeration.
-    // VIEW DATABASE PERFORMANCE STATE applies on SQL Server2022+, otherwise VIEW DATABASE STATE.
+    // SQL Server 2022 asks for VIEW SERVER PERFORMANCE STATE, whatever Microsoft's page says. That right includes the one
+    // on tempdb that is checked here, and the activity context has already checked it on the server.
     // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-page-info-transact-sql
     String::from(
         r#"DECLARE /* culprit */ @files xml=CAST(@P1 AS xml),@at datetime2=SYSUTCDATETIME();

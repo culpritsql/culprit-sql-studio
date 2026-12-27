@@ -3,24 +3,28 @@ use crate::capture_fixtures::Recovery;
 use crate::evidence::EvidenceRecoveryProvider;
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
-use culprit_core::evidence::CommittedRange;
+use culprit_collector_host::object_store::{self, RecoveryPolicy};
+use culprit_core::evidence::{CommittedRange, NativePublication, NativeRange, RangeManifest};
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
-use culprit_evidence::analytical::publication;
+use culprit_evidence::analytical::publication::{self, PublicationDomain, PublicationRow, PublicationSource};
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::test_support::JsonProjection;
-use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
+use culprit_evidence::analytical::{ProjectionCatalog, RowProjection, schema::ProjectedRow};
+use culprit_evidence::delivery::heads::DiagnosticCompletion;
 use culprit_evidence::delivery::mutations::{RecoveryWrite as _, commit_staged};
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::object_store::transport::*;
+use culprit_evidence::delivery::originals::OriginalHistoryPointer;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::error::Result;
 use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
-use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
+use culprit_native_collector::collector::delivery::object_store::{NativeRecovery, ObjectRecoveryStore};
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
+use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::PublishedResourcePosition;
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
@@ -55,6 +59,15 @@ impl Objects {
     pub(in crate::evidence::tests) fn snapshot(&self) -> BTreeMap<String, (Vec<u8>, String)> {
         self.entries.lock().unwrap().clone()
     }
+    /// Rewrites one object as a collector that did more would have written it. Returns its new size.
+    pub(in crate::evidence::tests) fn rewrite(&self, key: &str, change: impl FnOnce(&mut serde_json::Value)) -> u64 {
+        let mut entries = self.entries.lock().unwrap();
+        let (bytes, _) = entries.get_mut(key).unwrap();
+        let mut value = serde_json::from_slice(bytes).unwrap();
+        change(&mut value);
+        *bytes = serde_json::to_vec(&value).unwrap();
+        bytes.len() as u64
+    }
     pub(in crate::evidence::tests) fn remove_proofs(&self) {
         self.entries.lock().unwrap().retain(|key, _| !key.starts_with("validation/"));
     }
@@ -68,6 +81,16 @@ impl Objects {
         let mut entries = self.entries.lock().unwrap();
         let (_, (bytes, _)) = entries.iter_mut().find(|(key, _)| key.starts_with("manifests/")).unwrap();
         bytes.push(b' ');
+    }
+    pub(in crate::evidence::tests) fn corrupt_manifest_of(&self, range: &CommittedRange) {
+        let key = format!("manifests/{}.json", range.manifest_digest());
+        self.entries.lock().unwrap().get_mut(&key).unwrap().0.push(b' ');
+    }
+    /// Damages the original rows of one table, so that nothing can replace them in the archive.
+    pub(in crate::evidence::tests) fn corrupt_originals_of(&self, range: &CommittedRange, stream: TelemetryStream) {
+        let batch = range.manifest().batches.iter().find(|batch| batch.stream == stream).unwrap();
+        let mut entries = self.entries.lock().unwrap();
+        entries.get_mut(&batch.object).unwrap().0[0] ^= 1;
     }
 }
 struct PendingRead<'a>(&'a AtomicUsize);
@@ -191,7 +214,7 @@ impl AnalyticalReadStore for Store {
         request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
-        use culprit_evidence::analytical::evidence::PublishedResourceClock;
+        use culprit_evidence::analytical::evidence::{PublishedResourceClock, PublishedResourceContent};
         self.requests.fetch_add(1, Ordering::SeqCst);
         request.validate(contract)?;
         let mut rows =
@@ -207,8 +230,18 @@ impl AnalyticalReadStore for Store {
                 range_id: fields["RangeId"].as_str().unwrap().into(),
             }
         };
+        // A real store also leaves out the warnings that a newer analysis no longer found.
+        let findings = self.catalog.get(TelemetryStream::DerivedFindings)?;
+        let column = |name: &str| findings.columns().iter().position(|column| column.name == name).unwrap();
+        let (outlook, range) = (column("Outlook"), column("RangeId"));
+        let saved = self.rows.lock().unwrap();
+        let found = saved.values().flatten().filter(|row| row.len() == findings.columns().len());
+        let warned: Vec<_> = found.filter(|row| !row[outlook].is_null()).map(|row| row[range].clone()).collect();
         rows.retain(|row| {
             let fields = values(row);
+            if request.content == PublishedResourceContent::EarlyWarnings && !warned.contains(&fields["RangeId"]) {
+                return false;
+            }
             let mut acquisition = request.selection.clone();
             if request.clock == PublishedResourceClock::NativeWindowCandidates {
                 acquisition.window = None;
@@ -241,38 +274,54 @@ impl AnalyticalReadStore for Store {
         rows.truncate(request.selection.page_rows as usize + 1);
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
-    async fn unanalyzed_intervals(
+    async fn window_analyses(
         &self,
         contract: &culprit_evidence::delivery::contract::Contract,
         request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
-        use culprit_evidence::analytical::evidence::PublishedResourceContent;
         self.requests.fetch_add(1, Ordering::SeqCst);
         request.validate(contract)?;
-        let mut rows =
-            self.additional_publications.lock().unwrap().values().filter_map(Clone::clone).collect::<Vec<_>>();
-        rows.extend(self.publication.lock().unwrap().iter().cloned());
-        let schema = self.catalog.publication();
-        let rows = rows.iter().map(|row| schema.logical_values(row).unwrap()).collect::<Vec<_>>();
-        let analyses = rows.iter().filter(|row| PublishedResourceContent::DerivedDiagnosis.accepts_publication(row));
-        let inputs =
-            analyses.flat_map(|row| row["SourceDescription"]["observation"]["data"]["inputs"].as_array().unwrap());
-        let analyzed = inputs.map(|input| &input["capture"]["capture"]["observation_id"]).collect::<Vec<_>>();
-        let at = |value: &str| chrono::DateTime::parse_from_rfc3339(value).unwrap();
-        let window = request.selection.window.as_ref().unwrap();
-        let mut intervals = BTreeMap::new();
-        for row in rows.iter().filter(|row| {
-            PublishedResourceContent::QueryHistory.accepts_publication(row)
-                && row["DatabaseSelector"].as_str() == request.database.as_ref().map(|database| database.key())
-                && at(row["IntervalFrom"].as_str().unwrap()) < at(&window.until)
-                && at(row["IntervalUntil"].as_str().unwrap()) > at(&window.from)
-        }) {
-            let interval = (row["SourceId"].as_str().unwrap(), row["IntervalId"].as_str().unwrap());
-            *intervals.entry(interval).or_insert(false) |= analyzed.contains(&&row["ObservationId"]);
-        }
-        let rows = vec![vec![Value::from(intervals.values().filter(|analyzed| !**analyzed).count())]];
-        Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
+        let published = self.published_for(request);
+        let saved = self.rows.lock().unwrap();
+        let rows = |batch: &str, stream: TelemetryStream| {
+            let schema = self.catalog.get(stream).unwrap();
+            saved.get(batch).into_iter().flatten().map(|row| schema.logical_values(row).unwrap()).collect()
+        };
+        Ok(culprit_evidence::analytical::test_support::window_analyses(&published, rows, request))
+    }
+    async fn fleet_candidates(
+        &self,
+        contract: &culprit_evidence::delivery::contract::Contract,
+        request: &culprit_evidence::analytical::evidence::FleetResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        request.validate(contract)?;
+        let published = self.published();
+        let published = published.iter().map(|(row, values)| (row, values.clone()));
+        Ok(culprit_evidence::analytical::test_support::fleet_candidates(published, request))
+    }
+    async fn window_arrival(
+        &self,
+        contract: &culprit_evidence::delivery::contract::Contract,
+        request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        request.validate(contract)?;
+        Ok(culprit_evidence::analytical::test_support::window_arrival(&self.published_for(request), request))
+    }
+    async fn window_parts(
+        &self,
+        contract: &culprit_evidence::delivery::contract::Contract,
+        request: &culprit_evidence::analytical::evidence::WindowPartsQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        request.validate(contract)?;
+        let published = self.published_for(&request.window);
+        Ok(culprit_evidence::analytical::test_support::window_parts(&published, request))
     }
     async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         self.requests.fetch_add(1, Ordering::SeqCst);
@@ -318,6 +367,25 @@ impl AnalyticalReadStore for Store {
     }
 }
 impl Store {
+    fn published(&self) -> Vec<(Vec<Value>, Map<String, Value>)> {
+        let mut rows: Vec<_> = self.additional_publications.lock().unwrap().values().filter_map(Clone::clone).collect();
+        rows.extend(self.publication.lock().unwrap().iter().cloned());
+        let schema = self.catalog.publication();
+        rows.into_iter().map(|row| (row.clone(), schema.logical_values(&row).unwrap())).collect()
+    }
+    /// The publications of the database that a question about a window names.
+    fn published_for(
+        &self,
+        request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
+    ) -> Vec<Map<String, Value>> {
+        let database = request.database.as_ref().map(|database| database.key());
+        let mut published: Vec<_> = self.published().into_iter().map(|(_, values)| values).collect();
+        published.retain(|values| {
+            values["RecoveryStoreId"].as_str() == Some(request.recovery_store_id.as_str())
+                && values["DatabaseSelector"].as_str() == database
+        });
+        published
+    }
     pub(in crate::evidence::tests) fn replace_publication(&self, field: &str, value: Value) {
         let schema = self.catalog.publication();
         let index = schema.columns().iter().position(|column| column.name == field).unwrap();
@@ -391,14 +459,37 @@ impl Fixture {
         source_queries: u32,
         read_metrics: Option<ReadWorkMetrics>,
     ) -> Self {
+        Self::first(source, records, |manifest| {
+            manifest.source_queries = source_queries;
+            manifest.read_metrics = read_metrics;
+        })
+        .await
+    }
+    /// The same, collected at this time.
+    pub(in crate::evidence::tests) async fn capture_collected(
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        [from, until]: [&str; 2],
+    ) -> Self {
+        let collected = |manifest: &mut RangeManifest| {
+            (manifest.collected_from, manifest.collected_until) = (from.into(), until.into());
+        };
+        Self::first(source, records, collected).await
+    }
+    /// An archive with one capture.
+    async fn first(
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        describe: impl FnOnce(&mut RangeManifest),
+    ) -> Self {
         let objects = Arc::new(Objects::default());
         let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
         let mut native = Recovery::capture("fixture:archive", catalog.digest(), source, records, 100_000);
-        native.manifest.source_queries = source_queries;
-        native.manifest.read_metrics = read_metrics;
+        describe(&mut native.manifest);
         let archive =
             Arc::new(ObjectRecoveryStore::create(objects.clone(), native.manifest.contract.clone()).await.unwrap());
-        let material = archive_capture(objects.clone(), catalog.clone(), archive, native).await;
+        let material =
+            archive_capture(objects.clone(), catalog.clone(), archive, native, Arc::new(NativePublication)).await;
         let manifest = material.range.manifest().clone();
         let largest_row_response_bytes = material.largest_row_response_bytes;
         let store = Arc::new(Store {
@@ -458,6 +549,18 @@ impl Fixture {
             .unwrap_or_else(|error| panic!("archive capture {sequence}: {error:?}"));
         self.append(native).await
     }
+    /// The same, collected at this time.
+    pub(in crate::evidence::tests) async fn append_collected(
+        &self,
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+        sequence: u64,
+        [from, until]: [&str; 2],
+    ) -> CommittedRange {
+        let mut native = Recovery::capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence);
+        (native.manifest.collected_from, native.manifest.collected_until) = (from.into(), until.into());
+        self.append(native).await
+    }
     pub(in crate::evidence::tests) async fn append_read(
         &self,
         source: CollectionDescription,
@@ -467,11 +570,40 @@ impl Fixture {
         let schema = self.store.catalog.digest();
         self.append(Recovery::capture_as("fixture:archive", schema, source, rows, capture)).await
     }
+    /// The same, by a collector whose table shows `shown` in the place of the original that it keeps.
+    pub(in crate::evidence::tests) async fn append_contradicting(
+        &self,
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+        sequence: u64,
+        shown: TelemetryRecord,
+    ) -> CommittedRange {
+        let native = Recovery::capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence);
+        self.append_written_by::<UncheckedArchive>(native, Arc::new(Contradicting(shown))).await
+    }
+    /// A diagnosis whose references lead to captures that aren't there. The collector's archive would refuse it.
+    pub(in crate::evidence::tests) async fn append_unchecked(
+        &self,
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+        sequence: u64,
+    ) -> CommittedRange {
+        let native = Recovery::capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence);
+        self.append_written_by::<UncheckedArchive>(native, Arc::new(NativePublication)).await
+    }
     async fn append(&self, native: Recovery) -> CommittedRange {
+        self.append_written_by::<NativeRecovery>(native, Arc::new(NativePublication)).await
+    }
+    async fn append_written_by<P: RecoveryPolicy<Domain = NativeRange>>(
+        &self,
+        native: Recovery,
+        writer: Arc<Writer>,
+    ) -> CommittedRange {
         self.objects.readonly.store(false, Ordering::SeqCst);
+        let contract = native.manifest.contract.clone();
         let archive =
-            Arc::new(ObjectRecoveryStore::open(self.objects.clone(), native.manifest.contract.clone()).await.unwrap());
-        let material = archive_capture(self.objects.clone(), self.store.catalog.clone(), archive, native).await;
+            Arc::new(object_store::ObjectRecoveryStore::<P>::open(self.objects.clone(), contract).await.unwrap());
+        let material = archive_capture(self.objects.clone(), self.store.catalog.clone(), archive, native, writer).await;
         let range = material.range;
         let mut existing = self.store.rows.lock().unwrap();
         for (batch, rows) in material.rows {
@@ -484,6 +616,14 @@ impl Fixture {
             .insert(range.manifest().range_id.clone(), Some(material.publication));
         self.objects.readonly.store(true, Ordering::SeqCst);
         range
+    }
+    /// As it is once every capture is published and has its diagnosis. The archive's root lists those that still wait,
+    /// and an answer reads the root.
+    pub(in crate::evidence::tests) fn settle(&self) {
+        use culprit_evidence::delivery::{object_store::state::ROOT_KEY, pending::PendingRanges};
+        self.objects.rewrite(ROOT_KEY, |root| {
+            root["pending"] = serde_json::to_value(PendingRanges::default()).unwrap();
+        });
     }
     pub(in crate::evidence::tests) fn rows_for(
         &self,
@@ -505,8 +645,82 @@ impl Fixture {
         let batch = range.manifest().batches.iter().find(|batch| batch.stream == stream).unwrap();
         self.store.rows.lock().unwrap().get_mut(&batch.batch_id).unwrap().remove(position);
     }
+    /// What the archive has in this column of the first row of a capture.
+    pub(in crate::evidence::tests) fn first_cell(
+        &self,
+        range: &CommittedRange,
+        stream: TelemetryStream,
+        column: &str,
+    ) -> Value {
+        let columns = self.store.catalog.get(stream).unwrap().columns();
+        let column = columns.iter().position(|known| known.name == column).unwrap();
+        self.rows_for(range, stream)[0][column].clone()
+    }
+    /// Changes what the table holds in one row, as a fault of the store or a wrong write would.
+    pub(in crate::evidence::tests) fn corrupt_row(
+        &self,
+        range: &CommittedRange,
+        stream: TelemetryStream,
+        position: usize,
+        column: &str,
+    ) {
+        let columns = self.store.catalog.get(stream).unwrap().columns();
+        let column = columns.iter().position(|known| known.name == column).unwrap();
+        let batch = range.manifest().batches.iter().find(|batch| batch.stream == stream).unwrap();
+        let mut rows = self.store.rows.lock().unwrap();
+        rows.get_mut(&batch.batch_id).unwrap()[position][column] = serde_json::json!("damaged");
+    }
+    pub(in crate::evidence::tests) fn restore_rows(
+        &self,
+        range: &CommittedRange,
+        stream: TelemetryStream,
+        rows: Vec<Vec<Value>>,
+    ) {
+        let batch = range.manifest().batches.iter().find(|batch| batch.stream == stream).unwrap();
+        self.store.rows.lock().unwrap().insert(batch.batch_id.clone(), rows);
+    }
     pub(in crate::evidence::tests) fn candidate_pages(&self, pages: Vec<Vec<Vec<Value>>>) {
         self.store.candidate_pages.lock().unwrap().extend(pages);
+    }
+}
+type Writer = dyn PublicationDomain<CollectionDescription, ExportedRecord>;
+struct Contradicting(TelemetryRecord);
+impl PublicationDomain<CollectionDescription, ExportedRecord> for Contradicting {
+    fn observation(&self, source: PublicationSource<'_, CollectionDescription>) -> Result<Value> {
+        NativePublication.observation(source)
+    }
+    fn prepare_row(
+        &self,
+        input: &mut ProjectedRow,
+        row: PublicationRow<'_, CollectionDescription, ExportedRecord>,
+    ) -> Result<()> {
+        let shown = ExportedRecord { record: self.0.clone(), ..row.row().clone() };
+        NativePublication.prepare_row(input, PublicationRow::new(row.source(), &shown))
+    }
+}
+/// Not the collector's archive: it takes a diagnosis without looking up what it refers to. So a test with it proves what
+/// a reader does with an incident, and nothing about whether a collector could have written it.
+struct UncheckedArchive;
+#[async_trait]
+impl RecoveryPolicy for UncheckedArchive {
+    type Domain = NativeRange;
+    fn eligible(manifest: &RangeManifest) -> Result<bool> {
+        NativeRecovery::eligible(manifest)
+    }
+    fn settled_parent(manifest: &RangeManifest) -> Option<&DiagnosticCaptureRef> {
+        NativeRecovery::settled_parent(manifest)
+    }
+    fn completion(manifest: &RangeManifest) -> Option<DiagnosticCompletion<'_>> {
+        NativeRecovery::completion(manifest)
+    }
+    fn validate_pending_input(manifest: &RangeManifest, input: &DiagnosticCaptureRef, controller: u32) -> Result<()> {
+        NativeRecovery::validate_pending_input(manifest, input, controller)
+    }
+    async fn validate_staged(
+        _: &dyn RecoveryStore<NativeRange>,
+        _: &RangeManifest,
+    ) -> Result<Vec<OriginalHistoryPointer>> {
+        Ok(vec![])
     }
 }
 struct ArchiveMaterial {
@@ -515,11 +729,12 @@ struct ArchiveMaterial {
     publication: Vec<Value>,
     largest_row_response_bytes: u32,
 }
-async fn archive_capture(
+async fn archive_capture<P: RecoveryPolicy<Domain = NativeRange>>(
     objects: Arc<Objects>,
     catalog: Arc<PhysicalCatalog<JsonProjection>>,
-    archive: Arc<ObjectRecoveryStore>,
+    archive: Arc<object_store::ObjectRecoveryStore<P>>,
     native: Recovery,
+    writer: Arc<Writer>,
 ) -> ArchiveMaterial {
     let manifest = native.manifest.clone();
     let fence = archive.acquire().await.unwrap();
@@ -538,13 +753,7 @@ async fn archive_capture(
     commit_staged(&*archive, &fence, expected.as_deref(), Arc::new(manifest.clone()), &staged).await.unwrap();
     let range = reopen(archive.as_ref(), &manifest.range_id).await.unwrap();
     let indexes = culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects);
-    let encoder = BatchEncoder::new(
-        catalog.clone(),
-        archive,
-        scratch.path(),
-        std::sync::Arc::new(culprit_core::evidence::NativePublication),
-    )
-    .unwrap();
+    let encoder = BatchEncoder::new(catalog.clone(), archive, scratch.path(), writer).unwrap();
     let mut rows = BTreeMap::new();
     let mut largest_row_response_bytes = 0;
     for batch in manifest.batches.iter().filter(|batch| batch.delivery_required) {

@@ -20,6 +20,9 @@ pub trait ArchiveOutbox<Contract, Prepared, Committed>: Send + Sync {
     async fn prepare_archive(&self, observation: &str, contract: Contract) -> Result<Prepared>;
     async fn mark_archived(&self, range: &Committed) -> Result<()>;
     async fn quarantine_archive(&self, observation: &str, rule: Option<NamedRule>) -> Result<()>;
+    /// The archive has this capture, but delivery to the warehouse has set it aside. So nobody who reads there knows what it
+    /// says. The Outbox leaves out only what a reader has already, so it has to know.
+    async fn note_set_aside(&self, observation: &str) -> Result<()>;
     /// The Outbox quarantines a capture itself when it finds the files damaged.
     async fn is_quarantined(&self, observation: &str) -> Result<bool>;
     async fn next_eviction(&self, limit: u32) -> Result<Vec<ArchivedCapture>>;

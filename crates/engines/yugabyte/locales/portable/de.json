@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.unindexed_fk.summary.uuid_text_cost.yugabyte": "0e135d4a7bc7d1b86332a98b34778e45b9623f0a76550dff939799cb317e0619",
       "check.untrusted_constraint.fix.cost_ysql": "c368407db572680fffa71152c9a58a93ff3ebbcb3cc50e587b4b29566d7e468d",
       "check.untrusted_constraint.fix.validate_ysql": "6dcd5c99525ef848908962926516ebf5b7209014024d05492a2f4f3efd5f14e0",
       "check.untrusted_constraint.summary.deferred": "4ed1c7845131d9a150caf17ef88260fee38a1fb2b1d538773ffcdbeecd2e213f",
@@ -10,6 +11,7 @@
       "core.engines.yugabyte.change_setting": "ee520608e466f1a28a4bbcfdef0d411eeb7399ac40532b02237b41d856281d61",
       "core.engines.yugabyte.database_setting": "96c266ab662040452f480fe7571b79bebeb38da62abc20142475fe943cacffd1",
       "core.engines.yugabyte.deadlocks": "059b023dc59d0071cdf28d6e213131d2ec3c4a31a74c4d7473623a51d39a8db0",
+      "core.engines.yugabyte.drop_index": "b4057dbfa67d8dca54f30415a0c2734703aa1690d6cd4a36e82b4b1ca7e8037e",
       "core.engines.yugabyte.index_advice_sources.no_workload": "3b0663fe1324508215314cf6c45e2b8965ff3b6d6a1db47398c82021d57b1ed3",
       "core.engines.yugabyte.index_advice_sources.workload": "06bcb2da93cb842cbe7d82ade6770c279864955c568fdd83059be7fd10af8228",
       "core.engines.yugabyte.limitation.generic_plans": "0762aff121edbb906c929d3fef3e116ef11f2f63038897237fb017af97ee6aaf",
@@ -48,6 +50,7 @@
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
     }
   },
+  "check.unindexed_fk.summary.uuid_text_cost.yugabyte": "UUIDs als 36-stellige Zeichenfolgen aus Hexziffern und Bindestrichen zu speichern, braucht mehr als doppelt so viel Schlüsselplatz wie der native 16-Byte-Typ `uuid` von YSQL, vergrößert jeden B-Tree-Index und jeden Fremdschlüsselverweis darauf und verringert die Dichte im Pufferpool.",
   "check.untrusted_constraint.fix.cost_ysql": "Verteilte Tabellenscans und Validierungssperren",
   "check.untrusted_constraint.fix.validate_ysql": "Validieren Sie die vorhandenen Zeilen in einem geplanten Wartungsfenster, nachdem Sie geprüft haben, wie diese YugabyteDB-Version die Validierung unterstützt. Die Validierung kann verteilte Scans auslösen und Sperren anfordern. Sie schlägt fehl, wenn eine Zeile eine Einschränkung verletzt; korrigieren Sie diese Zeilen zuerst. Gehen Sie nicht von den Garantien aus, die PostgreSQL für Sperren oder gleichzeitige Schreibvorgänge gibt.",
   "check.untrusted_constraint.summary.deferred": "{names} {n, plural, one {wurde} other {wurden}} mit NOT VALID hinzugefügt. YugabyteDB prüft neue und geänderte Zeilen, hat aber die Zeilen, die beim Hinzufügen dieser Einschränkungen vorhanden waren, nicht geprüft. Manche alten Zeilen könnten sie verletzen. Eine verzögerte Validierung kann während einer Migration Absicht sein; dieser Katalogzustand belegt keine Regression von Abfrageplänen.",
@@ -57,6 +60,7 @@
   "core.engines.yugabyte.change_setting": "Konfigurieren Sie den unterstützten YSQL- oder DocDB-Parameter {name} über die Administrationswerkzeuge von YugabyteDB; prüfen Sie seinen Geltungsbereich und ob ein Neustart nötig ist.",
   "core.engines.yugabyte.database_setting": "Setzen Sie {name} für neue YSQL-Verbindungen zu dieser Datenbank.",
   "core.engines.yugabyte.deadlocks": "Die verteilte Deadlock-Erkennung von DocDB ist nicht die Heap-Sperrbuchführung von PostgreSQL. Ein PostgreSQL-Deadlock-Zähler belegt keine verteilten Deadlocks dieser Datenbank.",
+  "core.engines.yugabyte.drop_index": "YugabyteDB wartet nicht auf andere, wenn es einen Index löscht: Eine Transaktion, die in die Tabelle geschrieben hat und noch offen ist, schlägt fehl, und ihre Änderungen gehen verloren. Löschen Sie ihn, während niemand in einer langen Transaktion in die Tabelle schreibt.",
   "core.engines.yugabyte.index_advice_sources.no_workload": "Ohne Anweisungsstatistiken stammen Kandidaten aus Fremdschlüsseln und dem Indexkatalog.",
   "core.engines.yugabyte.index_advice_sources.workload": "Kandidaten stammen aus YSQL-Plänen, dem Indexkatalog und Fremdschlüsseln; DocDB veröffentlicht keine Anforderungen fehlender Indizes.",
   "core.engines.yugabyte.limitation.generic_plans": "Erfasste generische Pläne verwenden die aktuelle Rolle und die Einstellungen dieses Logins. Tatsächliche DocDB-RPCs und gescannte Zeilen erfordern EXPLAIN ANALYZE mit DIST.",

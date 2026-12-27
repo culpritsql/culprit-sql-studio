@@ -1,5 +1,6 @@
 import type { Plan } from "../gen/Plan";
 import type { WarehouseArtifactReport } from "../gen/WarehouseArtifactReport";
+import { evidencePlace } from "./evidence-place";
 
 export type ArchivedComparablePlan = {
   key: string;
@@ -23,7 +24,7 @@ export function extractComparablePlans(report: WarehouseArtifactReport): Extract
       if (artifact.payload.kind === "complete") {
         if (artifact.payload.payload.state === "available" && artifact.plan != null) {
           complete.push({
-            key: `${record.reference.capture.observation_id}:${record.reference.batch_id}:${record.reference.row_ordinal}:${artifact.location}`,
+            key: `${evidencePlace(record.reference)}:${artifact.location}`,
             label: artifact.label,
             sourceLabel: `${scopeLabel} · ${record.collected_until}`,
             plan: artifact.plan,

@@ -170,6 +170,7 @@ fn indexes_are_built_without_blocking_where_the_engine_can_and_refused_when_unsu
         include: &include,
         filter: None,
         online,
+        parts: &[],
     };
     let create =
         |spec: &Profile, index: &NewIndexSpec| granted_advice(spec, spec.dialect().create_index_advice(index).as_ref());
@@ -255,6 +256,7 @@ fn scoped_statement_payload_matches_saved_for_each_engine() {
                 sha256: culprit_model::Digest::parse(digest).unwrap(),
                 redaction_version: culprit_model::plan::REDACTION_VERSION,
                 recompile_on_execution,
+                is_cut: false
             },
             "{owner:?}"
         );

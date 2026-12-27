@@ -1,4 +1,6 @@
 //! One public option roster supplies both the native projection and each setting's meaning.
+use crate::rights::HAS_DEFINITION;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionNature {
     Configuration,
@@ -124,7 +126,7 @@ fn statement(context_columns: &str, layout_columns: &str, wait_capture: bool, ca
         .join(",");
     format!(
         "SELECT /* culprit */ {context_columns}{layout_columns},{fields},\
-         HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility \
+         {HAS_DEFINITION} AS metadata_visibility \
          FROM sys.database_query_store_options o"
     )
 }

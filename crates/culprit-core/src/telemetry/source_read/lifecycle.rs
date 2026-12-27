@@ -5,10 +5,11 @@ use super::{
 };
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticSignal,
-    SnapshotCaptureHeader, SourceObservation,
 };
+use culprit_check_kit::own_signals::{GeneralQuestion, OwnSignal};
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress};
+use culprit_protocol::own_followups::{FollowupIncident, StartsFrom};
+use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress, ReadQuestion};
 use culprit_protocol::{
     ActivityCondition,
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
@@ -24,28 +25,35 @@ impl DiagnosticEpisode {
         Ok(self.enrolled_or_nominated(question))
     }
 
+    /// Whether the engine of the incident names this question among those that it has about such a trouble. About a trouble
+    /// of its own, the question itself says it.
+    pub(super) fn has_question(&self, question: SourceReadQuestion) -> bool {
+        question.accepts_engine(&self.scope.target.engine())
+            && self.cause().is_none_or(|cause| question.is_asked_about(&cause))
+    }
+
     fn enrolled_or_nominated(&self, question: SourceReadQuestion) -> Option<SourceReadFocus> {
         if let Some(stage) = self.source_reads.latest(question) {
             return Some(stage.focus.clone());
         }
-        match question {
-            SourceReadQuestion::Mssql(question) => self.nominate_mssql_question(question),
-            SourceReadQuestion::Postgres(question) => self.nominate_postgres_question(question),
-            SourceReadQuestion::Mysql(_) | SourceReadQuestion::ReadableSecondaryRecovery => None,
-        }
+        let prerequisite = self.has_question(question).then(|| question.nominate(self))??;
+        let latest = prerequisite.own().starts_from() == StartsFrom::Latest;
+        Some(SourceReadFocus {
+            basis: Box::new(if latest { self.latest.clone() } else { self.first.clone() }),
+            target: self.scope.target.clone(),
+            question,
+            prerequisite,
+        })
     }
 
     pub(super) fn read_progress(&self) -> ReadProgress<'_, SourceReadFocus, SourceReadAnswer> {
         let question = match &self.signal {
             signal if signal.has_primary_question() => EpisodeQuestion::Primary,
-            DiagnosticSignal::ClientResultOutput { .. } => {
-                self.output_grant_question().map_or(EpisodeQuestion::Unsupported, EpisodeQuestion::Followup)
-            }
-            DiagnosticSignal::Mssql(signal) => {
-                signal.unenrolled_wait_question().map_or(EpisodeQuestion::Observation, |question| {
-                    EpisodeQuestion::Followup(SourceReadQuestion::Mssql(question))
-                })
-            }
+            // The row in which a poll saw it says no more, so its engine has to ask.
+            DiagnosticSignal::ClientResultOutput { .. } => self
+                .cause()
+                .and_then(|cause| SourceReadQuestion::explaining(&cause, &self.scope.target.engine()))
+                .map_or(EpisodeQuestion::Unsupported, EpisodeQuestion::Followup),
             _ => EpisodeQuestion::Observation,
         };
         ReadProgress { question, episode: self }
@@ -85,7 +93,7 @@ impl DiagnosticEpisode {
         if !self.source_read_needs_admission(focus)? {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        let context = focus.original_context(source)?;
+        let context = source.source_read_context()?;
         let Ok(execution) = SourceReadExecutionScope::from_context(focus.question, &context) else {
             return Ok(DiagnosticFocusPlan::Unavailable(SourceReadExecutionScope::refusal(focus.question, &context)));
         };
@@ -128,7 +136,7 @@ impl DiagnosticEpisode {
         execution: &SourceReadExecutionScope,
     ) -> DiagnosticAnalysisIssue {
         let original = DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Original };
-        let Ok(context) = focus.original_context(source) else { return original };
+        let Ok(context) = source.source_read_context() else { return original };
         if SourceReadExecutionScope::from_context(focus.question, &context).is_err() {
             return SourceReadExecutionScope::refusal(focus.question, &context);
         }
@@ -139,7 +147,7 @@ impl DiagnosticEpisode {
         if !self.is_valid() || !self.read_progress().qualifies_for_enrollment(&focus) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let stage = SourceReadStage { focus, state: SourceReadStageState::Pending };
+        let stage = SourceReadStage::new(focus, SourceReadStageState::Pending);
         let mut next = self.clone();
         next.source_reads.enroll(stage, self.lifecycle)?;
         if !next.is_valid() {
@@ -159,6 +167,36 @@ impl DiagnosticEpisode {
         }
         Ok(next)
     }
+    /// This incident with what the same question found out for another one. None if that answers nothing here.
+    pub fn answered_by(&self, other: &Self) -> Result<Option<Self>> {
+        if self.id == other.id || self.scope != other.scope || !other.is_valid() {
+            return Ok(None);
+        }
+        let Some(source_reads) = self.source_reads.answered_by(&other.source_reads, self.lifecycle) else {
+            return Ok(None);
+        };
+        let mut next = self.clone();
+        next.source_reads = source_reads;
+        if !next.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(Some(next))
+    }
+    /// Since `before`, nothing changed but what was asked and answered. The step of a question names its own event.
+    pub fn only_changed_questions(&self, before: &Self) -> bool {
+        let mut others = self.clone();
+        (others.source_reads, others.revision) = (before.source_reads.clone(), before.revision);
+        others.told.clone_from(&before.told);
+        others.investigation_event.clone_from(&before.investigation_event);
+        others == *before
+    }
+    /// Since `before`, this incident got nothing but answers that other ones had asked for.
+    pub fn only_took_over_answers(&self, before: &Self) -> bool {
+        let known = |stage: &SourceReadStage| before.source_reads.get_focus(&stage.focus) == Some(stage);
+        self.only_changed_questions(before)
+            && self.investigation_event == before.investigation_event
+            && self.source_reads.iter().all(|stage| stage.asked_as.is_some() || known(stage))
+    }
     /// Completion is allowed only for a matching, still-owed question on a valid episode.
     pub(super) fn accepts_source_read_result(
         &self,
@@ -168,30 +206,6 @@ impl DiagnosticEpisode {
         intent.matches_episode(self) && self.needs_question(&intent.focus) && intent.matches_result_source(source)
     }
 
-    /// Authentication of the completed, settled capture stays with the canonical result owner.
-    pub fn complete_source_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-    ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if !self.accepts_source_read_result(intent, source)
-            || !matches!(
-                source.observation,
-                SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
-            )
-            || !source.observation.covers_request()
-            || !capture.is_source_result_for(&focus.basis)
-            || source.captured_range()?.scope_id != capture.source_scope_id
-            || focus.retains_result_rows()
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        self.transition_source_read(focus, SourceReadStageState::Captured { capture: capture.clone() })
-    }
     #[cfg(test)]
     pub(super) fn recover_source_read_stages(&self) -> Result<Self> {
         culprit_protocol::diagnostic_revision::RevisionEpisode::settle_recovery(self.clone())
@@ -212,8 +226,40 @@ impl DiagnosticSignal {
     /// Native follow-ups for these original signals interpret the episode's primary report.
     /// Other signals own only their explicit child questions, even while their aggregate status is pending.
     fn has_primary_question(&self) -> bool {
-        self.recorded_execution_selector().is_some()
-            || matches!(self, Self::Mssql(native) if native.has_primary_question())
-            || matches!(self, Self::LockWait { .. } | Self::Activity { condition: ActivityCondition::LongRunning, .. })
+        self.recorded_execution_selector().is_some() || self.general_question() != GeneralQuestion::Nothing
+    }
+
+    /// Whether the row in which a poll saw the request is enough to plan the general question of its case.
+    pub fn asks_about_its_request(&self) -> bool {
+        match self.general_question() {
+            GeneralQuestion::AboutTheRequest
+            | GeneralQuestion::AboutTheRequestAndOthers
+            | GeneralQuestion::AboutThoseInvolved => true,
+            GeneralQuestion::AboutItsEvidence | GeneralQuestion::Nothing => false,
+        }
+    }
+
+    /// Whether its general question also names the others, so their statements belong to the incident.
+    pub fn asks_about_others(&self) -> bool {
+        matches!(
+            self.general_question(),
+            GeneralQuestion::AboutTheRequestAndOthers | GeneralQuestion::AboutThoseInvolved
+        )
+    }
+
+    /// Whether its general question is the one about those who take part, which all engines share.
+    pub fn asks_about_those_involved(&self) -> bool {
+        self.general_question() == GeneralQuestion::AboutThoseInvolved
+    }
+
+    fn general_question(&self) -> GeneralQuestion {
+        match self {
+            Self::LockWait { .. } => GeneralQuestion::AboutThoseInvolved,
+            Self::Activity { condition: ActivityCondition::LongRunning, .. } => GeneralQuestion::AboutTheRequest,
+            Self::Engine(signal) => signal.general_question(),
+            Self::OriginalObservation { .. } | Self::Activity { .. } | Self::ClientResultOutput { .. } => {
+                GeneralQuestion::Nothing
+            }
+        }
     }
 }

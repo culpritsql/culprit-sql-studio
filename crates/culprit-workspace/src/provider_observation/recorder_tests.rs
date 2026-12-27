@@ -132,18 +132,36 @@ fn accounting_keeps_a_fixed_template_budget_and_never_persists_private_literals(
 }
 
 #[test]
-fn a_dropped_original_phase_remains_unconfirmed_and_never_becomes_completed_on_snapshot() {
+fn a_connection_that_nobody_waits_for_is_unconfirmed_only_from_its_first_statement_on() {
+    use ReadConnectionStage::{HandshakeAndLogin, SessionSetup, Transport};
+    let left = ReadConnectionOutcome::Stopped { reason: culprit_model::error_detail::CollectionStop::Cancelled };
+    for (reached, unconfirmed) in
+        [(None, 0), (Some(Transport), 0), (Some(HandshakeAndLogin), 0), (Some(SessionSetup), 2)]
+    {
+        let recorder = ReadConnectionRecorder::default();
+        let attempt = recorder.begin();
+        let acquisition = attempt.phase(ReadConnectionStage::Acquire, None);
+        let phase = reached.map(|stage| attempt.phase(stage, None));
+        assert!(recorder.snapshot().unwrap().has_unconfirmed_work());
+        drop(phase);
+        drop(acquisition);
+        let work = recorder.snapshot().unwrap();
+        assert!(work.is_valid());
+        assert_eq!((work.unconfirmed_phases, work.active_phases), (unconfirmed, 0), "{reached:?}");
+        let expected = if unconfirmed > 0 { &ReadConnectionOutcome::Unconfirmed } else { &left };
+        assert!(work.attempts[0].phases.iter().all(|phase| phase.outcome == *expected), "{work:?}");
+        assert_eq!(recorder.snapshot().unwrap(), work);
+    }
+}
+
+#[test]
+fn a_statement_that_was_answered_leaves_nothing_behind_when_its_connection_is_given_up() {
     let recorder = ReadConnectionRecorder::default();
     let attempt = recorder.begin();
-    let phase = attempt.phase(ReadConnectionStage::Acquire, None);
-    assert!(recorder.snapshot().unwrap().has_unconfirmed_work());
-    drop(phase);
-    let work = recorder.snapshot().unwrap();
-    assert!(work.is_valid());
-    assert!(work.has_unconfirmed_work());
-    assert_eq!(work.unconfirmed_phases, 1);
-    assert_eq!(work.attempts[0].phases[0].outcome, ReadConnectionOutcome::Unconfirmed);
-    assert_eq!(recorder.snapshot().unwrap(), work);
+    let acquisition = attempt.phase(ReadConnectionStage::Acquire, None);
+    attempt.phase(ReadConnectionStage::SessionSetup, None).finish(ReadConnectionOutcome::Completed);
+    drop(acquisition);
+    assert!(!recorder.snapshot().unwrap().has_unconfirmed_work());
 }
 
 #[test]
@@ -238,7 +256,8 @@ fn recorder_snapshots_feed_provider_acquisition_and_source_overhead_views_immuta
     // Pending ReadConnectionRecorder snapshot remains immutable after dropping live guard.
     let conn_recorder = ReadConnectionRecorder::default();
     let attempt = conn_recorder.begin();
-    let phase = attempt.phase(ReadConnectionStage::Acquire, None);
+    let phases =
+        [ReadConnectionStage::Acquire, ReadConnectionStage::SessionSetup].map(|stage| attempt.phase(stage, None));
     let mut work: ReadWorkMetrics = ReadMetricsRecorder::with_grammar(grammar).snapshot().unwrap().into();
     work.connection_work = conn_recorder.snapshot().map(Box::new);
     assert!(!work.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
@@ -257,9 +276,10 @@ fn recorder_snapshots_feed_provider_acquisition_and_source_overhead_views_immuta
         report.connection_work.unwrap().limitations.contains(&t!("view.source_overhead.connection.limit.unconfirmed"))
     );
     let original = report.evidence.read_metrics.unwrap().connection_work.unwrap();
-    assert_eq!(original.active_phases, 1);
-    drop(phase);
-    assert_eq!(original.active_phases, 1);
+    assert_eq!(original.active_phases, 2);
+    drop(phases);
+    assert_eq!(original.active_phases, 2);
+    // The settings of a session are a statement, so they may still run although nobody waits for them any more.
     assert!(conn_recorder.snapshot().unwrap().has_unconfirmed_work());
 }
 

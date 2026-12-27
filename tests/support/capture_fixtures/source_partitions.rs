@@ -18,7 +18,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_mssql::plan_cache::{definitions::MssqlCachedPayload, runtime::CachedCounterDistribution};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::{capture::MssqlDataset, reports::statements::Twins};
 use culprit_protocol::{ActivityPopulation, CollectionTarget, SourcePartition};
 
 /// The native rows and logical database are identical. Only independently observed member/epoch/role facts vary.
@@ -175,7 +175,8 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
             snapshot.records = count;
             snapshot.sources = vec![StateSourceCoverage::collected("plan-cache".into(), count)];
-            let records = (0..count).map(|index| workload_record(&rows[0], index)).collect();
+            let mut twins = Twins::default();
+            let records = (0..count).map(|index| workload_record(&rows[0], index, &mut twins)).collect();
             assert!(source.partition_is_consistent());
             cases.push((source, records));
         }
@@ -183,7 +184,8 @@ pub fn replica_workload_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     cases
 }
 
-fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
+/// Without their handles the statements of one read look the same, so `twins` numbers them as the reader does.
+fn workload_record(original: &TelemetryRecord, index: u32, twins: &mut Twins) -> TelemetryRecord {
     let sql = if index == 0 {
         "SELECT COUNT_BIG(*) AS common_work FROM dbo.marker"
     } else {
@@ -238,9 +240,10 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
         },
         _ => unreachable!(),
     };
-    context.identity.plan_handle = format!("0x0102030{index}");
-    context.identity.sql_handle = format!("0x0506070{index}");
+    context.identity.plan_handle = format!("0x0102030{index}").into();
+    context.identity.sql_handle = format!("0x0506070{index}").into();
     context.identity.plan_generation = "1".into();
+    twins.number(&mut context.identity).unwrap();
     context.query_hash = Some(format!("0x0123456789ABCDE{index}"));
     context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));
     context.source_text_complete = true;
@@ -252,7 +255,7 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
             else {
                 unreachable!()
             };
-            row.key = runtime.context.identity.key().unwrap();
+            row.key = runtime.context.identity.row_name().unwrap().into_text();
             TelemetryRecord::Operational(row)
         }
         TelemetryRecord::ObjectDefinition(row) => {
@@ -277,7 +280,7 @@ fn workload_payload_plan(raw: &str) -> MssqlCachedPayload {
 fn workload_payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(raw.as_bytes())),
+        native_sha256: Some(digest(raw.as_bytes()).into()),
         payload,
     }
 }

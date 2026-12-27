@@ -23,6 +23,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::CompileQueue,
         Category::Queries,
+        crate::who::COMPILING,
         &[Requirement::CurrentDatabaseQueue(signal_id::COMPILATION_WAITING)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.compile_queue.info.title"),
@@ -35,6 +36,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
+#[derive(Clone)]
 pub struct CompilationQueueDiagnosis<'a>(Contributed<Vec<RecentCompiler<'a>>>);
 
 impl<'a> CompilationQueueDiagnosis<'a> {

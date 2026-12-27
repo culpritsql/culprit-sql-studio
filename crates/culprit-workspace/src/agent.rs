@@ -379,7 +379,7 @@ impl AgentConnectionMetadata {
         }
     }
 
-    pub fn latest_scan(&self, workspace: &Workspace) -> Option<crate::ReportSummary> {
+    pub fn latest_scan(&self, workspace: &Workspace) -> Result<Option<crate::ReportSummary>> {
         crate::reports::latest_summary(&workspace.paths.reports_dir(&self.id), None)
     }
 }
@@ -890,7 +890,9 @@ impl AgentRead<'_> {
     async fn live_on_route(&self, route: &crate::connection::SavedRoute) -> Result<LiveState> {
         let execution = self.workspace.execution();
         execution.connections.require_current_route(route)?;
-        let result = execution.live_on(route).await.map(crate::PreparedLive::into_live);
+        // An agent can ask again and again, so its server rests as it does from the refresh of a view.
+        let result =
+            execution.live_on(route, crate::execution::Look::Refresh).await.map(crate::PreparedLive::into_live);
         // An admission or provider error can arrive before the native read's final route check.
         if result.is_err() {
             execution.connections.require_current_route(route)?;
@@ -1416,7 +1418,7 @@ mod tests {
 
         let vacant: Error = read.live().await.unwrap_err();
         assert_eq!(vacant.code, ErrorCode::NotFound);
-        assert!(vacant.detail.is_none());
+        assert_eq!(vacant.detail, Some(culprit_model::error::ErrorDetail::ConnectionNotFound));
         assert_eq!(connections.require_current_route(&native).unwrap_err().code, ErrorCode::NotFound);
 
         ws.connections()

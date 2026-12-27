@@ -200,7 +200,14 @@
     },
     {
       "check": "config",
-      "reason": null,
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "findings",
       "title": "Configuration"
     },
@@ -248,10 +255,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.posture_unmeasured",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "Security and backup posture metadata was not collected in this scan."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
@@ -300,10 +307,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.pressure_scope",
+          "key": "evidence.whole_server_uncounted",
           "kind": "catalog"
         },
-        "text": "This pressure measurement's scope or observation period does not support a health assessment."
+        "text": "Nobody knows yet what happened on this server in a whole hour. It has counted this for less than an hour, or it doesn't say since when."
       },
       "status": "insufficient-evidence",
       "title": "Running out of workers or connections"
@@ -322,40 +329,40 @@
       "title": "A long open transaction holds cleanup back"
     },
     {
-      "check": "network-wait",
-      "reason": {
-        "source": {
-          "arguments": {},
-          "key": "evidence.unmeasured",
-          "kind": "catalog"
-        },
-        "text": "This scan did not record the measurements this check needs."
-      },
-      "status": "insufficient-evidence",
-      "title": "Queries with recorded network waits"
-    },
-    {
       "check": "row-lock-waits",
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.pressure_scope",
+          "key": "evidence.whole_server_uncounted",
           "kind": "catalog"
         },
-        "text": "This pressure measurement's scope or observation period does not support a health assessment."
+        "text": "Nobody knows yet what happened on this server in a whole hour. It has counted this for less than an hour, or it doesn't say since when."
       },
       "status": "findings",
       "title": "Transactions waiting for row locks"
+    },
+    {
+      "check": "metadata-lock-waits",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.pressure_signal_missing",
+          "kind": "catalog"
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
+      "status": "insufficient-evidence",
+      "title": "Sessions waiting for metadata locks"
     },
     {
       "check": "sequence-capacity",
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Identity and sequence allocation limits"
@@ -365,10 +372,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Archive, replication and redo failures"
@@ -378,29 +385,24 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
-      "title": "Galera node readiness and flow control"
+      "title": "Health of a Galera node or a replication group"
     },
     {
-      "assessed_queries": [
-        "04cd7be9c366fadc",
-        "19bd4ff468839ea3",
-        "c7b5ac9bb4bcecfe",
-        "9b30e6ad79d940fe",
-        "17f97e6ec7a22e0a",
-        "b4c0f3861e32013e",
-        "4167fe7f2c20deb7",
-        "4515abd524a46f37",
-        "7f47c8550af0c644",
-        "fc709554a9248878"
-      ],
       "check": "failing-query",
-      "reason": null,
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "findings",
       "title": "Queries that fail or time out"
     },
@@ -416,6 +418,19 @@
       },
       "status": "findings",
       "title": "Queries with material recorded lock waits"
+    },
+    {
+      "check": "work-share",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
+      "status": "insufficient-evidence",
+      "title": "Statements with most of one kind of recorded work"
     },
     {
       "assessed_queries": [
@@ -436,22 +451,32 @@
       "title": "Queries that return huge results"
     },
     {
+      "assessed_queries": [
+        "04cd7be9c366fadc",
+        "19bd4ff468839ea3",
+        "c7b5ac9bb4bcecfe",
+        "9b30e6ad79d940fe",
+        "17f97e6ec7a22e0a",
+        "b4c0f3861e32013e",
+        "4167fe7f2c20deb7",
+        "7f47c8550af0c644"
+      ],
       "check": "missing-histogram",
-      "reason": null,
-      "status": "assessed",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
+      "status": "insufficient-evidence",
       "title": "Filter columns the optimizer has to guess about"
     },
     {
       "check": "slow-storage",
-      "reason": {
-        "source": {
-          "arguments": {},
-          "key": "evidence.storage_assessment_incomplete",
-          "kind": "catalog"
-        },
-        "text": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment."
-      },
-      "status": "insufficient-evidence",
+      "reason": null,
+      "status": "assessed",
       "title": "Storage that's slow to read or write"
     },
     {
@@ -501,6 +526,131 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.unestablished",
+                  "kind": "catalog"
+                },
+                "text": "What was recorded doesn't show who or what is responsible."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.who.failed_statement",
+                  "kind": "catalog"
+                },
+                "text": "The error says what failed. It doesn't say whether the statement, its values or something else on the server caused it."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 45.0,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "4515abd524a46f37",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "e6a449a43fcb93881033f074ca41bef0f9a5bd70d54df5495a765514b3964fc0",
+                    "representation_version": 8,
+                    "row_ordinal": 7,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "4515abd524a46f37",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "affected"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "suffered",
+                    "statement": {
+                      "code": null,
+                      "history": null,
+                      "history_name": null,
+                      "identity": {
+                        "data": {
+                          "qualifiers": {},
+                          "query_id": "4515abd524a46f37"
+                        },
+                        "kind": "statement-counters"
+                      },
+                      "object": null,
+                      "observed_at": null,
+                      "query_hash": null,
+                      "sql": {
+                        "redaction_version": 2,
+                        "sha256": "9f1dabaefc80b31ddaf0e27221866506916352d00d5ecd99e17a55103c9afb19",
+                        "state": "available",
+                        "text": "UPDATE `orders` SET STATUS = STATUS WHERE `id` = ?"
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
@@ -842,6 +992,131 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.unestablished",
+                  "kind": "catalog"
+                },
+                "text": "What was recorded doesn't show who or what is responsible."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.who.heavy_statement",
+                  "kind": "catalog"
+                },
+                "text": "No row shows that this statement did so much work itself. A statement that waits for locks takes time without working, and no reading shows who had them."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 63.31714851797552,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "4167fe7f2c20deb7",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "930b7b697507ea0ca0cb126520168d2ace6ed3917317fe72963c9ec65b13666b",
+                    "representation_version": 8,
+                    "row_ordinal": 6,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "4167fe7f2c20deb7",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "affected"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "suffered",
+                    "statement": {
+                      "code": null,
+                      "history": null,
+                      "history_name": null,
+                      "identity": {
+                        "data": {
+                          "qualifiers": {},
+                          "query_id": "4167fe7f2c20deb7"
+                        },
+                        "kind": "statement-counters"
+                      },
+                      "object": null,
+                      "observed_at": null,
+                      "query_hash": null,
+                      "sql": {
+                        "redaction_version": 2,
+                        "sha256": "5df967cd167d8f29d5009eff01a9118460555b4fe3400a224a0a926aa2896aec",
+                        "state": "available",
+                        "text": "SELECT `id` FROM `orders` WHERE `id` = ? FOR UPDATE"
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [],
@@ -1312,6 +1587,131 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.unestablished",
+                  "kind": "catalog"
+                },
+                "text": "What was recorded doesn't show who or what is responsible."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.who.heavy_statement",
+                  "kind": "catalog"
+                },
+                "text": "No row shows that this statement did so much work itself. A statement that waits for locks takes time without working, and no reading shows who had them."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 63.317110983628076,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "fc709554a9248878",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "939d5e254a2d586fb6de43c825599c2d41d01990cea2f2bbfcb18e9fccb3a7be",
+                    "representation_version": 8,
+                    "row_ordinal": 9,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "fc709554a9248878",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "affected"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "suffered",
+                    "statement": {
+                      "code": null,
+                      "history": null,
+                      "history_name": null,
+                      "identity": {
+                        "data": {
+                          "qualifiers": {},
+                          "query_id": "fc709554a9248878"
+                        },
+                        "kind": "statement-counters"
+                      },
+                      "object": null,
+                      "observed_at": null,
+                      "query_hash": null,
+                      "sql": {
+                        "redaction_version": 2,
+                        "sha256": "955e1b7802f5224568020bcf663c9da4b885e3d06853f702305ebb740272827b",
+                        "state": "available",
+                        "text": "UPDATE `orders` SET `id` = `id` WHERE `id` = ?"
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [],
@@ -1774,6 +2174,131 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.unestablished",
+                  "kind": "catalog"
+                },
+                "text": "What was recorded doesn't show who or what is responsible."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.who.lock_time",
+                  "kind": "catalog"
+                },
+                "text": "The database measured how long this statement waited for locks. It doesn't say who had them. If a poll saw one of these waits, its incident names the session."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 63.316691655909075,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "4167fe7f2c20deb7",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "930b7b697507ea0ca0cb126520168d2ace6ed3917317fe72963c9ec65b13666b",
+                    "representation_version": 8,
+                    "row_ordinal": 6,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "4167fe7f2c20deb7",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "affected"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "suffered",
+                    "statement": {
+                      "code": null,
+                      "history": null,
+                      "history_name": null,
+                      "identity": {
+                        "data": {
+                          "qualifiers": {},
+                          "query_id": "4167fe7f2c20deb7"
+                        },
+                        "kind": "statement-counters"
+                      },
+                      "object": null,
+                      "observed_at": null,
+                      "query_hash": null,
+                      "sql": {
+                        "redaction_version": 2,
+                        "sha256": "5df967cd167d8f29d5009eff01a9118460555b4fe3400a224a0a926aa2896aec",
+                        "state": "available",
+                        "text": "SELECT `id` FROM `orders` WHERE `id` = ? FOR UPDATE"
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -1986,6 +2511,131 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.unestablished",
+                  "kind": "catalog"
+                },
+                "text": "What was recorded doesn't show who or what is responsible."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.who.lock_time",
+                  "kind": "catalog"
+                },
+                "text": "The database measured how long this statement waited for locks. It doesn't say who had them. If a poll saw one of these waits, its incident names the session."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 63.316106256111304,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "fc709554a9248878",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "939d5e254a2d586fb6de43c825599c2d41d01990cea2f2bbfcb18e9fccb3a7be",
+                    "representation_version": 8,
+                    "row_ordinal": 9,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "fc709554a9248878",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "affected"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "suffered",
+                    "statement": {
+                      "code": null,
+                      "history": null,
+                      "history_name": null,
+                      "identity": {
+                        "data": {
+                          "qualifiers": {},
+                          "query_id": "fc709554a9248878"
+                        },
+                        "kind": "statement-counters"
+                      },
+                      "object": null,
+                      "observed_at": null,
+                      "query_hash": null,
+                      "sql": {
+                        "redaction_version": 2,
+                        "sha256": "955e1b7802f5224568020bcf663c9da4b885e3d06853f702305ebb740272827b",
+                        "state": "available",
+                        "text": "UPDATE `orders` SET `id` = `id` WHERE `id` = ?"
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -2197,6 +2847,170 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "medium",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.work_confirmed",
+                  "kind": "catalog"
+                },
+                "text": "The statement that did this work is known. It is responsible for this work, which the server measured."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.only_its_work",
+                  "kind": "catalog"
+                },
+                "text": "That doesn't say that others had to wait because of it."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 35.9575955103938,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "9b30e6ad79d940fe",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "f08a36ed45dae0a8dba3fe905e499601ff6f29d66bdfe825425d1067f12973f8",
+                    "representation_version": 8,
+                    "row_ordinal": 3,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "9b30e6ad79d940fe",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "contributor"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "responsible",
+                    "statement": {
+                      "evidence": [
+                        {
+                          "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                          "capture": {
+                            "observation_id": "20261011T120900.394Z",
+                            "revision": null
+                          },
+                          "native_key": {
+                            "data": {
+                              "id": "9b30e6ad79d940fe",
+                              "qualifiers": {}
+                            },
+                            "kind": "runtime"
+                          },
+                          "origin": "scan",
+                          "record_id": "f08a36ed45dae0a8dba3fe905e499601ff6f29d66bdfe825425d1067f12973f8",
+                          "representation_version": 8,
+                          "row_ordinal": 3,
+                          "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                          "stream": "query-runtime"
+                        }
+                      ],
+                      "proof": {
+                        "kind": "measured-work"
+                      },
+                      "relations": [
+                        {
+                          "held": null,
+                          "request": null,
+                          "transaction": null,
+                          "when": {
+                            "from": "2026-10-11T12:07:13Z",
+                            "kind": "measured",
+                            "until": "2026-10-11T12:09:00Z"
+                          }
+                        }
+                      ],
+                      "statement": {
+                        "code": null,
+                        "history": null,
+                        "history_name": null,
+                        "identity": {
+                          "data": {
+                            "qualifiers": {},
+                            "query_id": "9b30e6ad79d940fe"
+                          },
+                          "kind": "statement-counters"
+                        },
+                        "object": null,
+                        "observed_at": null,
+                        "query_hash": null,
+                        "sql": {
+                          "redaction_version": 2,
+                          "sha256": "e078dd6be4ec3e6d4f25340521b477cc0f0599a338f62e39c3e00c3fe496a12a",
+                          "state": "available",
+                          "text": "SELECT `id` , NAME , `price` FROM `products` WHERE `id` = ?"
+                        }
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "statement-confirmed"
+        },
         "explains_elapsed_time": "direct",
         "histogram_columns": [],
         "index_keys": [],
@@ -2612,6 +3426,188 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.work_confirmed",
+                  "kind": "catalog"
+                },
+                "text": "The statement that did this work is known. It is responsible for this work, which the server measured."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.only_its_work",
+                  "kind": "catalog"
+                },
+                "text": "That doesn't say that others had to wait because of it."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 34.62577808823661,
+            "shares": [
+              {
+                "also_in_callers": false,
+                "calls": 20.0,
+                "earlier": null,
+                "expected_periods": 1,
+                "from": "2026-10-11T12:07:13Z",
+                "measure": {
+                  "kind": "elapsed"
+                },
+                "of": "recorded-statements",
+                "own": 34481.608169,
+                "own_extent": "exact",
+                "periods": 1,
+                "until": "2026-10-11T12:09:00Z",
+                "whole": 287599.70067600004,
+                "whole_extent": "exact"
+              }
+            ],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "04cd7be9c366fadc",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "375ae25f5a8b34ad3ebda089238fc1330ef25922cf013eb63935280849d41c8f",
+                    "representation_version": 8,
+                    "row_ordinal": 0,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "04cd7be9c366fadc",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "contributor"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "responsible",
+                    "statement": {
+                      "evidence": [
+                        {
+                          "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                          "capture": {
+                            "observation_id": "20261011T120900.394Z",
+                            "revision": null
+                          },
+                          "native_key": {
+                            "data": {
+                              "id": "04cd7be9c366fadc",
+                              "qualifiers": {}
+                            },
+                            "kind": "runtime"
+                          },
+                          "origin": "scan",
+                          "record_id": "375ae25f5a8b34ad3ebda089238fc1330ef25922cf013eb63935280849d41c8f",
+                          "representation_version": 8,
+                          "row_ordinal": 0,
+                          "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                          "stream": "query-runtime"
+                        }
+                      ],
+                      "proof": {
+                        "kind": "measured-work"
+                      },
+                      "relations": [
+                        {
+                          "held": null,
+                          "request": null,
+                          "transaction": null,
+                          "when": {
+                            "from": "2026-10-11T12:07:13Z",
+                            "kind": "measured",
+                            "until": "2026-10-11T12:09:00Z"
+                          }
+                        }
+                      ],
+                      "statement": {
+                        "code": null,
+                        "history": null,
+                        "history_name": null,
+                        "identity": {
+                          "data": {
+                            "qualifiers": {},
+                            "query_id": "04cd7be9c366fadc"
+                          },
+                          "kind": "statement-counters"
+                        },
+                        "object": null,
+                        "observed_at": null,
+                        "query_hash": null,
+                        "sql": {
+                          "redaction_version": 2,
+                          "sha256": "05a06134ef96376514dae45f39ca785f10ec772f9ae2d942953f79afc1654090",
+                          "state": "available",
+                          "text": "SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ?"
+                        }
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "statement-confirmed"
+        },
         "focuses_plan_view": true,
         "histogram_columns": [],
         "index_keys": [],
@@ -3095,6 +4091,106 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "medium",
+            "reasons": []
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 12.165873307727116,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "19bd4ff468839ea3",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "27fb271549690600681a6dcc49aa3d2ef19020cf3b37e1babded6ab8851e2e2d",
+                    "representation_version": 8,
+                    "row_ordinal": 1,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "19bd4ff468839ea3",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "affected"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "suffered",
+                    "statement": {
+                      "code": null,
+                      "history": null,
+                      "history_name": null,
+                      "identity": {
+                        "data": {
+                          "qualifiers": {},
+                          "query_id": "19bd4ff468839ea3"
+                        },
+                        "kind": "statement-counters"
+                      },
+                      "object": null,
+                      "observed_at": null,
+                      "query_hash": null,
+                      "sql": {
+                        "redaction_version": 2,
+                        "sha256": "6d4d16309ad0445986c099cd9a4c88c6084c06efd69716399b4742b868ef57f4",
+                        "state": "available",
+                        "text": "SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` . `promo_code` = ? ORDER BY `o` . `total` DESC LIMIT ?"
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "catalog_refs": [
           {
             "kind": "table",
@@ -3545,6 +4641,34 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "medium",
+            "reasons": []
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 8.010269165039062,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "catalog_refs": [
           {
             "index": "ix_orders_status",
@@ -3778,6 +4902,34 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": []
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 8.000411987304688,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "catalog_refs": [
           {
             "index": "ix_products_sku",
@@ -3985,6 +5137,131 @@
       "confidence": "medium",
       "facts": {
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "medium",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.unestablished",
+                  "kind": "catalog"
+                },
+                "text": "What was recorded doesn't show who or what is responsible."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.who.lock_time",
+                  "kind": "catalog"
+                },
+                "text": "The database measured how long this statement waited for locks. It doesn't say who had them. If a poll saw one of these waits, its incident names the session."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 8.0,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "4167fe7f2c20deb7",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "930b7b697507ea0ca0cb126520168d2ace6ed3917317fe72963c9ec65b13666b",
+                    "representation_version": 8,
+                    "row_ordinal": 6,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "4167fe7f2c20deb7",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "affected"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "suffered",
+                    "statement": {
+                      "code": null,
+                      "history": null,
+                      "history_name": null,
+                      "identity": {
+                        "data": {
+                          "qualifiers": {},
+                          "query_id": "4167fe7f2c20deb7"
+                        },
+                        "kind": "statement-counters"
+                      },
+                      "object": null,
+                      "observed_at": null,
+                      "query_hash": null,
+                      "sql": {
+                        "redaction_version": 2,
+                        "sha256": "5df967cd167d8f29d5009eff01a9118460555b4fe3400a224a0a926aa2896aec",
+                        "state": "available",
+                        "text": "SELECT `id` FROM `orders` WHERE `id` = ? FOR UPDATE"
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -4300,6 +5577,170 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "medium",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.work_confirmed",
+                  "kind": "catalog"
+                },
+                "text": "The statement that did this work is known. It is responsible for this work, which the server measured."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.only_its_work",
+                  "kind": "catalog"
+                },
+                "text": "That doesn't say that others had to wait because of it."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 8.0,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "7f47c8550af0c644",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "1d74ab26b8bb8efb6c2d8c83b929c8d882a345aba18b3e822411f038f31afd9c",
+                    "representation_version": 8,
+                    "row_ordinal": 8,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "7f47c8550af0c644",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "contributor"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "responsible",
+                    "statement": {
+                      "evidence": [
+                        {
+                          "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                          "capture": {
+                            "observation_id": "20261011T120900.394Z",
+                            "revision": null
+                          },
+                          "native_key": {
+                            "data": {
+                              "id": "7f47c8550af0c644",
+                              "qualifiers": {}
+                            },
+                            "kind": "runtime"
+                          },
+                          "origin": "scan",
+                          "record_id": "1d74ab26b8bb8efb6c2d8c83b929c8d882a345aba18b3e822411f038f31afd9c",
+                          "representation_version": 8,
+                          "row_ordinal": 8,
+                          "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                          "stream": "query-runtime"
+                        }
+                      ],
+                      "proof": {
+                        "kind": "measured-work"
+                      },
+                      "relations": [
+                        {
+                          "held": null,
+                          "request": null,
+                          "transaction": null,
+                          "when": {
+                            "from": "2026-10-11T12:07:13Z",
+                            "kind": "measured",
+                            "until": "2026-10-11T12:09:00Z"
+                          }
+                        }
+                      ],
+                      "statement": {
+                        "code": null,
+                        "history": null,
+                        "history_name": null,
+                        "identity": {
+                          "data": {
+                            "qualifiers": {},
+                            "query_id": "7f47c8550af0c644"
+                          },
+                          "kind": "statement-counters"
+                        },
+                        "object": null,
+                        "observed_at": null,
+                        "query_hash": null,
+                        "sql": {
+                          "redaction_version": 2,
+                          "sha256": "4ec153a3d68e119c2bdaa0280c436a7a185f995cac392636b4b6c968eba552c9",
+                          "state": "available",
+                          "text": "SELECT `id` , `order_id` , `product_id` , `quantity` FROM `order_items` WHERE `id` <= ?"
+                        }
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "statement-confirmed"
+        },
         "cause": "result-volume",
         "explains_elapsed_time": "direct",
         "histogram_columns": [],
@@ -4583,6 +6024,34 @@
       "confidence": "medium",
       "facts": {
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "medium",
+            "reasons": []
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 4.0,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -4738,6 +6207,170 @@
       "confidence": "high",
       "facts": {
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.work_confirmed",
+                  "kind": "catalog"
+                },
+                "text": "The statement that did this work is known. It is responsible for this work, which the server measured."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.only_its_work",
+                  "kind": "catalog"
+                },
+                "text": "That doesn't say that others had to wait because of it."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.limit.one_scan",
+                  "kind": "catalog"
+                },
+                "text": "One scan has only the totals of the whole time that it covers. It can't say when most of it happened."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 8.0,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [
+              {
+                "actor": null,
+                "client": null,
+                "client_library": null,
+                "client_process_id": null,
+                "evidence": [
+                  {
+                    "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                    "capture": {
+                      "observation_id": "20261011T120900.394Z",
+                      "revision": null
+                    },
+                    "native_key": {
+                      "data": {
+                        "id": "04cd7be9c366fadc",
+                        "qualifiers": {}
+                      },
+                      "kind": "runtime"
+                    },
+                    "origin": "scan",
+                    "record_id": "375ae25f5a8b34ad3ebda089238fc1330ef25922cf013eb63935280849d41c8f",
+                    "representation_version": 8,
+                    "row_ordinal": 0,
+                    "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                    "stream": "query-runtime"
+                  }
+                ],
+                "id": "04cd7be9c366fadc",
+                "narrowed": [],
+                "roles": [
+                  {
+                    "roles": [
+                      "contributor"
+                    ],
+                    "when": {
+                      "from": "2026-10-11T12:07:13Z",
+                      "kind": "measured",
+                      "until": "2026-10-11T12:09:00Z"
+                    }
+                  }
+                ],
+                "sightings": [],
+                "statements": [
+                  {
+                    "kind": "responsible",
+                    "statement": {
+                      "evidence": [
+                        {
+                          "batch_id": "3ab64164316b835c2bd1afbaef5c52e523ea02aa7a6a9f5c790dba458133434c",
+                          "capture": {
+                            "observation_id": "20261011T120900.394Z",
+                            "revision": null
+                          },
+                          "native_key": {
+                            "data": {
+                              "id": "04cd7be9c366fadc",
+                              "qualifiers": {}
+                            },
+                            "kind": "runtime"
+                          },
+                          "origin": "scan",
+                          "record_id": "375ae25f5a8b34ad3ebda089238fc1330ef25922cf013eb63935280849d41c8f",
+                          "representation_version": 8,
+                          "row_ordinal": 0,
+                          "source_scope_id": "2c266c614b5cb5b9c2c756e2e97e7ab0237238c989ec1c0f20d96c6d7f78e72e",
+                          "stream": "query-runtime"
+                        }
+                      ],
+                      "proof": {
+                        "kind": "measured-work"
+                      },
+                      "relations": [
+                        {
+                          "held": null,
+                          "request": null,
+                          "transaction": null,
+                          "when": {
+                            "from": "2026-10-11T12:07:13Z",
+                            "kind": "measured",
+                            "until": "2026-10-11T12:09:00Z"
+                          }
+                        }
+                      ],
+                      "statement": {
+                        "code": null,
+                        "history": null,
+                        "history_name": null,
+                        "identity": {
+                          "data": {
+                            "qualifiers": {},
+                            "query_id": "04cd7be9c366fadc"
+                          },
+                          "kind": "statement-counters"
+                        },
+                        "object": null,
+                        "observed_at": null,
+                        "query_hash": null,
+                        "sql": {
+                          "redaction_version": 2,
+                          "sha256": "05a06134ef96376514dae45f39ca785f10ec772f9ae2d942953f79afc1654090",
+                          "state": "available",
+                          "text": "SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ?"
+                        }
+                      }
+                    }
+                  }
+                ],
+                "unproven": [],
+                "unseen": null
+              }
+            ],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "statement-confirmed"
+        },
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -4911,6 +6544,7 @@
         "repeated-request",
         "heavy-query",
         "internal-retries",
+        "terminated-queries",
         "chatty-query",
         "plan-warnings",
         "plan-insights",
@@ -4921,6 +6555,8 @@
         "parallel-worker-shortfall",
         "temp-spill",
         "clickhouse-health",
+        "disk-space",
+        "part-limit",
         "stale-stats",
         "heap-table",
         "dead-rows",
@@ -4933,8 +6569,10 @@
         "audit-disabled",
         "backup-retention-short",
         "integrity-check-overdue",
+        "damaged-pages",
         "deadlocks",
         "memory-grant",
+        "query-spills",
         "memory-queue",
         "compile-pressure",
         "compile-queue",
@@ -4946,6 +6584,7 @@
         "tier-limit",
         "checkpoint-pressure",
         "row-lock-waits",
+        "metadata-lock-waits",
         "storage-capacity",
         "log-reuse-blocked",
         "sequence-capacity",
@@ -4957,6 +6596,7 @@
         "jit-overhead",
         "log-volume",
         "lock-time",
+        "work-share",
         "big-result",
         "hot-rows",
         "lock-escalations",
@@ -4994,6 +6634,7 @@
         "a regression carries its plan change",
         "one plan story per query",
         "a scan that came with a plan change carries the regression",
+        "one finding for a statement whose runs swing",
         "dead rows are the table's empty space",
         "updates that aren't HOT explain their WAL",
         "large values explain the log their writes make",
@@ -5001,12 +6642,14 @@
         "dead rows absorb the table's stale statistics",
         "a replication slot's finding carries the cleanup it holds back",
         "a heavy query another finding explains",
+        "another finding about the same statement says it too",
         "statements that stopped running",
         "nothing is created for statements that stopped",
         "statements that ran once",
         "a table that is gone has nothing to change",
         "a finding whose statements stopped has nothing to check",
         "query-driven index changes need measured work",
+        "what to end or to look at before an index changes",
         "query evidence leads with absolute cost and period",
         "names without the database",
         "identical complete caveats are shown once"
@@ -5547,7 +7190,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`customers` ADD PRIMARY KEY (id)",
         "filter": null,
@@ -5577,7 +7220,7 @@
         "columns": [
           "region"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_customers_region` ON `shop`.`customers` (region)",
         "filter": null,
@@ -5607,7 +7250,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`order_items` ADD PRIMARY KEY (id)",
         "filter": null,
@@ -5637,7 +7280,7 @@
         "columns": [
           "order_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `fk_items_order` ON `shop`.`order_items` (order_id)",
         "filter": null,
@@ -5667,7 +7310,7 @@
         "columns": [
           "product_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `fk_items_product` ON `shop`.`order_items` (product_id)",
         "filter": null,
@@ -5697,7 +7340,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`orders` ADD PRIMARY KEY (id)",
         "filter": null,
@@ -5727,7 +7370,7 @@
         "columns": [
           "customer_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `fk_orders_customer` ON `shop`.`orders` (customer_id)",
         "filter": null,
@@ -5757,7 +7400,7 @@
         "columns": [
           "status"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_orders_status` ON `shop`.`orders` (status)",
         "filter": null,
@@ -5788,7 +7431,7 @@
           "status",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_orders_status_created` ON `shop`.`orders` (status, created_at)",
         "filter": null,
@@ -5818,7 +7461,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`products` ADD PRIMARY KEY (id)",
         "filter": null,
@@ -5848,7 +7491,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_products_sku` ON `shop`.`products` (sku)",
         "filter": null,
@@ -5878,7 +7521,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T10:49:13Z",
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX `uq_products_sku` ON `shop`.`products` (sku)",
         "filter": null,
@@ -6329,7 +7972,6 @@
           "writes": 0.0
         }
       ],
-      "grants": [],
       "numa_nodes": null,
       "oldest_transaction": {
         "activity": "idle_in_transaction",
@@ -6347,10 +7989,14 @@
       "replicas": [],
       "signals": [
         {
+          "counted_from": {
+            "at": "2026-10-11T10:49:13Z",
+            "proof": "server-start"
+          },
           "healthy": {
             "source": {
               "arguments": {},
-              "key": "health.explain.buffer_pool_hit",
+              "key": "core.engines.mysql.buffer_pool_hit",
               "kind": "catalog"
             },
             "text": "The share of reads served by InnoDB's buffer pool across the whole server. A miss ratio alone does not establish a memory shortage in this database."
@@ -6378,6 +8024,10 @@
           "value": 98.143429560048
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T10:49:13Z",
+            "proof": "server-start"
+          },
           "healthy": {
             "source": {
               "arguments": {},
@@ -6409,6 +8059,10 @@
           "value": 67.94871794871796
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T10:49:13Z",
+            "proof": "server-start"
+          },
           "healthy": null,
           "key": "questions",
           "label": "Statements (whole server)",
@@ -6457,6 +8111,10 @@
           "value": 5.0
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T10:49:13Z",
+            "proof": "server-start"
+          },
           "healthy": null,
           "key": "row-lock-waits",
           "label": "Row-lock waits (whole server)",
@@ -6481,6 +8139,10 @@
           "value": 4.512220597451431
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T10:49:13Z",
+            "proof": "server-start"
+          },
           "healthy": null,
           "key": "row-lock-time",
           "label": "Time waiting for row locks since start (whole server)",
@@ -6496,6 +8158,10 @@
           "value": 87138.0
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T10:49:13Z",
+            "proof": "server-start"
+          },
           "healthy": {
             "source": {
               "arguments": {},
@@ -6558,6 +8224,10 @@
           "value": 4.635761589403973
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T10:49:13Z",
+            "proof": "server-start"
+          },
           "healthy": {
             "source": {
               "arguments": {},
@@ -6632,8 +8302,7 @@
           "unit": "seconds",
           "value": 5.0
         }
-      ],
-      "uptime_hours": 1.3297222222222222
+      ]
     },
     "query_families": [],
     "resources": [],
@@ -6802,6 +8471,10 @@
     "statistics": [],
     "tables": [
       {
+        "counted_from": {
+          "at": "2026-10-11T10:49:13Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 17317888.0,
         "dead_rows": null,
@@ -6831,6 +8504,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T10:49:13Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 1589248.0,
         "dead_rows": null,
@@ -6860,6 +8537,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T10:49:13Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 28901376.0,
         "dead_rows": null,
@@ -6889,6 +8570,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T10:49:13Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 34144256.0,
         "dead_rows": null,
@@ -11824,7 +13509,7 @@
         "index": "fk_items_product",
         "schema": "shop",
         "table": "order_items",
-        "text": "Never read since the server started or its performance_schema counters were last reset, but it backs foreign key fk_items_product: InnoDB requires it",
+        "text": "Never read since the server started or its performance_schema counters were last reset, but it backs foreign key fk_items_product: the server requires it",
         "tone": "low"
       },
       {

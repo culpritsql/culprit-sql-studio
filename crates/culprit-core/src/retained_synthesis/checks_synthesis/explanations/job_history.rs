@@ -1,16 +1,15 @@
 //! Correlated job evidence is scoped to the exact selected capture. Index
 //! the original row positions only if an incident needs that history.
 use super::{Explanation, Result, SnapshotDataset};
-use crate::evidence::NativeProjection;
+use crate::{evidence::NativeProjection, telemetry::capture_context};
+use culprit_check_kit::own_incidents::CaptureContext;
 use culprit_model::CaptureIdentity;
 use std::{collections::HashMap, sync::OnceLock};
-
-use crate::RetainedJobContext;
 
 pub(super) struct JobHistory<'a> {
     // ReferenceIndex first rejects duplicate identities and validates each
     // selected receipt's scope and manifest. Reuse its exact capture key.
-    captures: HashMap<&'a CaptureIdentity, OnceLock<Option<Box<dyn RetainedJobContext<'a> + 'a>>>>,
+    captures: HashMap<&'a CaptureIdentity, OnceLock<Option<Box<dyn CaptureContext + 'a>>>>,
 }
 
 impl<'a> JobHistory<'a> {
@@ -30,11 +29,8 @@ impl<'a> JobHistory<'a> {
         answer: &mut Explanation,
     ) -> Result<()> {
         let Some(slot) = self.captures.get(original.capture()) else { return Ok(()) };
-        let context = slot.get_or_init(|| {
-            crate::engines::native_spec_for_id(&original.source().target.engine()).incidents().job_context(original)
-        });
-        match context {
-            Some(context) => context.annotate(original, position, answer),
+        match slot.get_or_init(|| capture_context(original)) {
+            Some(context) => context.explain(position, answer, &|row| original.reference(row)),
             None => Ok(()),
         }
     }

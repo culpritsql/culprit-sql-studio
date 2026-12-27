@@ -16,11 +16,7 @@ async fn analyze(fixture: &LocalCaptureFixture) -> Result<LocalSnapshotAnalysis>
             route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
-                ),
-            ),
+            analysis: crate::capture_fixtures::own_reports::hyperscale_log_components::ANALYSIS,
             operation: guard.handle(),
         })
         .await?;
@@ -30,7 +26,7 @@ async fn analyze(fixture: &LocalCaptureFixture) -> Result<LocalSnapshotAnalysis>
 #[tokio::test]
 async fn local_component_analysis_reuses_original_counts_native_clocks_and_the_shared_interpreter() {
     for (source, rows) in hyperscale_log_component_evidence_cases() {
-        let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
+        let fixture = LocalCaptureFixture::snapshot(source.clone(), rows.clone()).await;
         let original = analyze(&fixture).await.unwrap();
         assert_eq!(original.original().connection(), "local-evidence");
         assert_eq!(original.original().read().description, source);
@@ -50,12 +46,8 @@ async fn local_component_analysis_reuses_original_counts_native_clocks_and_the_s
             assert!(matches!(limit.as_str(), "9007199254740993 B/s" | "0 B/s"));
             assert_eq!(first.value("last_reported_time_without_offset").unwrap().shown(), "2026-11-18T12:00:00.003");
         }
-        let recomputed = culprit_core::analysis::labelled::explain_captured(
-            culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
-            original.original().read(),
-        )
-        .unwrap();
-        assert_eq!(serde_json::to_value(report).unwrap(), serde_json::to_value(recomputed).unwrap());
+        let expected = crate::capture_fixtures::own_reports::hyperscale_log_components::explained(&source, &rows);
+        assert_eq!(report, &expected);
     }
 }
 #[tokio::test]
@@ -86,18 +78,8 @@ async fn component_analysis_cannot_borrow_the_operational_dataset_or_a_foreign_c
     )
     .unwrap();
     for (connection, analysis) in [
-        (
-            "local-evidence",
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-            )),
-        ),
-        (
-            "other-connection",
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
-            )),
-        ),
+        ("local-evidence", crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS),
+        ("other-connection", crate::capture_fixtures::own_reports::hyperscale_log_components::ANALYSIS),
     ] {
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         assert!(

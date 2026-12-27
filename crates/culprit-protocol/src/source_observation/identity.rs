@@ -7,14 +7,14 @@ use crate::{
     ActivitySnapshotDescription, CAPTURE_SCOPE_DOMAIN, CapturedRange, CollectionTarget, DatasetFields,
     NativeDatasetRules, SourcePartition, TelemetryRange, TelemetryStream, captured_snapshot::CapturedStreamRows,
 };
-use culprit_model::{CaptureIdentity, Result};
+use culprit_model::{CaptureIdentity, OriginalDigest, Result};
 use serde::Serialize;
 
 mod record;
 pub use record::RecordKey;
 
-impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D: NativeDatasetRules, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 {
     /// Only activity and single-state snapshots declare one physical row population.
     pub fn declared_population(&self) -> Option<CapturedStreamRows> {
@@ -30,12 +30,12 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
     }
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 where
     Fact: SampleScope + SnapshotProof<Dataset>,
     Blocking: BlockingReceipt,
-    Request: RequestReceipt<Dataset, Profile>,
+    Request: RequestReceipt<Dataset>,
     Scope: DiagnosticScopeKey,
 {
     /// Reject malformed or unqualified historical records before native owner admission.
@@ -91,7 +91,7 @@ where
         source: &impl CollectionSource<Observation = Self>,
         capture: &CaptureIdentity,
         key: RecordKey<'_>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<OriginalDigest>> {
         Self::identity(source)?.record_id(capture, key)
     }
 

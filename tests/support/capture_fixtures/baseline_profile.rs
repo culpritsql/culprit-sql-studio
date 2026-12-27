@@ -1,6 +1,7 @@
 //! A structural expectation for guard tests. It authenticates no cost, source or built-in approval.
-use super::{CollectionRequest, RecipeCostScope, RecipeSelector, SourceReadExecutionScope};
-use crate::capture_fixtures::investigations::investigation_fixture;
+use culprit_core::telemetry::{
+    CollectionRequest, RecipeCostScope, RecipeSelector, SourceReadExecutionScope, fixture::recorded,
+};
 use culprit_model::plan::digest;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{LocalResourceReadScope, NativeReadContext};
@@ -12,7 +13,7 @@ pub fn baseline_profile_expectation(
     context: &NativeReadContext,
     active: impl Fn() -> bool + Send + Sync + 'static,
 ) -> SourceProfileAdmission {
-    let mut receipt = investigation_fixture().intent.qualification.measured().expect("measured fixture").clone();
+    let (_, _, mut receipt) = recorded::qualification();
     receipt.recipe_id = "fixture.baseline-profile-binding".into();
     receipt.purpose = RecipePurpose::Baseline;
     receipt.selector = RecipeSelector::Collection(request.collection());

@@ -11,7 +11,12 @@ use culprit_check_kit::{
     engine_policy::AnalysisPolicies,
     index_remedy::{self, IndexCatalog, IndexFix, IndexShape},
 };
-use culprit_model::{ResolvedServer, SnapshotBase, catalog::IndexStat, plan::PlanNode, workload::QueryStat};
+use culprit_model::{
+    ResolvedServer, SnapshotBase,
+    catalog::{ForeignKey, IndexStat},
+    plan::PlanNode,
+    workload::QueryStat,
+};
 
 /// Look up creation evidence only when the catalog cannot already serve the shape.
 /// A missing table and a table with no write measurements are different cases.
@@ -70,6 +75,10 @@ impl<'a> IndexCatalog<'a> for AdmittedCatalog<'a> {
         self.base.fields().indexes.get(position)
     }
 
+    fn serves_foreign_key(&self, key: &ForeignKey) -> bool {
+        self.search_indexes().any(|index| index.serves_foreign_key(key))
+    }
+
     fn serving(&self, shape: IndexShape<'_>) -> Option<(&'a IndexStat, Vec<String>)> {
         let indexes = self.remedy_indexes(shape, self.server.engine().grammar(), &[]);
         let (position, keys) = index_remedy::serving_index(&indexes, shape)?;
@@ -86,7 +95,17 @@ impl<'a> IndexCatalog<'a> for AdmittedCatalog<'a> {
         })
     }
 
-    fn new_index_cost(&self, schema: &str, table: &str) -> Option<String> {
-        self.write_cost(schema, table).as_ref().map(IndexWriteCost::for_new_index)
+    fn remedy_costing(
+        &self,
+        shape: IndexShape<'_>,
+        linked: &[&QueryStat],
+        policies: &AnalysisPolicies,
+        writes: Option<IndexWriteCost>,
+    ) -> IndexFix {
+        choose(self, self.server, policies, shape, linked, || Some((self.target(shape.schema, shape.table), writes)))
+    }
+
+    fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
+        AdmittedCatalog::write_cost(self, schema, table)
     }
 }

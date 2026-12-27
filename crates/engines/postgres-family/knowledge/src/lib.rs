@@ -5,31 +5,42 @@ use culprit_model::{i18n::ReportText, message};
 mod bindings;
 
 pub mod activity_point;
+pub mod approved_release;
 pub mod family_member;
 pub mod plan_labels;
 mod read_sql;
 pub use family_member::{FamilyMember, classify_build, require_member, yugabyte_product_label};
 pub use read_sql::{
     CULPRIT_TAG, MIN_GENERIC_VERSION, NATIVE_GENERIC_VERSION, QuotedRelation, activity, catalog, elevated_sql,
-    generic_explain_mode, iso_micros, iso_seconds, quote_ident_for, settings,
+    generic_explain_mode, iso_micros, iso_seconds, quote_ident_for, session_text, settings,
 };
 pub mod connection_limit_words;
 pub mod hypopg;
+pub mod index_builds;
+pub mod index_parts;
 pub mod invalid_index;
+pub mod lost_read;
 pub mod maintenance_command;
 pub mod maintenance_progress;
+mod own_session;
+pub mod recorded_statement;
 pub mod replica_view;
+pub mod request_words;
 pub mod retained_catalog;
+pub mod rights;
 pub mod row_helpers;
 pub mod session;
 pub mod sql_lint;
 pub mod statement_family;
+pub mod statement_history;
+pub mod statement_selection;
+pub mod statement_texts;
 pub mod statements;
 
 use culprit_model::Source;
 
 macro_rules! reads {
-    ($($kind:ident => ($name:expr, $description:expr, $capabilities:expr)),+ $(,)?) => {
+    ($($kind:ident => ($name:expr, $description:expr, $capabilities:expr, $needs:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
         #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
         #[serde(rename_all = "kebab-case")]
@@ -40,7 +51,7 @@ macro_rules! reads {
 
             pub const fn source(self) -> Source {
                 match self {
-                    $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities }),+
+                    $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities, needs: $needs }),+
                 }
             }
         }
@@ -48,20 +59,20 @@ macro_rules! reads {
 }
 
 reads! {
-    StatementCounters => (culprit_model::coverage::sources::WORKLOAD, culprit_model::catalog_key!("provider.postgres.source.statements"), &[culprit_model::Capability::StatementStats]),
-    StatementDefinitions => (culprit_model::coverage::sources::WORKLOAD, culprit_model::catalog_key!("provider.postgres.source.statements"), &[culprit_model::Capability::StatementStats]),
-    Tables => (culprit_model::coverage::sources::TABLES, culprit_model::catalog_key!("provider.postgres.source.tables"), &[culprit_model::Capability::TableStats, culprit_model::Capability::Statistics]),
-    Indexes => (culprit_model::coverage::sources::INDEXES, culprit_model::catalog_key!("provider.postgres.source.indexes"), &[]),
-    Columns => (culprit_model::coverage::sources::COLUMNS, culprit_model::catalog_key!("provider.postgres.source.columns"), &[]),
-    ForeignKeys => (culprit_model::coverage::sources::FOREIGN_KEYS, culprit_model::catalog_key!("provider.postgres.source.foreign_keys"), &[]),
-    Statistics => (culprit_model::coverage::sources::STATISTICS, culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
-    Constraints => (culprit_model::coverage::sources::CONSTRAINTS, culprit_model::catalog_key!("provider.postgres.source.constraints"), &[]),
-    Sequences => (culprit_model::coverage::sources::SEQUENCE_CAPACITY, culprit_model::catalog_key!("provider.postgres.source.sequence_capacity"), &[]),
-    Partitions => ("partitions", culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
-    Triggers => ("triggers", culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
-    Objects => ("objects", culprit_model::catalog_key!("provider.postgres.source.tables"), &[]),
-    CurrentRequestWork => ("current-request-work", culprit_model::catalog_key!("provider.postgres.source.open_transactions"), &[]),
-    Settings => (culprit_model::coverage::sources::SETTINGS, culprit_model::catalog_key!("provider.postgres.source.settings"), &[]),
+    StatementCounters => (culprit_model::coverage::sources::WORKLOAD, culprit_model::catalog_key!("provider.postgres.source.statements"), &[culprit_model::Capability::StatementStats], rights::ALL_STATS),
+    StatementDefinitions => (culprit_model::coverage::sources::WORKLOAD, culprit_model::catalog_key!("provider.postgres.source.statements"), &[culprit_model::Capability::StatementStats], rights::ALL_STATS),
+    Tables => (culprit_model::coverage::sources::TABLES, culprit_model::catalog_key!("provider.postgres.source.tables"), &[culprit_model::Capability::TableStats, culprit_model::Capability::Statistics], rights::OPEN),
+    Indexes => (culprit_model::coverage::sources::INDEXES, culprit_model::catalog_key!("provider.postgres.source.indexes"), &[], rights::OPEN),
+    Columns => (culprit_model::coverage::sources::COLUMNS, culprit_model::catalog_key!("provider.postgres.source.columns"), &[], rights::OPEN),
+    ForeignKeys => (culprit_model::coverage::sources::FOREIGN_KEYS, culprit_model::catalog_key!("provider.postgres.source.foreign_keys"), &[], rights::OPEN),
+    Statistics => (culprit_model::coverage::sources::STATISTICS, culprit_model::catalog_key!("provider.postgres.source.tables"), &[], rights::TABLES),
+    Constraints => (culprit_model::coverage::sources::CONSTRAINTS, culprit_model::catalog_key!("provider.postgres.source.constraints"), &[], rights::OPEN),
+    Sequences => (culprit_model::coverage::sources::SEQUENCE_CAPACITY, culprit_model::catalog_key!("provider.postgres.source.sequence_capacity"), &[], rights::SEQUENCES),
+    Partitions => ("partitions", culprit_model::catalog_key!("provider.postgres.source.tables"), &[], rights::OPEN),
+    Triggers => ("triggers", culprit_model::catalog_key!("provider.postgres.source.tables"), &[], rights::OPEN),
+    Objects => ("objects", culprit_model::catalog_key!("provider.postgres.source.tables"), &[], rights::OPEN),
+    CurrentRequestWork => ("current-request-work", culprit_model::catalog_key!("provider.postgres.source.open_transactions"), &[], rights::ALL_STATS),
+    Settings => (culprit_model::coverage::sources::SETTINGS, culprit_model::catalog_key!("provider.postgres.source.settings"), &[], rights::OPEN),
 }
 
 /// The counters and definitions are separate reads of the same workload source.

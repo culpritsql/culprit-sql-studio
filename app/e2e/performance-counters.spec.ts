@@ -5,11 +5,12 @@ import { openConnection, waitForReport } from "./demo";
 async function inject(page: Page, scenario: "shared" | "unavailable" | "both" = "shared") {
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath, scenario, withheld }) => {
-    const { getState, setState, copyDetail, sectionBody } = await import(storePath) as typeof import("./report-store");
+    const { getState, setState, ownReport, setOwn } = await import(storePath) as typeof import("./report-store");
     const { performanceCounterHealthReport, performanceCounterReport } = await import(fixturePath);
     const state = getState(); if (state.report.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(state.report.report);
     const fixture = scenario === "unavailable" ? performanceCounterHealthReport(null) : performanceCounterHealthReport();
+    const counters = ownReport(fixture, "mssql", "performance_counters") ?? [];
     if (scenario === "both") {
       const selected = performanceCounterReport(0);
       selected.population = "selected-database";
@@ -22,9 +23,11 @@ async function inject(page: Page, scenario: "shared" | "unavailable" | "both" = 
       selected.observed_observations = 0;
       selected.native_counter_rows = null;
       selected.missing_fields = [];
-      sectionBody(fixture, "native", "performance_counters")!.push(selected);
+      counters.push(selected);
     }
-    copyDetail(report, fixture, "performance_counters"); report.snapshot.sources = fixture.snapshot.sources;
+    report.sections = report.sections.filter((section) => section.header.id !== "performance_counters");
+    if (counters.length > 0) setOwn(report, { engine: "mssql", report: { kind: "performance_counters", body: counters } });
+    report.snapshot.sources = fixture.snapshot.sources;
     setState({ report: { ...state.report, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/performance-counters.ts", scenario,
     withheld: english["view.performance_counters.invalid"] });

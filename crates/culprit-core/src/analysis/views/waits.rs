@@ -15,18 +15,19 @@ impl crate::ResolvedSnapshot<'_> {
         let snapshot = self.wire();
         let engine = self.engine();
         let profile = engine.spec();
-        let spec = crate::native_spec(engine);
-        let rules = spec.wait_rules();
-        let report_notes = spec.waits().report_notes;
+        let own = crate::own_policies(&engine.id());
+        let rules = own.wait_rules;
+        let report_notes = own.waits.report_notes;
         culprit_checks::views::waits::explain(WaitsInput {
             engine,
             server: &snapshot.server,
+            taken_at: &snapshot.taken_at,
             waits: &snapshot.waits,
             workload: snapshot.workload.as_ref(),
             pressure: snapshot.pressure.as_ref().map(|pressure| &pressure.base),
             native_wait_mechanism: &|native_type| rules.mechanism(native_type),
             plan_rules: self.policies().plan_for_engine(engine),
-            activity: activity(snapshot, profile),
+            activity: activity(snapshot, &engine.id(), profile),
             engine_notes: &|scope| {
                 report_notes(culprit_check_kit::wait_policy::WaitReportInput {
                     server: &snapshot.server,
@@ -38,10 +39,19 @@ impl crate::ResolvedSnapshot<'_> {
             },
         })
     }
+
+    /// What only this snapshot's engine recorded about waiting.
+    pub fn beside_waits(&self) -> culprit_check_kit::own_waits::BesideWaits {
+        crate::engines::waits::beside(&self.engine().id(), self.wire())
+    }
 }
 
-fn activity(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Option<ActivityReport> {
-    let history = snapshot.activity_history()?;
+fn activity(
+    snapshot: &Snapshot,
+    engine: &culprit_model::EngineId,
+    profile: &culprit_model::Profile,
+) -> Option<ActivityReport> {
+    let history = crate::engines::waits::activity(engine, snapshot)?;
     Some(culprit_checks::views::waits::activity(
         history,
         snapshot.queries().iter().map(|query| (query.id.as_str(), query.text.as_str())),
@@ -100,7 +110,7 @@ mod tests {
         let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::YUGABYTE);
         snapshot.waits.clear();
         let query = snapshot.queries()[0].id.clone();
-        crate::facts::yugabyte::set_activity_history(
+        culprit_yugabyte_knowledge::evidence::scan::set_activity_history(
             &mut snapshot,
             Some(culprit_model::waits::ActivityHistory {
                 period: culprit_model::waits::ActivityPeriod {
@@ -167,7 +177,7 @@ mod tests {
     #[test]
     fn malformed_activity_is_partial_and_sample_shares_never_grade_resource_pressure() {
         let mut snapshot = sampled_activity();
-        let history = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+        let history = culprit_yugabyte_knowledge::evidence::scan::activity_history_mut(&mut snapshot).unwrap();
         let mut invalid = history.events[0].clone();
         invalid.weighted_observations = f64::INFINITY;
         history.events.push(invalid);
@@ -566,12 +576,13 @@ mod log_governance_tests {
                 wait_type: Some(name.into()),
                 wait_ms: Some(100.0),
                 tasks: Some(1.0),
-                mechanism: crate::native_spec(
-                    culprit_portable_roster::builtin_roster()
+                mechanism: crate::own_policies(
+                    &culprit_portable_roster::builtin_roster()
                         .require(&culprit_portable_roster::engine_ids::MSSQL)
-                        .unwrap(),
+                        .unwrap()
+                        .id(),
                 )
-                .wait_rules()
+                .wait_rules
                 .mechanism(name),
             })
             .collect();
@@ -610,12 +621,13 @@ mod log_governance_tests {
                 wait_type: Some("WRITELOG".into()),
                 wait_ms: Some(100.0),
                 tasks: None,
-                mechanism: crate::native_spec(
-                    culprit_portable_roster::builtin_roster()
+                mechanism: crate::own_policies(
+                    &culprit_portable_roster::builtin_roster()
                         .require(&culprit_portable_roster::engine_ids::MSSQL)
-                        .unwrap(),
+                        .unwrap()
+                        .id(),
                 )
-                .wait_rules()
+                .wait_rules
                 .mechanism("RBIO_RG_STORAGE"),
             }];
             let report = crate::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap().waits().unwrap();

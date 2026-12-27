@@ -13,12 +13,11 @@ impl<S: Session> CaptureReader<S> {
         }
         let started = before.clock()?;
         let window = Window::ending(started, HISTORY_MINUTES)?;
-        self.charge_query()?;
         let limit = budget.max_snapshot_rows.min(reads::NodeMinutes::READ.row_limit);
         let mut captured = CapturedSamples::default();
         let read = reads::NodeMinutes::READ;
-        match reads::NodeMinutes::capture_node(&self.client, before, &window, limit).await {
-            Ok(capture) => captured.add(&read, capture.rows, capture.complete)?,
+        match reads::NodeMinutes::capture_node(&self.client, before, &window, limit, &mut self.effort).await {
+            Ok(capture) => captured.add(&read, capture)?,
             Err(error) => captured.unavailable(&self.client, &read, error)?,
         }
         self.read_worker_pool(&mut captured, before, budget).await?;
@@ -56,9 +55,9 @@ impl<S: Session> CaptureReader<S> {
                 return Ok(());
             }
         };
-        self.charge_query()?;
+        self.effort.charge()?;
         match body.capture(&self.client).await {
-            Ok(capture) => captured.add(&read, capture.rows, capture.complete),
+            Ok(capture) => captured.add(&read, capture),
             Err(error) => captured.unavailable(&self.client, &read, error),
         }
     }

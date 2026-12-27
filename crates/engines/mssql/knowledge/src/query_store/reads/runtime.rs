@@ -170,12 +170,7 @@ pub fn summary_sql(
     population: super::replicas::Population,
 ) -> String {
     let relation = relation(with_tempdb);
-    // The global plan flag does not establish forcing on this particular replica group. Its native forcing
-    // locations are an independent catalog; keep them unknown without issuing another source read.
-    let forcing = match population {
-        super::replicas::Population::Unpartitioned => "MAX(CAST(p.is_forced_plan AS int))",
-        super::replicas::Population::ReplicaGroup(_) | super::replicas::Population::AllGroups => "CAST(NULL AS int)",
-    };
+    let forcing = population.forcing("MAX(CAST(p.is_forced_plan AS int))");
     let (log, log_complete) = if with_log {
         (
             "CASE WHEN COUNT_BIG(CASE WHEN rs.count_executions>0 AND rs.avg_log_bytes_used IS NULL THEN 1 END)=0 THEN SUM(CASE WHEN rs.count_executions>0 THEN rs.avg_log_bytes_used*rs.count_executions ELSE 0 END) END",

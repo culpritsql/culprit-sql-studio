@@ -4,6 +4,7 @@ use crate::{client::QueryRequest, schema::quote};
 use culprit_evidence::analytical::{evidence::FleetResourceQuery, read_store::AnalyticalReadPage};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::Result;
+use culprit_protocol::derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE;
 use std::collections::BTreeMap;
 
 pub(super) async fn read(
@@ -32,10 +33,21 @@ pub(super) async fn read(
     } else {
         ""
     };
+    let named = if let Some(name) = &request.name {
+        parameters.extend([("name".into(), name.clone()), ("analyses".into(), DERIVED_DIAGNOSIS_SOURCE.into())]);
+        " AND SourceName={analyses:String} AND (ConnectionAlias={name:String} OR DatabaseName={name:String})"
+    } else {
+        ""
+    };
+    let columns = schema.column_names();
+    let published = format!(
+        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){window}{after}",
+        quote(schema.table())
+    );
+    // Only the newest one says how a database is called.
     let text = format!(
-        "SELECT {} FROM {} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){window}{after} ORDER BY ResourceId ASC, (JSONExtractString(SourceDescription,'observation','kind')='derived-diagnosis') DESC, CollectedUntil DESC, SourceId DESC, RangeId DESC LIMIT 1 BY ResourceId LIMIT {}",
+        "SELECT {} FROM (SELECT DISTINCT {columns} FROM {published} AND RangeId IN (SELECT argMax(RangeId,(position(SourceDescription,'\"kind\":\"derived-diagnosis\"')>0,CollectedUntil,SourceId,RangeId)) FROM {published} GROUP BY ResourceId)) WHERE 1{named} ORDER BY ResourceId ASC LIMIT {}",
         schema.verification_projection(),
-        quote(schema.table()),
         request.selection.page_rows + 1,
     );
     let table = store

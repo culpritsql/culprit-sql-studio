@@ -1,7 +1,7 @@
 //! One original request and its native measurements. No later statement may supply missing SQL.
 use super::focused_request::Status;
 use culprit_check_kit::request_work::{ExplainRequestWork, RequestWorkGuidance};
-use culprit_model::{Error, Result, locate_error, t};
+use culprit_model::{Error, Result, derived_diagnosis::DerivedClaimKind, locate_error, t};
 use culprit_model::{i18n::ReportText, message, plan::DefinitionPayload};
 use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 use culprit_protocol::{
@@ -74,12 +74,19 @@ pub fn report(
     })
 }
 
-pub fn incident<Q>(report: CurrentRequestWorkReport, key: &str) -> IncidentExplanation<Q> {
+pub fn incident(report: CurrentRequestWorkReport, key: &str) -> IncidentExplanation {
     let mut explanation = report
         .entries
         .iter()
         .find(|entry| entry.observation_key == key)
-        .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .map(|entry| {
+            IncidentExplanation::words(
+                DerivedClaimKind::Observed,
+                &entry.explanation,
+                &entry.investigation,
+                &entry.verify,
+            )
+        })
         .unwrap_or_default();
     explanation.add_limits(report.limitations);
     explanation

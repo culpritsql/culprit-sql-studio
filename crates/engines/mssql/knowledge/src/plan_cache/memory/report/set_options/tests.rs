@@ -11,6 +11,7 @@ use culprit_model::{
     t,
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn context() -> NativeReadContext {
@@ -36,9 +37,10 @@ struct Row {
     entry: MssqlCacheEntryMemory,
 }
 
-fn observation(plan: &str, options: Option<&str>) -> Row {
+fn entry(plan: &str, options: Option<&str>) -> MssqlCacheEntryMemory {
     let statement = CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: plan.into(),
             sql_handle: "0x0304".into(),
             statement_start_bytes: 0,
@@ -57,7 +59,7 @@ fn observation(plan: &str, options: Option<&str>) -> Row {
     second.identity.statement_start_bytes = 18;
     second.identity.statement_end_bytes = -1;
     let grammar = culprit_mssql_portable::PROFILE.grammar();
-    let entry = MssqlCacheEntryMemory {
+    MssqlCacheEntryMemory {
         observed_at: context().observed_from,
         plan_handle: plan.into(),
         sql_handle: "0x0304".into(),
@@ -69,7 +71,7 @@ fn observation(plan: &str, options: Option<&str>) -> Row {
         cache_keys: vec![CacheKeyAttribute {
             name: "set_options".into(),
             native_type: Some("int".into()),
-            value: options.map(str::to_owned),
+            value: options.map(Into::into),
         }],
         statements: vec![
             CacheEntryStatement {
@@ -81,8 +83,7 @@ fn observation(plan: &str, options: Option<&str>) -> Row {
                 statement: DefinitionPayload::sql_with_grammar("SELECT 2", grammar),
             },
         ],
-    };
-    Row { key: entry.key().unwrap(), entry }
+    }
 }
 
 fn explain_rows(rows: &[&Row]) -> culprit_model::Result<super::super::CacheEntryMemoryReport> {
@@ -93,8 +94,21 @@ fn explain_rows(rows: &[&Row]) -> culprit_model::Result<super::super::CacheEntry
     explain(&context(), &wrapped, None)
 }
 
+/// Two entries of one read. Without their handles they look the same, so the reader numbers their statements.
+fn read(left: Option<&str>, right: Option<&str>) -> (Row, Row) {
+    let mut twins = Twins::default();
+    let mut row = |plan, options| {
+        let mut entry = entry(plan, options);
+        for statement in &mut entry.statements {
+            twins.number(&mut statement.context.identity).unwrap();
+        }
+        Row { key: entry.key().unwrap(), entry }
+    };
+    (row("0x0102", left), row("0x0506", right))
+}
+
 fn pair(left: u32, right: u32) -> (Row, Row) {
-    (observation("0x0102", Some(&left.to_string())), observation("0x0506", Some(&right.to_string())))
+    read(Some(&left.to_string()), Some(&right.to_string()))
 }
 
 fn assert_generic(left: &Row, right: &Row) {
@@ -125,27 +139,27 @@ fn every_documented_boolean_uses_native_plan_attribute_bits_and_exact_direction(
     ] {
         let (left, mut right) = pair(0, mask);
         right.entry.size_bytes = Counter::new(131_072);
-        let (explanation, investigation) = select(&left.entry, &right.entry).unwrap().render();
+        let (explanation, investigation) = select(&left.entry, &right.entry).unwrap().render([1, 2]);
         assert_eq!(
             explanation,
             t!(
                 "view.cache_entry_memory.context.set_options",
                 options = t!("view.cache_entry_memory.context.set_option_off_on", option = option),
-                left_handle = "0x0102",
-                right_handle = "0x0506",
+                left = "1",
+                right = "2",
                 left_bytes = "9007199254740993",
                 right_bytes = "131072"
             )
         );
         assert_eq!(investigation, t!("view.cache_entry_memory.context.set_options_investigation"));
-        let (explanation, _) = select(&right.entry, &left.entry).unwrap().render();
+        let (explanation, _) = select(&right.entry, &left.entry).unwrap().render([1, 2]);
         assert_eq!(
             explanation,
             t!(
                 "view.cache_entry_memory.context.set_options",
                 options = t!("view.cache_entry_memory.context.set_option_on_off", option = option),
-                left_handle = "0x0506",
-                right_handle = "0x0102",
+                left = "1",
+                right = "2",
                 left_bytes = "131072",
                 right_bytes = "9007199254740993"
             )
@@ -154,13 +168,14 @@ fn every_documented_boolean_uses_native_plan_attribute_bits_and_exact_direction(
 }
 
 #[test]
-fn all_named_options_keep_full_native_pair_references_without_repeating_each_handle() {
+fn all_named_options_name_the_two_entries_once_and_never_by_their_handles() {
     let (mut left, mut right) = pair(0, 1 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 4096 | 8192);
-    left.entry.plan_handle = format!("0x{}", "01".repeat(64));
-    right.entry.plan_handle = format!("0x{}", "02".repeat(64));
-    let (explanation, _) = select(&left.entry, &right.entry).unwrap().render();
-    assert_eq!(explanation.matches(&left.entry.plan_handle).count(), 1);
-    assert_eq!(explanation.matches(&right.entry.plan_handle).count(), 1);
+    let handles = ["01", "02"].map(|byte| format!("0x{}", byte.repeat(64)));
+    let [of_left, of_right] = handles.each_ref().map(|handle| handle.as_str().into());
+    (left.entry.plan_handle, right.entry.plan_handle) = (of_left, of_right);
+    let (explanation, _) = select(&left.entry, &right.entry).unwrap().render([1, 2]);
+    assert_eq!(explanation.matches("Entries 1 and 2").count(), 1);
+    assert!(handles.iter().all(|handle| !explanation.contains(handle)), "{explanation}");
     for option in [
         "ANSI_PADDING",
         "FORCEPLAN",
@@ -197,7 +212,7 @@ fn named_options_keep_pair_links_and_one_exact_whole_footprint_per_multi_stateme
     let rows = [&left, &right];
     let expected_left = rows.iter().find(|row| row.key == difference.left_observation_key).unwrap();
     let expected_right = rows.iter().find(|row| row.key == difference.right_observation_key).unwrap();
-    let (explanation, investigation) = select(&expected_left.entry, &expected_right.entry).unwrap().render();
+    let (explanation, investigation) = select(&expected_left.entry, &expected_right.entry).unwrap().render([1, 2]);
     assert_eq!(difference.explanation, explanation);
     assert_eq!(difference.investigation, investigation);
     for (row, bytes) in [(&left, "9007199254740993"), (&right, "131072")] {
@@ -235,16 +250,16 @@ fn changed_non_setting_or_unknown_bits_keep_the_entire_ordinary_context_explanat
 
 #[test]
 fn unknown_non_integer_negative_and_overflow_masks_never_become_setting_advice() {
-    let left = observation("0x0102", Some("0"));
     for value in ["-1", "2147483648", "invalid", "4096.0"] {
-        assert_generic(&left, &observation("0x0506", Some(value)));
+        let (left, right) = read(Some("0"), Some(value));
+        assert_generic(&left, &right);
     }
     for kind in ["bigint", "varchar", "INT"] {
-        let mut right = observation("0x0506", Some("4096"));
+        let (left, mut right) = pair(0, 4096);
         right.entry.cache_keys[0].native_type = Some(kind.into());
         assert_generic(&left, &right);
     }
-    let unknown = observation("0x0506", None);
+    let (left, unknown) = read(Some("0"), None);
     let report = explain_rows(&[&left, &unknown]).unwrap();
     assert!(report.context_differences.is_empty());
     assert!(report.limitations.contains(&t!("view.cache_entry_memory.limit.keys")));
@@ -331,7 +346,7 @@ fn identical_set_masks_and_stubs_preserve_variant_and_single_lookup_context_with
     let report = explain_rows(&[&left, &right]).unwrap();
     assert_eq!(report.entries.len(), 2);
     assert!(report.context_differences.is_empty());
-    let mut stub = observation("0x0506", Some("1"));
+    let (left, mut stub) = pair(4097, 1);
     stub.entry.cache_object_type = "Compiled Plan Stub".into();
     assert_generic(&left, &stub);
     let report = explain_rows(&[&stub]).unwrap();

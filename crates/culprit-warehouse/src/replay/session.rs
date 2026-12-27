@@ -1,27 +1,34 @@
+mod archive;
 mod metadata;
 mod original;
 use super::{ArchiveDomain, EvidenceRequest, EvidenceService, capacity};
+pub(super) use archive::KnownArchive;
 use culprit_evidence::analytical::evidence::CollectedEvidenceMetrics;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryPage;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
+use culprit_evidence::analytical::evidence::Originals;
 use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceCaptureMetadata, SelectedEvidenceRecords};
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::delivery::{object_store::TypedRecoveryReader, recovery::CommittedRange};
 use culprit_evidence::original_projection::references::validate_capture_reference;
 use culprit_model::{
-    Error, Result, Roster,
+    Error, ErrorDetail, Result, Roster,
     error_detail::{CollectionStop, DeliveryProblem},
     valid_digest,
 };
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGapReason};
 pub(super) use metadata::MetadataAccounting;
 pub use original::EvidenceMetadataLookup;
 use original::OriginalRead;
-use std::{future::Future, time::Duration};
+pub(super) use original::metadata_reference;
+use std::{future::Future, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
+
+/// One tenth of the time puts the answer together. Without it, a slow warehouse would leave an error and no answer.
+const PART_TO_ANSWER: u32 = 10;
 
 /// The caller's actual admission slot, retained across an owned read and any started pure CPU work.
 /// It contains no native authority or serialized state and creates no independent admission gate.
@@ -40,8 +47,12 @@ impl From<tokio::sync::OwnedSemaphorePermit> for EvidenceReadPermit {
 pub struct EvidenceSession<'a, D: ArchiveDomain> {
     service: &'a EvidenceService<D>,
     cancellation: &'a CancellationToken,
+    /// After this no read runs. What is left until the deadline belongs to the answer itself.
+    reads_until: Instant,
     deadline: Instant,
+    allowance: EvidenceReadBudget,
     remaining: Option<EvidenceReadBudget>,
+    archive: Arc<KnownArchive<'a, D>>,
     metrics: CollectedEvidenceMetrics,
     permit: Option<EvidenceReadPermit>,
 }
@@ -53,11 +64,15 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         cancellation: &'a CancellationToken,
     ) -> Result<Self> {
         budget.validate()?;
+        let (now, time) = (Instant::now(), Duration::from_millis(u64::from(budget.timeout_ms)));
         Ok(Self {
             service,
             cancellation,
-            deadline: Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms)),
+            reads_until: now + time - time / PART_TO_ANSWER,
+            deadline: now + time,
+            allowance: budget,
             remaining: Some(budget),
+            archive: Arc::new(KnownArchive::new(service)),
             metrics: CollectedEvidenceMetrics::default(),
             permit: None,
         })
@@ -70,6 +85,40 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
 
     pub fn completed_metrics(&self) -> &CollectedEvidenceMetrics {
         &self.metrics
+    }
+
+    /// Whether another read may follow. A failed one takes along what is left.
+    pub(super) fn can_go_on(&self) -> bool {
+        self.remaining.is_some()
+    }
+
+    /// Whether this error only says that the allowance or the time for reads is used up. What was read before is still
+    /// an answer then. A cancelled or failed read is none.
+    pub(super) fn reached_limit(&self, error: &Error) -> bool {
+        match &error.detail {
+            Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)) => true,
+            Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)) => self.check().is_ok(),
+            _ => false,
+        }
+    }
+
+    /// Less than a quarter is left of something. A read that fails for want of it takes the rest along, so nothing large
+    /// begins from here on.
+    pub(super) fn is_nearly_spent(&self) -> bool {
+        let Some(left) = &self.remaining else { return true };
+        let all = &self.allowance;
+        let is_low = |left: u64, all: u64| left < all / 4;
+        let time = Duration::from_millis(u64::from(all.timeout_ms));
+        Instant::now() + time / 4 > self.reads_until
+            || is_low(left.max_queries.into(), all.max_queries.into())
+            || is_low(left.max_rows.into(), all.max_rows.into())
+            || is_low(left.max_bytes, all.max_bytes)
+            || is_low(left.max_proof_bytes, all.max_proof_bytes)
+    }
+
+    /// Every read of this action opens it here.
+    pub(super) fn archive(&self) -> Arc<KnownArchive<'a, D>> {
+        self.archive.clone()
     }
 
     pub(super) fn roster(&self) -> &Roster {
@@ -131,9 +180,13 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         families: &[EvidenceFamily],
         expected: Option<&DiagnosticCaptureRef>,
     ) -> Result<EvidenceCapture<D>> {
+        let may_open_originals = self.allowance.recovery_payloads.is_some();
         self.read_with(
             range_id,
             |budget| {
+                if may_open_originals && budget.recovery_payloads.is_none() {
+                    return Err(capacity());
+                }
                 if expected.is_some_and(|reference| !reference.is_valid()) {
                     return Err(DeliveryProblem::InvalidContract.error());
                 }
@@ -153,17 +206,23 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
 
     /// Exact row receipts share this same action allowance. The result is only the requested positions;
     /// no complete native capture/population or current source authority is manufactured.
-    pub async fn read_records(&mut self, references: &[DiagnosticEvidenceRef]) -> Result<SelectedEvidenceRecords<D>> {
+    pub async fn read_records(
+        &mut self,
+        references: &[DiagnosticEvidenceRef],
+        originals: Originals,
+    ) -> Result<SelectedEvidenceRecords<D>> {
         let first = references.first().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         let range_id = range_id_for(&self.service.contract, &first.capture)?;
+        let needs_originals = originals == Originals::Every && self.allowance.recovery_payloads.is_some();
         self.read_with(
             &range_id,
             |budget| {
-                if references.len() > budget.max_rows as usize {
+                if references.len() > budget.max_rows as usize || needs_originals && budget.recovery_payloads.is_none()
+                {
                     return Err(capacity());
                 }
                 if references.iter().any(|reference| {
-                    !reference.is_valid()
+                    !reference.can_be_opened()
                         || reference.capture != first.capture
                         || reference.manifest_sha256 != first.manifest_sha256
                         || reference.source_scope_id != first.source_scope_id
@@ -173,7 +232,8 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                 Ok(())
             },
             |service, range, recovery, budget| async move {
-                let selected = service.reader.read_records(&range, references, budget, Some(&recovery)).await?;
+                let selected =
+                    service.reader.read_records(&range, references, originals, budget, Some(&recovery)).await?;
                 let metrics = selected.metrics().clone();
                 Ok((selected, metrics))
             },
@@ -188,10 +248,47 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         reference: &DiagnosticCaptureRef,
     ) -> Result<EvidenceMetadataLookup<D>> {
         let range_id = range_id_for(&self.service.contract, &reference.capture)?;
+        let archive = self.archive.clone();
         self.perform(
-            |_| if reference.is_valid() { Ok(()) } else { Err(DeliveryProblem::InvalidContract.error()) },
-            |service, budget, fence| async move {
-                OriginalRead::open(service, &range_id, budget, fence).await?.metadata(reference).await
+            |_| if reference.can_be_opened() { Ok(()) } else { Err(DeliveryProblem::InvalidContract.error()) },
+            |_, budget, fence| async move {
+                OriginalRead::open(&archive, &range_id, budget, fence).await?.metadata(reference).await
+            },
+        )
+        .await
+    }
+
+    /// The capture of a range that the warehouse named. `choose` says from its original description which rows are worth a
+    /// read. Without any, the warehouse isn't asked. A row too large for the archive stays a gap if its original has no room.
+    pub(super) async fn read_named(
+        &mut self,
+        range_id: &str,
+        choose: impl FnOnce(&D::Source) -> Result<Vec<EvidenceFamily>>,
+    ) -> Result<NamedCapture<D>> {
+        let archive = self.archive.clone();
+        self.perform(
+            |budget| match valid_digest(range_id) {
+                true => budget.validate(),
+                false => Err(DeliveryProblem::InvalidContract.error()),
+            },
+            |_, budget, fence| async move {
+                let original = OriginalRead::open(&archive, range_id, budget, fence).await?;
+                let source = match original.source() {
+                    Ok(source) => source,
+                    Err(reason) => return Ok((NamedCapture::Missing(reason), original.usage()?)),
+                };
+                let families = choose(source)?;
+                if families.is_empty() {
+                    return Ok((NamedCapture::NotWanted, original.usage()?));
+                }
+                let read = |service: &'a EvidenceService<D>, range, recovery, budget| async move {
+                    let (reader, originals) = (&service.reader, Originals::WithinRoom);
+                    let capture =
+                        reader.read_capture_with(&range, &families, originals, budget, Some(&recovery)).await?;
+                    let metrics = capture.metrics().clone();
+                    Ok((NamedCapture::Read(Box::new(capture)), metrics))
+                };
+                original.read(read).await
             },
         )
         .await
@@ -235,6 +332,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         F: FnOnce(&'a EvidenceService<D>, CommittedRange<D>, TypedRecoveryReader<D>, EvidenceReadBudget) -> Reading,
         Reading: Future<Output = Result<(T, CollectedEvidenceMetrics)>>,
     {
+        let archive = self.archive.clone();
         self.perform(
             |budget| {
                 if !valid_digest(range_id) {
@@ -242,8 +340,8 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                 }
                 validate(budget)
             },
-            |service, budget, fence| async move {
-                OriginalRead::open(service, range_id, budget, fence).await?.read(read).await
+            |_, budget, fence| async move {
+                OriginalRead::open(&archive, range_id, budget, fence).await?.read(read).await
             },
         )
         .await
@@ -262,14 +360,14 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         // Failed or cancelled work may have consumed an unreturned response. Its allowance cannot be renewed.
         let budget = prepare_budget(self.remaining.take().ok_or_else(capacity)?, 0)?;
         validate(budget)?;
-        if Instant::now() >= self.deadline {
+        if Instant::now() >= self.reads_until {
             return Err(CollectionStop::TimedOut.error().into());
         }
         let fence = self.fence();
         let (result, used) = tokio::select! {
             biased;
             _ = self.cancellation.cancelled() => return Err(CollectionStop::Cancelled.error().into()),
-            result = tokio::time::timeout_at(self.deadline, read(self.service, budget, fence)) => {
+            result = tokio::time::timeout_at(self.reads_until, read(self.service, budget, fence)) => {
                 result.map_err(|_| CollectionStop::TimedOut.error())??
             }
         };
@@ -283,9 +381,18 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         }
         let remaining = used.remaining(budget)?;
         add_metrics(&mut self.metrics, &used.metrics)?;
+        self.metrics.root = self.archive.root();
         self.remaining = Some(remaining);
         Ok(result)
     }
+}
+
+/// What came of a range that the warehouse named.
+pub(super) enum NamedCapture<D: ArchiveDomain> {
+    Read(Box<EvidenceCapture<D>>),
+    /// The recovery store has no such capture, or a damaged one.
+    Missing(EvidenceGapReason),
+    NotWanted,
 }
 
 #[derive(Clone)]
@@ -345,7 +452,9 @@ impl SessionUsage {
     }
 }
 
+/// An allowance for originals that is used up is none any more. Whatever needs no original goes on.
 fn prepare_budget(mut budget: EvidenceReadBudget, metadata_bytes: u64) -> Result<EvidenceReadBudget> {
+    budget.recovery_payloads = budget.recovery_payloads.filter(|left| left.max_objects > 0 && left.max_bytes > 0);
     budget.page_rows = budget.page_rows.min(budget.max_rows);
     budget.page_bytes = u64::from(budget.page_bytes).min(budget.max_bytes) as u32;
     budget.max_proof_bytes = budget.max_proof_bytes.checked_sub(metadata_bytes).ok_or_else(capacity)?;
@@ -372,6 +481,7 @@ fn add_metrics(total: &mut CollectedEvidenceMetrics, used: &CollectedEvidenceMet
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 
     fn capture(response_bytes: u64, expanded_bytes: u64) -> SessionUsage {
         SessionUsage {
@@ -396,5 +506,18 @@ mod tests {
         add_metrics(&mut totals, &second.metrics).unwrap();
         assert_eq!(totals.response_bytes, 5 * MIB);
         assert_eq!(totals.expanded_bytes, 9 * MIB);
+    }
+
+    #[test]
+    fn a_read_goes_on_after_the_last_original_that_it_may_open() {
+        let all = RecoveryPayloadBudget { max_objects: 1, max_bytes: 4096 };
+        let budget = EvidenceReadBudget { recovery_payloads: Some(all), ..Default::default() };
+        for (objects, bytes, has_room) in [(0, 0, true), (1, 1024, false), (0, 4096, false)] {
+            let mut read = capture(1, 1);
+            (read.metrics.recovery_objects, read.metrics.recovery_bytes) = (objects, bytes);
+            let next = prepare_budget(read.remaining(budget).unwrap(), 0).unwrap();
+            let is_left = next.recovery_payloads.is_some();
+            assert_eq!(is_left, has_room, "{objects} originals with {bytes} bytes");
+        }
     }
 }

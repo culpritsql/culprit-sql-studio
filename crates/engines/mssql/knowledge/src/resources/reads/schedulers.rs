@@ -17,7 +17,6 @@ use std::collections::BTreeSet;
 
 pub const NATIVE_OBJECT: &str = MSSQL_SCHEDULER_OBJECT;
 pub const MAX_SCHEDULERS: usize = MAX_MSSQL_SCHEDULERS;
-pub const IDENTITY_COLUMN: &str = "scheduler_id";
 
 /// Both interactive and collector owners pass their bounded reader and retain responsibility for close/finish.
 /// SQL Server 2022+ needs VIEW SERVER PERFORMANCE STATE; older SQL Server/MI needs VIEW SERVER STATE.
@@ -39,7 +38,8 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<V
     if rows.is_empty() {
         return Err(CollectionStop::SourceUnavailable.error());
     }
-    let samples = rows.iter().map(|row| columns.decode(row)).collect::<Result<Vec<_>>>()?;
+    let mut samples = rows.iter().map(|row| columns.decode(row)).collect::<Result<Vec<_>>>()?;
+    samples.sort_by_key(|sample| sample.identity.id.parse::<i64>().ok());
     let mut identities = BTreeSet::new();
     if samples.iter().any(|sample| !identities.insert(sample.identity.clone())) {
         return Err(invalid_data());
@@ -47,14 +47,11 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<V
     Ok(samples)
 }
 
+/// In no order: this explains a lack of workers or memory, and SQL Server would reserve half a megabyte for the sort.
 fn select_sql(columns: &crate::resources::native_fields::NativeFieldLayout) -> String {
-    format!(
-        "SELECT /* culprit */ TOP (@P1) {} FROM {NATIVE_OBJECT} ORDER BY [{IDENTITY_COLUMN}] OPTION(MAXDOP 1)",
-        columns.projection()
-    )
+    format!("SELECT /* culprit */ TOP (@P1) {} FROM {NATIVE_OBJECT} OPTION(MAXDOP 1)", columns.projection())
 }
 
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates() -> [String; 3] {
     use crate::{catalog::reads::native_counter_fields::inventory_sql, resources::native_fields::NativeFieldLayout};
     let [base, complete] = NativeFieldLayout::declared_layouts(NATIVE_OBJECT, MSSQL_SCHEDULER_FIELDS);

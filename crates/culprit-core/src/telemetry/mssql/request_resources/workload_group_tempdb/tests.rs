@@ -1,13 +1,10 @@
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{
-    CollectionDescription, ExecutionGrantObservation, SnapshotDataset, request_memory_acquisition_context,
-};
+use crate::telemetry::{CollectionDescription, ExecutionGrantObservation, NativeDataset, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::Counter;
 use culprit_model::SharedResourceKind;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_mssql::request_work::memory::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
+use culprit_mssql::request_work::memory::{self, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::SourcePartition;
@@ -159,7 +156,7 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
         )
         .is_ok()
     );
-    for invalid in ["node", "member", "epoch", "engine", "database", "clock", "dataset"] {
+    for invalid in ["node", "member", "epoch", "engine", "member-engine", "database", "clock", "dataset"] {
         let mut context = original.clone();
         match invalid {
             "node" => {
@@ -185,6 +182,12 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
                     None,
                 )
                 .into();
+                let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else {
+                    unreachable!()
+                };
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
+            }
+            "member-engine" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else {
                     unreachable!()
                 };
@@ -217,26 +220,29 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
             snapshot.dataset = SnapshotDataset::Operational;
         }
         if invalid == "engine" {
-            assert!(!request_memory_acquisition_context(&source).is_ok_and(|context| grant.fits_context(&context)));
+            assert!(!memory::recorded_context(&source).is_ok_and(|context| grant.fits_context(&context)));
         }
         let owner_id = if invalid == "engine" {
             culprit_portable_roster::engine_ids::POSTGRES
         } else {
             culprit_portable_roster::engine_ids::MSSQL
         };
-        if invalid == "engine" {
+        let refused_by = match invalid {
+            // PostgreSQL has no such dataset, so SQL Server's rule isn't asked.
+            "engine" => Some("telemetry.export.operational_dataset_engine_matches"),
+            "member-engine" => Some("telemetry.export.mssql_operational_row_matches_dataset"),
+            _ => None,
+        };
+        if refused_by.is_some() {
             let owner = roster.require(&source.target.engine()).unwrap();
             let native = row.clone().into_export(&source, owner.spec()).expect_err(invalid);
-            assert_eq!(
-                native.diagnostic().unwrap().locator(),
-                Some("telemetry.export.mssql_operational_row_matches_dataset")
-            );
+            assert_eq!(native.diagnostic().unwrap().locator_in_test(), refused_by, "{invalid}");
         }
         let error =
             ExportedRecord::new_in(&source, &capture, row.clone(), crate::test_support::engine(&roster, &owner_id))
                 .expect_err(invalid);
         if invalid == "engine" {
-            assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+            assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.owner_matches_capture"));
         }
     }
 }

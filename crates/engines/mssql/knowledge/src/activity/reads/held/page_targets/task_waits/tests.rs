@@ -4,7 +4,7 @@ use crate::activity::reads::held::ActivityReader;
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::page_targets::fixture::{CHECK_AFTER, FINAL_CONTEXT, HEADER_BEFORE, SQL_TEXT};
 use crate::request_work::page_waits::{PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution};
-use crate::row::replace;
+use crate::row::{lacks, names, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use culprit_model::i18n::Message;
@@ -82,6 +82,23 @@ async fn a_reused_or_ended_task_tuple_withholds_sql_association_but_retains_its_
 }
 
 #[tokio::test]
+async fn a_wait_is_gone_only_if_sql_server_was_asked_for_it_again() {
+    for (listed, relation) in [(true, PageWaitRelation::NoLongerObserved), (false, PageWaitRelation::Unqualified)] {
+        let row = task_row("0000000000000101", 1);
+        let mut replies = replies(vec![row.clone()]);
+        let looked = [
+            ("checked_task_wait_type", Val::Null),
+            ("checked_task_resource", Val::Null),
+            ("waits_listed", Val::Bool(listed)),
+        ];
+        replies[CHECK_AFTER] = Ok(vec![replace(&checked(0, &row), &looked)]);
+        let mut native = crate::activity::reads::held::page_targets::fixture::reader(replies);
+        let capture = native.capture_page_wait_targets().await.unwrap();
+        assert_eq!(capture.snapshot.observations[0].after_check.as_ref().unwrap().wait, relation, "{listed}");
+    }
+}
+
+#[tokio::test]
 async fn conflicting_statement_locators_on_one_request_are_not_borrowed_between_parallel_tasks() {
     for (field, changed) in [
         ("sql_handle", Val::Text("EF".repeat(64))),
@@ -146,8 +163,7 @@ fn conflicting_request_database_locators_invalidate_both_native_statement_repres
 #[tokio::test]
 async fn unavailable_task_sql_preserves_the_native_payload_reason_instead_of_relabeling_it_missing() {
     let mut replies = replies(vec![task_row("0000000000000101", 1)]);
-    replies[SQL_TEXT] =
-        Ok(vec![replace(&details(42, ""), &[("source_bytes", Val::Int(200_000)), ("payload", Val::Null)])]);
+    replies[SQL_TEXT] = Ok(vec![replace(&details(0, ""), &[("bytes", Val::Int(200_000)), ("payload", Val::Null)])]);
     let capture =
         crate::activity::reads::held::page_targets::fixture::reader(replies).capture_page_wait_targets().await.unwrap();
     let row = &capture.snapshot.observations[0];
@@ -216,7 +232,7 @@ async fn a_shared_tempdb_task_target_never_uses_the_application_database_header_
     let mut native = crate::activity::reads::held::page_targets::fixture::reader(vec![
         Ok(vec![crate::activity::reads::held::page_targets::fixture::context()]),
         Ok(vec![row]),
-        Ok(vec![details(42, "SELECT 1")]),
+        Ok(vec![details(0, "SELECT 1")]),
         Ok(vec![crate::activity::reads::held::page_targets::fixture::context()]),
     ]);
     let capture = native.capture_page_wait_targets().await.unwrap();
@@ -243,7 +259,7 @@ async fn unverified_task_visibility_keeps_readable_coordinators_and_empty_frames
         crate::activity::reads::held::page_targets::fixture::successful_replies(vec![coordinator]),
     );
     let captured = native.capture_page_wait_targets().await.unwrap();
-    assert!(captured.task_visibility_unavailable());
+    assert_eq!(captured.unread_tasks(), Some(UnreadTasks::RightMissing));
     assert_eq!(captured.snapshot.observations.len(), 1);
     assert!(captured.snapshot.observations[0].task_wait.is_none());
     assert!(captured.snapshot.observations[0].target.is_some());
@@ -282,6 +298,30 @@ async fn unverified_task_visibility_keeps_readable_coordinators_and_empty_frames
         assert_eq!(native.query_count(), if present { 10 } else { 3 });
         assert_eq!(native.session().closed, 1);
     }
+}
+
+/// The list of waiting tasks costs more and more processor time while hundreds wait for one lock.
+#[tokio::test]
+async fn while_many_wait_for_locks_requests_keep_their_pages_and_the_answer_says_that_tasks_are_missing() {
+    use crate::activity::reads::held::page_targets::fixture;
+    let unlisted = |row: &NativeRow| replace(row, &[("waits_listed", Val::Bool(false))]);
+    let request = unlisted(&fixture::page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let replies = || fixture::successful_replies(vec![request.clone()]);
+    let mut native = fixture::reader(replies());
+    let captured = native.capture_page_wait_targets().await.unwrap();
+    assert_eq!(captured.unread_tasks(), Some(UnreadTasks::ManyLockWaits));
+    let [page] = &captured.snapshot.observations[..] else { panic!("the request's own wait") };
+    assert!(page.task_wait.is_none() && page.target.is_some());
+
+    let mut native = fixture::reader(replies());
+    let (_, coverage) = crate::scan::areas::page_waits::collect_from(&mut native, false).await;
+    let said = coverage.outcomes()[0].reason.as_ref().and_then(LocalizedText::source).cloned();
+    let partial = message!("provider.mssql.page_wait_targets.partial");
+    assert_eq!(said, Some(Message::paragraph(vec![partial, UnreadTasks::ManyLockWaits.message()])));
+
+    let task = unlisted(&task_row("0000000000000101", 1));
+    let mut native = fixture::reader(fixture::successful_replies(vec![task]));
+    assert!(native.capture_page_wait_targets().await.is_err(), "a task that nobody listed");
 }
 
 #[tokio::test]
@@ -379,4 +419,27 @@ async fn one_population_cannot_choose_between_duplicate_task_slots_with_differen
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
         assert_eq!(native.session().closed, 1);
     }
+}
+
+/// The read looks at every waiting request of the database, so one bad number of any of them must not end it.
+#[tokio::test]
+async fn a_number_that_can_not_be_right_costs_only_itself() {
+    let bad = [("request_cpu_ms", Val::Int(-1)), ("task_wait_duration_ms", Val::Int(-1))];
+    let rows = vec![replace(&task_row("0000000000000101", 1), &bad), task_row("0000000000000102", 2)];
+    let mut native = crate::activity::reads::held::page_targets::fixture::reader(replies(rows));
+    let capture = native.capture_page_wait_targets().await.unwrap();
+    let (read, _) = capture.into_population(None).unwrap();
+    let [first, second] = read.snapshot.observations.as_slice() else { panic!() };
+    assert_eq!(first.request.request_counters.as_ref().unwrap().cpu_ms, None);
+    assert_eq!(first.task_wait.as_ref().unwrap().wait_duration_ms, None);
+    assert!(second.request.request_counters.as_ref().unwrap().cpu_ms.is_some());
+    assert!(second.task_wait.as_ref().unwrap().wait_duration_ms.is_some());
+    let coverage = read.coverage().unwrap();
+    assert_eq!(coverage.unread_counts, [lacks("request_cpu_ms", 1), lacks("task_wait_duration_ms", 1)]);
+    assert!(coverage.is_valid());
+
+    let other_task = replace(&task_row("0000000000000101", 1), &[("task_blocking_session_id", Val::Int(1 << 40))]);
+    let mut native = crate::activity::reads::held::page_targets::fixture::reader(replies(vec![other_task]));
+    let refused = native.capture_page_wait_targets().await.err().unwrap();
+    assert!(names(&refused, "task_blocking_session_id"), "{refused:?}");
 }

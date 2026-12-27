@@ -1,5 +1,5 @@
 use super::{Snapshot, unused_index, watched_long_enough};
-use crate::analysis::checks::indexes::is_unused;
+use crate::{analysis::checks::indexes::is_unused, dated_counters::counted_since_the_start};
 use culprit_model::check_evidence::{CheckEvidence, CheckStatus};
 use {culprit_model::catalog::IndexUsageScope, culprit_model::reports::advice::CleanupKind};
 
@@ -8,7 +8,6 @@ fn snapshot() -> Snapshot {
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.taken_at = "2026-10-11T12:00:00Z".into();
     snapshot.server.started_at = Some("2026-10-01T12:00:00Z".into());
-    snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
     snapshot.foreign_keys.clear();
     let mut index = snapshot.indexes.iter().find(|index| !index.is_primary_key).unwrap().clone();
     index.name = "ix_scope_probe".into();
@@ -25,7 +24,7 @@ fn snapshot() -> Snapshot {
     index.writes = Some(10_000.0);
     index.size_bytes = Some(16.0 * 1024.0 * 1024.0);
     snapshot.indexes = vec![index];
-    snapshot
+    counted_since_the_start(&snapshot)
 }
 
 #[test]
@@ -64,7 +63,7 @@ fn no_counted_reads_prove_disuse_only_where_every_reader_was_counted() {
     assert!(!is_unused(&snapshot, &snapshot.indexes[0]), "positive usage never becomes absence");
     snapshot.indexes[0].reads = Some(0.0);
     snapshot.server.started_at = Some("2026-10-10T12:00:00Z".into());
-    snapshot.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
+    let snapshot = counted_since_the_start(&snapshot);
     assert!(!is_unused(&snapshot, &snapshot.indexes[0]), "global coverage does not invent a week of history");
 }
 
@@ -309,8 +308,11 @@ fn current_member_totals_with_old_epochs_do_not_authorize_global_cleanup_after_h
     snapshot.indexes = vec![index];
     snapshot.foreign_keys.clear();
     snapshot.set_index_usage_scope(Some(IndexUsageScope::ObservedMembers));
-    let usage =
-        snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap();
+    let usage = snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name)
+        .unwrap();
     usage.state = culprit_model::coverage::SourceState::Collected;
     usage.reason = None;
     snapshot.server.missing.retain(|missing| missing.capability != culprit_model::Capability::IndexUsage);

@@ -1,5 +1,8 @@
 //! Source-free triage of authenticated archive publications.
-use crate::{CollectedEvidenceMetrics, PublishedResourceSelector, PublishedResourceWindow, published_resources::field};
+use crate::{
+    CollectedEvidenceMetrics, DamagedRows, PublishedResourceSelector, PublishedResourceWindow,
+    published_resources::field,
+};
 use culprit_model::{EngineId, Result, SharedResourceKind, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -241,6 +244,10 @@ pub enum WarehouseFleetGap {
     AcquisitionClockBoundary,
     IncompleteDerivedAnalysis,
     MoreCandidates,
+    /// The answer leaves out so many damaged rows of the archive.
+    DamagedRows {
+        damaged: DamagedRows,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]

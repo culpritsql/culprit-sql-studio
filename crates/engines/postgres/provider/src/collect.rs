@@ -11,6 +11,7 @@ use culprit_postgres_knowledge::{
     reads::snapshot::{Observations, Scan},
     scan::PostgresScan,
 };
+use culprit_protocol::SettledSession;
 use std::time::Instant;
 
 pub async fn snapshot(
@@ -20,31 +21,46 @@ pub async fn snapshot(
     options: &SnapshotOptions,
     freshness: &crate::jobs::FreshnessObjectives,
 ) -> Result<PostgresScan> {
+    snapshot_within(connector, environment, connection, options, freshness, ApplicationReadScope::new()).await
+}
+
+/// A read that starts too late says so itself. What the others found stays, also when the time of the scan is over.
+async fn snapshot_within(
+    connector: &Connector,
+    environment: Environment,
+    connection: &str,
+    options: &SnapshotOptions,
+    freshness: &crate::jobs::FreshnessObjectives,
+    scope: ApplicationReadScope,
+) -> Result<PostgresScan> {
     let started = Instant::now();
-    let scope = ApplicationReadScope::new();
     let session = || ReadSession::application(connector.clone(), COLLECTOR, scope.clone());
     let mut primary = session();
-    let probe = match probe(&mut primary, &connector.host, connector.owner()).await {
+    // Each step is large. It stays on the heap, because whoever scans has only the stack of a thread.
+    let probe = match Box::pin(probe(&mut primary, &connector.host, connector.owner())).await {
         Ok(probe) => probe,
-        Err(error) => return primary.finish(Err(error)).await,
+        Err(error) => return Box::pin(primary.finish(Err(error))).await,
     };
     let scan = Scan { connection, environment, host: &connector.host, port: connector.port, started, probe, options };
     let (workload, schema, server, allocations) = tokio::join!(
-        scan.workload(&mut primary, &Planner),
-        async {
+        Box::pin(scan.workload(&mut primary, &Planner)),
+        Box::pin(async {
             let mut reader = session();
             let reads = scan.catalog(&mut reader).await;
-            reader.finish(Ok(reads)).await
-        },
-        async {
+            SettledSession::finish(reader, Ok(reads)).await
+        }),
+        Box::pin(async {
             let mut reader = session();
             let reads = scan.server(&mut reader).await;
-            reader.finish(Ok(reads)).await
-        },
-        scan.allocations(crate::memory::collect(connector, scope.clone())),
+            SettledSession::finish(reader, Ok(reads)).await
+        }),
+        Box::pin(scan.allocations(crate::memory::collect(connector, scope.clone()))),
     );
     let observations = Observations { workload, schema, server, allocations };
-    let jobs = crate::jobs::collect(connector, scope, freshness);
-    let result = scan.finish(&mut primary, observations, jobs).await;
-    primary.finish(result).await
+    let jobs = Box::pin(crate::jobs::collect(connector, scope, freshness));
+    let result = Box::pin(scan.finish(&mut primary, observations, jobs)).await;
+    Box::pin(SettledSession::finish(primary, result)).await
 }
+
+#[cfg(test)]
+mod tests;

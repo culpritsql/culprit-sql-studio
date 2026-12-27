@@ -1,9 +1,10 @@
-use super::{LabelledSection, SectionStatus, explain, read, source_rows};
+use super::{MssqlReportKind, SectionStatus, explain, read, source_rows};
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::labelled::{explain_captured, explain_scan};
 use crate::telemetry::{CapturedOperationalRead, TelemetryRecord};
+use crate::test_support::{captured_labels, scanned_labels};
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
 use culprit_model::plan::digest;
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 
@@ -19,7 +20,7 @@ fn captured() -> CapturedOperationalRead {
     };
     let capture = DiagnosticCaptureRef {
         capture: identity.clone(),
-        manifest_sha256: digest(b"original manifest"),
+        manifest_sha256: digest(b"original manifest").into(),
         source_scope_id: read.description.captured_range().unwrap().scope_id,
     };
     let positions = read
@@ -52,9 +53,9 @@ fn scan(read: CapturedOperationalRead) -> Snapshot {
     let database = read.description.target.database().unwrap().clone();
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
-    crate::facts::mssql::set_saved_section(
+    culprit_mssql::facts::scan::set_saved_section(
         &mut snapshot,
-        culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+        LabelledSection::HyperscaleLogComponents,
         Some(Box::new(read)),
     )
     .unwrap();
@@ -65,32 +66,26 @@ fn captured_original_reuses_one_interpreter_with_exact_receipts_and_independent_
     let expected = explain(&read()).unwrap();
     let read = captured();
     assert_eq!(
-        serde_json::to_value(explain_captured(LabelledSection::HyperscaleLogComponents, &read).unwrap()).unwrap(),
+        serde_json::to_value(captured_labels(MssqlReportKind::HyperscaleLogComponents, &read).unwrap()).unwrap(),
         serde_json::to_value(expected).unwrap()
     );
     let original = read.clone();
     let mut scan = scan(read);
-    assert!(explain_scan(LabelledSection::HyperscaleLogComponents, &scan).unwrap().is_some());
-    let captured = crate::facts::mssql::saved_section_mut(
-        &mut scan,
-        culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
-    )
-    .unwrap();
+    assert!(scanned_labels(MssqlReportKind::HyperscaleLogComponents, &scan).unwrap().is_some());
+    let captured =
+        culprit_mssql::facts::scan::saved_section_mut(&mut scan, LabelledSection::HyperscaleLogComponents).unwrap();
     captured.observations.clear();
     captured.origin.positions.clear();
     captured.read_complete = false;
-    let report = explain_scan(LabelledSection::HyperscaleLogComponents, &scan).unwrap().unwrap();
+    let report = scanned_labels(MssqlReportKind::HyperscaleLogComponents, &scan).unwrap().unwrap();
     assert_eq!(report.value("source_rows"), Some(&source_rows(1)));
     assert_eq!(report.header.observed_rows, Some(0));
     assert_eq!(report.header.status, SectionStatus::Partial);
     assert_eq!(
-        crate::facts::mssql::saved_section(
-            &scan,
-            culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents
-        )
-        .unwrap()
-        .origin
-        .capture,
+        culprit_mssql::facts::scan::saved_section(&scan, LabelledSection::HyperscaleLogComponents)
+            .unwrap()
+            .origin
+            .capture,
         original.origin.capture
     );
 }
@@ -117,9 +112,9 @@ fn attaching_historical_components_requires_known_native_database_incarnation_no
             "body" => {
                 let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::HyperscaleLogComponent(point),
-                )) = &mut crate::facts::mssql::saved_section_mut(
+                )) = &mut culprit_mssql::facts::scan::saved_section_mut(
                     &mut snapshot,
-                    culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+                    LabelledSection::HyperscaleLogComponents,
                 )
                 .unwrap()
                 .observations[0]
@@ -132,7 +127,7 @@ fn attaching_historical_components_requires_known_native_database_incarnation_no
             _ => unreachable!(),
         }
         assert_eq!(
-            explain_scan(LabelledSection::HyperscaleLogComponents, &snapshot).is_ok(),
+            scanned_labels(MssqlReportKind::HyperscaleLogComponents, &snapshot).is_ok(),
             change == "alias",
             "{change}"
         );

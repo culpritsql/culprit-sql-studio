@@ -11,7 +11,7 @@ use culprit_core::{
     collected_analysis::CollectedEvidenceContext, evidence::EvidenceCapture,
     retained_synthesis::report_parts::ReportPartsBuilder,
 };
-use culprit_model::{Roster, disclosure::SqlDisclosure};
+use culprit_model::{Roster, advice_sql::for_any_reader, disclosure::SqlDisclosure};
 use culprit_model::{error::Result, error_detail::DeliveryProblem, format, identity::NativeIdentity, t};
 use culprit_protocol::runtime_population::NativeRuntimePopulationCatalog;
 use culprit_warehouse::evidence::Analysis;
@@ -36,11 +36,8 @@ pub trait EvidencePresenter {
 
 mod activity;
 mod capacity;
-mod catalog;
-mod change;
 mod operations;
 mod queries;
-mod sections;
 
 pub fn present_captures(
     service: &EvidenceService,
@@ -48,7 +45,8 @@ pub fn present_captures(
     captures: ReadCaptures,
     output: &mut impl EvidencePresenter,
 ) -> Result<bool> {
-    present_selected(plan, &captures, service.roster(), service.pipeline(), output)?;
+    // The JSON is put together before the host writes it, so the scope of its writer would come too late.
+    for_any_reader(|| present_selected(plan, &captures, service.roster(), service.pipeline(), output))?;
     Ok(captures.is_read_complete())
 }
 
@@ -65,12 +63,9 @@ fn present_selected(
         None => view.original(),
         Some(Analysis::SourceOverhead) => Err(DeliveryProblem::InvalidContract.error()),
         Some(Analysis::Blocking) => view.blocking(),
-        Some(Analysis::RequestMemory) => view.request_memory(),
-        Some(Analysis::SessionMemory) => view.session_memory(),
         Some(Analysis::PageWaits) => view.page_waits(captures.activity.as_ref()),
         Some(Analysis::PageWaitWriters) => view.page_wait_writers(),
         Some(Analysis::PageTaskHolders) => view.page_task_holders(),
-        Some(Analysis::TaskSpace) => view.task_space(),
         Some(Analysis::CurrentRequestWork) => view.current_request_work(),
         Some(Analysis::SessionCensus) => view.session_census(),
         Some(Analysis::Maintenance) => view.maintenance(),
@@ -84,38 +79,16 @@ fn present_selected(
         Some(Analysis::PageServerReads) => view.page_server_reads(captures.definitions.as_ref()),
         Some(Analysis::StatementGrants) => view.statement_grants(),
         Some(Analysis::CacheEntryMemory) => view.cache_entry_memory(captures.baseline.as_ref()),
-        Some(Analysis::RuntimeDistributions) => view.runtime_distributions(),
         Some(Analysis::CachedPlans) => view.cached_plans(),
         Some(Analysis::Compilation) => view.compilation(captures.baseline.as_ref(), captures.definitions.as_ref()),
-        Some(Analysis::CompilerAdmission) => view.compiler_admission(),
         Some(Analysis::IncidentHistory) => view.incident_history(),
-        Some(Analysis::MemoryFailures) => view.memory_failures(),
         Some(Analysis::NativeFailures) => view.native_failures(),
         Some(Analysis::Jobs) => view.jobs(),
         Some(Analysis::Replication) => view.replication(),
         Some(Analysis::WaitCounters) => view.wait_counters(),
-        Some(Analysis::GroupReplication) => view.group_replication(),
-        Some(Analysis::Galera) => view.galera(),
-        Some(Analysis::BackupHistory) => view.backup_history(),
-        Some(Analysis::Tuning) => view.tuning(),
         Some(Analysis::Cleanup) => view.cleanup(),
-        Some(Analysis::IndexedViews) => view.indexed_views(),
-        Some(Analysis::IndexConfiguration) => view.index_configuration(),
-        Some(Analysis::TableTemporal) => view.table_temporal(),
-        Some(Analysis::TableFullText) => view.table_full_text(),
-        Some(Analysis::DatabaseProperties) => view.database_properties(),
-        Some(Analysis::TableMemory) => view.table_memory(),
-        Some(Analysis::ColumnstoreRowgroups) => view.columnstore_rowgroups(),
-        Some(Analysis::FullTextPopulations) => view.full_text_populations(),
-        Some(Analysis::Storage) => view.storage(),
-        Some(Analysis::ManagedInstanceResources) => view.managed_instance_resources(),
-        Some(Analysis::InstanceResources) => view.instance_resources(),
-        Some(Analysis::PerformanceCounters) => view.performance_counters(),
-        Some(Analysis::CounterRatios) => view.counter_ratios(),
         Some(Analysis::ConnectionOutcomes) => view.connection_outcomes(),
-        Some(Analysis::ChangeFeed) => view.change_feed(),
-        Some(Analysis::Cdc) => view.cdc(),
-        Some(Analysis::Section(asked)) => view.section(asked),
+        Some(Analysis::Report(asked)) => view.engine_report(asked),
     }
 }
 
@@ -161,7 +134,7 @@ pub fn present_source_overhead(
 ) -> Result<bool> {
     let complete = metadata.is_read_complete();
     let analysis = resources::source_overhead_in(metadata, roster)?;
-    output.emit(&analysis, || native::collected_source_overhead(&analysis))?;
+    for_any_reader(|| output.emit(&analysis, || native::collected_source_overhead(&analysis)))?;
     Ok(complete)
 }
 

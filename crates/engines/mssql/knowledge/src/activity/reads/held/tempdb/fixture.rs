@@ -47,7 +47,7 @@ pub fn replies(tasks: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
         Ok(vec![context()]),
         Ok(tasks),
         Ok(vec![check.clone()]),
-        Ok(vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
+        Ok(vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
         Ok(vec![check]),
         Ok(vec![context()]),
     ]

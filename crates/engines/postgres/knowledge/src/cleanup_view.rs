@@ -1,14 +1,17 @@
 //! Qualify captured or replayed cleanup retainers before describing the original holders.
 use crate::retention::{MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionSourceCoverage, oldest_retention_holders};
 use crate::scan_sources::{CLEANUP_PREPARED, CLEANUP_SLOTS, OPEN_TRANSACTIONS};
-use culprit_check_kit::maintenance::RetentionDetails;
+use culprit_check_kit::{
+    maintenance::RetentionDetails,
+    own_cleanup::{CleanupParts, invalid_cleanup},
+};
 use culprit_model::coverage::consistent_source;
 use culprit_model::locate_error;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::retention::{CleanupHorizon, RetentionObservation, RetentionQueryRelationship, RetentionSnapshot};
 use culprit_model::{
-    Metric, Result, SourceOutcome, SourceState,
+    Metric, Result, SourceId, SourceOutcome, SourceState,
     cleanup_report::{CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference},
     format, key,
     resources::CleanupHolder,
@@ -87,6 +90,25 @@ pub fn is_cleanup_source(source: &str) -> bool {
     source == RetentionCoverage::SOURCE || CANONICAL_SOURCES.contains(&source)
 }
 
+/// The sources of the report: those of this read, those that every read of cleanup asks, and what the read itself
+/// recorded about one that the scan doesn't mention.
+pub(crate) fn report_sources(population: &RetentionSnapshot, scanned: &[SourceOutcome]) -> Vec<SourceOutcome> {
+    let names = population.cleanup_sources().collect::<BTreeSet<_>>();
+    let mut selected = scanned
+        .iter()
+        .filter(|read| names.contains(read.source.as_str()) || is_cleanup_source(&read.source))
+        .cloned()
+        .collect::<Vec<_>>();
+    for read in &population.sources {
+        if !selected.iter().any(|outcome| *outcome.source == *read.source)
+            && let Ok(source) = SourceId::parse(&read.source)
+        {
+            selected.push(SourceOutcome { source, state: read.state, reason: None });
+        }
+    }
+    selected
+}
+
 impl RetentionSnapshot {
     pub fn cleanup_sources(&self) -> impl Iterator<Item = &str> {
         self.sources
@@ -139,14 +161,20 @@ impl RetentionSnapshot {
     }
 }
 
+/// What a whole population says that one read of this server brought.
+pub fn explain_population(population: &RetentionSnapshot, sources: &[SourceOutcome]) -> Result<CleanupParts> {
+    let retained = retention_details(Some(population), Vec::new(), None, sources)?;
+    Ok(CleanupParts { retained, ..CleanupParts::default() })
+}
+
 /// Whole snapshots and per-row captures are alternative evidence for the same population.
-pub fn retention_details<'a>(
+pub(crate) fn retention_details<'a>(
     original: Option<&'a RetentionSnapshot>,
     mut holders: Vec<&'a RetentionObservation>,
     metadata: Option<&RetentionCoverage>,
     sources: &[SourceOutcome],
 ) -> Result<RetentionDetails> {
-    let invalid = || locate_error!(culprit_model::Error::invalid(t!("view.cleanup.invalid")));
+    let invalid = || locate_error!(invalid_cleanup());
     if let Some(snapshot) = original {
         if !holders.is_empty() || metadata.is_some() || !snapshot.is_valid() || !snapshot.agrees_with(sources) {
             return Err(invalid());

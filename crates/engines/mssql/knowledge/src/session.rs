@@ -2,12 +2,19 @@
 //!
 //! The driver controls transport, cancellation and observation. A reader sees the admitted profile,
 //! typed parameters, strict rows and settlement of the original connection.
+use crate::rights::database_right;
 use crate::{
     row::{NativeRow, integer, invalid_data, text},
     sql_parameter::SqlParameter,
 };
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject};
+use culprit_model::{
+    Error, ErrorCode, ErrorDetail, Result, SourceFailure,
+    error::{DeclaredRight, ReadStep},
+    time::canonical_time,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionSubject, activity::MissingReason, recipes::ReadUse,
+};
 use std::time::Duration;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -57,6 +64,19 @@ pub struct StreamQuery {
     pub row_limit: usize,
 }
 
+/// How long the statement that just drained took, and the whole capture so far.
+#[derive(Clone, Copy)]
+pub struct StreamTime {
+    pub statement: Duration,
+    pub capture: Duration,
+}
+impl StreamTime {
+    /// What the capture still has of the time that it was given.
+    pub fn left(self, budget: &CollectionBudget) -> Duration {
+        Duration::from_millis(budget.total_timeout_ms.into()).saturating_sub(self.capture)
+    }
+}
+
 /// A single bounded stream together with its layout, row decoder and final scope check.
 #[async_trait::async_trait]
 pub trait StreamDeclaration: Send + Sync {
@@ -66,10 +86,10 @@ pub trait StreamDeclaration: Send + Sync {
     /// An absent statement is a native not-applicable result, distinct from an empty stream.
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>>;
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<Self::Row>>;
-    /// Called only after a statement drains, with the time that it `took`. A continuation uses the original
-    /// description and passes through admission again on the next demand.
-    fn advance(&mut self, _took: Duration) -> bool {
-        false
+    /// Called only after a statement drains. If another one follows, it says how long the server rests before it. That
+    /// one uses the original description and passes through admission again on the next demand.
+    fn advance(&mut self, _time: StreamTime) -> Option<Duration> {
+        None
     }
     async fn recheck<S: SqlServerSession>(
         &self,
@@ -126,12 +146,33 @@ impl ReadError {
 
 pub type ReadResult<T> = std::result::Result<T, ReadError>;
 
+/// How long a statement of Culprit waits for a lock at most.
+pub const LOCK_WAIT_MS: u32 = 2_000;
+
+/// A part that doesn't wait for a lock sets the wait back to this for the rest of its batch. It is what a poll with a
+/// limit of a second has. SQL Server forgets it when the batch ends.
+pub const LOCK_WAIT_AFTER_A_GUARD_MS: u32 = 750;
+
+/// SQL Server took up to 22 ms longer than the wait that it was given. The rest is for the way back.
+const LOCK_WAIT_MARGIN_MS: u32 = 250;
+
+/// How long a statement waits for a lock if Culprit cuts it off after `limit_ms`.
+///
+/// SQL Server has to give up first. Its answer costs one statement, but a cut ends the whole read.
+pub fn lock_wait_ms(limit_ms: u32) -> u32 {
+    limit_ms.saturating_sub(LOCK_WAIT_MARGIN_MS).max(limit_ms / 2).min(LOCK_WAIT_MS)
+}
+
 /// SQL Server gave up waiting for a lock. It refused one statement, and the next ones may need other objects.
 const LOCK_TIMEOUT: u32 = 1222;
 
-fn is_lock_timeout(error: &Error) -> bool {
+pub fn is_lock_timeout(error: &Error) -> bool {
+    is_refusal(error, LOCK_TIMEOUT)
+}
+
+fn is_refusal(error: &Error, number: u32) -> bool {
     let code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
-    code == Some(culprit_model::error::DatabaseCode::Number(LOCK_TIMEOUT))
+    code == Some(culprit_model::error::DatabaseCode::Number(number))
 }
 
 /// Safety, ownership and whole-read budget failures forbid follow-up SQL. A completed source-specific error
@@ -156,12 +197,24 @@ pub fn stops_remaining_reads(error: &Error) -> bool {
         )
 }
 
-pub fn source_failure(source: String, error: Error) -> Result<culprit_model::StateSourceCoverage> {
+/// What an error of one query costs the question that it belongs to.
+pub fn missing_reason(error: Error) -> Result<MissingReason> {
+    MissingReason::of(error, |error| !stops_remaining_reads(error))
+}
+
+/// `rights` are those that a login needs for this one source.
+pub fn source_failure(
+    source: String,
+    error: Error,
+    rights: &[DeclaredRight],
+) -> Result<culprit_model::StateSourceCoverage> {
     let stopped = CollectionStop::from_error(&error);
     if stops_remaining_reads(&error) {
         return Err(error);
     }
-    Ok(culprit_model::StateSourceCoverage::unavailable(source, error.code, Some(stopped)))
+    let failure = SourceFailure::of(&error, rights);
+    let coverage = culprit_model::StateSourceCoverage::unavailable(source, failure, Some(stopped));
+    Ok(coverage.with_refused_answer(&error))
 }
 
 #[async_trait::async_trait]
@@ -173,9 +226,28 @@ pub trait SqlServerSession: Send {
 
     /// Report original-socket work to the transport's accounting owner when observation is enabled.
     fn observe_session_work(&mut self, _observation: crate::session_work::Observation) {}
+    /// What the read on this session adds to, as its row says. The check of the load goes by it. A session around another
+    /// one asks that one, and a read without a row uses everything.
+    fn declared_use(&self) -> ReadUse;
+    /// Forward observed loads, including shortages of resources this read does not use.
+    fn measured_loads(&mut self, _loads: culprit_protocol::read_metrics::ReadLoads) {}
+    /// The next statements belong to this part of the read. An early end then names the part it stopped in.
+    fn begin_step(&mut self, _step: ReadStep) {}
     fn engine(&self) -> culprit_model::Engine;
     async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, row_limit: usize)
     -> ReadResult<Vec<NativeRow>>;
+    /// One dispatch, with a row limit per result. The statement timeout and the page byte budget apply to
+    /// the entire batch, so collecting several related results cannot extend either allowance.
+    ///
+    /// All results or none: an error, a missing result or one too many ends the batch. Callers use [`results`].
+    async fn query_results(
+        &mut self,
+        _sql: &str,
+        _parameters: Vec<SqlParameter>,
+        _row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<NativeRow>>> {
+        Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")).into())
+    }
     fn queries(&self) -> u32;
     /// Currently owned transport generation, not the last acquisition counter. None before first acquisition,
     /// after retirement/return, or when ownership is uncertain. An unsettled original task retains its owner;
@@ -186,15 +258,25 @@ pub trait SqlServerSession: Send {
     async fn close(&mut self) -> culprit_protocol::SourceShutdown;
 }
 
+/// The answers of one batch, each at the place of its question. A result that is missing is an error and never an empty
+/// answer.
+pub async fn results<const N: usize>(
+    io: &mut impl SqlServerSession,
+    sql: &str,
+    parameters: Vec<SqlParameter>,
+    row_limits: [usize; N],
+) -> ReadResult<[Vec<NativeRow>; N]> {
+    let results = io.query_results(sql, parameters, &row_limits).await?;
+    results.try_into().map_err(|_| ReadError::Stopped(CollectionStop::InvalidPage))
+}
+
 /// Consecutive native reads share a stop condition. Passing an unpolled future
 /// allows the series to skip dispatch entirely after cancellation or owner loss.
-#[cfg(feature = "plan-codecs")]
 #[derive(Default)]
 pub(crate) struct ReadSeries {
     stopped: Option<Error>,
 }
 
-#[cfg(feature = "plan-codecs")]
 impl ReadSeries {
     pub fn stopped(&self) -> bool {
         self.stopped.is_some()
@@ -258,18 +340,26 @@ pub async fn bounded_rows(
     Ok(rows)
 }
 pub async fn one<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<NativeRow> {
-    let mut rows = reader.query(sql, vec![], 2).await.map_err(ReadError::into_error)?;
-    if rows.len() != 1 {
-        return Err(invalid_data());
-    }
-    Ok(rows.remove(0))
+    let rows = reader.query(sql, vec![], 2).await.map_err(ReadError::into_error)?;
+    crate::row::only(&rows).cloned()
 }
 
-pub const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
- HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility"#;
+/// Whether a statement that was stopped left a transaction open. Its own reply can't say this, because the rest of it is
+/// thrown away unread.
+pub const TRANSACTION_COUNT: &str = "SELECT /* culprit */ @@TRANCOUNT AS open_transactions";
+
+pub const CLOCK: &str = concat!(
+    r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
+ "#,
+    database_right!("'VIEW DEFINITION'"),
+    r#" AS metadata_visibility"#
+);
 
 pub async fn clock<R: SqlServerSession>(reader: &mut R) -> Result<(String, bool)> {
     let rows = reader.query(CLOCK, vec![], 1).await.map_err(ReadError::into_error)?;
     let row = rows.first().ok_or_else(invalid_data)?;
     Ok((canonical_time(&text(row, "observed_at")?)?, integer(row, "metadata_visibility")? == 1))
 }
+
+#[cfg(test)]
+mod tests;

@@ -41,7 +41,7 @@ brief:
     First change the application or job that writes the rows: batch small writes into fewer transactions and avoid row-by-row changes. If the resource still reaches its cap, change the service tier or capacity where this project manages its cloud database. After any change is live, run `culprit scan mssql-demo-staging` and check `tier-limit:log-write` the way *How to verify* says.
 
 === finding unindexed-fk:shop.ticket_events(ticket_id)
-Optional improvement · low severity · high confidence · indexes
+Optional improvement · low severity · low confidence · indexes
 title: ticket_events has no index on ticket_id, its foreign key to support_tickets
 summary: Deleting a row from shop.support_tickets, or changing its key, makes the database look for matching rows in shop.ticket_events (800K rows) without an index, which means reading the whole table. Queries that load ticket_events rows for one support_tickets row can't seek either.
 impact: 800K rows unindexed
@@ -54,11 +54,13 @@ fix: Index the foreign key column on shop.ticket_events.
           ON [shop].[ticket_events] ([ticket_id])
           WITH (ONLINE = ON);
 verify:
-  1. Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table.
+  1. SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+      SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
+  2. Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table.
 brief:
     # ticket_events has no index on ticket_id, its foreign key to support_tickets
 
-    Database: **mssql-demo-staging** (SQL Server 2022, database `culprit_demo`, staging environment). Finding `unindexed-fk:shop.ticket_events(ticket_id)`: Optional improvement, low impact, high confidence. Scanned 2026-10-11T12:15:12Z.
+    Database: **mssql-demo-staging** (SQL Server 2022, database `culprit_demo`, staging environment). Finding `unindexed-fk:shop.ticket_events(ticket_id)`: Optional improvement, low impact, low confidence. Scanned 2026-10-11T12:15:12Z.
 
     ## What's happening
 
@@ -81,6 +83,8 @@ brief:
 
     ## How to verify
 
+    - SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
+    SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
     - Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table.
 
     ## What to do in the codebase

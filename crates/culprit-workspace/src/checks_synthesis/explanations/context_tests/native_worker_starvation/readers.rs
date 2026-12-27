@@ -2,7 +2,8 @@
 
 use super::*;
 use culprit_model::{
-    NativeActivityIdentity, error::Result, error_detail::CollectionStop, identity::SharedResourceIdentity,
+    NativeActivityIdentity, error::PressureReading, error::Result, error_detail::CollectionStop,
+    identity::SharedResourceIdentity,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream,
@@ -85,6 +86,37 @@ pub(super) async fn start(
         starved_probe_shutdown,
     })
 }
+
+/// What the server says about its load when a database's own state is read during the shortage.
+pub(super) async fn database_read(
+    fixture: &WorkerStarvationFixture<'_>,
+    cancellation: &CancellationToken,
+) -> Result<PressureReading> {
+    let selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
+    let request = capture_request(CollectionSubject::Database, selection)?;
+    let source = FixtureSource::new(&fixture.endpoint()?);
+    let deadline = tokio::time::Instant::now() + SATURATION_TIMEOUT;
+    loop {
+        native_test_support::require_active(cancellation)?;
+        let mut read = source.open(&request)?;
+        let described = read.describe().await;
+        let shutdown = read.close().await;
+        if shutdown != SourceShutdown::Quiescent {
+            return Err(CollectionStop::CancellationUnconfirmed.error());
+        }
+        let Err(error) = described else {
+            panic!("a server without a free worker let a read of many statements go on")
+        };
+        // A statement can also end while it waits for its own worker. Then nobody has seen the load.
+        if let Some(reading) = error.diagnostic().and_then(|diagnostic| diagnostic.pressure.clone()) {
+            return Ok(reading);
+        }
+        if tokio::time::Instant::now() > deadline {
+            return Err(error);
+        }
+    }
+}
+
 async fn warm_activity(mut source: Box<TelemetrySource>) -> Result<(CollectionDescription, u32)> {
     let result = async {
         let description = source.describe().await?;

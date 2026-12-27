@@ -34,18 +34,13 @@ pub enum WarehousePrimary {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OperationalWindowRead {
-    RequestGrants,
-    SessionMemory,
     CompletedSpills,
 }
 
-/// The native owner decides how a captured row contributes to a portable window.
+/// The native owner decides which captures explain others in a portable window.
 pub trait WarehouseProjection: Send + Sync {
-    type Row;
     type Dataset;
-    type Schema;
 
     fn operational_read(&self, dataset: Self::Dataset) -> Option<OperationalWindowRead>;
     fn spill_definitions(&self, dataset: Self::Dataset) -> bool;
-    fn append_schema(&self, schema: &mut Self::Schema, dataset: Self::Dataset, row: &Self::Row);
 }

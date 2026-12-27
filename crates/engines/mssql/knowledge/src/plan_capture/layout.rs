@@ -1,4 +1,5 @@
 //! Optional native plan facilities are selected from metadata, never from an arbitrary SQL error.
+use crate::rights::database_right;
 use crate::row::{integer, invalid_data, optional_boolean};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
@@ -58,7 +59,10 @@ pub enum Detail {
 }
 impl Detail {
     pub fn query(self) -> String {
-        let columns = "HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility, CASE WHEN OBJECT_ID(N'sys.dm_exec_query_plan_stats') IS NULL THEN 0 ELSE 1 END AS last_actual, CASE WHEN OBJECT_ID(N'sys.dm_exec_query_statistics_xml') IS NULL THEN 0 ELSE 1 END AS live_xml, CASE WHEN OBJECT_ID(N'sys.dm_exec_query_profiles') IS NULL THEN 0 ELSE 1 END AS profiles";
+        let columns = concat!(
+            database_right!("'VIEW DEFINITION'"),
+            " AS metadata_visibility, CASE WHEN OBJECT_ID(N'sys.dm_exec_query_plan_stats') IS NULL THEN 0 ELSE 1 END AS last_actual, CASE WHEN OBJECT_ID(N'sys.dm_exec_query_statistics_xml') IS NULL THEN 0 ELSE 1 END AS live_xml, CASE WHEN OBJECT_ID(N'sys.dm_exec_query_profiles') IS NULL THEN 0 ELSE 1 END AS profiles"
+        );
         match self {
             Self::PlanFacilities => format!("SELECT {columns} OPTION(MAXDOP 1)"),
             Self::RequestCounters => format!(

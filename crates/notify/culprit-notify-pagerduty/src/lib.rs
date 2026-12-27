@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
 use culprit_model::{Error, Result, t};
 use culprit_notify::{
-    AlertSeverity, HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
-    SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration,
+    AlertSeverity, AlertedStatement, HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport,
+    OutboundHttpRequest, SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -97,7 +97,8 @@ impl NotificationSink for PagerDutySink {
                 "custom_details": {
                     "summary": event.summary,
                     "environment": event.environment,
-                    "culprit_query": event.culprit_query,
+                    "statement": event.statement,
+                    "statement_role": event.statement.as_ref().map(AlertedStatement::label),
                     "victim_summary": event.victim_summary,
                     "developer_action": event.developer_action,
                     "verification": event.verification,
@@ -167,7 +168,7 @@ mod tests {
                 environment: Some("production".into()),
                 headline: "THREADPOOL worker starvation".into(),
                 summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
-                culprit_query: None,
+                statement: None,
                 victim_summary: Some("24 requests waiting".into()),
                 developer_action: Some("Resolve head blocker.".into()),
                 verification: None,

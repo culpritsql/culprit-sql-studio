@@ -2,24 +2,35 @@
 
 use std::collections::BTreeMap;
 
-use culprit_model::{Coverage, SnapshotBase, SnapshotBaseFields, SourceState, catalog::Setting, coverage::sources};
+use culprit_model::{
+    Coverage, SnapshotBase, SnapshotBaseFields, SourceState, catalog::Setting, coverage::sources, resources::signal_id,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::FixtureScan;
-use crate::evidence::requirements::{Observation, QueryMeasure, Requirement};
+use crate::evidence::requirements::{EvidencePolicy, Observation, QueryMeasure, Requirement, RoomForRequests};
 
-/// What keeps a check quiet when it is known. Without it the check may show the problem, but only as Low: how long the
-/// counters have been counting, that an index is too new to have been read, and that sessions are long although many of
-/// them start. So may a check that lost a setting, because a setting says how much this server tolerates.
-pub(super) const MAY_SHOW_AS_LOW: [&str; 3] =
-    ["pressure.uptime_hours", "indexes[].created_at_latest", "the signal session-length"];
+/// What keeps a check quiet when it is known. Without it the check may show the problem, but only as Low: since when the
+/// counters count, that an index is too new to have been read, that only a foreign table lacks its part of
+/// one, and that sessions are long although many of them start. So may a check that lost a setting, because a setting says
+/// how much this server tolerates.
+pub(super) const MAY_SHOW_AS_LOW: [&str; 7] = [
+    "pressure.signals[].counted_from",
+    // It dates the wait totals of its server.
+    "the signal threadpool-wait-ms",
+    "deadlocks.counted_since",
+    "indexes[].created_at_latest",
+    "indexes[].missing_parts",
+    "indexes[].missing_parts.foreign",
+    "the signal session-length",
+];
 
 /// What a scan lost, when that is a setting.
 pub(super) const SETTING: &str = "the setting ";
 
-/// Says which file it is, so without it the finding is about another file.
-const PART_OF_A_NAME: &str = "pressure.files[].stats_reset";
+/// Says which file it is, or which statement and not all of them together. Without it the finding is about another one.
+const PARTS_OF_A_NAME: [&str; 2] = ["pressure.files[].stats_reset", "workload.contributors.growing[].statement"];
 
 /// Whether [`FixtureScan::without_each_measurement`] loses all evidence that a check requires. What an owner hands to
 /// its check beside the shared rows stays whole, and so does a value that every shared row must have.
@@ -33,21 +44,49 @@ pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
             matches!(observation, Observation::SyncStatsWaits | Observation::RequestCounts)
         }
         Requirement::Pressure { .. }
+        | Requirement::TimeAtLimits
         | Requirement::CurrentDatabaseQueue(_)
+        | Requirement::WholeServer(_)
+        | Requirement::RoomForRequests
+        | Requirement::Replicas
         | Requirement::Tables(_)
         | Requirement::IndexCatalog
         | Requirement::IndexHistory
+        | Requirement::UnreadIndexes
+        | Requirement::UnreadIndexSizes
+        | Requirement::TimeOfFullReads
         | Requirement::ForeignKeys
         | Requirement::Statistics
         | Requirement::Settings
+        | Requirement::SettingsGroup(_)
         | Requirement::Deadlocks => true,
         Requirement::Source(name) => *name == sources::SETTINGS,
+        Requirement::Separate(questions) => is_blanked(questions),
         Requirement::Additional(_)
+        | Requirement::RepeatedWaits
+        | Requirement::SampledHours
         | Requirement::Posture(_)
         | Requirement::ConfigurationApplicability
         | Requirement::Unknown
         | Requirement::Incomplete(_) => false,
     })
+}
+
+/// The signals that an engine with this policy has to read before a check can say that it found nothing.
+pub fn signals_asked<'a>(requires: &[Requirement<'a>], policy: &EvidencePolicy) -> Vec<&'a str> {
+    let asked = |requirement: &Requirement<'a>| match requirement {
+        Requirement::CurrentDatabaseQueue(key) | Requirement::Pressure { signal: Some(key), .. } => vec![*key],
+        Requirement::WholeServer(keys) => keys.to_vec(),
+        Requirement::RoomForRequests => match policy.room_for_requests {
+            Some(RoomForRequests::Queue { waiting, waited }) => vec![waiting, waited],
+            Some(RoomForRequests::MostConnections) => vec![signal_id::CONNECTIONS, signal_id::MAX_USED_CONNECTIONS],
+            Some(RoomForRequests::ConnectionsNow) => vec![signal_id::CONNECTIONS],
+            None => Vec::new(),
+        },
+        Requirement::Separate(questions) => signals_asked(questions, policy),
+        _ => Vec::new(),
+    };
+    requires.iter().flat_map(asked).collect()
 }
 
 /// Every place in a scan, by a path that is the same for all rows of a list and all operators of a plan.
@@ -90,6 +129,28 @@ pub fn is_measured(path: &str, value: &Value) -> bool {
     }
 }
 
+/// The sections of a scan that hold measurements.
+macro_rules! sections {
+    ($with:ident) => {
+        $with!(
+            workload,
+            tables,
+            indexes,
+            foreign_keys,
+            statistics,
+            constraints,
+            histograms,
+            missing_indexes,
+            settings,
+            waits,
+            resources,
+            pressure,
+            query_families,
+            deadlocks
+        )
+    };
+}
+
 /// `value` once without each thing it measured, in every row that has it. A value that can't say "unknown" is skipped.
 fn without_each<T: Serialize + DeserializeOwned>(value: &T) -> impl Iterator<Item = (String, T)> {
     let whole = serde_json::to_value(value).unwrap();
@@ -107,7 +168,28 @@ fn without_each<T: Serialize + DeserializeOwned>(value: &T) -> impl Iterator<Ite
     })
 }
 
+/// JSON doesn't give this value back, because a number in it isn't one (NaN) or has no end. Nothing in it can be blanked.
+fn is_unwritable<T: Serialize + DeserializeOwned>(value: &T) -> bool {
+    serde_json::from_value::<T>(serde_json::to_value(value).unwrap()).is_err()
+}
+
 impl FixtureScan {
+    /// The sections that [`Self::without_each_measurement`] leaves whole because no report could hold them. A provider can
+    /// still hand such a number to a check, so a test may try one, and then there is no scan with less evidence.
+    pub(super) fn unwritable_sections(&self) -> Vec<&'static str> {
+        let fields = self.base().fields();
+        let mut unwritable = Vec::new();
+        macro_rules! look_at {
+            ($($section:ident),*) => {$(
+                if is_unwritable(&fields.$section) {
+                    unwritable.push(stringify!($section));
+                }
+            )*};
+        }
+        sections!(look_at);
+        unwritable
+    }
+
     /// This scan once without each thing its shared rows measured, and the name of what is gone.
     pub(super) fn without_each_measurement(&self) -> Vec<(String, Self)> {
         let with = |fields| self.with_base(SnapshotBase::assemble(fields, Coverage::default()).unwrap());
@@ -120,23 +202,8 @@ impl FixtureScan {
                 }
             )*};
         }
-        blank!(
-            workload,
-            tables,
-            indexes,
-            foreign_keys,
-            statistics,
-            constraints,
-            histograms,
-            missing_indexes,
-            settings,
-            waits,
-            resources,
-            pressure,
-            query_families,
-            deadlocks
-        );
-        scans.retain(|(lost, _)| lost != PART_OF_A_NAME);
+        sections!(blank);
+        scans.retain(|(lost, _)| !PARTS_OF_A_NAME.contains(&lost.as_str()));
         // A signal has no value to lose: nobody measured it when its row is missing.
         let signals = self.base().fields().pressure.iter().flat_map(|pressure| &pressure.signals);
         scans.extend(signals.enumerate().map(|(at, signal)| {
@@ -156,9 +223,12 @@ impl FixtureScan {
             with(fields)
         };
         let settings = &self.base().fields().settings;
-        scans.extend(settings.iter().enumerate().map(|(at, setting)| {
-            let mut others = settings.clone();
-            others.remove(at);
+        // Two rows that contradict each other are lost together. One of them alone would settle what the scan left open.
+        let is_same = |one: &Setting, other: &Setting| one.name == other.name && one.scope == other.scope;
+        let first_rows =
+            settings.iter().enumerate().filter(|(at, row)| !settings[..*at].iter().any(|r| is_same(r, row)));
+        scans.extend(first_rows.map(|(_, setting)| {
+            let others = settings.iter().filter(|row| !is_same(row, setting)).cloned().collect();
             (format!("{SETTING}{}", setting.name), without_settings(others, SourceState::Partial))
         }));
         if settings.len() > 1 {

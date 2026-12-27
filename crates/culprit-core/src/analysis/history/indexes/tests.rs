@@ -22,6 +22,7 @@ struct Saved {
     scans: Vec<DatedScan>,
     snapshots: Vec<Snapshot>,
     events: Option<Vec<ChangeEvent>>,
+    unread_until: Option<String>,
     read: RefCell<Vec<String>>,
 }
 
@@ -46,7 +47,11 @@ impl ScanHistory for Saved {
         None
     }
     fn events(&self, _: &Snapshot, _: f64, _: f64) -> Result<EventHistory> {
-        Ok(EventHistory { events: self.events.clone().unwrap_or_default(), inputs: Vec::new() })
+        Ok(EventHistory {
+            events: self.events.clone().unwrap_or_default(),
+            inputs: Vec::new(),
+            unread_until: self.unread_until.clone(),
+        })
     }
     fn index_events(&self, current: &Snapshot, start: f64, end: f64) -> Result<Option<EventHistory>> {
         self.events.as_ref().map(|_| self.events(current, start, end)).transpose()
@@ -67,16 +72,15 @@ fn unread_index() -> Snapshot {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.server.started_at = Some(hours_ago(40 * 24));
-    snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(40.0 * 24.0);
     snapshot.foreign_keys.clear();
     let mut index = snapshot.indexes.iter().find(|index| !index.is_primary_key && !index.is_unique).unwrap().clone();
-    (index.counters_since, index.created_at_latest) = (None, None);
+    index.created_at_latest = None;
     let mut read = index.clone();
     (read.name, read.columns, read.reads) = ("ix_read".into(), vec!["other".into()], Some(5_000.0));
     (index.name, index.columns, index.reads) = (INDEX.into(), vec!["probe".into()], Some(0.0));
     index.size_bytes = Some(16.0 * 1024.0 * 1024.0);
     snapshot.indexes = vec![read, index];
-    snapshot
+    crate::dated_counters::counted_since_the_start(&snapshot)
 }
 
 /// Scans in a row, each compared with the one before as a scan does it. The last one is the current scan.
@@ -100,7 +104,7 @@ fn scanned(
     let current = snapshots.pop().unwrap();
     let scans =
         snapshots.iter().map(|scan| DatedScan { id: scan.id.clone(), at: epoch(&scan.taken_at).unwrap() }).collect();
-    (Saved { scans, snapshots, events: Some(events), read: RefCell::default() }, current, newest)
+    (Saved { scans, snapshots, events: Some(events), unread_until: None, read: RefCell::default() }, current, newest)
 }
 
 /// The read of this list failed.
@@ -170,8 +174,9 @@ fn an_index_is_new_when_it_or_its_table_came_while_a_list_was_missing() {
         });
         date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
         assert!(!offered_for_removal(&current), "{missing:?} {with_table}");
-        let expected = [with_table.then(|| hours_ago(24)), Some(hours_ago(24))];
-        assert_eq!(dates(&current), expected.each_ref().map(|at| at.as_deref()), "{missing:?} {with_table}");
+        // The other index is at most as old as its counters.
+        let expected = [hours_ago(if with_table { 24 } else { 40 * 24 }), hours_ago(24)];
+        assert_eq!(dates(&current), expected.each_ref().map(|at| Some(at.as_str())), "{missing:?} {with_table}");
     }
 }
 
@@ -182,6 +187,24 @@ fn an_index_may_be_new_when_the_timeline_cannot_be_read() {
     date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
     assert!(!offered_for_removal(&current));
     assert_eq!(dates(&current), [Some(hours_ago(0).as_str()); 2]);
+}
+
+/// Nobody opened the scan of 48 hours ago, so what came before it can be missing from the timeline.
+#[test]
+fn an_index_may_be_as_new_as_the_newest_scan_that_was_not_opened() {
+    let (mut saved, mut current, changes) = scanned([(500, true), (48, true), (24, true)], |_, _| {});
+    date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
+    assert!(offered_for_removal(&current));
+    saved.unread_until = Some(hours_ago(48));
+    date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
+    assert!(!offered_for_removal(&current));
+    assert_eq!(dates(&current), [Some(hours_ago(48).as_str()); 2]);
+
+    // A gap that nothing settles can be newer than the scan that wasn't opened.
+    let (mut saved, mut current, changes) = scanned([(500, false), (24, true)], |_, _| {});
+    saved.unread_until = Some(hours_ago(48));
+    date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
+    assert_eq!(dates(&current), [Some(hours_ago(24).as_str()); 2]);
 }
 
 /// The index was read until its counters started over, which only the lists on both sides of the gap show.

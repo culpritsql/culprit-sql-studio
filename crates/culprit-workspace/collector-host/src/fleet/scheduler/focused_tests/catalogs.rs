@@ -1,5 +1,6 @@
 use super::*;
 use crate::fleet::journal::{ScheduleDomain, ScheduleJournal};
+use crate::fleet::scheduler::tests::Native;
 use culprit_protocol::collector_fleet::ActivityPolicy;
 
 fn catalog_inventory() -> FleetInventory {
@@ -12,7 +13,7 @@ fn catalog_inventory() -> FleetInventory {
     inventory
 }
 
-fn settings(scheduler: &Scheduler) -> &ScheduledJob<&'static str> {
+fn settings(scheduler: &Scheduler) -> &ScheduledJob<Native> {
     scheduler.jobs.iter().find(|pending| pending.job.schedule.id == "settings").unwrap()
 }
 
@@ -90,9 +91,9 @@ fn only_the_named_stable_catalogs_receive_half_period_grace_capped_at_five_minut
     }
     for dataset in [
         SnapshotDataset::Operational,
-        SnapshotDataset::Native("wait-counters"),
+        SnapshotDataset::Native(Native::WaitCounters),
         SnapshotDataset::Statistics,
-        SnapshotDataset::Native("missing-indexes"),
+        SnapshotDataset::Native(Native::MissingIndexes),
         SnapshotDataset::CurrentRequestWork,
         SnapshotDataset::RetainedPlans,
     ] {
@@ -109,7 +110,7 @@ fn due_activity_history_and_live_snapshots_remain_hard_even_beside_a_stable_cata
         ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 },
         ScheduledCollection::DeadlockHistory { window_seconds: 300, overlap_seconds: 30 },
         ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational },
-        ScheduledCollection::Snapshot { dataset: SnapshotDataset::Native("wait-counters") },
+        ScheduledCollection::Snapshot { dataset: SnapshotDataset::Native(Native::WaitCounters) },
     ] {
         let mut inventory = catalog_inventory();
         let hard = &mut inventory.targets[0].schedules[0];
@@ -191,6 +192,29 @@ fn restart_preserves_near_and_expired_catalog_deadlines_instead_of_resetting_gra
             assert!(is_settings(&work));
         }
     }
+}
+
+/// A collector that starts again in between waits for the rest of the day, too. The next list can be a small one again.
+#[test]
+fn a_large_list_is_read_once_a_day_also_after_a_restart() {
+    let day = 24 * 60 * 60;
+    let next = |dataset, outcome| {
+        let mut inventory = single_target(900);
+        let mut list = inventory.targets[0].schedules[0].clone();
+        (list.id, list.every_seconds) = ("list".into(), 6 * 60 * 60);
+        list.collection = ScheduledCollection::Snapshot { dataset };
+        inventory.targets[0].schedules = vec![list];
+        let (mut scheduler, mut state) = initialize(&inventory);
+        reserve(&mut scheduler, &mut state, 0);
+        finish(&mut scheduler, &mut state, 0, outcome);
+        let resumed = restored(&inventory, state, 3_600);
+        assert_eq!(resumed.jobs[0].due + seconds(3_600), scheduler.jobs[0].due);
+        scheduler.jobs[0].due
+    };
+    assert_eq!(next(SnapshotDataset::Tables, Outcome::LargeList), seconds(day));
+    assert_eq!(next(SnapshotDataset::Indexes, Outcome::LargeList), seconds(day));
+    assert_eq!(next(SnapshotDataset::Tables, Outcome::Complete), seconds(day / 4));
+    assert_eq!(next(SnapshotDataset::Settings, Outcome::LargeList), seconds(day / 4));
 }
 
 #[test]

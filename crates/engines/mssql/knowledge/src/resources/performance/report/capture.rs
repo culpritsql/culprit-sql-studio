@@ -3,14 +3,50 @@ use super::{
     PerformanceCounterPopulation, PerformanceCounterReport, append_owner_limitation, append_pool_scope_limitation,
     captured_source_outcome, invalid, render_samples,
 };
-use crate::resources::performance::{
-    DatabaseCounterRead, MssqlResourceGovernorCounterSet, profile_for_owner, resource_governor_candidate,
+use crate::{
+    dataset::MssqlDataset,
+    facts::snapshot::FactIn,
+    resources::{
+        performance::{
+            DatabaseCounterRead, MssqlResourceGovernorCounterSet, PROFILE, database::lent_read,
+            resource_governor_candidate,
+        },
+        pool::{MssqlPoolCurrentAuthority, is_mssql_pool_shared_target, lent_authority},
+    },
 };
-use crate::resources::pool::{MssqlPoolCurrentAuthority, is_mssql_pool_shared_target};
-use culprit_model::{
-    ObservationBounds, Result, StateSourceCoverage, locate_error, native_counters::NativeCounterSet, profile::Profile,
+use culprit_model::{ObservationBounds, Result, StateSourceCoverage, locate_error, native_counters::NativeCounterSet};
+use culprit_protocol::{
+    CollectionBudget, DatasetFields, NativeReadContext, ObservationReadContext,
+    own_rows::{HostRow, SharedBody},
+    saved_report::{OwnRead, ReadBody, ReadRow},
 };
-use culprit_protocol::{CollectionBudget, NativeReadContext, ObservationReadContext};
+
+/// The counters of one capture, whether it reached the server, its pool or one database. The report is about this source
+/// only.
+pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<PerformanceCounterReport> {
+    let database;
+    let original = if read.dataset == DatasetFields::Native(MssqlDataset::DatabasePerformanceCounters) {
+        database = lent_read(read).map_err(|_| locate_error!(invalid()))?;
+        CapturedCounters::Database(&database)
+    } else if read.dataset == DatasetFields::Operational {
+        match lent_authority(read)? {
+            Some(authority) => CapturedCounters::Pool { context: &read.context, authority },
+            None => CapturedCounters::Server(&read.context),
+        }
+    } else {
+        return Err(locate_error!(invalid()));
+    };
+    let [coverage] = read.sources[..] else { return Err(locate_error!(invalid())) };
+    original.explain(coverage, read.rows.iter().map(counter_set), read.is_complete())
+}
+
+/// A row of this source holds counters. Any other row makes the capture invalid.
+pub fn counter_set<'a, Fact>(row: &ReadRow<'a, Fact>) -> Result<&'a NativeCounterSet> {
+    match row.body {
+        ReadBody::Shared(SharedBody::Counters(sample)) => Ok(sample),
+        _ => Err(locate_error!(invalid())),
+    }
+}
 
 #[derive(Clone, Copy)]
 pub enum CapturedCounters<'a> {
@@ -22,12 +58,11 @@ pub enum CapturedCounters<'a> {
 impl CapturedCounters<'_> {
     pub fn explain<'a>(
         self,
-        owner: &Profile,
         coverage: &StateSourceCoverage,
         observations: impl ExactSizeIterator<Item = Result<&'a NativeCounterSet>>,
         read_complete: bool,
     ) -> Result<PerformanceCounterReport> {
-        let profile = profile_for_owner(owner).ok_or_else(|| locate_error!(invalid()))?;
+        let profile = &PROFILE;
         let (context, population) = self.population(coverage)?;
         if !context.is_valid()
             || context.target.engine() != crate::ID

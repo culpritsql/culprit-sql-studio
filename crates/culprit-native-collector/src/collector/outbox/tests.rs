@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::SourceCompletion;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::Error;
@@ -17,7 +18,7 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
     CollectionBudget, DeliveryEntry, FleetCollectionEvent, OutboxCaptureState, OutboxLimits, QuarantineCounts,
-    QueryHistoryDescription, QueryHistoryPopulationBinding, RecoveredQuarantine, SourcePartition, SourceShutdown,
+    QuarantinedCapture, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition, SourceShutdown,
     TelemetryStream,
 };
 mod archive_groups;
@@ -33,7 +34,7 @@ mod informational;
 mod inspection;
 mod requests;
 mod restored_diagnostics;
-mod synthesis;
+pub(in crate::collector) mod synthesis;
 
 pub(super) fn request() -> CollectionRequest {
     CollectionRequest {
@@ -45,7 +46,7 @@ pub(super) fn request() -> CollectionRequest {
         budget: CollectionBudget::default(),
     }
 }
-pub(super) fn source() -> CollectionDescription {
+pub(in crate::collector) fn source() -> CollectionDescription {
     let mut database =
         culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None);
     database.incarnation = Some("native-fixture-guid".into());
@@ -55,6 +56,8 @@ pub(super) fn source() -> CollectionDescription {
         source: "query_store".into(),
         observation: culprit_core::telemetry::SourceObservation::QueryHistory(
             culprit_protocol::QueryHistoryDescription {
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                 population_catalog: None,
@@ -139,6 +142,7 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
                 ),
             ],
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: Some("2020-01-01T06:01:00Z".into()),
             last_execution_at: Some("2020-01-01T06:59:00Z".into()),
         })],
@@ -208,28 +212,48 @@ async fn seal_source_records(
     description: CollectionDescription,
     page: impl Fn(TelemetryStream) -> Vec<TelemetryRecord>,
 ) -> CollectionManifest {
+    seal_requested_records(lease, request(), description, page).await
+}
+
+async fn seal_requested_records(
+    lease: &mut CaptureLease<'_>,
+    request: CollectionRequest,
+    description: CollectionDescription,
+    page: impl Fn(TelemetryStream) -> Vec<TelemetryRecord>,
+) -> CollectionManifest {
+    let streams = request.collection().streams().to_vec();
     let mut files = crate::collector::record_verification::create_bound(
         crate::collector::capture::test_capture_admission(),
         lease.directory(),
-        request(),
+        request,
         lease.identity().clone(),
         None,
         lease.binding_seal(),
     )
     .unwrap();
     lease.source_started().await.unwrap();
+    // A history that names its server is confirmed with what was read of it at the end.
+    let completion = match description.query_history() {
+        Some(history) if description.observation.requires_completion() => {
+            SourceCompletion::QueryHistory(Box::new(history.clone()))
+        }
+        _ => SourceCompletion::Verified,
+    };
     files.describe(description).unwrap();
-    for (index, stream) in request().collection().streams().iter().copied().enumerate() {
+    for (index, stream) in streams.into_iter().enumerate() {
         files.begin_page(index).unwrap();
         assert!(files.write_page(index, &page(stream)).unwrap().is_none());
         files.seal(index).unwrap();
     }
-    files.confirm_source(culprit_core::telemetry::SourceCompletion::Verified).unwrap();
+    files.confirm_source(completion).unwrap();
     lease.source_closed(SourceShutdown::Quiescent).await.unwrap();
     files.finish(0).unwrap()
 }
 pub(crate) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
-    let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
+    complete_for(outbox, "fixture").await
+}
+pub(crate) async fn complete_for(outbox: &mut Outbox, connection: &str) -> CollectionManifest {
+    let mut lease = outbox.reserve(connection, &request()).await.unwrap();
     let manifest = sealed(&mut lease).await;
     lease.finish().await.unwrap();
     manifest
@@ -251,6 +275,8 @@ fn marked_query_history(engine: &culprit_model::EngineId) -> (CollectionDescript
                 from: from.to_rfc3339(),
                 until: until.to_rfc3339(),
             },
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             population_catalog: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,
@@ -414,7 +440,8 @@ async fn sealed_capture_and_native_rows_round_trip_through_protocol_without_chan
             manifest: &lowered.manifest,
             local_saved_binding: lowered.local_saved_binding.as_ref(),
         };
-        let mut serialized = serde_json::to_vec_pretty(&sealed).unwrap();
+        let mut serialized = Vec::new();
+        culprit_protocol::write_in_manifest(&mut serialized, &sealed).unwrap();
         serialized.push(b'\n');
         assert_eq!(serialized, bytes);
         for file in &manifest.files {
@@ -438,6 +465,18 @@ pub(crate) fn box_at(temp: &tempfile::TempDir) -> (PathBuf, Outbox) {
     let outbox =
         Outbox::create(crate::collector::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     (path, outbox)
+}
+/// What `verify` and `replay` answer for a capture that has no result. Neither may call it damaged.
+async fn why_no_result(path: &Path, outbox: &mut Outbox, observation: &str) -> String {
+    let verified = outbox.verify(observation).await.err().unwrap();
+    let destination = path.with_file_name("replay-without-a-result");
+    let admission = crate::collector::capture::test_capture_admission();
+    let replayed = Outbox::replay(admission, path, observation, &destination).await.err().unwrap();
+    assert_eq!((kind(&verified), kind(&replayed)), (OutboxProblem::NoResult, OutboxProblem::NoResult));
+    assert_eq!(verified.message, replayed.message);
+    assert!(verified.message.contains(observation) && verified.message.contains("fixture"), "{}", verified.message);
+    assert!(!destination.exists(), "a refused replay leaves nothing behind");
+    verified.message
 }
 async fn journal_fault(outbox: &Outbox, sql: &'static str) {
     outbox
@@ -485,7 +524,7 @@ async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter()
         panic!("expected a permission failure with a storage code");
     };
     assert_eq!((code.namespace(), code.number()), ("sqlite", rusqlite::ffi::SQLITE_READONLY));
-    assert!(diagnostic.locator().unwrap().starts_with("culprit_collector_host::outbox::repository:"));
+    assert!(diagnostic.locator_in_test().unwrap().starts_with("culprit_collector_host::outbox::repository:"));
     let local = local_operation_error_detail(&error).unwrap();
     assert!(local.contains(&native_text));
     assert!(!local.contains("private-path-canary"));
@@ -920,8 +959,16 @@ async fn missing_journal_or_unknown_capture_data_never_reinitializes_history() {
     let other = temp.path().join("other");
     let mut outbox =
         Outbox::create(crate::collector::capture::test_capture_admission(), &other, OutboxLimits::default()).unwrap();
-    fs::create_dir(other.join("captures").join("unknown")).unwrap();
-    assert_eq!(kind(&outbox.recover().await.unwrap_err()), OutboxProblem::Integrity);
+    let unknown = other.join("captures").join("unknown");
+    fs::create_dir(&unknown).unwrap();
+    let refused = outbox.recover().await.unwrap_err();
+    assert_eq!(kind(&refused), OutboxProblem::Integrity);
+    assert!(refused.message.contains("`captures/unknown`"), "{}", refused.message);
+    assert!(refused.message.contains("nothing was changed"), "{}", refused.message);
+    assert!(unknown.exists());
+    // What the message advises is enough.
+    fs::rename(&unknown, temp.path().join("moved")).unwrap();
+    outbox.recover().await.unwrap();
 }
 
 #[tokio::test]
@@ -1033,7 +1080,7 @@ async fn recovery_reports_the_rule_that_it_committed_and_inspect_preserves_it() 
     assert_eq!(report.quarantined, 1);
     let detail = &report.quarantine_details[0];
     assert_eq!(detail.observation_id, manifest.capture.observation_id);
-    assert_eq!(detail.rule.as_ref().unwrap().as_str(), "outbox.record_file.size_matches");
+    assert_eq!(detail.rule.as_ref().unwrap().to_string(), "outbox.record_file.size_matches");
     assert_eq!(report.quarantine_rules.by_rule.get(detail.rule.as_ref().unwrap()), Some(&1));
     drop(outbox);
     let status = Outbox::inspect(&path, 1, None).await.unwrap();
@@ -1049,7 +1096,7 @@ async fn startup_reports_existing_and_new_outbox_quarantines_once() {
     impl crate::collector::service::ServiceReporter for Reporter {
         fn saved_outbox_quarantines(
             &self,
-            entries: &[RecoveredQuarantine],
+            entries: &[QuarantinedCapture],
             rules: &QuarantineCounts,
             omitted: u32,
         ) -> Result<()> {
@@ -1058,7 +1105,8 @@ async fn startup_reports_existing_and_new_outbox_quarantines_once() {
             assert_eq!(omitted, 0);
             assert_eq!(rules.by_rule.values().copied().collect::<Vec<_>>(), [2]);
             for entry in entries {
-                assert_eq!(entry.rule.as_ref().unwrap().as_str(), "outbox.record_file.size_matches");
+                assert_eq!(entry.connection, "fixture");
+                assert_eq!(entry.rule.as_ref().unwrap().to_string(), "outbox.record_file.size_matches");
                 ids.push(entry.observation_id.clone());
             }
             Ok(())
@@ -1092,6 +1140,7 @@ async fn startup_reports_existing_and_new_outbox_quarantines_once() {
     assert_eq!(recovery.quarantined, 1);
     assert_eq!(recovery.quarantine_details[0].observation_id, new);
     assert_eq!(reporter.0.into_inner().unwrap(), [old, new]);
+    assert_eq!(outbox.delivery().take_quarantined(), [], "a running collector doesn't tell of them again");
 }
 
 #[tokio::test]
@@ -1132,6 +1181,19 @@ async fn forged_quarantine_rows_are_validated_and_distinct_rule_counts_are_bound
     assert_eq!(body.lines().filter(|line| line.starts_with("culprit_collector_quarantined_current")).count(), 130);
     assert!(body.contains("culprit_collector_quarantined_current{owner=\"outbox\",rule=\"overflow\"} 5\n"));
     assert!(!body.contains("collector::file:12"));
+}
+
+/// A sample that waits for its diagnosis keeps the version of the controller that was to make it, and no other one ever
+/// takes it. So a new controller needs a journal in which nothing waits yet.
+#[test]
+fn a_new_controller_version_comes_with_a_new_journal_version() {
+    use repository::JOURNAL_VERSION;
+    // The version of the controller and of the journal. Add a line for each change of one of them.
+    const TOGETHER: &[(u32, i64)] = &[(25, 46), (25, 47)];
+    let told =
+        "DIAGNOSTIC_CONTROLLER_VERSION may only change together with JOURNAL_VERSION, or what waits is never diagnosed";
+    assert_eq!(TOGETHER.last(), Some(&(DIAGNOSTIC_CONTROLLER_VERSION, JOURNAL_VERSION)), "{told}. Add both here");
+    assert!(TOGETHER.windows(2).all(|pair| pair[0].1 < pair[1].1), "{told}");
 }
 
 #[tokio::test]

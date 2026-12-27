@@ -3,7 +3,6 @@ use crate::telemetry::*;
 use culprit_model::Counter;
 use culprit_model::replication::{ReplicationCondition, ReplicationEntry};
 use culprit_model::{MeasurementScope, t};
-use culprit_mssql::replication::samples::Sample;
 use culprit_mssql::replication::samples::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
     MssqlReplicaDatabaseProgress,
@@ -106,9 +105,8 @@ fn explain_database(sample: AvailabilityReplicaSample) -> ReplicationEntry {
         ))),
     };
     assert!(row.is_valid());
-    let Some(Sample::Availability(_)) = row.fact.owner_sample() else { panic!("wrong owner projection") };
     let result = render(&row);
-    assert_eq!(result.conditions, row.fact.owner_sample().unwrap().conditions());
+    assert_eq!(result.conditions, row.fact.of_own_row(|own| own.conditions()).unwrap());
     assert_eq!(result.reference.source, row.source);
     assert_eq!(result.reference.observation_key, row.fact.key());
     result
@@ -234,9 +232,8 @@ fn explain_geo(sample: GeoReplicationSample) -> ReplicationEntry {
         )))),
     };
     assert!(row.is_valid());
-    let Some(Sample::Geo(_)) = row.fact.owner_sample() else { panic!("wrong owner projection") };
     let result = render(&row);
-    assert_eq!(result.conditions, row.fact.owner_sample().unwrap().conditions());
+    assert_eq!(result.conditions, row.fact.of_own_row(|own| own.conditions()).unwrap());
     assert_eq!(result.reference.source, row.source);
     assert_eq!(result.reference.observation_key, row.fact.key());
     result

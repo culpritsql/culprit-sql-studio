@@ -1,9 +1,12 @@
 use super::*;
-use culprit_core::telemetry::*;
+use crate::capture_fixtures::own_reports;
+use culprit_core::{EngineReport, EngineReportKind, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
+use culprit_mysql_knowledge::own_reports::{MysqlReport, MysqlReportKind};
 use std::sync::atomic::Ordering;
 
 pub(super) mod fixture;
@@ -17,13 +20,16 @@ async fn committed_request_memory_investigation_keeps_participants_and_native_so
         let before = fixture.objects.snapshot();
         let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-        let analysis =
-            crate::collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster())
-                .unwrap();
+        let kind = EngineReportKind::Mssql(MssqlReportKind::RequestMemory);
+        let roster = culprit_portable_roster::builtin_roster();
+        let analysis = crate::collected_resources::engine_report_in(&capture, &roster, kind).unwrap();
+        let EngineReport::Mssql(MssqlReport::RequestMemory(report)) = &analysis.report else {
+            panic!("another report")
+        };
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.context.records.len(), records.len());
-        assert_eq!(analysis.report.entries.len(), records.len());
-        assert_eq!(analysis.report.source_state, Some(expected_state));
+        assert_eq!(report.entries.len(), records.len());
+        assert_eq!(report.source_state, Some(expected_state));
         assert_eq!(fixture.objects.snapshot(), before, "investigation does not acquire a writer or change history");
         assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
     }
@@ -36,11 +42,16 @@ async fn committed_session_memory_investigation_keeps_instance_scope_and_trackin
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
         let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
-        let analysis = crate::collected_resources::session_memory(&capture).unwrap();
+        let kind = EngineReportKind::Mysql(MysqlReportKind::SessionMemory);
+        let roster = culprit_portable_roster::builtin_roster();
+        let analysis = crate::collected_resources::engine_report_in(&capture, &roster, kind).unwrap();
+        let EngineReport::Mysql(MysqlReport::SessionMemory(report)) = &analysis.report else {
+            panic!("another report")
+        };
         assert_eq!(analysis.context.source, source);
         assert!(analysis.context.source.target.database().is_none());
-        assert_eq!(analysis.report.source_state, Some(expected_state));
-        assert_eq!(analysis.report.entries.len(), records.len());
+        assert_eq!(report.source_state, Some(expected_state));
+        assert_eq!(report.entries.len(), records.len());
         assert_eq!(before, fixture.objects.snapshot());
         assert!(fixture.objects.reads.lock().unwrap().iter().all(|key| !key.starts_with("payloads/")));
     }
@@ -112,8 +123,8 @@ async fn archive_read_uses_committed_proofs_and_existing_analysis_without_source
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.records().len(), 2);
     assert_eq!(capture.metrics().pages, 2);
-    let analysis = crate::collected_resources::memory_failures(&capture).unwrap();
-    assert_eq!(analysis.report.entries.len(), 2);
+    let analysis = own_reports::memory_failures::replayed(&capture);
+    assert_eq!(own_reports::memory_failures::only(&analysis.report).entries.len(), 2);
     assert!(analysis.context.source.target.database().is_none());
     assert_eq!(
         before,
@@ -194,8 +205,8 @@ async fn partial_rows_and_missing_projection_proofs_preserve_explicit_read_gaps(
     let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert_eq!(capture.records().len(), 1);
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::MissingRows);
-    let analysis = crate::collected_resources::memory_failures(&capture).unwrap();
-    assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
+    let analysis = own_reports::memory_failures::replayed(&capture);
+    assert_eq!(own_reports::memory_failures::only(&analysis.report).source_state, Some(SourceState::Partial));
     let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
         &analysis.context.source.observation
     else {
@@ -232,11 +243,13 @@ async fn missing_remote_history_is_never_initialized_by_investigation() {
 }
 
 #[tokio::test]
-async fn unproven_native_rows_and_changed_recovery_manifests_fail_integrity() {
+async fn an_unproven_native_row_is_a_gap_and_a_changed_recovery_manifest_fails_integrity() {
     let fixture = Fixture::new().await;
+    let whole = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     fixture.store.corrupt_row();
-    let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
+    assert_eq!(capture.records().len(), whole.records().len() - 1);
+    assert_eq!(capture.gaps().iter().map(|gap| gap.reason).collect::<Vec<_>>(), [EvidenceGapReason::Damaged]);
     fixture.objects.corrupt_manifest();
     fixture.store.requests.store(0, Ordering::SeqCst);
     let error = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap_err();

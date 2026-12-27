@@ -60,6 +60,12 @@ impl Reach {
         }
     }
 
+    /// Whether every interval between these times was found, also the missed ones.
+    pub(super) fn has_looked_at(&self, from: DateTime<Utc>, until: DateTime<Utc>) -> bool {
+        self.covered.is_some_and(|covered| until <= covered)
+            && self.missed.as_ref().is_none_or(|missed| until <= missed.from || missed.until <= from)
+    }
+
     /// The missed intervals, if it's their turn.
     pub(super) fn take_due(&mut self) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
         let missed = self.missed.as_mut().filter(|missed| missed.due)?;

@@ -4,9 +4,11 @@ use crate::capture_fixtures::request_memory::maintenance_memory_evidence_cases;
 use crate::capture_fixtures::request_memory::request_memory_evidence_cases;
 use crate::capture_fixtures::request_memory::reservation_demand_evidence_cases;
 use crate::capture_fixtures::session_memory::session_memory_evidence_cases;
+use culprit_check_kit::presentation::memory_participants::participants;
 use culprit_core::telemetry::*;
 use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     identity::{NativeIdentity, SharedResourceKind},
@@ -42,7 +44,7 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
             grant.as_ref()
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::request_memory::RequestMemoryEvidence {
+    culprit_mssql::request_work::memory::report::RequestMemoryEvidence {
         context: &source.snapshot_read_context().unwrap(),
         observations: &observations,
     }
@@ -170,7 +172,7 @@ fn reservation_and_session_memory_reports_keep_each_original_source_qualificatio
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                            culprit_core::facts::MysqlFact::SessionMemory(memory),
+                            culprit_mysql_knowledge::facts::MysqlFact::SessionMemory(memory),
                         )),
                     ..
                 }) = row

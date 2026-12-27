@@ -7,7 +7,7 @@ use culprit_model::profile::{
     PlanCoverageWording, PlanProfile, RefusalKeys, ReportingProfile, StatementMetricValues,
 };
 use culprit_model::{
-    CheckId, CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, EngineAbilities, EngineId, IndexState,
+    CheckId, CleanupEvidence, ConstraintValidation, Dialect, EngineAbilities, EngineId, IndexState,
     IndexWriteAccounting, MeasurementScope, PartitionTail, PlanningStep, Profile, ReadUnit, ReferencedKeyLockKind,
     ReplicaLagKind, ServerInfo, SessionIdFormat, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
     TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
@@ -122,16 +122,15 @@ static PLAN: PlanProfile = PlanProfile {
     native_plan_extension: None,
     native_plan_save_label: KEY_TEXT,
     native_plan_save_hint: KEY_TEXT,
-    at_prefixed_compiled_parameters: false,
+    captured_parameters: None,
     primary_key_size_note: None,
     distributed_query_workers: false,
     plans_may_be_generic: false,
     plan_omits_filter_predicates: true,
     supports_plan_trigger_timings: false,
-    deadlock_key_lookup_uses_rcsi: false,
+    deadlock_key_lookup_avoided_by_row_versions: false,
     deadlock_write_lock_hint_sql: "",
     has_uncosted_plan_sort_and_temp_steps: false,
-    supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: false,
     preserve_subplan_references: false,
     redact_parameter_type: None,
@@ -170,6 +169,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
     is_large_value_column_type: |_| false,
     generated_column_clauses: None,
     fk_type_affinity: |_| None,
+    before_an_index_change: |_, _| None,
 };
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
@@ -183,7 +183,10 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         generic_plan_context: KEY_TEXT,
         statistics_freshness: StatisticsFreshness::Unavailable,
         statistics_absence_known: false,
-        workload_windowed_by_default: false,
+        windowed_history: None,
+        spill_hint: None,
+        reads_hint: None,
+        large_values_hint: None,
         deadlock_source: KEY_TEXT,
         wait_history: KEY_TEXT,
         deadlock_time_window: false,
@@ -212,6 +215,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     refusals: &[],
     refusal_fallback: RefusalKeys { message: FIXTURE_KEY, hint: None },
     preserves_generated_index_name_case: false,
+    every_index_matters: false,
     requires_sharding_for_index_catalog: false,
     counts_per_index_writes: false,
     enforces_integer_column_bounds: false,
@@ -229,7 +233,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         planning: PlanningStep::Planning,
         planning_label: KEY_TEXT,
         planning_setting: None,
-        compilation_history: false,
+        statement_history: None,
         reads: ReadUnit::Pages,
         reads_label: KEY_TEXT,
         write_rows: None,
@@ -254,13 +258,11 @@ static REPORTING: ReportingProfile = ReportingProfile {
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,
-    per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::ServerRestart,
     counter_start_override: |_| None,
     many_keys_phrase: |_| unreachable!(),
     bulk_insert_phrase: TextSpec { key: FIXTURE_KEY, args: &[] },
     sequence_allocation_advice: |_| unreachable!(),
-    deadlocks_keep_latest_only: false,
+    undated_latest_deadlock: None,
     unstable_query_guidance: UnstableQueryGuidance {
         verify_log_key: KEY_TEXT,
         storage_wait_key: KEY_TEXT,
@@ -277,11 +279,14 @@ static REPORTING: ReportingProfile = ReportingProfile {
     is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
     is_public_progress_wait: culprit_model::profile::no_public_progress_text,
     idle_in_transaction_prevention_advice: TextSpec { key: FIXTURE_KEY, args: &[] },
-    reader_lock_rcsi_advice: None,
+    prepared_transaction_advice: None,
+    reader_lock_advice: None,
     session_activity: |_, _| culprit_model::profile::SessionActivity::Running,
     blocking_lock_kind: |_, _, _| None,
     is_lock_wait_type: |_| false,
     is_reader_lock_wait: |_| false,
+    start_times_round_to_ms: 0,
+    lock_can_belong_to_session: |_, _| false,
     wait_log_category_meaning: TextSpec { key: FIXTURE_KEY, args: &[] },
     wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
     explain_aggregate_run_variation: false,
@@ -355,7 +360,8 @@ const fn make_grammar(
         maintenance: Some(&MaintenanceGrammar { classify_non_create: |_| Ok(None), create_index: None }),
         redact_template_leads: &[],
         redact_ddl_modifiers: &[],
-        declares_parameters: None,
+        redact_definition_kinds: &[],
+        own_syntax: None,
         redact_explain_forms: &[],
         redact_explain_paren_options: &[],
         redact_known_non_template_leads: &[],
@@ -440,12 +446,32 @@ fn sample_custom_index_rule(ctx: &LintStatementContext<'_>, outcome: &mut SqlLin
     }
 }
 
+/// An engine with nothing to add.
+const PLAIN: SqlLintContribution = SqlLintContribution {
+    auto_generated_column_keywords: &[],
+    volatile_default_functions: &[],
+    type_aliases: &[],
+    type_spec_aliases: &[],
+    non_column_add_keywords: &[],
+    alter_add_index_modifiers: &[],
+    alter_add_index_keywords: &[],
+    column_type_terminators: &[],
+    transaction_begin_keywords: &[],
+    supports_bare_column_type_alter: false,
+    supports_modify_change_column: false,
+    fk_trailing_keywords: &[],
+    forbids_online_index_in_transaction: false,
+    fix_refreshes_statistics: None,
+    statement_rules: &[],
+    alter_table_rules: &[],
+};
+
 static FIXTURE_CONTRIBUTION: SqlLintContribution = SqlLintContribution {
     auto_generated_column_keywords: &["AUTOSEQ"],
     volatile_default_functions: &["FIXTURE_RAND"],
     type_aliases: &[("int4", "integer")],
     statement_rules: &[sample_custom_index_rule],
-    ..SqlLintContribution::EMPTY
+    ..PLAIN
 };
 
 fn lint(sql: &str) -> SqlLintOutcome {

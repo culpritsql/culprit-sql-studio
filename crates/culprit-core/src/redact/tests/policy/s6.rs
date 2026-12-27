@@ -54,9 +54,9 @@ fn s6_tsql_cut_statements_never_break_out_and_implicit_boundaries_respect_except
         assert_sql_clean(
             &mssql,
             "CREATE LOGIN alice_admin WITH DEFAULT_DATABASE = prod_billing_db",
-            &["alice_admin", "prod_billing_db"]
+            &["prod_billing_db"]
         ),
-        "CREATE LOGIN …"
+        "CREATE LOGIN alice_admin …"
     );
     assert_eq!(
         assert_sql_clean(
@@ -76,7 +76,7 @@ fn s6_tsql_cut_statements_never_break_out_and_implicit_boundaries_respect_except
             "CREATE PROCEDURE dbo.p AS SELECT secret_col FROM secret_db.dbo.t",
             &["secret_col", "secret_db"]
         ),
-        "CREATE PROCEDURE …"
+        "CREATE PROCEDURE dbo.p …"
     );
 
     // Implicit boundaries inside active template statements.
@@ -94,8 +94,15 @@ fn s6_tsql_cut_statements_never_break_out_and_implicit_boundaries_respect_except
     );
     assert_sql_clean(&mssql, "SELECT 1 ELSE secret_bare_token", &["secret_bare_token"]);
 
-    // Standalone GO drops statement state; subsequent unrecognized bare proc call is withheld.
-    assert_sql_clean(&mssql, "SELECT * FROM t\nGO\nsecret_db.dbo.sp_secret arg1", &["secret_db", "sp_secret", "arg1"]);
+    // Standalone GO drops statement state; the first statement after it can call a procedure without EXEC.
+    assert_eq!(
+        assert_sql_clean(&mssql, "SELECT * FROM t\nGO\nshop.dbo.close_day SECRET_ARG", &["SECRET_ARG"]),
+        "SELECT * FROM t\nGO\nshop.dbo.close_day ?"
+    );
+    assert_eq!(
+        assert_sql_clean(&mssql, "SELECT * FROM t; secret_db.dbo.sp_secret arg1", &["secret_db", "sp_secret", "arg1"]),
+        "SELECT * FROM t; …"
+    );
 
     // Explicit `;` resets cut state so a following template statement works.
     assert_eq!(
@@ -117,19 +124,26 @@ fn s6_tsql_cut_statements_never_break_out_and_implicit_boundaries_respect_except
     );
     assert_eq!(redact_sql_for_grammar("SELECT * FROM t WITH (NOLOCK)", grammar), "SELECT * FROM t WITH (NOLOCK)");
 
-    // R42a-C3: ALTER TABLE structured exceptions must NEVER let following DDL statements bypass S6.
+    // R42a-C3: ALTER TABLE structured exceptions must NEVER let following DDL statements bypass S6. The name of a login,
+    // user, database or credential is shown, and what follows it isn't.
+    for (sql, shown) in [
+        ("DROP USER ada", "DROP USER ada"),
+        ("DROP LOGIN ada", "DROP LOGIN ada"),
+        ("DROP DATABASE billing", "DROP DATABASE billing"),
+        ("DROP CREDENTIAL store", "DROP CREDENTIAL store"),
+        ("CREATE USER ada WITH DEFAULT_SCHEMA = secret_schema", "CREATE USER ada …"),
+        ("ALTER LOGIN ada WITH PASSWORD = 0xCAFE HASHED", "ALTER LOGIN ada …"),
+    ] {
+        let sql = format!("ALTER TABLE dbo.orders ADD col1 INT {sql}");
+        let shown = format!("ALTER TABLE dbo.orders ADD col1 INT {shown}");
+        assert_eq!(assert_sql_clean(&mssql, &sql, &["secret_schema", "CAFE"]), shown);
+    }
     for (sql, forbidden) in [
-        ("ALTER TABLE dbo.orders ADD col1 INT DROP USER secret_admin_login", "secret_admin_login"),
-        ("ALTER TABLE dbo.orders ADD col1 INT DROP LOGIN sa_prod_owner", "sa_prod_owner"),
-        ("ALTER TABLE dbo.orders ADD col1 INT DROP DATABASE prod_billing_db", "prod_billing_db"),
-        ("ALTER TABLE dbo.orders ADD col1 INT DROP CREDENTIAL prod_s3_cred", "prod_s3_cred"),
-        ("ALTER TABLE dbo.orders DROP USER secret_admin_login", "secret_admin_login"),
         (
             "ALTER TABLE dbo.orders ADD col1 INT ADD SIGNATURE TO OBJECT::dbo.p BY CERTIFICATE secret_cert",
             "secret_cert",
         ),
         ("ALTER TABLE dbo.orders ADD col1 INT ENABLE TRIGGER secret_tr ON DATABASE", "secret_tr"),
-        ("ALTER TABLE dbo.orders ADD col1 INT ALTER LOGIN sa_prod WITH PASSWORD = 'pw'", "sa_prod"),
     ] {
         assert_sql_clean(&mssql, sql, &[forbidden]);
     }

@@ -4,7 +4,12 @@ use culprit_core::{
     SnapshotDraft as Snapshot,
     analysis::history::{DatedScan, EventHistory, OverviewScan, Preparation, PreparedHistory, ScanHistory},
 };
-use culprit_model::{CollectorNote, Engine, Roster, error::Result, format, i18n::Message, period::epoch};
+use culprit_model::{
+    CollectorNote, Engine, Roster,
+    error::Result,
+    i18n::{Message, MessageValue},
+    period::epoch,
+};
 use std::{
     cell::{Cell, OnceCell},
     path::{Path, PathBuf},
@@ -13,8 +18,8 @@ use std::{
 mod inputs;
 #[cfg(test)]
 mod tests;
-use inputs::{Baseline, ReadFailure, ReadResult};
-pub(super) use inputs::{pointer, summary};
+use inputs::{Baseline, ReadResult};
+pub(super) use inputs::{ReadFailure, pointer, present, summary};
 
 const HISTORY_NOTE: &str = "saved-history";
 
@@ -33,9 +38,9 @@ impl HistoryReadCounts {
         (self.unreadable != 0 || self.incompatible != 0).then(|| {
             culprit_model::message!(
                 "engine.history.incomplete",
-                usable = format::count(f64::from(self.usable)),
-                incompatible = format::count(f64::from(self.incompatible)),
-                unreadable = format::count(f64::from(self.unreadable))
+                usable = MessageValue::Count(f64::from(self.usable)),
+                incompatible = MessageValue::Count(f64::from(self.incompatible)),
+                unreadable = MessageValue::Count(f64::from(self.unreadable))
             )
         })
     }
@@ -92,7 +97,7 @@ impl<'a> SavedHistory<'a> {
 
     fn ids(&self) -> &[String] {
         self.ids.get_or_init(|| {
-            super::try_report_ids(self.dir).unwrap_or_else(|_| {
+            super::report_ids(self.dir).unwrap_or_else(|_| {
                 let _ = self.record::<()>(Err(ReadFailure::Unreadable));
                 Vec::new()
             })

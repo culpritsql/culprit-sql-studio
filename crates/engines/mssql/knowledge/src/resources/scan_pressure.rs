@@ -2,10 +2,10 @@
 pub mod history;
 pub mod sample;
 pub mod signals;
-use super::pool::MssqlPoolCurrentAuthority;
 use super::{instance::InstanceResourceRead, log_rates::ConfiguredLogRateRead};
 use culprit_model::{native_counters::NativeCounterSet, resources::Pressure};
 use culprit_protocol::wait_semantics::snapshot::WaitCounterSnapshot;
+use std::convert::Infallible;
 
 #[derive(Default)]
 pub struct PressureReadings {
@@ -15,6 +15,7 @@ pub struct PressureReadings {
     pub request_memory: Option<crate::request_work::memory::NativeRequestMemory>,
     pub instance_resources: Option<Box<InstanceResourceRead>>,
     pub configured_log_rates: Option<Box<ConfiguredLogRateRead>>,
-    pub wait_counters: Option<WaitCounterSnapshot<MssqlPoolCurrentAuthority>>,
+    /// A scan reads the counters of its own database or server, which need no proof.
+    pub wait_counters: Option<WaitCounterSnapshot<Infallible>>,
     pub resource_counters: Option<Vec<NativeCounterSet>>,
 }

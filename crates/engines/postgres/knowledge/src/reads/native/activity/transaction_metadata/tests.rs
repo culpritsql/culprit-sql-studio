@@ -1,5 +1,7 @@
 use super::*;
 use crate::reads::progress::test_support::{self as fixture, AT, Reader};
+use crate::transaction_metadata::TransactionMetadataWait;
+use culprit_check_kit::own_signals::waited;
 use culprit_model::Counter;
 use culprit_protocol::activity::ActivityWaitClass;
 
@@ -134,11 +136,28 @@ fn generic_slru_io_extension_or_lock_counts_do_not_select_a_transaction_metadata
         ("LWLock", "ProcArray", None),
         ("Extension", "SubtransSLRU", None),
     ] {
-        let base = cache_row(Some("0"), Some("false"));
-        let mut record = decode_row(base, "16384").unwrap();
-        record.facts.as_mut().unwrap().wait.as_mut().unwrap().native_type = Some(format!("{kind}: {event}"));
-        let mut frame = ActivityFrame { at: AT.into(), records: vec![record], locks: vec![] };
-        classify(&mut frame);
-        assert_eq!(frame.observations()[0].wait.as_ref().unwrap().class, expected, "{kind}:{event}");
+        assert_eq!(waits(kind, event).wait.unwrap().class, expected, "{kind}:{event}");
+    }
+}
+
+fn waits(kind: &str, event: &str) -> BackendPoint {
+    let base = cache_row(Some("0"), Some("false"));
+    let mut record = decode_row(base, "16384").unwrap();
+    record.facts.as_mut().unwrap().wait.as_mut().unwrap().native_type = Some(format!("{kind}: {event}"));
+    let mut frame = ActivityFrame::of(AT.into(), vec![record]);
+    classify(&mut frame);
+    frame.observations().swap_remove(0)
+}
+
+#[test]
+fn a_wait_for_transaction_metadata_says_what_the_request_wanted_to_know() {
+    for (mechanism, event, wanted) in [
+        (TransactionMetadataWait::Subtransaction, "SubtransSLRU", "to which transaction a subtransaction belongs"),
+        (TransactionMetadataWait::MultiXact, "MultiXactGen", "which transactions have locked the same row"),
+    ] {
+        let row = waits("LWLock", event);
+        let said = waited(&row, mechanism.waited()).unwrap().render();
+        let session = &row.key.session.id;
+        assert_eq!(said, format!("Session {session} waited to find out {wanted} (LWLock: {event})."));
     }
 }

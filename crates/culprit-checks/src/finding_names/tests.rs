@@ -139,3 +139,35 @@ fn a_finding_is_read_with_the_grammars_its_evidence_came_from() {
     };
     assert_eq!(count(&second, &rows), 2, "no one statement owns the plans");
 }
+
+#[test]
+fn a_shared_fact_loses_only_the_part_that_is_no_name() {
+    use culprit_model::plan::deadlock::{DeadlockGroup, DeadlockPattern};
+    let group = |objects: &[&str]| {
+        let objects = objects.iter().map(|&object| object.into()).collect();
+        Some(DeadlockGroup { pattern: DeadlockPattern::KeyLookup, objects })
+    };
+    let shared = |rule: &str| {
+        let mut finding = about(SubjectKind::Table, "orders");
+        finding.facts.deadlock_group = group(&["app.items", "app.orders WHERE id = 7"]);
+        finding.facts.cleanup_holder = Some("worker password=hunter2".into());
+        finding.facts.cleanup_retention_key = Some("slot-7".into());
+        finding.facts.rule_id = Some(rule.into());
+        redact_finding_text(
+            &mut finding,
+            |facts| facts,
+            culprit_check_kit::test_support::profile::engine().spec(),
+            &|_| None,
+        );
+        finding.facts
+    };
+    let facts = shared("sql-lint:select-star");
+    assert_eq!(facts.deadlock_group, group(&["app.items"]));
+    let holder = facts.cleanup_holder.unwrap();
+    assert!(holder.starts_with("worker") && !holder.contains("hunter2"), "{holder}");
+    assert_eq!(facts.cleanup_retention_key.as_deref(), Some("slot-7"));
+    assert_eq!(facts.rule_id.as_deref(), Some("sql-lint:select-star"));
+    for text in ["", "id = 7"] {
+        assert_eq!(shared(text).rule_id, None);
+    }
+}

@@ -3,8 +3,9 @@
 
 use crate::capture_fixtures::{
     ReadOnlyFixture,
+    queries::query_runtime_fragments_for,
     query_cohorts::measurement_key,
-    window::{case, move_interval, rebind, window},
+    window::{case, hash_queries, move_interval, rebind, window},
 };
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::retained_synthesis::collected_evidence::{
@@ -25,6 +26,7 @@ use culprit_model::{
     runtime_measurement::{MeasurementValue, NativeMeasurementKey, RuntimeMetricKey, RuntimeMetricUnit},
     time::canonical_time,
     waits::WaitClass,
+    workload::share::WorkMeasure,
 };
 use culprit_protocol::CollectedWindowGap;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
@@ -127,7 +129,7 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
     assert_eq!(canonical_time(&first_endpoint).unwrap(), canonical_time("2020-01-01T06:01:00Z").unwrap());
     assert_eq!(canonical_time(&last_endpoint).unwrap(), canonical_time("2020-01-01T07:59:00Z").unwrap());
     let result = analyze_window(&[&next, &first], &window(6, 8)).unwrap();
-    assert_eq!(result.rules_version, "native-window-4");
+    assert_eq!(result.rules_version, "native-window-5");
     let [section] = result.sections.as_slice() else { panic!() };
     assert!(result.gaps.is_empty());
     assert_eq!(section.inputs.len(), 2);
@@ -150,6 +152,29 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
     assert_eq!(section.inputs[1].original.capture, *next.capture());
     assert_ne!(section.inputs[0].original, section.inputs[1].original);
     assert_eq!(section.inputs[0].queries[0].measurements.len(), 3);
+}
+
+#[tokio::test]
+async fn a_window_ranks_its_statements_by_what_they_did_in_all_its_hours() {
+    async fn recorded(hour: u32, sequence: u64) -> EvidenceCapture {
+        let (mut source, mut rows) = query_runtime_fragments_for(culprit_portable_roster::engine_ids::MSSQL, false);
+        let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+        database.incarnation = Some("controlled-native-database-epoch".into());
+        move_interval(&mut source, &mut rows, hour, hour + 1);
+        hash_queries(&source, &mut rows, "0A");
+        capture(source, rows, sequence).await
+    }
+    let (first, second, third) = (recorded(6, 1).await, recorded(7, 2).await, recorded(8, 3).await);
+    let report = analyze_window(&[&third, &first, &second], &window(6, 9)).unwrap();
+    let [section] = report.sections.as_slice() else { panic!("the hours follow each other") };
+    let ranked = section.analysis.workload.as_ref().unwrap().contributors.as_ref().unwrap();
+    assert!(ranked.is_valid());
+    let [statement] = ranked.statements.as_slice() else { panic!("one statement ran") };
+    assert_eq!((statement.members.len(), statement.members[0].periods.len()), (1, 3));
+    let share = ranked.share(statement, WorkMeasure::Elapsed).unwrap();
+    assert_eq!((share.own, share.whole, share.calls), (15.0, 15.0, Some(15.0)));
+    assert_eq!((share.periods, share.expected_periods), (3, 3));
+    assert_eq!((share.from.as_str(), share.until.as_str()), ("2020-01-01T06:00:00Z", "2020-01-01T09:00:00Z"));
 }
 
 #[tokio::test]
@@ -745,7 +770,7 @@ async fn with_wait_total(hour: u32, total: MeasurementValue) -> EvidenceCapture 
     let mut totals = [total, MeasurementValue::count(0)].into_iter();
     for row in &mut rows {
         if let TelemetryRecord::QueryWaits(wait) = row {
-            wait.total = totals.next().unwrap();
+            wait.total = totals.next();
         }
     }
     assert_eq!(totals.next(), None);
@@ -818,10 +843,14 @@ fn setting_source(primary: &CollectionDescription, complete: bool) -> (Collectio
         observed_from: "2020-01-01T03:00:00Z".into(),
         observed_until: "2020-01-01T03:00:01Z".into(),
         records: 1,
-        sources: vec![StateSourceCoverage::observed(culprit_core::source_id::SCOPED_SETTINGS.into(), 1, complete)],
+        sources: vec![StateSourceCoverage::observed(
+            culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
+            1,
+            complete,
+        )],
     });
     let rows = vec![TelemetryRecord::Setting(SettingObservation {
-        source: culprit_core::source_id::SCOPED_SETTINGS.into(),
+        source: culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
         namespace: "sys.database_scoped_configurations".into(),
         name: "MAXDOP".into(),
         scope: MeasurementScope::Database,

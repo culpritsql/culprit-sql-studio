@@ -1,4 +1,5 @@
 import type { CompletedSpillEntry, CompletedSpillReference, CompletedSpillReport } from "./reports";
+import { evidencePlace } from "../../lib/evidence-place";
 import { digits, findingMetric } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
@@ -48,5 +49,5 @@ function EvidencePosition({ reference }: { reference: CompletedSpillReference })
 }
 
 function position(reference: CompletedSpillReference): string {
-  return reference.kind === "native-read" ? `${reference.read_key}:${reference.observation_key}` : reference.reference.record_id;
+  return reference.kind === "native-read" ? `${reference.read_key}:${reference.observation_key}` : evidencePlace(reference.reference);
 }

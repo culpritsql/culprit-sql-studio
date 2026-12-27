@@ -9,6 +9,7 @@ mod change_feed;
 use crate::capture_fixtures::{
     change_feed::{ChangeFeedCase, change_feed_evidence},
     database_properties::{DatabasePropertiesCase, database_properties_evidence},
+    own_reports,
     performance_counters::{
         PerformanceCounterCase,
         database::{DatabasePerformanceCounterCase, database_performance_counter_evidence},
@@ -19,7 +20,13 @@ use crate::capture_fixtures::{
 use culprit_model::coverage::SourceState;
 use culprit_native_collector::collector::analytical::test_support::local_snapshot_evidence_cases;
 
-pub(super) fn originals(kind: LocalCaptureAnalysisKind) -> (CollectionDescription, Vec<TelemetryRecord>) {
+type Original = (CollectionDescription, Vec<TelemetryRecord>);
+
+pub(super) fn originals(kind: LocalCaptureAnalysisKind) -> Original {
+    recorded(kind).unwrap_or_else(|| panic!("no original for {kind:?}"))
+}
+
+fn recorded(kind: LocalCaptureAnalysisKind) -> Option<Original> {
     // Recorded through the selected SQLite provider by the file-catalog integration test.
     let catalog = match kind {
         LocalCaptureAnalysisKind::CatalogObjects => Some(include_str!("snapshots/catalog_objects.json")),
@@ -27,15 +34,19 @@ pub(super) fn originals(kind: LocalCaptureAnalysisKind) -> (CollectionDescriptio
         _ => None,
     };
     if let Some(original) = catalog {
-        return serde_json::from_str(original).unwrap();
+        return Some(serde_json::from_str(original).unwrap());
     }
     let name = serde_json::to_value(kind).unwrap();
-    let case = local_snapshot_evidence_cases()
-        .into_iter()
-        .find(|case| name == case.analysis)
-        .unwrap_or_else(|| panic!("missing original snapshot corpus for {name}"));
-    (case.source, case.records)
+    let case = local_snapshot_evidence_cases().into_iter().find(|case| name == case.analysis)?;
+    Some((case.source, case.records))
 }
+
+fn snapshot_reports() -> Vec<LocalCaptureAnalysisKind> {
+    LocalCaptureAnalysisKind::all()
+        .filter(|kind| matches!(kind.read_plan(), LocalCaptureReadPlan::Snapshot(_)))
+        .collect()
+}
+
 async fn analyze_selected(
     reader: &OutboxCaptureReader,
     id: &str,
@@ -72,11 +83,16 @@ fn reader(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> Outb
     .unwrap()
 }
 
+/// The tests that go over all reports stop at the first one without an original. This one names all of them.
+#[test]
+fn every_report_of_a_snapshot_has_an_original_in_the_tests() {
+    let missing: Vec<_> = snapshot_reports().into_iter().filter(|kind| recorded(*kind).is_none()).collect();
+    assert!(missing.is_empty(), "`local_snapshot_evidence_cases` needs a case for {missing:?}");
+}
+
 #[tokio::test]
 async fn every_new_snapshot_report_retains_one_exact_original_without_source_work_or_scope_relabeling() {
-    let kinds = LocalCaptureAnalysisKind::all()
-        .filter(|kind| matches!(kind.read_plan(), LocalCaptureReadPlan::Snapshot(_)))
-        .collect::<Vec<_>>();
+    let kinds = snapshot_reports();
     assert!(!kinds.is_empty());
     assert!(!kinds.contains(&LocalCaptureAnalysisKind::IncidentHistory));
     for kind in kinds {
@@ -120,7 +136,7 @@ async fn every_new_snapshot_report_retains_one_exact_original_without_source_wor
                 );
                 continue;
             }
-            LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::WaitCounters(value)) => {
+            LocalCapturedAnalysis::WaitCounters(value) => {
                 let read = value.read();
                 assert!(read.read_complete);
                 assert!(culprit_core::telemetry::checked_wait_counters(read, &source.target.engine()).is_some());
@@ -180,18 +196,12 @@ async fn native_counter_and_database_property_visibility_remain_separate_from_fu
         let result = analyze(
             &reader(&fixture, CompletedCaptureBudget::default()),
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
+            own_reports::performance_counters::ANALYSIS,
         )
         .await
         .unwrap();
-        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::PerformanceCounters(
-            report,
-        )) = result.report()
-        else {
-            panic!()
-        };
+        let LocalSnapshotReport::Engine(report) = result.report() else { panic!() };
+        let report = own_reports::performance_counters::only(report);
         assert_eq!(report.native_source.as_ref(), Some(&expected));
         assert_eq!(report.source_state, Some(expected.state));
         assert_eq!(report.read_complete, Some(true));
@@ -216,18 +226,12 @@ async fn native_counter_and_database_property_visibility_remain_separate_from_fu
         let result = analyze(
             &reader(&fixture, CompletedCaptureBudget::default()),
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
-            ),
+            own_reports::database_properties::ANALYSIS,
         )
         .await
         .unwrap();
-        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::DatabaseProperties(
-            report,
-        )) = result.report()
-        else {
-            panic!()
-        };
+        let LocalSnapshotReport::Engine(report) = result.report() else { panic!() };
+        let report = own_reports::database_properties::only(report);
         assert_eq!(report.source_state, Some(expected));
         assert_eq!(report.read_complete, Some(true));
         if expected == SourceState::Unavailable {
@@ -242,13 +246,9 @@ async fn same_stream_does_not_authorize_a_different_family_or_omit_its_declared_
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let reader = reader(&fixture, CompletedCaptureBudget::default());
     for kind in [
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-        ),
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties),
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::ConfiguredLogRates,
-        )),
+        own_reports::performance_counters::ANALYSIS,
+        own_reports::database_properties::ANALYSIS,
+        crate::capture_fixtures::own_reports::configured_log_rates::ANALYSIS,
         LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
     ] {
         assert_eq!(
@@ -257,9 +257,7 @@ async fn same_stream_does_not_authorize_a_different_family_or_omit_its_declared_
             "{kind:?}"
         );
     }
-    assert!(
-        analyze(&reader, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::Storage).await.is_ok()
-    );
+    assert!(analyze(&reader, &fixture.manifest.capture.observation_id, own_reports::storage::ANALYSIS).await.is_ok());
 }
 
 #[tokio::test]
@@ -273,9 +271,7 @@ async fn snapshot_budget_boundaries_refuse_a_missing_original_body_and_allow_the
         let error = analyze(
             &reader(&fixture, budget),
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
+            own_reports::performance_counters::ANALYSIS,
         )
         .await
         .unwrap_err();
@@ -284,9 +280,7 @@ async fn snapshot_budget_boundaries_refuse_a_missing_original_body_and_allow_the
     let result = analyze(
         &reader(&fixture, CompletedCaptureBudget { max_bytes: fixture.original_bytes(), ..Default::default() }),
         &fixture.manifest.capture.observation_id,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-        ),
+        own_reports::performance_counters::ANALYSIS,
     )
     .await
     .unwrap();
@@ -300,9 +294,7 @@ async fn cold_snapshot_reads_preserve_original_proofs_and_reject_tampered_native
     let before = analyze(
         &reader(&fixture, CompletedCaptureBudget::default()),
         &fixture.manifest.capture.observation_id,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-        ),
+        own_reports::performance_counters::ANALYSIS,
     )
     .await
     .unwrap();
@@ -314,15 +306,10 @@ async fn cold_snapshot_reads_preserve_original_proofs_and_reject_tampered_native
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let restored = analyze(
-        &reader,
-        &fixture.manifest.capture.observation_id,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-        ),
-    )
-    .await
-    .unwrap();
+    let restored =
+        analyze(&reader, &fixture.manifest.capture.observation_id, own_reports::performance_counters::ANALYSIS)
+            .await
+            .unwrap();
     assert_eq!(serde_json::to_vec(restored.original().read()).unwrap(), bytes);
     let path = fixture.capture_directory.join(&fixture.manifest.files[0].file);
     let original = std::fs::read_to_string(&path).unwrap();
@@ -330,15 +317,9 @@ async fn cold_snapshot_reads_preserve_original_proofs_and_reject_tampered_native
     assert_ne!(changed, original);
     std::fs::write(path, changed).unwrap();
     assert!(
-        analyze(
-            &reader,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters
-            )
-        )
-        .await
-        .is_err()
+        analyze(&reader, &fixture.manifest.capture.observation_id, own_reports::performance_counters::ANALYSIS)
+            .await
+            .is_err()
     );
 }
 
@@ -348,21 +329,12 @@ async fn selected_database_counters_reuse_one_original_local_reader_and_keep_the
         let (source, rows) = database_performance_counter_evidence(case);
         let fixture = LocalCaptureFixture::snapshot(source.clone(), rows.clone()).await;
         let reader = reader(&fixture, CompletedCaptureBudget::default());
-        let result = analyze(
-            &reader,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
-        )
-        .await
-        .unwrap();
-        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::PerformanceCounters(
-            report,
-        )) = result.report()
-        else {
-            panic!()
-        };
+        let result =
+            analyze(&reader, &fixture.manifest.capture.observation_id, own_reports::performance_counters::ANALYSIS)
+                .await
+                .unwrap();
+        let LocalSnapshotReport::Engine(report) = result.report() else { panic!() };
+        let report = own_reports::performance_counters::only(report);
         assert_eq!(&result.original().read().description, &source);
         assert_eq!(result.original().read().observations.len(), rows.len());
         assert_eq!(report.database.as_deref(), Some("shop"));
@@ -372,10 +344,8 @@ async fn selected_database_counters_reuse_one_original_local_reader_and_keep_the
         assert!(result.original().read().is_valid());
         assert_eq!(fixture.manifest.source_queries, 0);
         for other in [
-            LocalCaptureAnalysisKind::Storage,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
-            ),
+            own_reports::storage::ANALYSIS,
+            own_reports::database_properties::ANALYSIS,
             LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
         ] {
             assert_eq!(
@@ -404,12 +374,12 @@ async fn local_storage_file_summary_reuses_one_original_and_keeps_independent_lo
         let result = analyze(
             &reader(&fixture, CompletedCaptureBudget { max_bytes: bytes, ..Default::default() }),
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Storage,
+            own_reports::storage::ANALYSIS,
         )
         .await
         .unwrap();
-        let LocalSnapshotReport::Storage(report) = result.report() else { unreachable!() };
-        assert_storage_file_summary(report, case);
+        let LocalSnapshotReport::Engine(report) = result.report() else { unreachable!() };
+        assert_storage_file_summary(own_reports::storage::only(report), case);
         assert_eq!(result.original().bytes_read(), bytes);
         assert_eq!(result.original().read().description, source);
         assert_eq!(fixture.manifest.source_queries, 0);

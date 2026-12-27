@@ -90,6 +90,7 @@ pub async fn read<R: SqlServerSession>(
         source: crate::read_sources::query_store::QUERY_STORE.id.into(),
         observed_at,
         metadata_from,
+        records: settings.records_now(),
         intervals,
         next_cursor,
     };

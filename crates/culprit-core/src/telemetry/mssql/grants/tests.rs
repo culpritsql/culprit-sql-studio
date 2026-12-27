@@ -25,6 +25,7 @@ fn row(generation: &str) -> StatementGrantStatistics {
     StatementGrantStatistics {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x0102".into(),
                 sql_handle: "0x0304".into(),
                 statement_start_bytes: 0,
@@ -79,14 +80,18 @@ fn read() -> StatementGrantSnapshot {
                 }),
                 epoch: Some("native-process-1".into()),
             },
-            source: crate::source_id::GRANTS.into(),
+            source: culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
                 observed_from: "2020-01-01T06:02:00Z".into(),
                 observed_until: "2020-01-01T06:02:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::observed(crate::source_id::GRANTS.into(), 1, false)],
+                sources: vec![StateSourceCoverage::observed(
+                    culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
+                    1,
+                    false,
+                )],
             }),
         },
         observations: vec![row("1")],
@@ -104,17 +109,17 @@ fn header(read: &mut StatementGrantSnapshot) -> &mut StateSnapshotDescription {
 fn cache_grants_keep_native_identity_independent_of_current_values_and_observation_limits_are_explicit() {
     let mut identity = row("1").context.identity;
     assert!(identity.is_valid());
-    let original = identity.key().unwrap();
+    let original = identity.row_name().unwrap().into_text();
     let mut equivalent = identity.clone();
     equivalent.created_without_offset = "2020-01-01T10:00:00.003".into();
     equivalent.plan_generation = "01".into();
-    assert_eq!(equivalent.key().unwrap(), original);
+    assert_eq!(equivalent.row_name().unwrap().into_text(), original);
     equivalent.plan_handle = "0xAABB".into();
-    let upper = equivalent.key().unwrap();
+    let upper = equivalent.row_name().unwrap().into_text();
     equivalent.plan_handle = "0xaabb".into();
-    assert_eq!(equivalent.key().unwrap(), upper);
+    assert_eq!(equivalent.row_name().unwrap().into_text(), upper);
     identity.plan_generation = "2".into();
-    assert_ne!(identity.key().unwrap(), original);
+    assert_ne!(identity.row_name().unwrap().into_text(), original);
     identity.statement_start_bytes = 3;
     assert!(!identity.is_valid(), "UTF-16 offsets are byte pairs");
     let mut budget = CollectionBudget::upper_limits();
@@ -267,7 +272,10 @@ fn target_member_contradictions_and_unqualified_complete_scope_cannot_authorize_
             "target-partition" => invalid.description.partition = SourcePartition::Target,
             _ => {
                 invalid.description.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
-                header(&mut invalid).sources[0] = StateSourceCoverage::collected(crate::source_id::GRANTS.into(), 1);
+                header(&mut invalid).sources[0] = StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
+                    1,
+                );
             }
         }
         assert!(!invalid.is_valid(), "{problem}");
@@ -328,7 +336,11 @@ fn empty_statement_grants_still_require_the_native_reader_after_header_relabelli
     empty.observations.clear();
     let snapshot = header(&mut empty);
     snapshot.records = 0;
-    snapshot.sources = vec![StateSourceCoverage::observed(crate::source_id::GRANTS.into(), 0, false)];
+    snapshot.sources = vec![StateSourceCoverage::observed(
+        culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
+        0,
+        false,
+    )];
     assert!(OwnerVisitor::walk(&empty, &mut |id| id == &MSSQL).is_ok());
 
     header(&mut empty).dataset = SnapshotDataset::Operational;
@@ -380,7 +392,7 @@ fn statement_grant_points_require_the_same_dataset_and_native_source_as_their_sn
     let roster = culprit_portable_roster::builtin_roster();
     let engine = crate::test_support::engine(&roster, &read.description.target.engine());
     let grant = read.observations[0].clone();
-    let key = grant.context.identity.key().unwrap();
+    let key = grant.context.identity.row_name().unwrap().into_text();
     let point = |source: &str| {
         TelemetryRecord::Operational(crate::Observation::engine_sample(
             source,
@@ -388,7 +400,7 @@ fn statement_grant_points_require_the_same_dataset_and_native_source_as_their_sn
             crate::facts::MssqlFact::MssqlStatementGrants(Box::new(grant.clone())).into(),
         ))
     };
-    let record = point(crate::source_id::GRANTS);
+    let record = point(culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id);
     record
         .clone()
         .into_export(&read.description, engine.spec())

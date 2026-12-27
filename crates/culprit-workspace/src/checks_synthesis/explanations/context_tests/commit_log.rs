@@ -10,9 +10,7 @@ use culprit_model::{
     MeasurementScope,
     coverage::{SourceState, StateSourceCoverage},
     derived_diagnosis::DerivedAttributionStatus,
-    key,
-    plan::{DefinitionPayload, PayloadUnavailable},
-    t,
+    key, t,
     time::ObservationBounds,
 };
 use culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
@@ -22,8 +20,14 @@ use culprit_protocol::reports::commit_pipeline::{
 };
 use culprit_protocol::{
     ActivityCondition, ActivityWaitClass, CollectionTarget, DiagnosticLifecycle, LocalResourceReadScope,
-    NativeSourceReadScope, collector_fleet::ActivityPolicy,
+    collector_fleet::ActivityPolicy, derived_diagnosis::participants::DerivedParticipantStatement,
 };
+
+/// It ran nothing any more when somebody looked, so its statement is only the last one.
+fn ran_before(producer: &DerivedParticipant) -> bool {
+    !producer.statements.is_empty()
+        && producer.statements.iter().all(|known| matches!(known, DerivedParticipantStatement::Previous { .. }))
+}
 
 async fn captures(case: Case, sequence: u64) -> Vec<EvidenceCapture> {
     let mut captures = Vec::new();
@@ -56,11 +60,12 @@ fn observe(capture: &EvidenceCapture, previous: Option<&DiagnosticCheckpoint>) -
             DiagnosticActivityRow { reference, observation }
         })
         .collect::<Vec<_>>();
+    let earlier = a_second_earlier(original.source(), original.original());
     observe_diagnostic_activity(
         original.source(),
         original.original(),
         &rows,
-        previous,
+        previous.or(Some(&earlier)),
         &ActivityPolicy::default(),
         "2020-01-01T12:00:10Z",
     )
@@ -99,7 +104,7 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
         let original = capture.verified_original().unwrap();
         let raw = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap().into_read();
         let read = StorageRead::from_source(original.source(), &raw.observations, true).unwrap();
-        let summary = culprit_core::analysis::storage::explain(&read).unwrap().file_summary.unwrap();
+        let summary = culprit_mssql::resources::space::report::explain(&read).unwrap().file_summary.unwrap();
         assert_eq!(summary.source_state, SourceState::Collected, "each original census is coherent before comparison");
         assert_eq!(summary.log_file_count, Some(1));
         let at = if index == 0 { "2020-01-01T12:00:00.5Z" } else { "2020-01-01T12:00:02.5Z" };
@@ -139,22 +144,18 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
     let output = project(&selected, vec![]).unwrap();
     output.validate().unwrap();
     let incident = &output.incidents[0];
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert!(incident.culprit_queries.is_empty());
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert_eq!(incident.candidate_queries.len(), 1);
-    let candidate = &incident.candidate_queries[0];
+    assert_eq!(incident.with(Role::Affected).len(), 1);
+    // The server measured that its transaction wrote log. Which of its statements did isn't known.
+    assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
+    let producer = incident.only(Role::Contributor);
     assert!(
-        matches!(&candidate.identity, Some(DerivedQueryIdentity::Activity { actor, statement: None }) if actor.request.is_none() && actor.transaction.as_deref()==Some("900"))
+        matches!(&producer.actor, Some(DerivedActor::Activity(actor)) if actor.request.is_none() && actor.transaction.as_deref()==Some("900"))
     );
-    assert!(matches!(candidate.sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
-    assert_eq!(candidate.evidence.len(), 3);
-    assert_eq!(
-        candidate.caller.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(),
-        Some("native-log-producer")
-    );
+    assert!(ran_before(producer) && incident.blames_no_statement());
+    assert_eq!(producer.receipts().count(), 3);
+    assert_eq!(producer.client.as_ref().unwrap().application.as_deref(), Some("native-log-producer"));
     assert!(!serde_json::to_string(incident).unwrap().contains("commit-private-canary"));
-    assert!(incident.mechanism.as_deref().unwrap().contains("flush"));
+    assert!(incident.claimed().contains("flush"));
 }
 
 #[tokio::test]
@@ -287,6 +288,104 @@ async fn commit_context_requires_each_selected_stream_and_its_declared_native_po
     assert!(accepted.is_empty(), "accepted invalid commit stream declarations {accepted:?}");
 }
 
+/// The only answer that judges by the counters of one database is the one about the log. Refusing to answer is right
+/// here. An answer without these counters would read as if the log had written nothing.
+#[tokio::test]
+async fn counters_of_a_database_that_do_not_hold_up_give_no_answer_about_the_log() {
+    use crate::capture_fixtures::performance_counters::database::{
+        DatabasePerformanceCounterCase as Counters, database_performance_counter_evidence,
+    };
+    use culprit_core::analysis::commit_pipeline::explain_in;
+    use culprit_core::{facts::MssqlFact, telemetry::SourceObservation};
+
+    let written = |report: &CommitPipelineReport| {
+        report.facts.iter().any(|fact| {
+            matches!(fact, CommitPipelineFact::Counters { values, .. }
+                if values.iter().any(|value| value.kind == CommitPipelineCounterKind::WrittenBytes))
+        })
+    };
+    for (index, case) in [Counters::Exact, Counters::Denied].into_iter().enumerate() {
+        let sequence = 1_184_900 + index as u64 * 10;
+        let (counters, rows) = database_performance_counter_evidence(case);
+        // Both reads are about the same database of the same instance.
+        let mut waits = commit_pipeline_fixture(Case::SingleLifetime).originals.remove(0);
+        waits.source.target = counters.target.clone();
+        waits.source.partition = counters.partition.clone();
+        let SourceObservation::Activity { snapshot, .. } = &mut waits.source.observation else { panic!("a poll") };
+        snapshot.epoch = counters.partition.native_epoch().map(str::to_owned);
+        let name = counters.target.database().unwrap().database.clone();
+        for row in &mut waits.records {
+            let TelemetryRecord::Activity(row) = row else { panic!("only requests") };
+            row.database = Some(name.clone());
+        }
+        let waits = Box::pin(retained(waits.source, waits.records, sequence)).await;
+        let counters = Box::pin(retained(counters, rows, sequence + 1)).await;
+        let waits = waits.verified_original().unwrap();
+        let counters = counters.verified_original().unwrap();
+        let access = culprit_model::engine_access::EngineAccess::admitted(crate::fixture_admission::fixture_engine(
+            waits.source().target.engine(),
+        ));
+        let reference = waits.reference(0).unwrap();
+        let answer = |counters: &NativeProjection<'_>| explain_in(&[&waits, counters], &reference, access);
+
+        let report = answer(&counters).unwrap();
+        assert_eq!(report.stage, Some(CommitPipelineStage::LocalLogFlush));
+        assert_eq!(written(&report), case == Counters::Exact);
+        let read = report.inputs.iter().find(|input| input.original == *counters.original()).unwrap();
+        assert_eq!(read.binding, CommitPipelineContextBinding::SameNativeOwner);
+        if case == Counters::Denied {
+            // Nobody has to guess why no counter is there.
+            assert_eq!(read.sources[0].state, SourceState::Unavailable);
+            continue;
+        }
+        let mut foreign = counters.source().clone();
+        let SourceObservation::Snapshot {
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::DatabasePerformanceCountersScope {
+                    native_database,
+                    ..
+                })),
+            ..
+        } = &mut foreign.observation
+        else {
+            panic!("these counters name their database")
+        };
+        native_database.id = "8".into();
+        let mut of_another_database = counters.clone();
+        of_another_database.source = &foreign;
+        assert!(answer(&of_another_database).is_err());
+        let mut with_another_body = counters.clone();
+        replace_first_payload_digest(&mut with_another_body, digest(b"another-body"));
+        assert!(answer(&with_another_body).is_err());
+    }
+}
+
+/// One of the reads about the log is broken. The others say what they would say without it.
+#[tokio::test]
+async fn a_broken_read_of_the_log_costs_the_incident_only_what_that_one_knew() {
+    let captures = captures(Case::Exact, 1_184_700).await;
+    let originals: Vec<_> = captures.iter().map(|capture| capture.verified_original().unwrap()).collect();
+    let episode = log_episode(&observe(&captures[0], None));
+    let said = |originals: &[NativeProjection<'_>]| {
+        let borrowed: Vec<_> = originals.iter().collect();
+        let explanations = IncidentExplanations::new(&borrowed);
+        explanations.from_what_is_usable(&episode, crate::fixture_admission::fixture_roster()).unwrap()
+    };
+    assert!(said(&originals).1.is_empty());
+    for index in 1..originals.len() {
+        let mut broken = originals.clone();
+        let [(_, count)] = broken[index].streams.as_mut_slice() else { panic!("one stream") };
+        *count += 1;
+        let (mut answer, refused) = said(&broken);
+        let [reason] = refused.as_slice() else { panic!("{index}: {refused:?}") };
+        let named = CasePart::Log.missing(reason);
+        assert!(answer.explanation.limitations.contains(&named), "{index}: {:?}", answer.explanation.limitations);
+        answer.explanation.limitations.retain(|limit| *limit != named);
+        broken.remove(index);
+        assert_eq!(answer, said(&broken).0, "{index}");
+    }
+}
+
 fn read_gap(original: &NativeProjection<'_>) -> [culprit_protocol::EvidenceGap; 1] {
     [culprit_protocol::EvidenceGap {
         stream: original.selected_streams().next(),
@@ -307,21 +406,18 @@ async fn commit_incident_rejects_another_frames_receipts_for_the_same_waiter_and
     use culprit_checks::views::commit_pipeline::incident;
     use culprit_core::evidence::NativeRange;
     use culprit_evidence::original_projection::activity::RecordedActivity;
-    use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 
     let selected = captures(Case::Exact, 1_184_600).await;
     let other = captures(Case::Exact, 1_184_650).await;
     let original = selected[0].verified_original().unwrap();
     let activity = RecordedActivity::bind::<NativeRange>(&original, TelemetryRecord::activity_observation).unwrap();
     let frame = activity.frame().unwrap();
-    let project = |report| -> culprit_model::Result<IncidentExplanation<culprit_core::DerivedIncidentQuery>> {
-        incident(report, &frame)
-    };
+    let project = |report| incident(report, &frame);
     let mut report = explain(&selected);
     let mut foreign = explain(&other);
     let accepted = project(report.clone()).unwrap();
-    assert_eq!(accepted.affected.len(), 1);
-    assert_eq!(accepted.candidates.len(), 1);
+    assert_eq!(accepted.with(Role::Affected).len(), 1);
+    assert_eq!(accepted.with(Role::Contributor).len(), 1);
     assert_eq!(report.actor, foreign.actor);
     assert_ne!(report.original, foreign.original);
     assert!(project(foreign.clone()).is_err());
@@ -368,10 +464,10 @@ async fn commit_wait_authority_requires_the_exact_primary_receipt_and_complete_a
 
     original.gaps = &[];
     let mut changed = reference.clone();
-    changed.payload_sha256 = digest(b"another-original-activity-body");
+    changed.payload_sha256 = digest(b"another-original-activity-body").into();
     assert!(changed.is_valid());
     assert!(explain_in(&[&original], &changed, access).is_err());
-    replace_first_payload_digest(&mut original, changed.payload_sha256.clone());
+    replace_first_payload_digest(&mut original, changed.payload_sha256.as_str().into());
     assert!(explain_in(&[&original], &changed, access).is_err());
 }
 
@@ -423,7 +519,7 @@ async fn local_recovery_epoch_supports_exact_endpoint_differences_without_a_glob
         let initial = originals[0].source().activity_read_context().unwrap();
         assert!(initial.has_qualified_local_owner());
         assert!(LocalResourceReadScope::from_context(&initial).is_ok());
-        assert!(NativeSourceReadScope::from_context(&initial).is_err());
+        assert!(!SourcePartition::Target.identifies_database(&initial.target));
         let report = explain(&originals);
         assert_eq!(transaction_count(&report), if case == Case::Exact { 1 } else { 0 }, "{case:?}");
         let allocation = matches!(case, Case::Exact | Case::ReusedTransaction | Case::UnknownRole | Case::ChangedRole);
@@ -437,13 +533,8 @@ async fn local_recovery_epoch_supports_exact_endpoint_differences_without_a_glob
             let diagnosis = project(&selected, vec![]).unwrap();
             diagnosis.validate().unwrap();
             let incident = &diagnosis.incidents[0];
-            assert_eq!(incident.affected_queries.len(), 1);
-            assert_eq!(incident.candidate_queries.len(), 1);
-            assert!(incident.culprit_queries.is_empty());
-            assert!(matches!(
-                incident.candidate_queries[0].sql,
-                DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
-            ));
+            assert_eq!(incident.with(Role::Affected).len(), 1);
+            assert!(ran_before(incident.only(Role::Contributor)) && incident.blames_no_statement());
         }
     }
 }
@@ -484,14 +575,14 @@ async fn resolved_log_incident_retains_the_original_wait_and_candidates_without_
     let output = project(&selected, vec![]).unwrap();
     let incident = &output.incidents[0];
     assert_eq!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(incident.affected_queries[0].evidence[0], episode.first);
-    assert_eq!(incident.candidate_queries.len(), 1);
-    assert!(incident.culprit_queries.is_empty());
+    assert!(incident.only(Role::Affected).receipts().any(|receipt| *receipt == episode.first));
+    assert_eq!(incident.with(Role::Contributor).len(), 1);
+    assert!(incident.blames_no_statement());
 }
 
 #[tokio::test]
 async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_boundaries_reach_gold_honestly() {
-    // 1. Every MSSQL commit-stage hop produces its exact per-hop Gold mechanism & action without inventing culprits
+    // 1. Every MSSQL commit-stage hop produces its exact per-hop Gold mechanism & action without blaming a statement
     // or diagnosing a zero-initialization freeze from <= 64 MiB log allocation growth.
     for (idx, (native_wait, wait_class, expected_stage, expected_mech_key, expected_action_key)) in [
         (
@@ -617,22 +708,24 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let out = project(&selected, vec![]).unwrap();
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty(), "{native_wait}");
-        assert!(
-            inc.mechanism.as_deref().unwrap().contains(&culprit_model::i18n::t(expected_mech_key, &[])),
-            "{native_wait}"
-        );
+        assert!(inc.blames_no_statement(), "{native_wait}");
+        assert!(inc.claimed().contains(&culprit_model::i18n::t(expected_mech_key, &[])), "{native_wait}");
         assert!(inc.developer_action.contains(&culprit_model::i18n::t(expected_action_key, &[])), "{native_wait}");
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.io")));
-        assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.configuration")));
+        assert!(
+            inc.entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == t!("view.commit_pipeline.context.configuration_limit"))
+        );
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.context.hyperscale")));
         // Instant log initialization boundary: <= 64 MiB growth (131,072 bytes here) never diagnoses a zero-init freeze.
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.growth")));
-        assert!(!inc.mechanism.as_deref().unwrap().to_ascii_lowercase().contains("zero-init"));
+        assert!(!inc.claimed().to_ascii_lowercase().contains("zero-init"));
     }
 
     // 2. Every PostgreSQL commit-stage hop (WALWrite, WALSync, WALInitWrite, WALInitSync, IPC: SyncRep)
-    // maps to its distinct Gold stage mechanism and action while keeping culprits empty.
+    // maps to its distinct Gold stage mechanism and action while blaming no statement.
     for (idx, (native_wait, expected_stage, expected_mech_key, expected_action_key)) in [
         (
             "IO: WALWrite",
@@ -671,7 +764,7 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let mut fixture = commit_pipeline_fixture(Case::Postgres18);
         {
             let TelemetryRecord::Activity(actor) = &mut fixture.originals[0].records[0] else { panic!() };
-            actor.elapsed_ms = Some(culprit_model::Counter::new(100_000));
+            actor.elapsed_ms = Some(culprit_model::Counter::new(400_000));
             actor.wait.as_mut().unwrap().native_type = Some(native_wait.into());
         }
         let seq_base = 1_191_000 + (idx as u64) * 10;
@@ -687,11 +780,8 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let out = project(&selected, vec![]).unwrap();
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty(), "{native_wait}");
-        assert!(
-            inc.mechanism.as_deref().unwrap().contains(&culprit_model::i18n::t(expected_mech_key, &[])),
-            "{native_wait}"
-        );
+        assert!(inc.blames_no_statement(), "{native_wait}");
+        assert!(inc.claimed().contains(&culprit_model::i18n::t(expected_mech_key, &[])), "{native_wait}");
         assert!(inc.developer_action.contains(&culprit_model::i18n::t(expected_action_key, &[])), "{native_wait}");
     }
 }

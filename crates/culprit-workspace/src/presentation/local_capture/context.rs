@@ -1,5 +1,5 @@
 //! Compact database-reported context. Callers supply the existing typed relationship; names never establish owners.
-use crate::presentation::local_capture::participant_for_with;
+use culprit_check_kit::presentation::participant::participant_for_with;
 use culprit_core::telemetry::ActivityFrameEvidence;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{ActivityKey, error::Result, error_detail::DeliveryProblem};

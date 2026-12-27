@@ -2,12 +2,14 @@
 #[cfg(test)]
 export_bindings!(ReplicationFact, ReplicationObservation,);
 
-use super::{CollectionDescription, Deserialize, Result, Serialize, TS};
+use super::{CollectionDescription, Deserialize, Serialize, TS};
+use crate::engines::replication;
+use crate::facts::EngineFact;
 use crate::telemetry::valid_key;
-use culprit_model::native_counters::NativeCounterSet;
 
+use culprit_check_kit::own_replication::ReplicationRow;
 use culprit_model::EngineId;
-use culprit_mssql::replication::samples::Sample;
+use culprit_protocol::NativeReadContext;
 
 use culprit_model::replication::NativeReplicationSample;
 
@@ -16,33 +18,27 @@ use culprit_model::replication::NativeReplicationSample;
 #[derive(culprit_model::EngineOwners)]
 pub enum ReplicationFact {
     Native(Box<NativeReplicationSample>),
-    Engine(crate::facts::EngineFact),
+    Engine(EngineFact),
 }
 impl ReplicationFact {
-    pub(crate) fn owner_sample(&self) -> Option<Sample<'_>> {
+    /// What a row that only one engine has says about itself. `None` for a row in the shared form.
+    pub(crate) fn of_own_row<T>(&self, answer: impl FnOnce(&dyn ReplicationRow) -> T) -> Option<T> {
         let Self::Engine(fact) = self else { return None };
-        fact.replication_sample()
+        fact.of_replication_row(answer)
     }
 
     pub fn key(&self) -> String {
         match self {
             Self::Native(row) => row.key.clone(),
-            Self::Engine(_) => self.owner_sample().map(Sample::key).unwrap_or_default(),
+            Self::Engine(_) => self.of_own_row(|row| row.key()).unwrap_or_default(),
         }
     }
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Native(row) => row.is_valid(),
-            Self::Engine(_) => self.owner_sample().is_some_and(Sample::is_valid),
+            Self::Engine(_) => self.of_own_row(|row| row.is_valid()).unwrap_or(false),
         }
     }
-}
-
-/// Attach the native channel's measured counters to the common retained record tag.
-pub fn mysql_channel_observation(measurements: NativeCounterSet) -> Result<ReplicationObservation> {
-    let source = culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE.into();
-    let fact = ReplicationFact::Native(Box::new(NativeReplicationSample::new(measurements)?));
-    Ok(ReplicationObservation { source, fact })
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -65,38 +61,44 @@ impl ReplicationObservation {
         &self,
         visitor: &mut culprit_model::OwnerVisitor<'_, EngineId>,
     ) -> culprit_model::OwnerWalkResult {
-        if let Some(owner) = <dyn crate::NativeReplication>::view_owner(&self.source)? {
+        if let Some(owner) = replication::view_owner(&self.source)? {
             visitor.claim(&owner)?;
         }
         Ok(())
     }
 
     pub fn is_valid(&self) -> bool {
-        let Ok(owner) = <dyn crate::NativeReplication>::view_owner(&self.source) else { return false };
+        let Ok(owner) = replication::view_owner(&self.source) else { return false };
         valid_key(&self.source)
             && self.fact.is_valid()
-            && match self.fact.owner_sample() {
-                Some(sample) => {
-                    sample.accepts_source(&self.source)
+            && match self.fact.of_own_row(|row| row.accepts_source(&self.source)) {
+                Some(accepted) => {
+                    accepted
                         && owner
                             .is_none_or(|engine| culprit_protocol::require_capture_owner(&self.fact, &engine).is_ok())
                 }
-                None => !<dyn crate::NativeReplication>::requires_native_fact(&self.source),
+                None => !replication::requires_own_fact(&self.source),
             }
     }
 
-    pub(super) fn topology_sample(&self) -> Option<Sample<'_>> {
-        self.fact.owner_sample().filter(|sample| sample.requires_topology())
+    /// Whether it says nothing without the member of the server that answered.
+    pub(super) fn needs_member(&self) -> bool {
+        self.fact.of_own_row(|row| row.needs_member()).unwrap_or(false)
+    }
+
+    pub(super) fn was_given_by(&self, member: &EngineFact, context: &NativeReadContext) -> bool {
+        let ReplicationFact::Engine(fact) = &self.fact else { return false };
+        fact.was_given_by(member, context)
     }
 
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         if !self.is_valid() || culprit_protocol::require_capture_owner(self, &source.target.engine()).is_err() {
             return false;
         }
-        let Some(sample) = self.topology_sample() else {
+        if !self.needs_member() {
             return true;
-        };
-        let Ok(Some(scope)) = source.replication_topology_scope() else { return false };
-        source.snapshot_read_context().is_ok_and(|context| sample.matches_topology_read(scope, &context))
+        }
+        let Ok(Some(member)) = source.answering_member() else { return false };
+        source.snapshot_read_context().is_ok_and(|context| self.was_given_by(member, &context))
     }
 }

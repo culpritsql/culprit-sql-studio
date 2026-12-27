@@ -30,7 +30,7 @@ use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::row::{NativeRow, integer, text, valid_counter};
+use crate::row::{NativeRow, text, valid_counter};
 
 pub use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
@@ -58,7 +58,7 @@ impl CatalogScope {
 }
 
 pub fn object_identity(row: &NativeRow, object: &str, clock: &str) -> Result<MssqlObjectIdentity> {
-    let narrow = |column| crate::row::narrow::<u32>(integer(row, column)?);
+    let narrow = |column| crate::row::code::<u32>(row, column);
     Ok(MssqlObjectIdentity {
         database_id: narrow("database_id")?,
         object_id: narrow(object)?,

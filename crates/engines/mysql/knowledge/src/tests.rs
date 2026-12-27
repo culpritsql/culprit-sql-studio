@@ -7,7 +7,7 @@ use culprit_protocol::{CollectionBudget, CollectionDescriptionFields, Observatio
 
 use crate::{
     ID, catalog, checks, jobs, operations,
-    reads::{self, Availability, AvailabilityRule, Flavor, ServerFeatures},
+    reads::{self, Availability, AvailabilityRule, Flavor, ServerFeatures, session::Value},
     workload,
 };
 
@@ -38,7 +38,11 @@ fn the_scan_reports_the_existing_coverage_names() {
             "live_locks",
             "metadata_locks",
             "workload",
+            "sample-statements",
             "tables",
+            "table-writes",
+            "full-scans",
+            "innodb-statistics",
             "columns",
             "indexes",
             "foreign_keys",
@@ -47,16 +51,25 @@ fn the_scan_reports_the_existing_coverage_names() {
             "global status",
             "running-statements",
             "connection-limit",
+            "own-sessions",
+            "connection-peak",
             "undo-history",
             "open transactions",
             "signals",
             "query errors",
+            "error-codes",
             "histograms",
             "triggers",
+            "routines",
             "partitions",
             "file latency",
             "connections",
             "server variables",
+            "audit-trail",
+            "server-start",
+            "platform",
+            "server-role",
+            "userstat",
             "replication",
         ]
     );
@@ -83,6 +96,56 @@ fn availability_uses_the_native_product_and_version() {
     assert_eq!(operations::replication_query(Flavor::Mysql, "8.0.21"), "SHOW SLAVE STATUS");
     assert_eq!(operations::replication_query(Flavor::Mysql, "8.0.22"), "SHOW REPLICA STATUS");
     assert_eq!(operations::replication_query(Flavor::Mariadb, "5.5.5-10.5.1-MariaDB"), "SHOW ALL REPLICAS STATUS");
+}
+
+/// A join by the exact name alone uses no key, so the server would compare each table with all others.
+#[test]
+fn a_read_of_two_views_lists_the_tables_of_one_of_them_first() {
+    let statements = [
+        catalog::INNODB_LEAVES.into(),
+        catalog::AUTO_INCREMENT_QUERY.into(),
+        catalog::tables_query(),
+        catalog::foreign_keys_query(),
+    ];
+    for sql in statements {
+        assert_eq!(sql.matches("information_schema.").count(), 2, "{sql}");
+        assert_eq!(sql.matches("JOIN (SELECT DISTINCT CAST(TABLE_NAME AS BINARY) AS exact_name").count(), 1, "{sql}");
+        assert_eq!(sql.matches("exact_name = CAST(").count(), 1, "{sql}");
+        assert_eq!(catalog::schema_parameters(&sql, "Sales"), vec![Value::from("Sales"); 2], "{sql}");
+    }
+    let one = catalog::Kind::Columns.query(Flavor::Mysql, "8.4.0", 7);
+    assert_eq!(catalog::schema_parameters(&one, "Sales"), [Value::from("Sales")]);
+}
+
+/// Each view of the statement has the condition, so that the server opens no other table for any of them.
+#[test]
+fn a_part_of_a_list_names_its_tables_in_each_view_and_binds_every_name() {
+    use catalog::{Kind, OfTables};
+    let new = ["Orders".to_owned(), "a,b'?".to_owned()];
+    for flavor in [Flavor::Mysql, Flavor::Mariadb] {
+        for (kind, views) in [(Kind::Tables, 2), (Kind::Indexes, 1)] {
+            let every = kind.query(flavor, "10.6.19", 17);
+            for (of, condition, bound) in [
+                (OfTables::Every, "", vec![]),
+                (
+                    OfTables::Between("a", "b"),
+                    " AND CAST(TABLE_NAME AS BINARY) BETWEEN CAST(? AS BINARY) AND CAST(? AS BINARY)",
+                    vec![Value::from("a"), Value::from("b")],
+                ),
+                (
+                    OfTables::These(&new),
+                    " AND LOCATE(CONCAT(',', HEX(TABLE_NAME), ','), ?) > 0",
+                    vec![Value::from(",4F7264657273,612C62273F,")],
+                ),
+            ] {
+                let (sql, parameters) = of.part_of(&every, "Sales");
+                assert_eq!(sql.matches(&format!("CAST(? AS BINARY){condition}")).count(), views, "{sql}");
+                assert_eq!(sql.matches('?').count(), parameters.len(), "{sql}");
+                let once = [vec![Value::from("Sales")], bound].concat();
+                assert_eq!(parameters, vec![once; views].concat());
+            }
+        }
+    }
 }
 
 #[test]
@@ -203,6 +266,27 @@ fn scheduled_event_bounds_native_display_text_and_keeps_evidence_keys_strict() {
 }
 
 #[test]
+fn empty_digest_slots_do_not_count_toward_workload_or_its_start_time() {
+    use crate::digest_history::{DigestList, DigestOverview, LeastWork};
+    let columns = workload::known_digest_columns();
+    let overview = DigestOverview::sql(&columns);
+    assert!(overview.contains("MIN(IF(COUNT_STAR>0,FIRST_SEEN,NULL))"));
+    assert!(overview.contains("SUM(IF(DIGEST IS NULL,COUNT_STAR,0))"));
+    for sql in [
+        overview,
+        LeastWork::sql(&columns, 100),
+        workload::digest_query(&columns),
+        workload::statement_definitions_query(&columns, &DigestList::Every, 129, 1024),
+        workload::statement_counters_query(&columns, false, &DigestList::Every, 129).unwrap(),
+        workload::summary_query(&columns, 128).unwrap(),
+        crate::scan::signals::digest_errors_sql(2),
+    ] {
+        assert!(sql.contains("SCHEMA_NAME=? AND DIGEST IS NOT NULL AND COUNT_STAR>0"), "{sql}");
+    }
+    assert!(catalog::SERVER_SETS_SQL.contains("WHERE COUNT_STAR>0"));
+}
+
+#[test]
 fn native_distribution_bounds_and_population_remain_exact_and_independent() {
     let summary = workload::SummaryRow {
         schema: "orders".into(),
@@ -246,6 +330,7 @@ fn check_verdicts_require_their_native_amount_and_attribution() {
         primary_component: Some(true),
         local_state: Some("Synced".into()),
         flow_control_paused: Some(0.0),
+        ..Default::default()
     };
     assert!(checks::cluster_check_words(&quiet).is_none());
     let mut busy = quiet.clone();
@@ -262,6 +347,22 @@ fn check_verdicts_require_their_native_amount_and_attribution() {
         },
         (Severity::Medium, Actionability::NeedsAttention)
     );
+
+    let group = |members: Option<u32>| crate::galera::ClusterHealth {
+        absent_members: Some(vec![]),
+        none_to_spare: members,
+        ..Default::default()
+    };
+    assert!(checks::cluster_check_words(&group(None)).is_none());
+    for (members, title, loss) in [
+        (1, "The replication group has only one member", "If this server fails, no other member takes over."),
+        (2, "The replication group has only 2 members", "If one of them fails, the rest is no majority"),
+    ] {
+        let (words, severity, actionability) = checks::cluster_check_words(&group(Some(members))).unwrap();
+        assert_eq!((words.title.as_str(), severity), (title, Severity::Low));
+        assert_eq!(actionability, Actionability::NeedsAttention);
+        assert!(words.summary.starts_with(loss), "{}", words.summary);
+    }
 
     let query = checks::LockQuery {
         id: "q".into(),
@@ -360,6 +461,7 @@ fn group_rows_bind_the_native_observer_source_and_clock() {
         point: MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
             group_id: group.to_owned(),
             member_id: remote.to_owned(),
+            address: Some("db3:3306".to_owned()),
             observed_at: CLOCK.to_owned(),
             channel: "transactions".to_owned(),
             state: "ONLINE".to_owned(),
@@ -372,4 +474,55 @@ fn group_rows_bind_the_native_observer_source_and_clock() {
     assert_eq!(row.point.source(), operations::GROUP_MEMBERS_SOURCE);
     assert!(row.validate_for(group, remote).is_err());
     assert!(row.validate_for(remote, observer).is_err());
+}
+
+/// Without an order the server picks which rows a limit keeps, and the next capture can have other ones. Counters start
+/// with the most expensive ones.
+#[test]
+fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
+    use crate::reads::native::operational;
+    use catalog::Kind::*;
+    for (flavor, version) in [(Flavor::Mysql, "8.4.0"), (Flavor::Mariadb, "11.8.0-MariaDB")] {
+        for kind in [
+            Tables,
+            Indexes,
+            Columns,
+            ForeignKeys,
+            Checks,
+            Objects,
+            Triggers,
+            Partitions,
+            Statistics,
+            Histograms,
+            Sequences,
+        ] {
+            let sql = kind.query(flavor, version, 7);
+            assert!(sql.ends_with(" LIMIT 7") && sql.matches("ORDER BY ").count() == 1, "{sql}");
+        }
+        for kind in [operational::Kind::Waits, operational::Kind::Files, operational::Kind::Tables] {
+            let sql = kind.query(flavor, version, 7);
+            assert!(sql.contains("SUM_TIMER_WAIT DESC") && sql.ends_with("_NAME LIMIT 7"), "{sql}");
+        }
+        let transactions = operational::Kind::Transactions.query(flavor, version, 7);
+        assert!(transactions.ends_with("ORDER BY trx_started, trx_id LIMIT 7"), "the oldest ones: {transactions}");
+    }
+}
+
+/// The second of two captures left out counters or digests. Without all rows it's no end of an interval: a digest that it
+/// doesn't have can still be there, and hasn't started again when the next capture has it.
+#[test]
+fn a_capture_that_was_cut_is_not_compared_with_the_one_before() {
+    use crate::digest_history::{MYSQL_DIGEST_SOURCE, reads_digests};
+    use culprit_model::coverage::{CostliestPart, SourcePart};
+    let whole = |source: &str| StateSourceCoverage::collected(source.into(), 5);
+    let cut = |source: &str| whole(source).with_part(Some(SourcePart::FirstRows { of: None }));
+    for source in [operations::GLOBAL_STATUS, operations::INNODB_METRICS] {
+        assert!(operations::complete_counter_source(&[whole(source)], source));
+        assert!(!operations::complete_counter_source(&[cut(source)], source));
+    }
+    assert!(reads_digests(&[whole(MYSQL_DIGEST_SOURCE)]));
+    assert!(!reads_digests(&[cut(MYSQL_DIGEST_SOURCE)]));
+    // A read that chose the costliest digests ended in good order, and has exact numbers for each of them.
+    let costliest = SourcePart::Costliest(CostliestPart { read: 5, of: 9 });
+    assert!(reads_digests(&[whole(MYSQL_DIGEST_SOURCE).with_part(Some(costliest))]));
 }

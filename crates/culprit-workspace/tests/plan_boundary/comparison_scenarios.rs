@@ -332,7 +332,7 @@ PlanKind: Plan 2 is an actual plan and plan A isn't. | Compare estimates with es
 ## estimated and generic
 PlanKind: plan A is a estimated plan and Plan 2 a generic plan. | Compare estimates with estimates; actual rows and times only exist on the executed plan.
 ## estimator and parameters
-Estimator: Different cardinality estimators: version 70 in plan A, 160 in Plan 2. | SQL Server estimates rows differently per estimator version. It follows the database's compatibility level unless a hint or LEGACY_CARDINALITY_ESTIMATION overrides it, so a compatibility-level change alone can change the plan.
+Estimator: Different cardinality estimators: version 70 in plan A, 160 in Plan 2. | The server estimates rows differently per estimator version. It follows the database's compatibility level unless a hint or LEGACY_CARDINALITY_ESTIMATION overrides it, so a compatibility-level change alone can change the plan.
 Estimates: On orders, plan A expects 12 rows and Plan 2 expects 140K rows. | Different row estimates lead the optimizer to different joins and access paths. They come from different parameter values, newer statistics or a different estimator.
 Index: Different indexes on orders. | orders: plan A uses ix_status, Plan 2 uses pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## stale
@@ -430,5 +430,45 @@ Memory: Plan 2 reserves 39.1 MB of memory per run; plan A 1.0 MB. | Sorts and ha
         assert_eq!(estimate_titles(&unbounded, &unbounded).len(), 2);
         let limited = pg_actual(ran(node("Limit", NodeKind::Other, None, None, 10.0, vec![scan]), 10.0, 1.0));
         assert_eq!(estimate_titles(&limited, &limited), Vec::<String>::new());
+    }
+
+    // The plan of an insert into a table stored by columns names only a part of its memory. And what a run got can't be
+    // compared with what another plan expects to ask for.
+    #[test]
+    fn amounts_of_memory_are_compared_only_if_they_mean_the_same() {
+        use culprit_model::plan::PlanFacts;
+        let measured =
+            |kb| PlanFacts { memory_granted_kb: Some(kb), memory_desired_kb: Some(64.0), ..Default::default() };
+        let planned = |kb| PlanFacts { memory_desired_kb: Some(kb), ..Default::default() };
+        let partial = |kb| PlanFacts { memory_desired_is_partial: true, ..planned(kb) };
+        let said = |one: PlanFacts, other: PlanFacts| {
+            let [one, other] =
+                [one, other].map(|facts| plan(node("Sort", NodeKind::Sort, None, None, 12.0, vec![]), facts));
+            let diff = compare_fixture(&one, "Plan 1", &other, "Plan 2");
+            let memory = diff.scenarios.into_iter().filter(|scenario| scenario.kind == ScenarioKind::Memory);
+            memory.map(|scenario| scenario.title).collect::<Vec<_>>()
+        };
+        let more = "Plan 1 reserves 39.1 MB of memory per run; Plan 2 1.0 MB.";
+        let unlike =
+            "Plan 1 shows the 39.1 MB of memory that a run got. Plan 2 only says how much one would ask for: 1.0 MB.";
+        let not_all =
+            "Plan 1 doesn't say all of the memory that a run gets, so it can't be compared with the memory of Plan 2.";
+        for (one, other, line) in [
+            (planned(40_000.0), planned(1_024.0), Some(more)),
+            (measured(40_000.0), measured(1_024.0), Some(more)),
+            (measured(40_000.0), planned(1_024.0), Some(unlike)),
+            (partial(0.0), planned(1_024.0), Some(not_all)),
+            (partial(40_000.0), measured(1_024.0), Some(not_all)),
+            // Neither has a line that the other one lacks, or the amounts are too small to matter.
+            (partial(0.0), partial(40_000.0), None),
+            (partial(0.0), planned(0.0), None),
+            (partial(0.0), PlanFacts::default(), None),
+            (measured(1_024.0), planned(64.0), None),
+        ] {
+            assert_eq!(said(one, other), Vec::from_iter(line.map(str::to_owned)));
+        }
+        // A run always shows all of it, also if its plan names a part.
+        let run = PlanFacts { memory_granted_kb: Some(40_000.0), ..partial(0.0) };
+        assert_eq!(said(run, measured(1_024.0)), [more]);
     }
 }

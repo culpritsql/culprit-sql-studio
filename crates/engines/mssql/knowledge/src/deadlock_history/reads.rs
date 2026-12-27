@@ -3,13 +3,19 @@
 //! reads saved .xdl files; XML with a DTD is refused, so entities never resolve.
 
 pub mod capture;
+pub mod continued;
 use culprit_model::i18n::{LocalizedText, Message, MessageValue};
 use culprit_model::plan::deadlock::{Deadlock, DeadlockReport};
 use culprit_model::{MeasurementScope, Result, message, t};
-use culprit_protocol::activity::LockWait;
+use culprit_protocol::{
+    activity::{ListedLocks, LockWait},
+    read_metrics::ReadCost,
+};
 use std::convert::Infallible;
 
-use crate::row::{integer, invalid_data, text};
+use crate::activity::locks::list::{LockList, MAX_LISTED_LOCKS, if_short_enough};
+use crate::changing_modules;
+use crate::row::{integer, invalid_data, optional_integer, text};
 use crate::session::rows as query;
 use crate::session::{ReadError, SqlServerSession};
 pub mod database;
@@ -19,34 +25,63 @@ pub mod fixture;
 pub mod native;
 pub mod system_health;
 
+/// The locks that somebody still waits for.
+const LISTED_WAITS: &str = "  INSERT @waits SELECT request_session_id,request_mode,resource_type,resource_database_id,
+   resource_associated_entity_id FROM sys.dm_tran_locks WHERE request_status<>N'GRANT' AND request_session_id<>@@SPID
+   OPTION(MAXDOP 1);";
+
 /// The lock each waiting task asked for. Objects in other databases are named only for whole-object locks; row and
 /// page locks resolve through this database's partitions.
-pub const LOCK_WAITS_SQL: &str = r#"
-SELECT
-  CAST(wt.session_id AS varchar(10)) AS session_id,
-  l.request_mode AS mode,
-  l.resource_type AS resource,
-  CASE
-    WHEN l.resource_type = 'OBJECT'
-      THEN OBJECT_SCHEMA_NAME(l.resource_associated_entity_id, l.resource_database_id) + '.'
-         + OBJECT_NAME(l.resource_associated_entity_id, l.resource_database_id)
-    WHEN p.object_id IS NOT NULL THEN OBJECT_SCHEMA_NAME(p.object_id) + '.' + OBJECT_NAME(p.object_id)
-  END AS object_name,
-  i.name AS index_name
-FROM sys.dm_os_waiting_tasks wt
-JOIN sys.dm_tran_locks l ON l.lock_owner_address = wt.resource_address
-LEFT JOIN sys.partitions p
-  ON l.resource_type IN ('KEY', 'PAGE', 'RID', 'HOBT') AND l.resource_database_id = DB_ID()
- AND p.hobt_id = l.resource_associated_entity_id
-LEFT JOIN sys.indexes i ON i.object_id = p.object_id AND i.index_id = p.index_id
-WHERE wt.session_id IS NOT NULL AND wt.session_id <> @@SPID
-"#;
+///
+/// OBJECT_NAME waits while somebody changes the object, and one of them would then cost every lock of the list. So the
+/// names of this database come from sys.objects, and those of others only from objects that nobody is changing.
+///
+/// The list is read only if somebody waits. A parallel request reports that it waits for its own tasks, and one of those can
+/// wait for a lock.
+fn lock_waits_sql() -> String {
+    let named = changing_modules::named("w.database_id", "w.entity");
+    format!(
+        r#"
+DECLARE /* culprit */ @waits TABLE(session_id smallint,mode nvarchar(60),resource nvarchar(60),database_id int,entity bigint);
+DECLARE @most bigint={MAX_LISTED_LOCKS},@held bigint,@list varchar(10)='unknown';
+IF NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests WHERE session_id<>@@SPID AND(wait_type LIKE 'LCK[_]M%' OR wait_type LIKE 'CX%'))
+ SET @list='read';
+ELSE
+BEGIN
+{listed}
+END;
+{probe}SELECT /* culprit */ @list AS list,@held AS locks_held,
+ (SELECT cpu_time FROM sys.dm_exec_requests WHERE session_id=@@SPID AND request_id=CURRENT_REQUEST_ID()) AS cpu_ms,
+ CAST(w.session_id AS varchar(10)) AS session_id,w.mode,w.resource,
+ CASE WHEN w.database_id=DB_ID() THEN {name}
+  WHEN w.resource='OBJECT' AND {readable}
+  THEN OBJECT_SCHEMA_NAME(w.entity,w.database_id)+'.'+OBJECT_NAME(w.entity,w.database_id) END AS object_name,
+ i.name AS index_name
+FROM(SELECT 1 AS one) answer LEFT JOIN @waits w ON 1=1
+LEFT JOIN sys.partitions p ON w.resource IN('KEY','PAGE','RID','HOBT') AND w.database_id=DB_ID() AND p.hobt_id=w.entity
+LEFT JOIN sys.indexes i ON i.object_id=p.object_id AND i.index_id=p.index_id
+OPTION(MAXDOP 1,LOOP JOIN)"#,
+        listed = if_short_enough(LISTED_WAITS),
+        name = changing_modules::name_in_this_database!(
+            "CASE WHEN w.resource='OBJECT' THEN w.entity ELSE p.object_id END"
+        ),
+        probe = changing_modules::probe_names(
+            "SELECT w.database_id,w.entity AS object_id FROM @waits w WHERE w.resource='OBJECT' AND w.database_id<>DB_ID()"
+        ),
+        readable = changing_modules::readable(&named),
+    )
+}
 
-pub async fn lock_waits(client: &mut impl SqlServerSession) -> Result<Vec<LockWait<Infallible>>> {
-    let rows = query(client, LOCK_WAITS_SQL).await?;
+pub async fn lock_waits(client: &mut impl SqlServerSession) -> Result<ListedLocks<Infallible>> {
+    let rows = query(client, &lock_waits_sql()).await?;
+    let first = rows.first().ok_or_else(invalid_data)?;
+    LockList::read(first)?.require()?;
+    let cpu_ms = optional_integer(first, "cpu_ms")?.and_then(|ms| u64::try_from(ms).ok());
+    let cost = ReadCost { statements: 1, cpu_ms, ..Default::default() };
     let mut out: Vec<LockWait<Infallible>> = Vec::new();
     for r in rows {
-        let session = r.string("session_id");
+        // The one row that says that nobody waits.
+        let Some(session) = r.str("session_id") else { continue };
         // A parallel request has one waiting task per thread; one lock per session is enough to explain it.
         if out.iter().any(|l| l.session == session) {
             continue;
@@ -60,7 +95,7 @@ pub async fn lock_waits(client: &mut impl SqlServerSession) -> Result<Vec<LockWa
             native: None,
         });
     }
-    Ok(out)
+    Ok(ListedLocks { waits: out, cost })
 }
 
 const READ_LIMIT: usize = 50;
@@ -80,9 +115,10 @@ pub fn system_health_files() -> String {
     t!("provider.mssql.deadlocks.origin")
 }
 
-/// Retained deadlocks in the last `since_hours`. SQL Server needs an absolute configured system_health file path;
-/// Azure SQL Database uses its explicit database event session. Unavailable configuration remains a note and unknown
-/// scope, without a runtime-target or server ring fallback. Neither source proves a complete retention horizon.
+/// Retained deadlocks in the last `since_hours`. SQL Server needs one system_health file, configured by its name
+/// or by its full path; Azure SQL Database uses its explicit database event session. Unavailable configuration remains
+/// a note and unknown scope, without a runtime-target or server ring fallback. Neither source proves a complete
+/// retention horizon.
 pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result<DeadlockReport> {
     const MIN_RECENT_HOURS: f64 = 1.0;
     const MAX_RECENT_HOURS: f64 = 24.0 * 30.0;

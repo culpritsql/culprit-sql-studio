@@ -167,8 +167,9 @@ fn binary_xel_and_exported_xml_produce_identical_normalized_observations_and_dea
     assert_eq!(xel_graph.source, "supplied-extended-events-xel");
     assert_eq!(xml_graph.source, "supplied-extended-events-xml");
     xel_graph.source = xml_graph.source.clone();
-    xel_graph.id = xml_graph.id.clone();
     assert_eq!(xel_graph, xml_graph);
+    let saved = super::super::deadlocks::parse_deadlock_xml(&deadlock_xml, "pasted").unwrap();
+    assert_eq!(saved[0].id, xml_graph.id);
 }
 
 #[test]

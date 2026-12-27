@@ -94,7 +94,10 @@ fn recompiled_entries_and_culprit_provenance_keep_native_ownership() {
         &[("plan_generation_num", Val::Int(2)), ("text_prefix", Val::Text("SELECT /* culprit */ 1".into()))],
     ))
     .unwrap();
-    assert_ne!(first.context.identity.key().unwrap(), second.context.identity.key().unwrap());
+    assert_ne!(
+        first.context.identity.row_name().unwrap().into_text(),
+        second.context.identity.row_name().unwrap().into_text()
+    );
     assert_eq!(second.context.origin, StatementOrigin::Culprit);
     assert!(second.counters.contains_key(&CachedRuntimeMetric::Rows));
 }

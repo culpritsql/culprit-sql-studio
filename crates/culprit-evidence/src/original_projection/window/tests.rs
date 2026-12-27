@@ -170,7 +170,7 @@ fn section_identity_binds_exact_receipts_and_records_both_uncovered_native_edges
         assert_eq!(population, &Unpartitioned);
         assert_eq!((window.from.as_str(), window.until.as_str()), (from, until));
     }
-    inputs[1].original.manifest_sha256 = "c".repeat(64);
+    inputs[1].original.manifest_sha256 = "c".repeat(64).into();
     let revised = SectionIdentity::from_inputs(Unpartitioned, &inputs, &[]).unwrap();
     assert_ne!(identity.analysis_key, revised.analysis_key);
     assert_ne!(id, revised.analysis_id(&provenance, RULES_VERSION, &window(), &mut Vec::new()).unwrap());

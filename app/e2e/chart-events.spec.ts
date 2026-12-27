@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { openConnection, waitForReport } from "./demo";
 
 test("clustered database changes fit the window and can be read from first to last", async ({ page }, info) => {
@@ -64,4 +64,27 @@ test("clustered database changes fit the window and can be read from first to la
     const { getState } = await import(path) as typeof import("../src/lib/store");
     return getState().changes?.since;
   })).toBe(new Date(since).toISOString());
+});
+
+test("both charts of the database's time say below them what the cloud didn't measure", async ({ page }) => {
+  const note = "The cloud returned no data points for write IOPS.";
+  await openConnection(page, "mssql-demo");
+  await waitForReport(page);
+  await page.evaluate(async (note) => {
+    const apiPath = "/src/lib/api.ts", eventsPath = "/src/lib/events.ts";
+    const { api } = await import(apiPath) as typeof import("../src/lib/api");
+    const { eventsChanged } = await import(eventsPath) as typeof import("../src/lib/events");
+    (await api()).events = async ({ name: connection }, req) => ({
+      connection, start: req.start!, end: req.end!, events: [], notes: req.cloud ? [note] : [],
+    });
+    eventsChanged();
+  }, note);
+  const saysSo = async (chart: Locator) => {
+    await chart.locator(".about-fold > summary").click();
+    await expect(chart.getByText(note)).toBeVisible();
+  };
+  await saysSo(page.locator(".dash-chart"));
+  await page.keyboard.press("2");
+  await page.locator(".ov-trend > summary").click();
+  await saysSo(page.locator(".ov-trend"));
 });

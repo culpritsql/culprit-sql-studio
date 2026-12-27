@@ -1,19 +1,23 @@
 //! Structural views of already authenticated native evidence for read-only replay.
 //! Bindings have no reader or credential access. Warehouse owns every selection and read budget.
-use crate::analytical::{evidence::EvidenceCapture, publication::PublishedSource};
+use crate::analytical::{
+    evidence::EvidenceCapture,
+    publication::PublishedSource,
+    ranked_answers::{AnalysisRules, Basis, CountedPage, JudgedAnalysis, Reading, of_the_window, worst_first},
+};
 use culprit_model::{
     Engine, EngineId, EngineOwners, Result, Roster, SharedResourceKind, TelemetryInterval,
     derived_diagnosis::DerivedCatalogProvenance, plan::DefinitionPayload,
 };
 use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticCaptureRef,
-    DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, WarehouseIncidentReplies,
+    DiagnosticEvidenceRef, IncidentDatabaseSelector, PublishedResourceWindow, WarehouseIncidentReplies,
     WindowNativeClock, WindowRowPlacement,
     derived_diagnosis::{
-        CachedStatementEvidence, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, DerivedQueryIdentity,
-        RecordedFinding,
+        DerivedCase, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, RankedAnswers, RecordedFinding,
+        participants::DerivedActor,
     },
-    reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryReport},
+    reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryProvenance, IncidentHistoryReport},
 };
 use serde::Serialize;
 
@@ -31,12 +35,56 @@ pub struct WindowArtifactChoice<'a> {
 }
 
 impl<'a> WindowArtifactChoice<'a> {
-    pub fn query(title: &'a str, references: &'a [DiagnosticEvidenceRef], sql: &'a DefinitionPayload) -> Self {
-        let sql_sha256 = match sql {
-            DefinitionPayload::Available { sha256, .. } => Some(sha256.as_str()),
-            DefinitionPayload::Unavailable { .. } => None,
-        };
-        Self { title, references: references.iter().collect(), sql_sha256 }
+    /// The rows that each participant rests on, for an incident and for a finding alike.
+    pub fn of_case(title: &'a str, case: &'a DerivedCase) -> Vec<Self> {
+        let mut choices = Vec::new();
+        for participant in &case.participants.entries {
+            let mut references: Vec<&DiagnosticEvidenceRef> = Vec::new();
+            for receipt in participant.receipts() {
+                if !references.contains(&receipt) {
+                    references.push(receipt);
+                }
+            }
+            // One that ran several statements is offered once for each of them, because a reader asks for one text.
+            let texts = participant.statements.iter().map(|known| sql_sha256(&known.statement().sql));
+            let texts = if participant.statements.is_empty() { vec![None] } else { texts.collect() };
+            choices.extend(texts.into_iter().map(|sql_sha256| Self {
+                title,
+                references: references.clone(),
+                sql_sha256,
+            }));
+        }
+        choices
+    }
+}
+
+fn sql_sha256(sql: &DefinitionPayload) -> Option<&str> {
+    match sql {
+        DefinitionPayload::Available { sha256, .. } => Some(sha256),
+        DefinitionPayload::Unavailable { .. } => None,
+    }
+}
+
+/// What is wrong in this window, the worst first. Every view shows this list and none makes its own. Without a `page` this is
+/// everything that the window has.
+pub fn answers<D: ArchiveDomain>(
+    incidents: &IncidentReport<D>,
+    published: &[D::Publication],
+    window: &PublishedResourceWindow,
+    page: Option<CountedPage<'_>>,
+) -> Result<RankedAnswers> {
+    let mut readings: Vec<_> = incidents.incidents.iter().map(ArchivedIncident::reading).collect();
+    for analysis in published {
+        readings.extend(analysis.readings()?);
+    }
+    let described = incidents.analyses.iter().map(|analysis| &analysis.description);
+    let described = described.chain(published.iter().map(PublishedAnswers::description));
+    let rules = D::current_rules();
+    let analyses = described.map(|description| JudgedAnalysis::of(description, rules.made(description)));
+    let analyses = analyses.collect::<Result<Vec<_>>>()?;
+    match page {
+        Some(page) => of_the_window(analyses, readings, window, page),
+        None => worst_first(analyses, readings, window),
     }
 }
 
@@ -56,7 +104,11 @@ pub fn artifact_choices<'a, I: ArchivedIncident + 'a, P: PublishedAnswers>(
 }
 
 pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineId> + Send + Sync {
+    fn reading(&self) -> Reading;
     fn analysis_id(&self) -> &str;
+    /// Whether two analyses of the same revision say the same. Compare the copies that are ready for the reader, so
+    /// that a sentence that was only reworded since is no difference.
+    fn same_result(&self, other: &Self) -> bool;
     fn database(&self) -> Option<&IncidentDatabaseSelector>;
     fn entry(&self) -> &IncidentHistoryEntry;
     /// Refresh only the copy returned after authenticating the archived evidence.
@@ -68,12 +120,19 @@ pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineI
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>);
 }
 
-impl<Session: Serialize, Cached: CachedStatementEvidence> ArchivedIncident for DerivedIncident<Session, Cached>
-where
-    Self: Clone + PartialEq + Serialize + EngineOwners<EngineId> + Send + Sync,
-{
+impl ArchivedIncident for DerivedIncident {
+    fn reading(&self) -> Reading {
+        Reading { basis: Basis::Revision(self.entry.revision), answer: self.ranked() }
+    }
     fn analysis_id(&self) -> &str {
         &self.analysis_id
+    }
+    fn same_result(&self, other: &Self) -> bool {
+        // What the database was called at the time says nothing about the incident.
+        let mut other = other.clone();
+        other.analysis_id.clone_from(&self.analysis_id);
+        other.display.clone_from(&self.display);
+        *self == other
     }
     fn database(&self) -> Option<&IncidentDatabaseSelector> {
         self.database.as_ref()
@@ -95,22 +154,14 @@ where
         DerivedIncident::fits_description(self, description)
     }
     fn shared_member(&self) -> Option<(SharedResourceKind, &str)> {
-        self.culprit_queries.iter().chain(&self.affected_queries).chain(&self.candidate_queries).find_map(|query| {
-            match &query.identity {
-                Some(DerivedQueryIdentity::SharedActivity { member_id, member_kind, .. }) => {
-                    Some((*member_kind, member_id.as_str()))
-                }
-                _ => None,
-            }
+        self.case.participants.entries.iter().find_map(|participant| match &participant.actor {
+            Some(DerivedActor::Shared { member_id, member_kind, .. }) => Some((*member_kind, member_id.as_str())),
+            Some(DerivedActor::Activity(_) | DerivedActor::WaitOwner(_)) | None => None,
         })
     }
 
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>) {
-        for query in self.queries() {
-            if !query.evidence.is_empty() {
-                choices.push(WindowArtifactChoice::query(&self.entry.title, &query.evidence, &query.sql));
-            }
-        }
+        choices.extend(WindowArtifactChoice::of_case(&self.entry.title, &self.case));
     }
 }
 
@@ -198,6 +249,8 @@ pub trait PublishedAnswers: Serialize + EngineOwners<EngineId> + Send + Sync {
     fn set_clock(&mut self, clock: WindowNativeClock, window: &PublishedResourceWindow) -> Result<()>;
     fn findings_mut(&mut self) -> impl Iterator<Item = (&Self::Finding, &mut WindowRowPlacement)>;
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>);
+    /// What its findings say about who or what is responsible.
+    fn readings(&self) -> Result<Vec<Reading>>;
 }
 
 pub type IncidentReport<D> = culprit_protocol::IncidentReadReport<
@@ -224,7 +277,6 @@ pub trait ArchiveDomain:
     type Incident: ArchivedIncident;
     type Finding: ArchivedFinding;
     type Change: ArchivedChange;
-    type Revision: Clone + PartialEq + EngineOwners<EngineId> + Send + Sync;
     type Publication: PublishedAnswers<Finding = Self::Finding, Change = Self::Change>;
     type Analysis: Serialize + Send;
     type Limitation: Serialize + Send;
@@ -241,16 +293,22 @@ pub trait ArchiveDomain:
 
     fn pipeline() -> Self::Pipeline;
     fn published(row: &Self::Row) -> Option<ArchivedRow<'_, Self>>;
-    fn bind_revision<'a>(
+    /// Whether a saved incident explains exactly this revision. `source` is the capture of the revision, and `copy` what
+    /// the archive shows of it.
+    fn bind_revision(
         source: &Self::Source,
         original: &DiagnosticEvidenceRef,
-        row: &'a ExportedRecord<Self::Row>,
+        copy: &Self::PublicCopy,
         entry: &IncidentHistoryEntry,
         description: &DerivedDiagnosisDescription,
-    ) -> Result<&'a Self::Revision>;
-    fn ancestry(revision: &Self::Revision) -> Result<Vec<DiagnosticAncestryReference<'_>>>;
+    ) -> Result<()>;
+    /// Those that this build ships.
+    fn current_rules() -> AnalysisRules;
+    fn ancestry(copy: &Self::PublicCopy) -> Result<Vec<DiagnosticAncestryReference<'_>>>;
+    /// In the words that the collector saved with each revision.
     fn history<'a>(
-        revisions: impl Iterator<Item = (&'a Self::Revision, &'a DiagnosticEvidenceRef)>,
+        entries: impl ExactSizeIterator<Item = &'a IncidentHistoryEntry>,
+        provenance: IncidentHistoryProvenance,
         complete: bool,
     ) -> Result<IncidentHistoryReport>;
 
@@ -258,6 +316,8 @@ pub trait ArchiveDomain:
     fn retained_plan(text: &str, owner: Engine, roster: &Roster) -> Result<RetainedPlan<Self::Plan>>;
 
     /// Qualification happens before admission. Only a later admitted action may interpret the observations.
+    /// Whether an answer about a window uses a capture with this description. No other one is worth a read for it.
+    fn tells_of(source: &Self::Source) -> bool;
     fn qualify(captures: &[&EvidenceCapture<Self>], check: &dyn Fn() -> Result<()>) -> Result<Self::Qualified>;
     fn workload(
         captures: &[&EvidenceCapture<Self>],
@@ -267,10 +327,12 @@ pub trait ArchiveDomain:
         roster: &Roster,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Self::Analysis>;
+    /// A read that can't be explained is added to `gaps`.
     fn telemetry(
         captures: &[&EvidenceCapture<Self>],
         qualified: Self::Qualified,
         roster: &Roster,
+        gaps: &mut Vec<culprit_protocol::WarehouseWindowGap>,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Option<Self::Telemetry>>;
     fn prepare_window(report: &mut WindowReport<Self>);

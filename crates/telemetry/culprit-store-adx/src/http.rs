@@ -124,7 +124,7 @@ pub(crate) fn command(
         .send(body.to_string())
         .map_err(|_| DeliveryProblem::Transport.error())?;
     if response.status().as_u16() != 200 {
-        return Err(locate_error!(DeliveryProblem::Transport.error()).with_class(rejection_class(&response)));
+        return Err(locate_error!(SignIn::Warehouse.refused(rejection_class(&response))));
     }
     response
         .body_mut()
@@ -189,8 +189,7 @@ pub(crate) fn query(
         .send(body)
         .map_err(|_| DeliveryProblem::Transport.error())?;
     if response.status().as_u16() != 200 {
-        let class = rejection_class(&response);
-        return Err(locate_error!(DeliveryProblem::Transport.error()).with_class(class));
+        return Err(locate_error!(SignIn::Warehouse.refused(rejection_class(&response))));
     }
     let bytes = response
         .body_mut()

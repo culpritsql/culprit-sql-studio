@@ -1,15 +1,13 @@
 //! Select retained wait drill-downs for the shared presentation boundary.
 
-use crate::reports::mssql::CompletedSpillReport;
-use crate::reports::mssql::PageWaitReport;
-use crate::reports::mssql::PerformanceCounterReport;
-use crate::reports::mssql::{CompilationReport, InstanceResourceReport};
+use crate::reports::mssql::{CompilationReport, CompletedSpillReport, PageWaitReport};
 use culprit_core::{
-    Report, ResolvedReport, StatementWorkReport, facts, source_id, telemetry::StatementCounterSnapshot,
+    Report, ResolvedReport, StatementWorkReport,
+    facts::mssql::{own_reports, scan},
+    source_id,
+    telemetry::StatementCounterSnapshot,
 };
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, t};
-use culprit_mssql_portable::reports::admission::CompilerAdmissionReport;
-use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::reports::{
     connection_outcome_report::ConnectionOutcomeReport, wait_counter_report::WaitCounterReport,
 };
@@ -17,9 +15,7 @@ use culprit_protocol::reports::{
 /// The precomputed drill-downs with the same authority on both saved routes.
 enum WaitDetail<'a> {
     Compilation(&'a CompilationReport),
-    CompilerAdmission(&'a CompilerAdmissionReport),
     PageWaits(&'a PageWaitReport),
-    TaskSpace(&'a TaskSpaceReport),
     Cleanup(&'a CleanupReport),
 }
 
@@ -27,9 +23,7 @@ impl WaitDetail<'_> {
     fn key(&self) -> &'static str {
         match self {
             Self::Compilation(_) => "query_compilation",
-            Self::CompilerAdmission(_) => "compiler_admission",
             Self::PageWaits(_) => "page_waits",
-            Self::TaskSpace(_) => "task_space",
             Self::Cleanup(_) => "cleanup",
         }
     }
@@ -39,9 +33,7 @@ fn details<'a>(report: &ResolvedReport<'a>) -> impl Iterator<Item = WaitDetail<'
     let report = report.wire();
     [
         report.sections.query_compilation().map(WaitDetail::Compilation),
-        report.sections.compiler_admission().map(WaitDetail::CompilerAdmission),
         report.sections.page_waits().map(WaitDetail::PageWaits),
-        report.sections.task_space().map(WaitDetail::TaskSpace),
         report.sections.cleanup().map(WaitDetail::Cleanup),
     ]
     .into_iter()
@@ -83,7 +75,8 @@ struct CompletedSpillsUnavailable {
 }
 
 fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>, CompletedSpillsUnavailable> {
-    match culprit_core::analysis::completed_spills::explain_snapshot(&report.snapshot) {
+    let snapshot = &report.snapshot;
+    match own_reports::completed_spills::explain(snapshot, &snapshot.server, snapshot.identity.as_ref()) {
         Ok(Some(view)) => Ok(Some(view)),
         Ok(None) | Err(_) => match completed_spills_unavailable(report) {
             Some(gap) => Err(gap),
@@ -93,8 +86,8 @@ fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>, Com
 }
 
 fn completed_spills_unavailable(report: &Report) -> Option<CompletedSpillsUnavailable> {
-    let sources: Vec<_> = facts::mssql::cached_runtime_sources(&report.snapshot).cloned().collect();
-    (facts::mssql::cached_runtime(&report.snapshot).is_some()
+    let sources: Vec<_> = scan::cached_runtime_sources(&report.snapshot.sources).cloned().collect();
+    (scan::cached_runtime(&report.snapshot).is_some()
         || report.sections.completed_spills().is_some()
         || !sources.is_empty())
     .then(|| CompletedSpillsUnavailable { reason: t!("view.completed_spills.invalid"), sources })
@@ -112,27 +105,6 @@ fn wait_counters(report: &Report) -> Result<Option<&WaitCounterReport>, String> 
     }
 }
 
-fn performance_counters(report: &Report) -> Result<Option<&[PerformanceCounterReport]>, String> {
-    if let Some(reports) = report.sections.performance_counters().filter(|reports| !reports.is_empty()) {
-        Ok(Some(reports))
-    } else if report.snapshot.sources.iter().any(|source| source.source == source_id::PERFORMANCE_COUNTERS) {
-        Err(t!("view.performance_counters.invalid"))
-    } else {
-        Ok(None)
-    }
-}
-
-fn instance_resources(report: &Report) -> Result<Option<&InstanceResourceReport>, String> {
-    if let Some(view) = report.sections.instance_resources() {
-        Ok(Some(view))
-    } else if facts::mssql::has_instance_resource_inputs(&report.snapshot) {
-        Err(t!("view.instance_resources.invalid"))
-    } else {
-        Ok(None)
-    }
-}
-
 pub mod overview;
-mod yugabyte;
 
 pub mod wire;

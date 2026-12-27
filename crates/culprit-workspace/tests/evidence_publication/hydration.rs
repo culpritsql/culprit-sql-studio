@@ -187,6 +187,14 @@ fn gaps(range: &CommittedRange) -> StagedRows {
     }
 }
 
+fn damaged(gaps: Vec<EvidenceGap>) -> Vec<EvidenceGap> {
+    as_reason(gaps, EvidenceGapReason::Damaged)
+}
+
+fn as_reason(gaps: Vec<EvidenceGap>, reason: EvidenceGapReason) -> Vec<EvidenceGap> {
+    gaps.into_iter().map(|gap| EvidenceGap { reason, ..gap }).collect()
+}
+
 fn two_streams() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
     let (source, records) = crate::capture_fixtures::queries::query_evidence();
@@ -288,7 +296,7 @@ async fn native_representation_recovery_is_shared_by_scalar_wait_families() {
     // AverageWait is an actual scalar Real column. Its shared normalizer maps -0 to +0, while the native receipt
     // still binds the original representation. Nested metric JSON would preserve signed zero and prove no loss.
     wait.average = Some(-0.0);
-    wait.total = MeasurementValue::count(0);
+    wait.total = Some(MeasurementValue::count(0));
     wait.minimum = Some(MeasurementValue::count(0));
     wait.maximum = Some(MeasurementValue::count(0));
     let mut original = records
@@ -407,25 +415,80 @@ async fn corrupt_truncated_and_late_error_native_tails_do_not_release_early_rows
         *fixture.recovery.fault.lock().unwrap() = fault;
         let mut capture = gaps(&fixture.range);
         let before = capture.gaps.clone();
-        assert!(
-            restore(
-                &fixture.range,
-                &fixture.recovery,
-                RecoveryPayloadBudget::default(),
-                &mut capture.records,
-                &mut capture.gaps,
-                &mut capture.metrics
-            )
-            .await
-            .is_err()
-        );
+        let restored = restore(
+            &fixture.range,
+            &fixture.recovery,
+            Originals::Every,
+            RecoveryPayloadBudget::default(),
+            &mut capture.records,
+            &mut capture.gaps,
+            &mut capture.metrics,
+        )
+        .await;
         assert!(capture.records.is_empty());
-        assert_eq!(capture.gaps, before);
+        // A store that fails has said nothing of its rows. One that hands out something else has damaged ones.
+        if matches!(fault, Fault::LateError) {
+            assert!(restored.is_err());
+            assert_eq!(capture.gaps, before);
+        } else {
+            restored.unwrap();
+            assert_eq!(capture.gaps, damaged(before));
+        }
+    }
+}
+
+/// The archive still shows what everybody may read of such a row. So nothing about its original fails the read.
+#[tokio::test]
+async fn a_row_that_is_only_private_stays_readable_without_its_original() {
+    use EvidenceGapReason::{DetailInRecovery, OriginalDamaged, OriginalUnavailable};
+    let small = RecoveryPayloadBudget { max_objects: 1, max_bytes: 1 };
+    for (originals, fault, budget, reason) in [
+        (Originals::WithinRoom, Fault::LateError, RecoveryPayloadBudget::default(), OriginalUnavailable),
+        (Originals::WithinRoom, Fault::Truncate, RecoveryPayloadBudget::default(), OriginalDamaged),
+        (Originals::WithinRoom, Fault::None, small, DetailInRecovery),
+        (Originals::ForUnshownRows, Fault::None, RecoveryPayloadBudget::default(), DetailInRecovery),
+    ] {
+        let fixture = Fixture::objects().await;
+        *fixture.recovery.fault.lock().unwrap() = fault;
+        let mut capture = gaps(&fixture.range);
+        let before = capture.gaps.clone();
+        let (records, gaps, metrics) = (&mut capture.records, &mut capture.gaps, &mut capture.metrics);
+        restore(&fixture.range, &fixture.recovery, originals, budget, records, gaps, metrics).await.unwrap();
+        assert!(records.is_empty(), "{reason:?}");
+        assert_eq!(*gaps, as_reason(before, reason));
+        assert_eq!(fixture.reads(), usize::from(reason != DetailInRecovery), "{reason:?}");
+    }
+}
+
+/// The archive shows nothing of such a row, so its original is opened like that of a damaged one. Without the original it's
+/// still not called damaged.
+#[tokio::test]
+async fn a_row_that_was_too_large_for_the_archive_needs_its_original() {
+    use EvidenceGapReason::TooLargeForArchive;
+    let whole = RecoveryPayloadBudget::default();
+    let small = RecoveryPayloadBudget { max_objects: 1, max_bytes: 1 };
+    for originals in [Originals::WithinRoom, Originals::ForUnshownRows] {
+        for (fault, budget, is_read) in [
+            (Fault::None, whole, true),
+            (Fault::LateError, whole, false),
+            (Fault::Truncate, whole, false),
+            (Fault::None, small, false),
+        ] {
+            let fixture = Fixture::objects().await;
+            *fixture.recovery.fault.lock().unwrap() = fault;
+            let mut capture = gaps(&fixture.range);
+            let too_large = as_reason(std::mem::take(&mut capture.gaps), TooLargeForArchive);
+            capture.gaps.clone_from(&too_large);
+            let (records, gaps, metrics) = (&mut capture.records, &mut capture.gaps, &mut capture.metrics);
+            restore(&fixture.range, &fixture.recovery, originals, budget, records, gaps, metrics).await.unwrap();
+            assert_eq!(records.len(), if is_read { too_large.len() } else { 0 }, "{originals:?}");
+            assert_eq!(*gaps, if is_read { vec![] } else { too_large }, "{originals:?}");
+        }
     }
 }
 
 #[tokio::test]
-async fn wrong_native_receipt_in_a_later_object_leaves_every_repair_uninstalled() {
+async fn a_wrong_native_receipt_in_a_later_object_costs_only_the_rows_of_that_object() {
     let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
     let (source, records) = two_streams();
     let mut recovery = Recovery::capture("fixture:hydration", catalog.digest(), source, records, 201_002);
@@ -433,27 +496,27 @@ async fn wrong_native_receipt_in_a_later_object_leaves_every_repair_uninstalled(
     assert_eq!(selected.len(), 2);
     let later = selected.into_iter().max_by_key(|batch| batch.batch_id.clone()).unwrap();
     later.rows[0].payload_digest = digest(b"foreign-native-record");
+    let later = later.batch_id.clone();
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let mut capture = gaps(&range);
     let before = capture.gaps.clone();
-    let error = restore(
+    restore(
         &range,
         &recovery,
+        Originals::Every,
         RecoveryPayloadBudget::default(),
         &mut capture.records,
         &mut capture.gaps,
         &mut capture.metrics,
     )
     .await
-    .unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    .unwrap();
     assert_eq!(recovery.object_reads.load(Ordering::SeqCst), 2);
-    assert!(
-        capture.metrics.recovery_bytes > 0,
-        "an earlier object reached verified EOF before the later receipt failed"
-    );
-    assert!(capture.records.is_empty());
-    assert_eq!(capture.gaps, before);
+    let (lost, whole): (Vec<_>, Vec<_>) =
+        before.into_iter().partition(|gap| gap.batch_id.as_deref() == Some(later.as_str()));
+    assert!(!whole.is_empty() && capture.records.len() == whole.len());
+    assert!(capture.records.iter().all(|row| row.batch_id() != later));
+    assert_eq!(capture.gaps, damaged(lost));
 }
 
 #[tokio::test]

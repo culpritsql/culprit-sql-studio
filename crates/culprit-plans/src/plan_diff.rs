@@ -9,6 +9,7 @@ use ts_rs::TS;
 use crate::plan_compare::{PlanName, Scenario, scenarios};
 use crate::{PlanScope, insights::PlanInput};
 use culprit_model::format::{self, digits};
+use culprit_model::i18n::{Message, ReportText, record};
 use culprit_model::plan::{NativePlanFacts, PlanWire};
 use culprit_model::plan::{NodeKind, PlanNode, PlanWarning, PortablePlan as Plan};
 use culprit_model::{EngineId, EngineOwners, PlanPolicy, t};
@@ -548,9 +549,9 @@ fn reshape_change(
 ) -> PlanChange {
     let access = has_relation(na) && has_relation(nb);
     let title = if access {
-        t!("core.plan_diff.change.access", table = table_for(nb, gb), before = how_for(na, ga), after = how_for(nb, gb))
+        t!("core.plan_diff.change.access", table = table_for(nb, gb), from = how_for(na, ga), to = how_for(nb, gb))
     } else {
-        t!("core.plan_diff.change.operator", before = &na.op, after = &nb.op)
+        t!("core.plan_diff.change.operator", from = &na.op, to = &nb.op)
     };
     let detail = (comparable && sa.max(sb) >= 0.01)
         .then(|| t!("core.plan_diff.change.share_detail", a = format::percent(sa), b = format::percent(sb)));
@@ -1036,26 +1037,29 @@ pub fn what_differs_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     b: &PlanWire<F>,
     scope: PlanScope<'_, F, E>,
     primary_key_label: &str,
-) -> culprit_model::error::Result<Option<String>> {
+) -> culprit_model::error::Result<Option<ReportText>> {
     let [admitted_a, _] = scope.open_pair(a, b)?;
-    let diff = crate::compare_in(
-        (a, &t!("core.plan_diff.name.plan_a")),
-        (b, &t!("core.plan_diff.name.plan_b")),
-        crate::CompareCatalogs::default(),
-        scope,
-    )?;
-    Ok(diff
-        .changes
-        .iter()
-        .find(|c| c.kind == ChangeKind::Access)
-        .or_else(|| diff.changes.iter().find(|c| c.kind == ChangeKind::Operator))
-        .map(|c| {
-            culprit_model::dialect::humanize_generated_constraints_with_dialect(
-                admitted_a.policy().dialect(),
-                &c.title,
-                primary_key_label,
-            )
-        }))
+    let title = || -> culprit_model::error::Result<Option<String>> {
+        let diff = crate::compare_in(
+            (a, &t!("core.plan_diff.name.plan_a")),
+            (b, &t!("core.plan_diff.name.plan_b")),
+            crate::CompareCatalogs::default(),
+            scope,
+        )?;
+        let first = |kind| diff.changes.iter().find(|change| change.kind == kind);
+        Ok(first(ChangeKind::Access).or_else(|| first(ChangeKind::Operator)).map(|change| change.title.clone()))
+    };
+    let Some(plain) = title()? else { return Ok(None) };
+    // The comparison writes plain text, so it is worded once more to learn the recipe.
+    let (recorded, recording) = record(title);
+    let recipe = recorded?.and_then(|recorded| recording.message(&recorded, &plain));
+    let mut said = recipe.unwrap_or_else(|| Message::from(plain.as_str()));
+    let dialect = admitted_a.policy().dialect();
+    let words = plain.split(|letter: char| !(letter.is_alphanumeric() || letter == '_'));
+    for generated in words.filter(|word| dialect.is_generated_primary_key_name(word)) {
+        said.replace_text(generated, primary_key_label);
+    }
+    Ok(Some(said.into()))
 }
 
 #[cfg(test)]
@@ -1106,4 +1110,56 @@ fn measured_times_decide_which_plan_is_better_and_costs_only_when_one_was_not_ru
     assert_eq!(new(None, Some(0.5)), verdict(PlanDiffOutcome::Better, false, 2.0));
     assert_eq!(new(Some((0.0, 20.0)), Some(4.0)), verdict(PlanDiffOutcome::Worse, false, 4.0), "0 ms measures nothing");
     assert_eq!(new(None, None), None);
+}
+
+/// Someone without access to the statements reads how the plans differ too, but no value that a name carries.
+#[cfg(test)]
+#[test]
+fn what_differs_between_two_plans_can_be_shared() {
+    use culprit_model::plan::{NoNativePlanFacts, PlanRegistration};
+    static POLICY: std::sync::LazyLock<PlanPolicy> = std::sync::LazyLock::new(crate::redact::test_plan_policy);
+    let step = |kind: &str, op: &str, object: Option<&str>, index: Option<&str>| {
+        serde_json::json!({
+            "id": 0, "kind": kind, "op": op, "object": object, "index": index,
+            "est_rows": 1, "est_executions": 1, "subtree_cost": 1, "self_cost": 1,
+            "warnings": [], "props": {}, "facts": culprit_model::plan::PlanNodeFacts::default(), "children": []
+        })
+    };
+    let of = |root: serde_json::Value| -> PlanWire<NoNativePlanFacts> {
+        let mut plan: Plan = serde_json::from_value(serde_json::json!({
+            "engine": POLICY.id, "kind": "estimated", "statement": null, "total_cost": 1, "warnings": [], "props": {},
+            "index_hints": [], "facts": culprit_model::plan::PlanFacts::default(), "root": root
+        }))
+        .unwrap();
+        plan.engine = POLICY.id.clone();
+        PlanWire::new(plan).unwrap()
+    };
+    let plan = |kind, op, object, index| of(step(kind, op, object, index));
+    let registrations: [PlanRegistration<NoNativePlanFacts, EngineId>; 1] =
+        [PlanRegistration { id: POLICY.id, policy: &POLICY, codecs: &[], deadlocks: &[], events: &[], hooks: None }];
+    let scope = PlanScope { registrations: &registrations, admission: None };
+    let differs = |a, b| what_differs_in(&a, &b, scope, "primary key").unwrap();
+    let shared = |text: &ReportText| text.message().shared(POLICY.grammar).unwrap().render();
+
+    let access = |op, index| plan("scan", op, Some("events"), Some(index));
+    let said = differs(access("Scan", "PK__events__1"), access("Index Scan", "ix_events_day")).unwrap();
+    assert_eq!(said.as_str(), "events: Scan (primary key) → Index Scan (ix_events_day)");
+    assert_eq!(shared(&said), said.as_str());
+
+    // A name that quotes a value never reaches the text, and an operator that nobody declared is called by its kind.
+    let said = differs(access("Scan", "PK__events__1"), access("Index Scan", "of 'lost'")).unwrap();
+    assert_eq!(said.as_str(), "events: Scan (primary key) → Index Scan");
+    let said = differs(plan("join", "Join", None, None), plan("sort", "Sort by 'lost'", None, None)).unwrap();
+    assert_eq!((said.as_str(), shared(&said).as_str()), ("Join → Sort", "Join → Sort"));
+    assert!(differs(access("Index Scan", "a"), access("Index Scan", "a")).is_none());
+
+    // How a table is read says more than the step above it, also when that step costs more.
+    let above = |kind, op, read, index| {
+        let (mut root, mut child) = (step(kind, op, None, None), step("scan", read, Some("events"), Some(index)));
+        (child["id"], child["subtree_cost"], child["self_cost"]) = (1.into(), 0.1.into(), 0.1.into());
+        root["children"] = vec![child].into();
+        of(root)
+    };
+    let said = differs(above("join", "Join", "Scan", "ix_a"), above("sort", "Sort", "Index Scan", "ix_b")).unwrap();
+    assert_eq!(said.as_str(), "events: Scan (ix_a) → Index Scan (ix_b)");
 }

@@ -1,12 +1,16 @@
 //! One archive resource/window action. Native sections, published interpretations and missing history remain distinct.
 use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, IncidentAnalysisContext, IncidentReadReport,
-    telemetry::TelemetryCollection,
+    redact::catalog, telemetry::TelemetryCollection,
 };
-use culprit_model::UtcInstant;
+use culprit_model::{
+    EngineId, GrammarProfile, LocalizedText, StateSourceCoverage, UtcInstant,
+    redact::{HiddenValues, public},
+    sql::redact_sql_for_grammar,
+};
 use culprit_protocol::{
-    DiagnosticCaptureRef, WarehouseAnalysisLimitations, WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock,
-    WindowPublishedRules, WindowReplicationPoint, WindowRowPlacement, WindowWaitInterval,
+    DiagnosticCaptureRef, WarehouseAnalysisLimitations, WindowEngineReport, WindowJobsPoint, WindowMemoryGrantPoint,
+    WindowNativeClock, WindowPublishedRules, WindowReplicationPoint, WindowRowPlacement, WindowWaitInterval,
 };
 use serde::Serialize;
 use ts_rs::TS;
@@ -88,27 +92,21 @@ pub struct WindowResourceCapture {
     pub samples: Vec<crate::ResourceSample>,
 }
 
+/// One capture as its engine recorded it. Its totals can overlap those of another capture.
+#[derive(Clone, Debug, Serialize, TS)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+pub struct WindowRecordedCapture {
+    pub engine: EngineId,
+    pub original: DiagnosticCaptureRef,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub read_complete: bool,
+    pub sources: Vec<StateSourceCoverage>,
+    pub facts: Vec<crate::facts::EngineFact>,
+}
+
 pub type WindowActivityPoint = culprit_protocol::WindowActivityPoint<crate::BlockingReport>;
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct WindowStoragePoint {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-    pub read_complete: bool,
-    pub report: culprit_mssql::resources::space::report::StorageReport,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct WindowMemoryClerkPoint {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-    pub read_complete: bool,
-    pub report: culprit_model::GenericSection,
-}
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
@@ -120,10 +118,12 @@ pub struct WindowSpillPoint {
     pub report: culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport,
 }
 
-#[derive(Clone, Debug, Default, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct WindowSchemaCatalog {
+    /// Whose tables they are. A window is about one database.
+    pub engine: EngineId,
     pub observed_at: Option<UtcInstant>,
     pub tables: Vec<crate::TableStat>,
     pub indexes: Vec<crate::IndexStat>,
@@ -144,39 +144,40 @@ impl WindowSchemaCatalog {
             && self.missing_indexes.is_empty()
     }
 
-    /// Mask SQL expressions on an unauthenticated projected schema catalog that no longer carries a verified grammar.
-    pub fn redact_unauthenticated(&mut self) {
-        for table in &mut self.tables {
-            table.definition = table.definition.as_ref().map(|_| "?".into());
+    /// The rows as a shared scan shows them. A window has no statements to compare the filter of an index with.
+    pub fn redact_for_sharing(&mut self, grammar: &GrammarProfile) {
+        let Self { engine, observed_at, tables, indexes, columns, foreign_keys, missing_indexes } = self;
+        public((engine, observed_at));
+        let mut hidden = HiddenValues::default();
+        for table in tables {
+            catalog::table(table, grammar, |text| redact_sql_for_grammar(text, grammar));
         }
-        for column in &mut self.columns {
-            column.default = column.default.as_ref().map(|_| "?".into());
+        for index in indexes {
+            catalog::index(index, Vec::new, grammar, &mut hidden);
         }
-        for index in &mut self.indexes {
-            index.filter = index.filter.as_ref().map(|_| "?".into());
-        }
+        columns.iter_mut().for_each(|column| catalog::column(column, grammar));
+        foreign_keys.iter_mut().for_each(catalog::foreign_key);
+        missing_indexes.iter_mut().for_each(catalog::missing_index);
     }
 }
-
-use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
 
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct WindowTelemetry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub clickhouse: Vec<WindowClickHouseCapture>,
+    pub recorded: Vec<WindowRecordedCapture>,
+    /// When each machine below a server had the least left, as its engine recorded it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<LocalizedText>,
     pub resources: Vec<WindowResourceCapture>,
     pub wait_intervals: Vec<WindowWaitInterval>,
     pub activity: Vec<WindowActivityPoint>,
     pub deadlocks: Vec<culprit_model::deadlock::Deadlock>,
     pub replication: Vec<WindowReplicationPoint>,
+    /// What only one engine has, such as how full SQL Server's files are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub node_resources: Vec<culprit_yugabyte_portable::reports::NodeResources>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub storage: Vec<WindowStoragePoint>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub memory_clerks: Vec<WindowMemoryClerkPoint>,
+    pub engine_reports: Vec<WindowEngineReport<crate::EngineReport>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory_grants: Vec<WindowMemoryGrantPoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -190,15 +191,13 @@ pub struct WindowTelemetry {
 
 impl WindowTelemetry {
     pub fn is_empty(&self) -> bool {
-        self.clickhouse.is_empty()
+        self.recorded.is_empty()
             && self.resources.is_empty()
             && self.wait_intervals.is_empty()
             && self.activity.is_empty()
             && self.deadlocks.is_empty()
             && self.replication.is_empty()
-            && self.node_resources.is_empty()
-            && self.storage.is_empty()
-            && self.memory_clerks.is_empty()
+            && self.engine_reports.is_empty()
             && self.memory_grants.is_empty()
             && self.spills.is_empty()
             && self.jobs.is_empty()

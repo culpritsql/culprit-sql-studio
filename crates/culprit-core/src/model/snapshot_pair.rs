@@ -6,7 +6,6 @@ use culprit_model::{
     EngineId, NativeIdentity, OwnerVisitor, SnapshotBase, SnapshotBaseFields, UtcInstant,
     resources as portable_resources, waits as portable_waits, workload as portable_workload,
 };
-use culprit_mssql::suspect_pages::SuspectPagesRead;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
@@ -112,12 +111,14 @@ impl Snapshot {
 
     pub fn from_parts(base: SnapshotBase, native: SnapshotNative) -> Result<Self> {
         let fields = base.fields();
-        if fields.server.engine != native.owner
-            || fields
-                .scan_request
-                .as_ref()
-                .is_some_and(|request| request.population == portable_resources::PopulationIntent::Explicit)
-                != native.native_workload_selector.is_some()
+        if fields.server.engine != native.owner {
+            return Err(invalid_pair().with_hint(native.owner.to_string()));
+        }
+        if fields
+            .scan_request
+            .as_ref()
+            .is_some_and(|request| request.population == portable_resources::PopulationIntent::Explicit)
+            != native.native_workload_selector.is_some()
             || native.native_workload_selector.as_ref().is_some_and(|selector| !selector.is_valid())
             || (native.pressure.is_some() && fields.pressure.is_none())
             || native.tables.iter().any(|(i, facts)| {
@@ -249,6 +250,7 @@ impl TryFrom<SnapshotDraft> for Snapshot {
                 scan_request: request.scan_request,
                 notes: draft.notes,
                 sources: draft.sources,
+                closed: draft.closed,
             },
             culprit_model::Coverage::default(),
         )?;
@@ -302,6 +304,7 @@ impl Snapshot {
             evictions_before: base.evictions_before,
             sizes_before: base.sizes_before,
             sources: base.sources,
+            closed: base.closed,
         })
     }
 }
@@ -316,10 +319,6 @@ impl SnapshotDraft {
     /// temporary companions as soon as the complete pair passes validation.
     pub(crate) fn checked_base(&self) -> Result<SnapshotBase> {
         self.checked_pair().map(|pair| pair.base)
-    }
-
-    pub fn mssql_suspect_pages(&self) -> Option<&SuspectPagesRead> {
-        self.mssql()?.suspect_pages.as_ref()
     }
 }
 

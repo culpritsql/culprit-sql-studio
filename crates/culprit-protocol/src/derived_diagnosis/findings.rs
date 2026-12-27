@@ -1,25 +1,26 @@
 //! The saved finding binds typed advice to its admitted fragment registry before
 //! the finding can be read, independently of field order in the envelope.
 use super::{
-    DerivedCause, DerivedDiagnosisDescription, DerivedQuery,
+    DerivedCase, DerivedDiagnosisDescription,
     validation::{valid_context, valid_receipts, within_record_limit},
 };
 use crate::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
 use culprit_model::{
     AdviceFragmentSet, EngineId, Profile, Result,
+    cause::CauseIdentity,
     derived_diagnosis::{DerivedDisplayContext, DerivedGuidance, valid_derived_label as label},
     error_detail::DeliveryProblem,
-    finding::Finding,
-    sql::{ProseSource, redact_prose_for_grammar},
+    finding::{Finding, RecordedFindingMessages},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::num::NonZeroU32;
 use ts_rs::TS;
 
 /// The host binds its concrete finding facts, installed advice fragments and disclosure policy.
 pub trait RecordedFinding:
     std::ops::Deref<Target = Finding<Self::Facts>> + Serialize + DeserializeOwned + PartialEq
 {
-    type Facts;
+    type Facts: RecordedFindingMessages;
     fn advice_fragments(engine: &str) -> Option<AdviceFragmentSet>;
     fn redact_for_profile(&self, profile: &Profile) -> Result<Self>;
 }
@@ -36,11 +37,16 @@ pub struct DerivedFinding<F> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub advice_engine: Option<EngineId>,
+    /// The same in every analysis that finds this again.
+    pub identity: CauseIdentity,
     pub finding: F,
     pub inputs: Vec<DiagnosticEvidenceRef>,
-    /// Redacted SQL of a separately established original query, never a query inferred from a label.
-    pub query: Option<DerivedQuery>,
-    pub cause: Option<DerivedCause>,
+    /// How many more source rows the finding rests on than `inputs` has room for. Those that say most are linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unlinked_inputs: Option<NonZeroU32>,
+    /// The same as in an incident: which statement or setting it is, with its SQL, and how sure that is.
+    pub case: DerivedCase,
     /// Stored fixes are historical guidance. They never authorize execution against current catalog state.
     pub guidance: DerivedGuidance,
 }
@@ -54,10 +60,11 @@ struct DerivedFindingWire {
     database: Option<IncidentDatabaseSelector>,
     display: DerivedDisplayContext,
     advice_engine: Option<EngineId>,
+    identity: CauseIdentity,
     finding: serde_json::Value,
     inputs: Vec<DiagnosticEvidenceRef>,
-    query: Option<DerivedQuery>,
-    cause: Option<DerivedCause>,
+    unlinked_inputs: Option<NonZeroU32>,
+    case: DerivedCase,
     guidance: DerivedGuidance,
 }
 
@@ -70,10 +77,11 @@ impl<F: RecordedFinding> TryFrom<DerivedFindingWire> for DerivedFinding<F> {
             database: wire.database,
             display: wire.display,
             advice_engine: wire.advice_engine,
+            identity: wire.identity,
             finding,
             inputs: wire.inputs,
-            query: wire.query,
-            cause: wire.cause,
+            unlinked_inputs: wire.unlinked_inputs,
+            case: wire.case,
             guidance: wire.guidance,
         })
     }
@@ -123,21 +131,19 @@ impl<F: RecordedFinding> DerivedFinding<F> {
     /// The catalog-bound finding itself may already have been projected against its source snapshot.
     pub fn project_links(&mut self, profile: &Profile) {
         self.advice_engine = has_typed_advice(&self.finding).then(|| profile.id.clone());
-        let grammar = profile.grammar();
-        if let Some(query) = &mut self.query {
-            query.sql.redact_for_grammar(grammar);
-        }
-        if let Some(cause) = &mut self.cause {
-            cause.summary = redact_prose_for_grammar(&cause.summary, grammar, ProseSource::Engine);
-        }
+        self.case.redact_for_grammar(profile.grammar());
     }
 
     /// The one structural roster; each consumer still authenticates the exact original row independently.
     pub fn referenced_evidence(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        self.inputs
-            .iter()
-            .chain(self.query.iter().map(|query| &query.reference))
-            .chain(self.cause.iter().flat_map(|cause| cause.evidence.iter()))
+        self.inputs.iter().chain(self.case.participants.evidence())
+    }
+
+    /// Tell every reader of the links that the list isn't complete.
+    pub fn unlinked_note(&self) -> Option<String> {
+        let more = self.unlinked_inputs?.get();
+        let count = culprit_model::format::digits(more.to_string());
+        Some(culprit_model::t!("window.reader.unlinked_inputs", n = more, count = count))
     }
 
     pub fn key(&self) -> String {
@@ -149,13 +155,9 @@ impl<F: RecordedFinding> DerivedFinding<F> {
             && label(&self.finding.id)
             && label(&self.finding.check)
             && valid_receipts(&self.inputs)
-            && self.finding.metrics.iter().all(|metric| metric.value.is_finite())
+            && self.finding.has_finite_numbers()
             && self.has_canonical_finding()
-            && self.finding.impact.score.is_finite()
-            && self.finding.impact.db_time_share.is_none_or(f64::is_finite)
-            && self.finding.impact.time_ms_per_day.is_none_or(f64::is_finite)
-            && self.query.as_ref().is_none_or(DerivedQuery::is_valid)
-            && self.cause.as_ref().is_none_or(DerivedCause::is_valid)
+            && self.case.is_valid()
             && within_record_limit(self)
     }
 
@@ -163,7 +165,12 @@ impl<F: RecordedFinding> DerivedFinding<F> {
         self.is_valid()
             && self.analysis_id == description.analysis_id
             && self.display == description.display
-            && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
+            && self.inputs.iter().all(|reference| description.contains_capture_for(reference))
+            && self
+                .case
+                .participants
+                .evidence()
+                .all(|reference| description.contains_capture_for(reference) || self.case.names_as_kept(reference))
     }
 }
 

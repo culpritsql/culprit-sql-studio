@@ -7,4 +7,10 @@ export type DefinitionPayload = { "state": "available", text: string, sha256: Sh
  * Typed ingress fact derived from the original statement before option cut clauses run.
  * `Some(bool)` on grammars that declare a statement recompile directive; `None` otherwise or for non-statements.
  */
-recompile_on_execution?: boolean, } | { "state": "unavailable", reason: PayloadUnavailable, };
+recompile_on_execution?: boolean, 
+/**
+ * Only the beginning of a long text, which filled the room of its source or of the case that it was saved with, or
+ * was too long to hide the values in all of it. So it can look like another query, and only an ID from the source
+ * says which one it is.
+ */
+is_cut?: boolean, } | { "state": "unavailable", reason: PayloadUnavailable, };

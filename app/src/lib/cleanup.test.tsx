@@ -11,7 +11,7 @@ import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
 import {
   EXACT_REASON_COUNT, NATIVE_COLUMN_CANARY, PREPARED_AT, PVS_SOURCE,
   persistentVersionObservation, persistentVersionRead, persistentVersionReport,
-  preparedRetainer, retainer, retentionEvidence, retentionReport,
+  preparedRetainer, retainer, retentionEvidence, retentionObservation, retentionReport,
 } from "../test/cleanup";
 import { healthReportFixture, observationFixture } from "../test/health-report";
 
@@ -105,12 +105,21 @@ test("failed reads and raw evidence without an admitted explanation remain visib
       sources: [{ source: PVS_SOURCE, state: failed ? "unavailable" : "collected", reason: failed ? { text: "Native cleanup permission denied." } : null }],
       observations: failed ? [] : [observationFixture({ kind: "engine", data: { engine: "mssql", fact: { kind: "cleanup", data: persistentVersionRead() } } }, PVS_SOURCE)],
     } });
-    const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+    const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
     expect(html).toContain(english["view.cleanup.title"]);
     expect(html).not.toContain(english["ui.health.empty"]);
     expect(html).toContain(failed ? "Native cleanup permission denied." : english["view.cleanup.invalid"]);
     expect(html).not.toContain(EXACT_REASON_COUNT);
   }
+});
+
+test("what PostgreSQL saw holding cleanup back is found among its own facts, also without an explanation", () => {
+  const observations = [retentionObservation(retentionEvidence([retainer(0)]))];
+  const shown = (engine: "postgres" | "mysql") => renderToStaticMarkup(<HealthTab
+    report={healthReportFixture({ snapshot: { server: { engine }, sources: [], observations: engine === "postgres" ? observations : [] } })}
+    pressure={null} resources={[]} />);
+  expect(shown("postgres")).toContain(english["view.cleanup.invalid"]);
+  expect(shown("mysql")).not.toContain(english["view.cleanup.invalid"]);
 });
 
 test("a replication slot of unknown age says that how far it holds cleanup back isn't known", () => {
@@ -120,7 +129,7 @@ test("a replication slot of unknown age says that how far it holds cleanup back 
   });
   const signal = { key: "connections", label: "Connections", label_message: { kind: "text", text: "Connections" }, value: 3, unit: "count", scope: "now", healthy: null, status: "info", limit: null };
   const shown = (xid_age: number | null) => renderToStaticMarkup(
-    <HealthTab report={healthReportFixture({ findings: [], snapshot: { server: { engine: "postgres" }, sources: [] } })} pressure={{ signals: [signal], files: [], replicas: [], oldest_transaction: slot(xid_age) } as unknown as Pressure} resources={[]} engineLabel="PostgreSQL" />,
+    <HealthTab report={healthReportFixture({ findings: [], snapshot: { server: { engine: "postgres" }, sources: [] } })} pressure={{ signals: [signal], files: [], replicas: [], oldest_transaction: slot(xid_age) } as unknown as Pressure} resources={[]} />,
   );
   expect(shown(null)).toContain("holds cleanup back; how far isn&#x27;t known");
   expect(shown(null)).not.toContain("0 transactions");

@@ -12,9 +12,9 @@ from boundary_rust import (
 # Direct record, callback and accessor types on the Profile. Concrete aliases are followed below.
 PROFILE_SURFACE_TYPES = {
     "Ability", "AdviceFragment", "AdviceFragmentSet", "AdviceRelation", "AdviceSql", "AdviceSyntax", "CatalogKey", "CleanupEvidence", "Connect", "ConnectionChurnSpec",
-    "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CounterStartOverride", "CoverageInput", "DateCastIndexUse",
+    "ConnectionSecuritySpec", "ConstraintValidation", "CounterStartOverride", "CoverageInput", "DateCastIndexUse",
     "Dialect", "EngineAbilities", "EngineId", "DatabaseProduct",
-    "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
+    "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexStep", "IndexWriteAccounting", "LockHistory",
     "LeadingWildcardAdvice", "MeasurementScope", "Message", "NonSargableAdviceInput", "OnlineIndexDdlKind",
     "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail", "PlanSpillAdvice", "PlanTextSyntax",
     "StatisticsAdviceFn", "StatisticsAdviceInput", "ValidateSessionGeneration", "AllowsRedirectTarget", "BlockingLockKind", "ClassifiedLockKind",
@@ -43,11 +43,12 @@ PROFILE_RECORDS = {
 } | {("products", "ProductDescriptor"), ("presentation", "TextSpec"), ("plan_policy", "PlanPolicy")}
 PROFILE_PORTABLE_INPUTS = {"ServerPolicyInput", "PlanCostInput", "ConnectionSignalInput", "WaitPolicyPeriod", "TypeParameters"}
 PROFILE_SURFACE_TYPES |= PROFILE_PORTABLE_INPUTS | {identity[-1] for identity in PROFILE_RECORDS if identity[-1] != "Profile"} | {
-    "Capability", "Platform", "PlanningStep", "ReadUnit", "StatisticsFreshness", "WriteLog", "WriteRows",
+    "Capability", "Platform", "PlanningStep", "ReadUnit", "RunEnd", "StatisticsFreshness", "WriteLog", "WriteRows",
     "IdentifierQuote", "PredicateCase", "DashCommentRule", "HashLineComment", "LineCommentEnd", "SettingTextLiteral", "PreviewLimit", "Backslash",
     "DollarQuote", "UnicodeQuotes", "DoubleQuote", "SqlToken", "MaintenanceKind", "HistogramStrategy", "IndexVisibility", "LineCommentKind",
-    "ImplicitBoundaryException", "JsonKeyRole", "PropKeyRole", "RedactCutClause", "CounterReturn", "TextMeasure",
-    "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal", "RdsTag", "FlexibleEntraSource",
+    "ImplicitBoundaryException", "JsonKeyRole", "PropKeyRole", "RedactCutClause", "OwnSyntax", "SyntaxToken", "SyntaxPart", "ReadSyntax", "CounterReturn", "TextMeasure",
+    "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal", "RdsTag", "FlexibleEntraSource", "AddressFormat", "AuthKind",
+    "ReadStatementParameters", "FlexibleIoMetric",
 }
 
 PROFILE_STATIC_TYPES = {

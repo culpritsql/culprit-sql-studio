@@ -1,12 +1,7 @@
 //! Qualify the original evidence for a diagnostic episode and supply its explanations.
 
-use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
 use culprit_model::Result;
-
-pub trait RetainedJobContext<'a> {
-    fn annotate(&self, original: &'a NativeProjection<'a>, position: usize, answer: &mut Explanation) -> Result<()>;
-}
 
 pub trait NativeIncidentReports: Send + Sync {
     /// Validate that a `SnapshotDataset::Native` row at `point` is well-formed for incident synthesis.
@@ -27,22 +22,6 @@ pub trait NativeIncidentReports: Send + Sync {
         _engine: crate::retained_synthesis::RetainedAccess<'_>,
     ) -> Result<Explanation> {
         Ok(Explanation::default())
-    }
-
-    /// Index an engine-owned `SnapshotDataset::Jobs` capture for incident explanation annotation.
-    fn job_context<'a>(
-        &self,
-        _original: &'a crate::evidence::NativeProjection<'a>,
-    ) -> Option<Box<dyn RetainedJobContext<'a> + 'a>> {
-        None
-    }
-
-    /// Limitation message to record when an answered `SourceReadAnswer`'s capture is absent from the incident bundle.
-    fn missing_read_limitation(
-        &self,
-        _answer: &crate::telemetry::SourceReadAnswer,
-    ) -> Option<culprit_model::i18n::Message> {
-        None
     }
 
     /// Optional explanation and next step for one qualified, direct blocking edge.

@@ -1,4 +1,9 @@
 //! Interpret one catalog observation with its original source, database and native keys.
+use crate::facts::{
+    MssqlFact,
+    snapshot::{FactIn, OwnSource, SnapshotSample},
+};
+
 use super::{
     capture::CatalogRead,
     indexes::{
@@ -16,7 +21,10 @@ use culprit_model::{
     ErrorCode, Result, SourceOutcome, StateSourceCoverage, coverage::read_outcome, i18n::Message, locate_error,
 };
 use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
-use culprit_protocol::{DatasetFields, NativeReadContext, ObservedSample, SourcePartition, StateSnapshotDescription};
+use culprit_protocol::{
+    CollectionStop, DatasetFields, NativeReadContext, ObservedSample, SourcePartition, StateSnapshotDescription,
+    captured_snapshot::CapturedSnapshotRead, own_rows::HostRow, saved_report::OwnRead,
+};
 use std::collections::BTreeSet;
 
 pub mod scan;
@@ -76,6 +84,45 @@ pub struct CatalogOriginal<'a> {
 }
 
 impl<'a> CatalogOriginal<'a> {
+    pub fn from_rows<Source: OwnSource + 'a>(
+        description: &Source,
+        rows: impl ExactSizeIterator<Item = &'a Source::Row>,
+        source: CatalogSource<'_>,
+        read_complete: bool,
+    ) -> Result<Self>
+    where
+        Source::Row: 'a,
+    {
+        let snapshot =
+            description.operational_header().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+        let rows = rows.map(|row| match row.native_fact() {
+            Some(MssqlFact::MssqlTable(table)) => Ok(CatalogObservation::Table(row.sample_identity(), table)),
+            Some(MssqlFact::MssqlIndex(index)) => Ok(CatalogObservation::Index(row.sample_identity(), index)),
+            _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
+        });
+        Self::bind(snapshot, description.operational_context()?, source, read_complete, rows)
+    }
+
+    pub fn from_capture<Source: OwnSource + 'a>(
+        read: &'a CapturedSnapshotRead<Source, Source::Row>,
+        source: CatalogSource<'_>,
+    ) -> Result<Self> {
+        if !read.is_valid() {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Self::from_rows(&read.description, read.observations.iter(), source, read.read_complete)
+    }
+
+    /// One saved read. `source` words how it ended.
+    pub fn from_read<Row: HostRow>(read: &OwnRead<'a, FactIn<Row>>, source: CatalogSource<'_>) -> Result<Self> {
+        let rows = read.rows.iter().map(|row| match row.own()? {
+            MssqlFact::MssqlTable(table) => Ok(CatalogObservation::Table(row.sample, table)),
+            MssqlFact::MssqlIndex(index) => Ok(CatalogObservation::Index(row.sample, index)),
+            _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
+        });
+        Self::bind(&read.header(), read.context.clone(), source, read.is_complete(), rows)
+    }
+
     pub fn bind<D>(
         snapshot: &StateSnapshotDescription<DatasetFields<D>>,
         context: NativeReadContext,
@@ -151,7 +198,7 @@ impl<'a> CatalogOriginal<'a> {
         Ok(report)
     }
 
-    pub fn configurations<D>(self) -> Result<IndexConfigurationReport<D>> {
+    pub fn configurations(self) -> Result<IndexConfigurationReport> {
         let mut configurations = Vec::new();
         let mut missing = 0;
         let mut add = |key, configuration| match configuration {

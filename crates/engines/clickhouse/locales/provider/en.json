@@ -1,5 +1,6 @@
 {
   "_meta": {},
+  "provider.clickhouse.ask_for_less": "Ask for fewer rows, fewer columns or shorter values.",
   "provider.clickhouse.auth": "ClickHouse requires a source account and password, or an explicitly configured passwordless account.",
   "provider.clickhouse.connect": "Could not connect to the ClickHouse HTTP endpoint. Check its address, port and TLS configuration.",
   "provider.clickhouse.credentials": "ClickHouse rejected the source credentials. Check the username and the password configured for this connection.",
@@ -8,6 +9,7 @@
   "provider.clickhouse.gateway": "The endpoint returned HTTP {status} without a ClickHouse exception. Check the HTTP port, proxy and TLS settings.",
   "provider.clickhouse.live": "Active initial queries on this node using the selected default database",
   "provider.clickhouse.native": "ClickHouse returned HTTP {status}. {failure}",
+  "provider.clickhouse.other_server": "Something answered at this address, but not as ClickHouse does. Check the host, the HTTP port and any proxy in between.",
   "provider.clickhouse.permission": "The source account lacks permission to read this ClickHouse source. Check its SELECT grants.",
   "provider.clickhouse.profile": "The ClickHouse settings profile rejected the read-only session or its query limits. Check the allowed per-query settings for this source account.",
   "provider.clickhouse.readonly": "This source accepts the built-in read-only observations.",
@@ -17,6 +19,7 @@
   "provider.clickhouse.source.async_inserts": "asynchronous insert results (system.asynchronous_insert_log)",
   "provider.clickhouse.source.columns": "column definitions (system.columns)",
   "provider.clickhouse.source.disk_space": "local disk capacity and free space (system.disks)",
+  "provider.clickhouse.source.disk_timings": "timings of the local disks (system.metric_log)",
   "provider.clickhouse.source.distributed_regressions": "distributed query regressions (system.query_log)",
   "provider.clickhouse.source.distribution_queue": "distributed table send queues (system.distribution_queue)",
   "provider.clickhouse.source.execution": "individual query executions (system.query_log)",
@@ -26,6 +29,7 @@
   "provider.clickhouse.source.mutations": "table mutation status (system.mutations)",
   "provider.clickhouse.source.node_minutes": "node resource measurements by minute (system.asynchronous_metric_log)",
   "provider.clickhouse.source.part_history": "data part event history (system.part_log)",
+  "provider.clickhouse.source.part_limits": "partitions with many active parts, and how many they can have (system.parts)",
   "provider.clickhouse.source.part_minutes": "data part creation and merges by minute (system.part_log)",
   "provider.clickhouse.source.part_retention": "removal status of inactive data parts (system.parts)",
   "provider.clickhouse.source.parts": "active data parts by partition (system.parts)",
@@ -38,8 +42,10 @@
   "provider.clickhouse.source.view_events": "slow or failed materialized view executions (system.query_views_log)",
   "provider.clickhouse.source.worker_executions": "queries executed by distributed workers (system.query_log)",
   "provider.clickhouse.source.worker_pool_window": "global thread pool queue waits (system.metric_log)",
+  "provider.clickhouse.table_lock": "This read waited for a locked table until its time limit. Find the long statement on that table, or try again when it has ended.",
   "provider.clickhouse.timeline": "Each run is counted when its initial query finished on this node. Logging filters, retention and flush timing affect coverage.",
   "provider.clickhouse.timeout": "ClickHouse stopped this read at its execution time limit.",
+  "provider.clickhouse.too_large": "ClickHouse's answer is larger than {size}, the most that Culprit takes from one statement.",
   "provider.clickhouse.truncated": "The retained row limit was reached. Additional records may exist.",
   "provider.clickhouse.window_changed": "ClickHouse flushed more query log records between reads. The family totals and time buckets cover different records."
 }

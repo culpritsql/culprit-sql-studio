@@ -1,9 +1,9 @@
-//! Missing evidence never raises a severity, clears a problem or creates a finding.
+//! Missing evidence never raises a severity, makes a finding surer, clears a problem or creates a finding.
 //!
 //! Every demo scan, and a small scan for each problem no demo has, is analyzed again without one thing it measured:
-//! first each number, time and yes-or-no, blanked in every row that has it, then each source, read in part and not at
-//! all. No list says what a check reads. A check that reads more than it declares gives itself away: it loses its
-//! finding and still says that it looked.
+//! first each number, time and yes-or-no, blanked in every row that has it, then each source, read in part, not at all
+//! and without a word about it. No list says what a check reads. A check that reads more than it declares gives itself
+//! away: it loses its finding and still says that it looked.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,7 +14,8 @@ use std::{
     },
 };
 
-use culprit_check_kit::test_support::{Places, is_blanked, is_measured, places};
+use culprit_check_kit::test_support::{Places, claims_more, is_blanked, is_measured, places};
+use culprit_checks::cause::recorded_work;
 use culprit_clickhouse_knowledge::evidence::OBSERVATION_SOURCES;
 use culprit_model::{
     check_evidence::{CheckAssessment, CheckStatus},
@@ -26,6 +27,8 @@ use serde_json::{Value, json};
 use crate::{Finding, Report, SnapshotDraft};
 
 mod fixtures;
+mod given;
+mod reach;
 
 /// Few, so the other tests of a run aren't slowed down.
 const THREADS: usize = 4;
@@ -33,7 +36,11 @@ const THREADS: usize = 4;
 /// A check that keeps quiet about what another finding already explains. It decides that before refinement, so no merge
 /// is recorded. Its own finding may appear when the other one goes.
 const LEAVES_IT_TO: [(&str, &str, &str); 2] = [
-    ("scan-heavy", "filtered-scan", "a plan already names the filter and the index to add"),
+    (
+        "scan-heavy",
+        "filtered-scan",
+        "the server counted the full reads, and a plan names their filter and the index to add",
+    ),
     ("lock-time", "failing-query", "the runs that waited are the ones that timed out"),
 ];
 
@@ -74,8 +81,8 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         "tables" => &[".tables"],
         "query_families" => &[".query_families"],
         "tuning" => &[".native.facts.tuning.recommendations"],
+        "suspect_pages" => &[".native.facts.suspect_pages"],
         "plan cache use" => &[".native.facts.plan_cache"],
-        "memory grants per query" => &[".pressure.grants"],
         "table storage" | "partitions" => &[".tables[].storage"],
         "sizes" => &[".tables[].total_bytes", ".tables[].data_bytes", ".tables[].index_bytes", ".indexes[].size_bytes"],
         "indexes" => &[".indexes"],
@@ -92,18 +99,22 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         "file latency" => &[".pressure.files"],
         "replication" => &[".pressure.replicas"],
         "open transactions" => &[".pressure.oldest_transaction"],
-        "database statistics" | "checkpoints" => &[".pressure.signals"],
+        "database statistics" | "checkpoints" | "connection-use" | "global status" => &[".pressure.signals"],
         // Observations only, a part of other rows, or nothing in the demos: then only the outcome of the read is lost.
         "archiver"
         | "checksum_failures"
         | "cluster_health"
         | "file_capacity"
+        | "foreign-key-check"
         | "log_capacity"
+        | "memory grants per query"
         | "multixacts"
         | "posture"
         | "query compilation"
         | "sequence_capacity"
+        | "server-set-up"
         | "standby_conflicts"
+        | "statement-runtime-cache"
         | "subscription_errors"
         | "cleanup prepared"
         | "cleanup slots"
@@ -125,12 +136,12 @@ fn is_read_by(observation: &Value, source: &str) -> bool {
         || OBSERVATION_SOURCES.iter().any(|(kind, name)| *name == source && json!(kind) == data["fact"]["data"]["kind"])
 }
 
-/// `None` when the scan can't be read: the type of the missing value has no way to say "unknown".
-fn analyze(scan: Value) -> Option<Report> {
-    let snapshot: SnapshotDraft = serde_json::from_value(scan).ok()?;
+/// An error when the scan can't be read: the type of the missing value has no way to say "unknown".
+fn analyze(scan: Value) -> serde_json::Result<Report> {
+    let snapshot: SnapshotDraft = serde_json::from_value(scan)?;
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&snapshot.server.engine).unwrap();
-    Some(crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap())
+    Ok(crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap())
 }
 
 enum Loss {
@@ -138,12 +149,14 @@ enum Loss {
     /// Half of the rows are missing: the even ones or the odd ones.
     Part(String, usize),
     Source(String),
+    /// Nobody read it, and the scan doesn't say so.
+    Unrecorded(String),
 }
 
 impl Loss {
     fn name(&self) -> &str {
         match self {
-            Self::Value(name) | Self::Part(name, _) | Self::Source(name) => name,
+            Self::Value(name) | Self::Part(name, _) | Self::Source(name) | Self::Unrecorded(name) => name,
         }
     }
 }
@@ -154,6 +167,7 @@ impl std::fmt::Display for Loss {
             Self::Value(path) => write!(f, "without {path}"),
             Self::Part(source, _) => write!(f, "with half of what \"{source}\" reads"),
             Self::Source(source) => write!(f, "without what \"{source}\" reads"),
+            Self::Unrecorded(source) => write!(f, "without a word about \"{source}\""),
         }
     }
 }
@@ -197,7 +211,12 @@ impl Demo {
             |(path, places): &(&String, &Vec<String>)| is_measured(path, self.scan.pointer(&places[0]).unwrap());
         let values = self.places.iter().filter(measured).map(|(path, _)| Loss::Value(path.clone()));
         let sources = self.sources().flat_map(|source| {
-            [Loss::Part(source.into(), 0), Loss::Part(source.into(), 1), Loss::Source(source.into())]
+            [
+                Loss::Part(source.into(), 0),
+                Loss::Part(source.into(), 1),
+                Loss::Source(source.into()),
+                Loss::Unrecorded(source.into()),
+            ]
         });
         values.chain(sources).collect()
     }
@@ -230,6 +249,10 @@ impl Demo {
                 });
             }
             Loss::Source(source) => self.drop_rows(&mut scan, source, "unavailable", &mut |_| false),
+            Loss::Unrecorded(source) => {
+                self.drop_rows(&mut scan, source, "unavailable", &mut |_| false);
+                scan["sources"].as_array_mut().unwrap().retain(|outcome| outcome["source"] != source.as_str());
+            }
         }
         scan
     }
@@ -315,14 +338,20 @@ fn queries_of(finding: &Finding) -> Vec<&str> {
     finding.queries.iter().map(|query| query.id.as_str()).collect()
 }
 
+/// Whether the report has this finding. A statement can have several queries, and the slowest of them names its finding.
+/// The readers of two reports know it by the work that was recorded for it, whichever query that is.
+fn reports(report: &Report, finding: &Finding) -> bool {
+    let statement = recorded_work(&finding.facts);
+    let is_same = |now: &&Finding| statement.is_some() && recorded_work(&now.facts) == statement;
+    report.findings.iter().any(|now| now.id == finding.id || is_same(&now))
+}
+
 /// What the report says with less evidence that it didn't say with more.
 fn unfounded(more: &Report, less: &Report, loss: &Loss, used: &mut BTreeSet<&'static str>) -> Vec<String> {
     let mut problems = Vec::new();
     for finding in &less.findings {
         if let Some(before) = more.findings.iter().find(|before| before.id == finding.id) {
-            if finding.severity > before.severity {
-                problems.push(format!("{} goes from {:?} to {:?}", finding.id, before.severity, finding.severity));
-            }
+            problems.extend(claims_more(&before.base, &finding.base));
             continue;
         }
         // It was there before, but its list was full.
@@ -343,7 +372,7 @@ fn unfounded(more: &Report, less: &Report, loss: &Loss, used: &mut BTreeSet<&'st
     }
     for finding in &more.findings {
         let queries = queries_of(finding);
-        if !less.findings.iter().any(|now| now.id == finding.id)
+        if !reports(less, finding)
             && less.finding_absence_problem(finding.id.as_str(), finding.check.as_str(), &queries).is_none()
         {
             problems.push(format!("{} counts as fixed", finding.id));
@@ -367,15 +396,47 @@ fn the_plan_cache_totals_complete_the_check_that_needs_them() {
     assert_eq!(CheckAssessment::unique(&report.assessments, "query-family").unwrap().reason, None);
 }
 
+/// Such a check looks at the server. It isn't doubtful only because its numbers belong to no database.
+#[test]
+fn numbers_of_the_whole_server_answer_and_say_whose_they_are() {
+    let assessed = |name: &str, check: &str, without: Option<&str>| {
+        let (_, scan) = fixtures::all().into_iter().find(|(own, _)| *own == name).unwrap();
+        let demo = Demo::of(name, serde_json::to_value(scan).unwrap());
+        let less = without.map(|path| analyze(demo.without(&Loss::Value(path.into()))).unwrap());
+        let report = less.as_ref().unwrap_or(&demo.report);
+        let assessment = CheckAssessment::unique(&report.assessments, check).unwrap();
+        (assessment.status, assessment.reason.as_ref().map(ToString::to_string))
+    };
+    let whose = culprit_model::t!("evidence.whole_server", time = culprit_model::format::duration(240.0 * 3_600_000.0));
+    let doubt = culprit_model::t!("evidence.whole_server_uncounted");
+    let clean = [
+        ("mysql-quiet", "mysql-waiting", "row-lock-waits"),
+        ("mysql-quiet", "mysql-waiting", "metadata-lock-waits"),
+        ("mysql-quiet", "mysql-waiting", "worker-pressure"),
+        ("postgres-quiet", "postgres-busy", "checkpoint-pressure"),
+    ];
+    for (quiet, busy, check) in clean {
+        assert_eq!(assessed(quiet, check, None), (CheckStatus::Assessed, Some(whose.clone())), "{check}");
+        let uncounted = assessed(quiet, check, Some(".pressure.signals[].counted_hours"));
+        assert_eq!(uncounted, (CheckStatus::InsufficientEvidence, Some(doubt.clone())), "{check}");
+        assert_eq!(assessed(busy, check, None), (CheckStatus::Findings, None), "{check}");
+    }
+}
+
 /// A login that can't read one value still gets a sure answer from each check that doesn't need it.
 #[test]
 fn a_value_with_a_source_of_its_own_is_missed_by_nobody_else() {
     use culprit_postgres_knowledge::scan_sources::{
-        BLOAT_ESTIMATE, CONNECTIONS, STATEMENT_RESET, UNENCRYPTED_SESSIONS, WAL_BUFFERS,
+        ADVICE_SETTINGS, BLOAT_ESTIMATE, CONNECTIONS, STATEMENT_RESET, UNENCRYPTED_SESSIONS, WAL_BUFFERS,
     };
     let mut postgres: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     crate::analysis::postgres_settings_fixture::record_settings_acquisition(&mut postgres, true);
+    postgres.sources.push(culprit_model::SourceOutcome {
+        source: culprit_model::SourceId::parse(ADVICE_SETTINGS.name).unwrap(),
+        state: culprit_model::SourceState::Collected,
+        reason: None,
+    });
     let mssql: SnapshotDraft = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     for (scan, source, needed_by) in [
         (&postgres, CONNECTIONS, &[][..]),
@@ -398,21 +459,63 @@ fn a_value_with_a_source_of_its_own_is_missed_by_nobody_else() {
     }
 }
 
+/// One of the small scans, of a database that has a name. Only scans that say which database they read are compared.
+fn of_a_known_database(name: &str) -> Value {
+    let (_, scan) = fixtures::all().into_iter().find(|(small, _)| *small == name).unwrap();
+    let mut scan = serde_json::to_value(scan).unwrap();
+    let (engine, database) = (scan["server"]["engine"].clone(), scan["server"]["database"].clone());
+    let location = json!({ "kind": "server", "host": "db.example.test", "port": 1433, "instance": null });
+    scan["identity"] = json!({ "engine": engine, "database": database, "location": location, "incarnation": null });
+    scan
+}
+
+/// The scan that came after this one.
+fn a_later_one(mut scan: Value) -> Value {
+    scan["id"] = json!("20301224T120000.000Z");
+    scan["taken_at"] = json!("2030-12-24T12:00:00Z");
+    scan
+}
+
+/// What the digest says about two scans: which findings are fixed, and which are new.
+fn changes(before: &Report, after: &Report) -> [Vec<String>; 2] {
+    let roster = culprit_portable_roster::builtin_roster();
+    let resolve = |report| crate::ResolvedReport::resolve(report, &roster).unwrap();
+    let digest = crate::analysis::digest_in(&resolve(after), Some(&resolve(before)), 50, 5).unwrap();
+    let since = digest.since.unwrap();
+    [since.fixed, since.new].map(|findings| findings.into_iter().map(|finding| finding.id).collect())
+}
+
+/// Its server has the statement as two queries, and the finding has the name of the slower one. In the second scan that is
+/// the other query.
+#[test]
+fn a_statement_stays_one_finding_when_another_of_its_queries_becomes_the_slowest() {
+    let scan = of_a_known_database("mssql-one-statement");
+    let before = analyze(scan.clone()).unwrap();
+    let mut scan = a_later_one(scan);
+    let queries = scan["workload"]["queries"].as_array_mut().unwrap();
+    let faster = queries.iter_mut().find(|query| query["id"] == "62").unwrap();
+    (faster["total_time_ms"], faster["mean_time_ms"]) = (json!(60_000.0), json!(60.0));
+    let after = analyze(scan).unwrap();
+    let heavy = |report: &Report| -> Vec<String> {
+        let found = report.findings.iter().filter(|finding| finding.check == "heavy-query");
+        found.map(|finding| finding.id.to_string()).collect()
+    };
+    assert_eq!((heavy(&before), heavy(&after)), (vec!["heavy-query:61".into()], vec!["heavy-query:62".into()]));
+
+    let verified = crate::compare_reports(&before, &after, &heavy(&before));
+    assert_eq!(verified.findings[0].status, VerifyStatus::StillPresent);
+    assert!(verified.new_findings.is_empty(), "{:?}", verified.new_findings);
+    assert_eq!(changes(&before, &after), [Vec::<String>::new(), Vec::new()]);
+}
+
 /// The totals of a plan cache with too many plans aren't read. That leaves only the finding about the whole cache open.
 #[test]
 fn a_family_that_is_gone_is_fixed_although_the_plan_cache_was_too_large_to_add_up() {
     const FAMILY: &str = "query-family:0x0123456789ABCDEF";
     const PLAN_CACHE: &str = "query-family:plan-cache";
-    let (_, scan) = fixtures::all().into_iter().find(|(name, _)| *name == "mssql-query-store").unwrap();
-    let mut scan = serde_json::to_value(scan).unwrap();
-    // Only scans that say which database they read are compared.
-    let (engine, database) = (scan["server"]["engine"].clone(), scan["server"]["database"].clone());
-    let location = json!({ "kind": "server", "host": "db.example.test", "port": 1433, "instance": null });
-    scan["identity"] = json!({ "engine": engine, "database": database, "location": location, "incarnation": null });
-    let demo = Demo::of("mssql-query-store", scan);
-    let mut scan = demo.without(&Loss::Source(crate::source_id::PLAN_CACHE_USE.into()));
-    scan["id"] = json!("20301224T120000.000Z");
-    scan["taken_at"] = json!("2030-12-24T12:00:00Z");
+    let demo = Demo::of("mssql-query-store", of_a_known_database("mssql-query-store"));
+    let unread = Loss::Source(culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id.into());
+    let mut scan = a_later_one(demo.without(&unread));
     scan["query_families"] = json!([]);
     let after = analyze(scan).unwrap();
     let ids = [FAMILY, PLAN_CACHE].map(str::to_owned);
@@ -427,12 +530,27 @@ fn a_family_that_is_gone_is_fixed_although_the_plan_cache_was_too_large_to_add_u
     let states: Vec<_> = verified.findings.iter().map(|finding| (finding.id.as_str(), finding.status)).collect();
     assert_eq!(states, [(FAMILY, VerifyStatus::Fixed), (PLAN_CACHE, VerifyStatus::Unknown)]);
 
-    let roster = culprit_portable_roster::builtin_roster();
-    let resolve = |report| crate::ResolvedReport::resolve(report, &roster).unwrap();
-    let digest = crate::analysis::digest_in(&resolve(&after), Some(&resolve(&demo.report)), 50, 5).unwrap();
-    let fixed = digest.since.unwrap().fixed;
-    let fixed = fixed.iter().map(|finding| finding.id.as_str()).filter(|id| id.starts_with("query-family:"));
-    assert_eq!(fixed.collect::<Vec<_>>(), [FAMILY]);
+    let [mut fixed, _] = changes(&demo.report, &after);
+    fixed.retain(|id| id.starts_with("query-family:"));
+    assert_eq!(fixed, [FAMILY]);
+}
+
+/// No demo has slow storage or many processors. With these numbers every file that a check judges is slow, and a query
+/// may use too many processors.
+fn with_slow_files_and_many_processors(scan: &Value) -> Value {
+    let mut scan = scan.clone();
+    if let Some(pressure) = scan.pointer_mut("/pressure").and_then(Value::as_object_mut) {
+        pressure.insert("cpus".into(), json!(64.0));
+    }
+    for file in scan.pointer_mut("/pressure/files").and_then(Value::as_array_mut).into_iter().flatten() {
+        for (count, time) in [("reads", "read_ms"), ("writes", "write_ms")] {
+            (file[count], file[time]) = (json!(1e4), json!(1e7));
+        }
+        for operation in ["read", "write"] {
+            file["context"][operation] = json!("storage-operation");
+        }
+    }
+    scan
 }
 
 #[test]
@@ -446,7 +564,7 @@ fn less_evidence_never_makes_a_report_say_more() {
         for _ in 0..THREADS {
             scope.spawn(|| {
                 while let Some((demo, loss)) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let Some(report) = analyze(demo.without(loss)) else {
+                    let Ok(report) = analyze(demo.without(loss)) else {
                         assert!(matches!(loss, Loss::Value(_)), "{} can't be read {loss}", demo.name);
                         continue;
                     };
@@ -488,10 +606,60 @@ fn less_evidence_never_makes_a_report_say_more() {
 
     let doubted = doubted.into_inner().unwrap();
     assert!(!doubted.is_empty());
+    let worse: Vec<_> =
+        demos.iter().map(|demo| analyze(with_slow_files_and_many_processors(&demo.scan)).unwrap()).collect();
+    let reports = || demos.iter().map(|demo| &demo.report).chain(&worse);
     for id in doubted {
-        let known = demos.iter().any(|demo| demo.report.findings.iter().any(|finding| finding.id == id));
+        let known = reports().any(|report| report.findings.iter().any(|finding| finding.id == id));
         assert!(known, "a reason is about {id}, which no check reports");
     }
+}
+
+/// Neither the order of the rows nor one more row says anything about the ones that were there.
+#[test]
+fn harmless_changes_fix_nothing() {
+    let mut problems = BTreeSet::new();
+    let mut analyzed = 0;
+    for demo in Demo::all() {
+        let lists: BTreeSet<_> = demo
+            .sources()
+            .flat_map(|source| rows_of(source).unwrap_or_default())
+            .flat_map(|path| demo.places(if *path == ".workload" { ".workload.queries" } else { path }))
+            .filter(|place| demo.scan.pointer(place).is_some_and(|rows| rows.as_array().is_some_and(|r| !r.is_empty())))
+            .collect();
+        for place in lists {
+            for one_more in [false, true] {
+                let mut scan = demo.scan.clone();
+                let rows = scan.pointer_mut(place).unwrap().as_array_mut().unwrap();
+                if one_more {
+                    let mut row = rows[0].clone();
+                    let named = ["id", "name", "file"].into_iter().find(|key| row[*key].is_string());
+                    let Some(name) = named.map(|key| &mut row[key]) else { continue };
+                    *name = json!(format!("{}-more", name.as_str().unwrap()));
+                    rows.insert(0, row);
+                } else {
+                    rows.reverse();
+                }
+                let Ok(after) = analyze(scan) else {
+                    problems.insert(format!("{}: {place} can't be read, one more: {one_more}", demo.name));
+                    continue;
+                };
+                analyzed += 1;
+                let gone = demo.report.findings.iter().filter(|finding| !reports(&after, finding));
+                for finding in gone.filter(|finding| {
+                    let queries = queries_of(finding);
+                    after.finding_absence_problem(finding.id.as_str(), finding.check.as_str(), &queries).is_none()
+                }) {
+                    problems.insert(format!("{}: {} is fixed by {place}, one more: {one_more}", demo.name, finding.id));
+                }
+                for finding in after.findings.iter().filter(|finding| !one_more && !reports(&demo.report, finding)) {
+                    problems.insert(format!("{}: {} is new by {place} in reverse", demo.name, finding.id));
+                }
+            }
+        }
+    }
+    assert!(analyzed > 0);
+    assert!(problems.is_empty(), "{} of {analyzed}: {problems:#?}", problems.len());
 }
 
 #[test]
@@ -511,6 +679,8 @@ fn every_check_reports_in_some_scan() {
     let mut silent: BTreeSet<String> = super::builtins()
         .map(|check| check.declaration())
         .filter(|declaration| !is_blanked(declaration.requires))
+        // These judge the hours that the collector keeps. A scan has none, and the check's own tests hand them in.
+        .filter(|declaration| declaration.needs_hours.is_none())
         .map(|declaration| declaration.id.to_string())
         .collect();
     for demo in Demo::all() {

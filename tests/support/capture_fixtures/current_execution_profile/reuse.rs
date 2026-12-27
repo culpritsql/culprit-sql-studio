@@ -13,7 +13,7 @@ pub fn current_execution_profile_context_reuse_fixture(case: ExecutionProfileCas
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let execution = SourceReadExecutionScope::from_context(
         fixture.focus.question,
-        &fixture.focus.original_context(&fixture.basis_source).unwrap(),
+        &fixture.basis_source.source_read_context().unwrap(),
     )
     .unwrap();
     let (source, rows) =

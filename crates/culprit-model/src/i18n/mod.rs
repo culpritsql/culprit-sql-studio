@@ -17,6 +17,7 @@ mod plural;
 mod recorded;
 mod recording;
 mod report_text;
+mod restated;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -41,9 +42,6 @@ pub use report_text::ReportText;
 mod embedded_catalog {
     include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
 }
-#[cfg(culprit_browser_catalog)]
-use embedded_catalog::CATALOGS;
-#[cfg(not(culprit_browser_catalog))]
 pub(crate) use embedded_catalog::CATALOGS;
 
 #[cfg(culprit_browser_catalog)]
@@ -61,7 +59,8 @@ pub mod catalog_diagnostics {
     pub use ::core::{compile_error, concat, stringify};
 }
 
-/// A language Culprit can speak: its catalog's messages and how it writes numbers.
+/// A language Culprit can speak: its catalog's messages and how it writes numbers. In the browser the keys bring the
+/// messages.
 #[cfg_attr(not(culprit_browser_catalog), derive(Debug))]
 pub struct Lang {
     pub code: String,
@@ -73,6 +72,7 @@ pub struct Lang {
     pub decimal: String,
     pub group: String,
     pub direction: String,
+    #[cfg(not(culprit_browser_catalog))]
     messages: HashMap<String, String>,
 }
 
@@ -80,14 +80,21 @@ impl Lang {
     /// The message for `key` in this language, if it has one.
     #[cfg(not(culprit_browser_catalog))]
     pub fn message(&self, key: &str) -> Option<&str> {
-        self.message_by_text(key)
+        self.said(key)
     }
 
-    fn message_by_text(&self, key: &str) -> Option<&str> {
+    #[cfg(not(culprit_browser_catalog))]
+    fn said<'a>(&'a self, key: CatalogKey<'_>) -> Option<&'a str> {
         self.messages.get(key).map(String::as_str)
     }
 
+    #[cfg(culprit_browser_catalog)]
+    fn said<'a>(&self, key: CatalogKey<'a>) -> Option<&'a str> {
+        Some(key.english())
+    }
+
     /// Every key this language has a message for.
+    #[cfg(not(culprit_browser_catalog))]
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.messages.keys().map(String::as_str)
     }
@@ -108,11 +115,6 @@ impl Lang {
         if !matches!(direction, "ltr" | "rtl") {
             return Err(format!("{code}.json: unknown direction {direction}"));
         }
-        let mut messages = HashMap::new();
-        for (key, message) in object.iter().filter(|(key, _)| key.as_str() != "_meta") {
-            let message = message.as_str().ok_or_else(|| format!("{code}.json: {key} is not text"))?;
-            messages.insert(key.clone(), message.to_string());
-        }
         Ok(Lang {
             code: code.to_string(),
             name: field("name")?,
@@ -121,18 +123,23 @@ impl Lang {
             decimal: field("decimal")?,
             group: field("group")?,
             direction: direction.to_string(),
-            messages,
+            #[cfg(not(culprit_browser_catalog))]
+            messages: messages(code, object)?,
         })
     }
 }
 
-#[cfg(any(culprit_browser_catalog, test))]
-fn browser_catalog_payload(text: &str) -> Option<&str> {
-    let (length, rest) = text.split_once(':')?;
-    if length.is_empty() || !length.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
+#[cfg(not(culprit_browser_catalog))]
+fn messages(
+    code: &str,
+    catalog: &serde_json::Map<String, serde_json::Value>,
+) -> Result<HashMap<String, String>, String> {
+    let mut messages = HashMap::new();
+    for (key, message) in catalog.iter().filter(|(key, _)| key.as_str() != "_meta") {
+        let message = message.as_str().ok_or_else(|| format!("{code}.json: {key} is not text"))?;
+        messages.insert(key.clone(), message.to_string());
     }
-    rest.get(..length.parse::<usize>().ok()?)
+    Ok(messages)
 }
 
 /// Every language the build compiled in, by code. A catalog that doesn't read is left out (its test fails).
@@ -141,11 +148,7 @@ fn all() -> &'static HashMap<String, Arc<Lang>> {
     ALL.get_or_init(|| {
         CATALOGS
             .iter()
-            .filter_map(|(code, text)| {
-                #[cfg(culprit_browser_catalog)]
-                let text = browser_catalog_payload(text.strip_prefix(BROWSER_CATALOG_MARKER)?)?;
-                Lang::parse(code, text).ok().map(|lang| (code.to_string(), Arc::new(lang)))
-            })
+            .filter_map(|(code, text)| Lang::parse(code, text).ok().map(|lang| (code.to_string(), Arc::new(lang))))
             .collect()
     })
 }
@@ -156,16 +159,16 @@ pub fn english() -> Arc<Lang> {
 }
 
 /// True when `key` is a compiled-in catalog message key.
-pub fn has_registered_catalog_key(key: &str) -> bool {
-    english().message_by_text(key).is_some()
+pub fn has_registered_catalog_key(key: CatalogKey<'_>) -> bool {
+    english().said(key).is_some()
 }
 
 /// Declared `select`-only branches for a registered catalog key, or `None` when `key` is unregistered.
 pub fn catalog_select_branches(
-    key: &str,
+    key: CatalogKey<'_>,
 ) -> Option<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>> {
     let english = english();
-    let template = english.message_by_text(key)?;
+    let template = english.said(key)?;
     message::select_only_branches(template).ok()
 }
 
@@ -244,13 +247,12 @@ impl LanguageContext {
 
     /// Render a key in this request, then English, then its raw spelling.
     pub fn t(&self, key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
-        let key = catalog_key_text(key);
         let lang = &self.language;
-        if let Some(message) = lang.message_by_text(key) {
+        if let Some(message) = lang.said(key) {
             return format_message(message, args, lang);
         }
         let fallback = english();
-        let Some(message) = fallback.message_by_text(key) else { return key.to_owned() };
+        let Some(message) = fallback.said(key) else { return catalog_key_text(key).to_owned() };
         let rendered = format_message(message, args, &fallback);
         if lang.direction == "rtl" { format!("\u{2066}{rendered}\u{2069}") } else { rendered }
     }
@@ -286,25 +288,21 @@ pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
 
 /// The argument names the English template of `key` uses, or `None` when English has no such key
 /// or its template does not parse. Other languages are required to use the same names.
-pub(crate) fn english_argument_names(key: &str) -> Option<std::collections::BTreeSet<String>> {
+pub(crate) fn english_argument_names(key: CatalogKey<'_>) -> Option<std::collections::BTreeSet<String>> {
     let english = english();
-    let template = english.message_by_text(key)?;
+    let template = english.said(key)?;
     argument_kinds(template).ok().map(|kinds| kinds.into_keys().collect())
 }
 
 /// True iff `value` equals the exact catalog text of `key` in any bundled language.
 pub fn matches_catalog_phrase(key: CatalogKey<'_>, value: &str) -> bool {
-    let key_str = catalog_key_text(key);
-    all().values().any(|lang| lang.message_by_text(key_str) == Some(value))
+    all().values().any(|lang| lang.said(key) == Some(value))
 }
 
 /// True iff `value` matches the catalog template of `key` in any bundled language, with every
 /// `{placeholder}` filled solely by a signed 64-bit ASCII integer.
 pub fn matches_catalog_signed_ints(key: CatalogKey<'_>, value: &str) -> bool {
-    let key_str = catalog_key_text(key);
-    all()
-        .values()
-        .any(|lang| lang.message_by_text(key_str).is_some_and(|template| template_matches_signed_ints(template, value)))
+    all().values().any(|lang| lang.said(key).is_some_and(|template| template_matches_signed_ints(template, value)))
 }
 
 fn template_matches_signed_ints(template: &str, value: &str) -> bool {

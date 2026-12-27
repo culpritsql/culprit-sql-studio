@@ -2,9 +2,9 @@ use super::{
     SourceState, StateSourceCoverage, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TimescaleJobViewState,
     TimescaleJobsSnapshot, explain_native, input, t,
 };
-use crate::JobEntryKind;
+use culprit_model::reports::jobs::JobEntryKind;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleContinuousAggregate, TimescaleRelationLabel};
-fn configured() -> TimescaleJobsSnapshot {
+fn configured() -> TimescaleJobsSnapshot<crate::Observation> {
     let mut read = input();
     let relation = |schema: &str, name: &str| TimescaleRelationLabel { schema: schema.into(), name: name.into() };
     let point = TimescaleContinuousAggregate {
@@ -23,7 +23,7 @@ fn configured() -> TimescaleJobsSnapshot {
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
         point.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
         )),
     ));
     read.sources[2] = StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 1);
@@ -32,12 +32,9 @@ fn configured() -> TimescaleJobsSnapshot {
 }
 #[test]
 fn scheduler_title_replay_uses_the_captured_population_even_when_configuration_rows_are_omitted() {
-    use crate::{
-        ReportSection, SectionSet, SharedDetail,
-        analysis::jobs,
-        facts::{EngineFact, PostgresFact},
-    };
+    use crate::{ReportSection, SectionSet, SharedDetail, analysis::jobs, facts::EngineFact};
     use culprit_model::{engine_access::EngineAccess, message};
+    use culprit_postgres_knowledge::facts::PostgresFact;
 
     let read = configured();
     let roster = culprit_portable_roster::builtin_roster();
@@ -107,7 +104,7 @@ fn missing_configured_rows_remain_a_read_gap_without_an_empty_catalog_or_refresh
 fn native_boolean_modes_are_localized_and_denied_catalogs_cannot_borrow_positive_points() {
     let mut read = configured();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(point),
     )) = &mut read.observations[1].body
     else {
         panic!()

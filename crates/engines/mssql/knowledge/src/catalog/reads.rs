@@ -9,6 +9,7 @@ use crate::{
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 
+pub mod audit_trail;
 pub mod columns;
 pub mod columnstore_rowgroups;
 pub mod database_properties;
@@ -23,6 +24,7 @@ pub mod tables;
 pub mod constraints;
 pub mod foreign_keys;
 pub mod partitions;
+pub mod server_start;
 pub mod settings;
 pub mod statistics;
 pub mod triggers;

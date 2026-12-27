@@ -1,9 +1,11 @@
 //! Interpret native synchronous statistics waits against their selected database and time window.
 
 use crate::MssqlCheck;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use std::sync::LazyLock;
 
 use culprit_check_kit::first_few;
+use culprit_check_kit::wait_policy::DatabaseWaitWindow;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words,
     evidence::requirements::{Observation, Requirement},
@@ -21,6 +23,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     super::declaration(
         MssqlCheck::SyncStatsRefresh,
         Category::Configuration,
+        Responsibility::ItsSubject,
         &[Requirement::Observed(
             Observation::SyncStatsWaits,
             &[culprit_model::coverage::sources::WAITS, culprit_model::coverage::sources::QUERY_WAITS],
@@ -110,7 +113,8 @@ fn sync_stats_case<'s>(scan: &Scan<'s>) -> Option<SyncStatsCase<'s>> {
     if wait_ms < MIN_TOTAL_WAIT_MS {
         return None;
     }
-    let hours = culprit_check_kit::wait_policy::DatabaseWaitWindow::for_scan(scan).hours();
+    let counted = crate::resources::scan_pressure::signals::wait_hours(scan);
+    let hours = DatabaseWaitWindow::for_scan(scan, counted).hours();
     if let Some(hours) = hours
         && wait_ms / hours < MIN_HOURLY_WAIT_MS
     {

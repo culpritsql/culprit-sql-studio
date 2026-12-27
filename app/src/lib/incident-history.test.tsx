@@ -38,6 +38,27 @@ test("history text and retained references escape markup and preserve original c
   expect(html).not.toContain("<button");
   expect(html).not.toContain("sig-dot");
 });
+test("what was over at once shows when it happened, and the time of Culprit's read only among the details", () => {
+  const entry = incidentHistoryCase("resolved").entries.at(-1)!;
+  const at = (time: string) => ({ at: { clock: "utc" as const, time }, mark: time });
+  entry.moments = { times: 2, first: at("2020-01-01T03:12:00Z"), last: at("2020-01-01T05:40:00Z") };
+  const html = renderToStaticMarkup(<IncidentRevision entry={entry} />);
+  const [shown, details] = html.split("<details>");
+  expect(shown).toContain("title=\"2020-01-01T05:40:00Z\"");
+  for (const read of [entry.first_seen_at, entry.last_seen_at, entry.recorded_at]) {
+    expect(shown).not.toContain(read);
+    expect(details).toContain(read);
+  }
+  expect(details).toContain(t("view.incident_history.field.first_read"));
+  entry.moments = { times: 2, first: at("2020-01-01T03:12:00Z"), last: { at: null, mark: "7" } };
+  expect(renderToStaticMarkup(<IncidentRevision entry={entry} />)).toContain(t("incident.moment.listed_undated", { times: 2 }));
+  // The server only counts it, so the two reads around it are all that is known.
+  const counted = (after: string, until: string) => ({ at: { clock: "between" as const, time: { after, until } }, mark: until });
+  const [first, last] = [counted("2020-01-01T03:10:00Z", "2020-01-01T03:15:00Z"), counted("2020-01-01T05:40:00Z", "2020-01-01T05:45:00Z")];
+  entry.moments = { times: 3, first, last };
+  const [listed] = renderToStaticMarkup(<IncidentRevision entry={entry} />).split("<details>");
+  expect(listed).toContain("title=\"2020-01-01T05:40:00Z – 2020-01-01T05:45:00Z\"");
+});
 test("missing predecessor, unavailable reference and incomplete selection never render as a healthy empty incident history", () => {
   const report = incidentHistoryCase("prefix");
   expect(report.entries[0]!.predecessor_selected).toBe(false);
@@ -52,7 +73,6 @@ test("the actual Health surface offers explicit file intake even when the curren
       pressure={null}
       resources={[]}
       report={healthReportFixture({ snapshot: { connection: "recorded", server: { engine: "sqlite" }, sources: [] } })}
-      engineLabel="SQLite"
     />,
   );
   expect(html).toContain(t("view.incident_history.import.section"));
@@ -83,7 +103,7 @@ test("the persisted compilation answer keeps exact lifetime context and competin
     const entry = report.entries[0]!;
     const html = renderToStaticMarkup(<IncidentRevision entry={entry} />);
     expect(entry.analysis).toBe("recorded");
-    expect(entry.lifecycle).toBe("uncertain");
+    expect(entry.lifecycle).toBe("active");
     expect(html).toContain(t("view.incident_history.compilation.independent"));
     expect(html).toContain(t("view.incident_history.compilation.gap.work"));
     expect(html).toContain(t("view.incident_history.compilation.gap.inputs"));

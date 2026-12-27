@@ -1,6 +1,6 @@
-use culprit_check_kit::test_support::{ScanFixture, profile::PROFILE};
+use culprit_check_kit::test_support::{ScanFixture, counted_for, profile::PROFILE};
 use culprit_model::{
-    Profile, ServerPolicyInput, catalog_key,
+    CounterStart, Profile, ServerPolicyInput, catalog_key,
     deadlock::DeadlockReport,
     finding::{Actionability, Category, SubjectKind},
     profile::{NativeReadingPresentation, ReportingProfile},
@@ -113,10 +113,13 @@ fn signal(key: &str, value: f64, scope: SignalScope) -> Signal {
     signal
 }
 
-fn normalized(uptime_hours: Option<f64>, signal: Signal) -> Signal {
+/// As a scan shows a number that was counted for these hours.
+fn normalized(hours: Option<f64>, signal: Signal) -> Signal {
+    let taken_at = ScanFixture::TAKEN_AT;
     let scan = ScanFixture::of(&READS_SIGNALS).admit();
-    let mut pressure = Pressure { uptime_hours, signals: vec![signal], ..Default::default() };
-    normalize_pressure_signals(&mut pressure, &scan.base().fields().server, scan.engine());
+    let counted_from = hours.and_then(|hours| counted_for(hours, taken_at, CounterStart::ServerStart));
+    let mut pressure = Pressure { signals: vec![Signal { counted_from, ..signal }], ..Default::default() };
+    normalize_pressure_signals(&mut pressure, &scan.base().fields().server, taken_at, scan.engine());
     pressure.signals.remove(0)
 }
 
@@ -127,7 +130,7 @@ fn a_total_is_graded_only_after_an_hour_of_counting() {
     assert_eq!(status(SinceStartup, Some(1.0)), SignalStatus::Bad);
     assert_eq!(status(SinceStartup, Some(0.99)), SignalStatus::Info);
     assert_eq!(status(SinceStartup, None), SignalStatus::Info);
-    assert_eq!(status(Now, None), SignalStatus::Bad, "it is read now, whatever the uptime");
+    assert_eq!(status(Now, None), SignalStatus::Bad, "it is read now");
     assert_eq!(status(Cumulative, Some(1_000.0)), SignalStatus::Info);
 }
 

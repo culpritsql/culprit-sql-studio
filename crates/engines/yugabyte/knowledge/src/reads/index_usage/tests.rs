@@ -50,12 +50,15 @@ fn indexes() -> Vec<IndexStat> {
 }
 fn probe(global: bool) -> Probe {
     Probe {
-        now: "2026-10-11T00:00:00Z".into(),
-        started: Some("2020-01-01T00:00:00Z".into()),
-        version: "2025.2.0.0".into(),
-        compatibility: 150002,
-        database: "fixture".into(),
-        oid: 42,
+        identity: crate::probe::Identity {
+            now: "2026-10-11T00:00:00Z".into(),
+            started: Some("2020-01-01T00:00:00Z".into()),
+            version: "2025.2.0.0".into(),
+            compatibility: 150002,
+            database: "fixture".into(),
+            oid: 42,
+            statement_role: None,
+        },
         node: Some(FIRST.into()),
         cluster: global,
         global,
@@ -64,8 +67,7 @@ fn probe(global: bool) -> Probe {
         statement_info: false,
         metrics: false,
         rpc_metrics: false,
-        ash_request_ids: false,
-        statement_role: None,
+        ash_requests: crate::probe::AshRequests::Unknown,
     }
 }
 fn reader(indexes: &[IndexStat]) -> Reader {
@@ -86,7 +88,8 @@ async fn a_complete_current_population_preserves_positive_totals_without_proving
     let mut indexes = indexes();
     let mut reader = reader(&indexes);
     let mut coverage = Coverage::default();
-    let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
+    let (population, start) = read(&mut reader, &probe(true), &[], &mut indexes, &mut coverage).await;
+    assert_eq!(start.unwrap().hours_until(&probe(true).now), Some(240.0));
     assert_eq!(reader.calls, 5);
     assert!(reader.replies.is_empty());
     assert_eq!(population, IndexPopulation::ObservedMembers);
@@ -99,6 +102,8 @@ async fn a_complete_current_population_preserves_positive_totals_without_proving
             .iter()
             .any(|source| source.source == sources::INDEX_USAGE.name && source.state == SourceState::Collected)
     );
+    let no_rate = culprit_model::message!("provider.yugabyte.coverage.index_usage_epochs");
+    assert!(!coverage.finish().2.iter().any(|note| note.message.source() == Some(&no_rate)));
 }
 
 #[tokio::test]
@@ -115,7 +120,7 @@ async fn old_epochs_and_zero_reads_on_all_current_members_never_establish_histor
         ("contributors", Some(&format!("{FIRST},{SECOND}"))),
     ]);
     let mut coverage = Coverage::default();
-    let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
+    let (population, _) = read(&mut reader, &probe(true), &[], &mut indexes, &mut coverage).await;
     assert_eq!(reader.calls, 5);
     assert!(reader.replies.is_empty());
     assert_eq!(indexes[0].reads, Some(0.0));
@@ -152,7 +157,7 @@ async fn changed_contributors_epochs_or_partial_index_rows_withdraw_previous_glo
             }
         }
         let mut coverage = Coverage::default();
-        let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
+        let (population, _) = read(&mut reader, &probe(true), &[], &mut indexes, &mut coverage).await;
         assert_eq!(reader.calls, 5);
         assert!(reader.replies.is_empty());
         assert_eq!(population, IndexPopulation::Unqualified, "{changed}");
@@ -172,7 +177,7 @@ async fn a_local_projection_does_not_inherit_global_scope_from_an_old_snapshot_o
     let original_reads = indexes[0].reads;
     let mut reader = Reader { replies: VecDeque::new(), calls: 0, notice_on: None };
     let mut coverage = Coverage::default();
-    let (population, _) = read(&mut reader, &probe(false), &mut indexes, &mut coverage).await;
+    let (population, _) = read(&mut reader, &probe(false), &[], &mut indexes, &mut coverage).await;
     assert_eq!(reader.calls, 0);
     assert_eq!(population, IndexPopulation::LocalMember);
     assert_eq!(population.usage_scope(), Some(IndexUsageScope::ConnectedMember));
@@ -192,7 +197,7 @@ async fn a_duplicate_database_epoch_cannot_qualify_index_totals() {
     let duplicate = reader.replies[1][0].clone();
     reader.replies[1].push(duplicate);
     let mut coverage = Coverage::default();
-    let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
+    let (population, _) = read(&mut reader, &probe(true), &[], &mut indexes, &mut coverage).await;
     assert_eq!(reader.calls, 5);
     assert_eq!(population, IndexPopulation::Unqualified);
     assert_eq!(population.usage_scope(), None);
@@ -225,7 +230,7 @@ async fn the_aggregate_requires_every_expected_member_once_with_an_exact_total()
             ("contributors", Some(&members)),
         ]);
         let mut coverage = Coverage::default();
-        let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
+        let (population, _) = read(&mut reader, &probe(true), &[], &mut indexes, &mut coverage).await;
         assert_eq!(indexes[0].reads, expected);
         assert_eq!(indexes[0].counters_since.is_some(), expected.is_some());
         assert_eq!(population == IndexPopulation::ObservedMembers, expected.is_some());
@@ -245,7 +250,29 @@ async fn repeated_aggregates_do_not_select_a_winner() {
     let mut reader = reader(&indexes);
     let duplicate = reader.replies[2][0].clone();
     reader.replies[2].push(duplicate);
-    let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut Coverage::default()).await;
+    let (population, _) = read(&mut reader, &probe(true), &[], &mut indexes, &mut Coverage::default()).await;
     assert_eq!(population, IndexPopulation::Unqualified);
     assert_eq!(indexes[0].reads, None);
+}
+
+/// The partitions have the rows, and each has a part of the index with a count of its own.
+#[tokio::test]
+async fn the_index_of_a_partitioned_table_has_no_count_that_could_be_missing() {
+    let table = |kind| -> TableStat {
+        serde_json::from_value(
+            serde_json::json!({"schema": "public", "name": "events", "kind": kind, "has_primary_key": false}),
+        )
+        .unwrap()
+    };
+    let whole = IndexStat { table: "events".into(), name: "events_id".into(), ..indexes().remove(0) };
+    for (kind, expected) in
+        [(PARTITIONED_TABLE_KIND, IndexPopulation::ObservedMembers), ("docdb", IndexPopulation::Unqualified)]
+    {
+        let mut indexes = vec![indexes().remove(0), whole.clone()];
+        let mut reader = reader(&indexes);
+        let mut coverage = Coverage::default();
+        let (population, _) = read(&mut reader, &probe(true), &[table(kind)], &mut indexes, &mut coverage).await;
+        assert_eq!(population, expected, "{kind}");
+        assert_eq!(indexes.iter().map(|index| index.reads).collect::<Vec<_>>(), [Some(9264.0), None]);
+    }
 }

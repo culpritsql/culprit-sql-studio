@@ -2,7 +2,7 @@ use super::fixture::{columns, context, reader, row, successful};
 use super::*;
 use crate::activity::reads::held::ReadOptions;
 use crate::activity::reads::held::fixture::details;
-use crate::row::{Val, replace};
+use crate::row::{Val, lacks, replace};
 use crate::session::scripted::FakeRead;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{Counter, Error, ErrorCode};
@@ -111,7 +111,6 @@ async fn resource_key_mismatch_or_unbound_values_refuse_the_original_read_withou
         vec![("resource_resource_semaphore_id", Val::Int(1))],
         vec![("resource_pool_id", Val::Null)],
         vec![("resource_pool_id", Val::Null), ("resource_resource_semaphore_id", Val::Null)],
-        vec![("resource_granted_memory_kb", Val::Int(-1))],
         vec![("resource_available_memory_kb", Val::Float(64.5))],
     ] {
         let mut reader = resource_reader(columns(), vec![replace(&resource_row(), &changed)]);
@@ -191,7 +190,7 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
     assert_eq!(grant.queue.small, Some(false));
     assert_eq!(grant.queue.next_candidate, None);
     assert!(grant.queue.identity.is_none() && grant.queue.position.is_none());
-    assert_eq!(grant.native_properties["plan_handle"], format!("0x{}", "CD".repeat(64)));
+    assert_eq!(grant.native_properties["plan_handle"], Handle::from(format!("0x{}", "CD".repeat(64))).into());
     assert_eq!(grant.statement_relationship, GrantStatementRelationship::ObservedCurrentStatement);
     assert_eq!(grant.request.as_ref().unwrap().key.session.id, "42");
     assert!(
@@ -201,7 +200,7 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
     assert_eq!(reader.query_count(), 6);
     for index in [2, 3, 4] {
         assert!(
-            reader.session().calls[index].sql.contains("OPTION(MAXDOP 1, LOOP JOIN)"),
+            reader.session().calls[index].sql.replace(", ", ",").contains("OPTION(MAXDOP 1,LOOP JOIN)"),
             "columns, grant rows and guarded SQL retain the diagnostic policy"
         );
     }
@@ -224,6 +223,7 @@ async fn native_nulls_and_version_unavailable_fields_preserve_unknowns_without_i
         &native,
         &[
             ("grant_pool_id", Val::Null),
+            ("request_group_id", Val::Null),
             ("grant_group_id", Val::Null),
             ("grant_granted_without_offset", Val::Null),
             ("grant_granted_memory_kb", Val::Null),
@@ -248,7 +248,7 @@ async fn native_nulls_and_version_unavailable_fields_preserve_unknowns_without_i
     assert_eq!(grant.used_kibibytes, None);
     assert_eq!(grant.wait_ms, Some(Counter::new(40_000)));
     assert!(grant.native_null_columns.contains(&"pool_id".into()));
-    assert_eq!(grant.native_properties["resource_semaphore_id"], "0");
+    assert_eq!(grant.native_properties["resource_semaphore_id"], "0".into());
     assert!(!grant.native_properties.contains_key("pool_id"));
     assert!(!grant.available_columns.contains(&"used_worker_count".into()));
     assert_eq!(reader.query_count(), 4);
@@ -275,7 +275,7 @@ async fn ungranted_native_null_and_zero_keep_the_same_waiter_but_distinct_grante
             Ok(vec![context()]),
             Ok(columns()),
             Ok(vec![native]),
-            Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+            Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
             Ok(vec![context()]),
         ]);
         let observed = async {
@@ -352,8 +352,12 @@ async fn reused_ids_old_handles_and_missing_requests_preserve_unassigned_native_
             RequestGrantAssociation::ChangedRequest,
         ),
         (
-            vec![("session_generation", Val::Text("2020-01-01T07:59:00".into()))],
+            vec![("session_generation", Val::Text("2020-01-01T08:00:00".into()))],
             RequestGrantAssociation::ChangedRequest,
+        ),
+        (
+            vec![("grant_observed_without_offset", Val::Text("2020-01-01T07:58:00.9966667".into()))],
+            RequestGrantAssociation::InsufficientEvidence,
         ),
         (vec![("request_plan_handle", Val::Text("EF".repeat(64)))], RequestGrantAssociation::ChangedRequest),
         (vec![("request_id", Val::Null)], RequestGrantAssociation::MissingRequest),
@@ -375,6 +379,38 @@ async fn reused_ids_old_handles_and_missing_requests_preserve_unassigned_native_
         assert_eq!(rows[0].granted_kibibytes, Some(Counter::new(65_536)));
         assert_eq!(reader.query_count(), 4, "unknown ownership never probes a previous batch or broadens the source");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+async fn with_login(login: &str) -> NativeExecutionGrant {
+    let mut reader = reader(vec![
+        Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]),
+        Ok(vec![context()]),
+        Ok(columns()),
+        Ok(vec![replace(&row(), &[("session_generation", Val::Text(login.into()))])]),
+    ]);
+    let rows = reader.observe_memory().await.unwrap().into_observations().unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    rows.into_iter().next().unwrap()
+}
+
+/// The request starts at 07:58:00.3066667 and asks for memory at 07:58:01. A pool resets the session with its next request, and
+/// the server writes the new login time while that one already runs.
+#[tokio::test]
+async fn a_pooled_connection_that_got_its_login_time_after_its_request_asked_for_memory_keeps_it() {
+    for login in ["2020-01-01T07:58:00.3100000", "2020-01-01T07:58:01.1466667", "2020-01-01T07:59:59.9966667"] {
+        let grant = with_login(login).await;
+        assert_eq!(grant.request_association, RequestGrantAssociation::GenerationChecked, "{login}");
+        assert_eq!(grant.request.unwrap().key.session.generation, login);
+    }
+}
+
+#[tokio::test]
+async fn somebody_who_signed_in_while_the_server_was_read_never_gets_the_memory_of_an_earlier_request() {
+    for login in ["2020-01-01T08:00:00", "2020-01-01T08:00:00.0033333"] {
+        let grant = with_login(login).await;
+        assert_eq!(grant.request_association, RequestGrantAssociation::ChangedRequest, "{login}");
+        assert!(grant.request.is_none() && grant.scope.is_none());
     }
 }
 
@@ -450,29 +486,31 @@ async fn empty_visible_native_grants_and_unavailable_optional_sql_keep_different
     assert_eq!(grant.statement_relationship, GrantStatementRelationship::Unresolved);
     assert!(matches!(
         grant.request.as_ref().unwrap().statement,
-        DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable }
+        DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
     ));
     assert_eq!(denied.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn overflow_terminal_enrichment_and_retired_calls_never_reopen_or_verify_native_work() {
-    let mut overflow = reader(vec![
-        Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]),
-        Ok(vec![context()]),
-        Ok(columns()),
-        Ok(vec![row(), row()]),
-    ]);
+    let platform = crate::plan_cache::reads::grants::fixture::platform();
+    let refused = ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture list failed"));
+    let mut overflow =
+        reader(vec![Ok(vec![platform]), Ok(vec![context()]), Ok(columns()), Ok(vec![row(), row()]), Err(refused)]);
     overflow.fixture_options_mut().budget.max_snapshot_rows = 1;
-    assert_eq!(CollectionStop::from_error(&overflow.observe_memory().await.err().unwrap()), CollectionStop::RowLimit);
-    assert_eq!(overflow.query_count(), 4);
-    for code in [ErrorCode::Timeout, ErrorCode::ConnectionFailed, ErrorCode::AuthFailed] {
+    assert_eq!(overflow.observe_memory().await.err().unwrap().code, ErrorCode::PermissionDenied);
+    assert_eq!(overflow.query_count(), 5, "without the list nobody can choose whom to describe");
+    let ends_it = |code| (ReadError::Source(Error::new(code, "fixture enrichment failed")), code);
+    let over = (ReadError::Stopped(CollectionStop::TimedOut), CollectionStop::TimedOut.error().code);
+    for (error, code) in
+        [ends_it(ErrorCode::Timeout), ends_it(ErrorCode::ConnectionFailed), ends_it(ErrorCode::AuthFailed), over]
+    {
         let mut reader = reader(vec![
             Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]),
             Ok(vec![context()]),
             Ok(columns()),
             Ok(vec![row()]),
-            Err(Error::new(code, "fixture enrichment failed").into()),
+            Err(error),
         ]);
         assert_eq!(reader.capture_memory().await.err().unwrap().code, code);
         assert!(reader.capture_memory().await.is_err());
@@ -506,7 +544,7 @@ async fn decoded_output_wait_and_shared_request_reference_keep_the_same_native_g
         Ok(vec![context()]),
         Ok(columns()),
         Ok(vec![native]),
-        Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+        Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
         Ok(vec![context()]),
     ]);
     let captured = reader.capture_memory().await.unwrap();
@@ -523,4 +561,26 @@ async fn decoded_output_wait_and_shared_request_reference_keep_the_same_native_g
     assert!(unresourced.is_valid());
     assert!(unresourced.is_admission_participant("shop"));
     assert!(!unresourced.shares_admission_resource(grant, "shop"));
+}
+
+/// One grant with an impossible number doesn't hide the others, and what isn't kept isn't counted.
+#[tokio::test]
+async fn a_number_that_a_kept_grant_lacks_is_named_and_costs_only_itself() {
+    let bad = |id| {
+        let own = [("grant_session_id", Val::Int(id)), ("session_id", Val::Int(id))];
+        let row = replace(&resource_row(), &own);
+        replace(&row, &[("resource_granted_memory_kb", Val::Int(-1)), ("request_cpu_ms", Val::Int(-1))])
+    };
+    for (kept, expected) in [
+        (3, vec![lacks("request_cpu_ms", 2), lacks("resource_granted_memory_kb", 2)]),
+        (2, vec![lacks("request_cpu_ms", 1), lacks("resource_granted_memory_kb", 1)]),
+        (1, vec![]),
+    ] {
+        let mut reader = resource_reader(columns(), vec![resource_row(), bad(43), bad(44)]);
+        let mut frame = reader.observe_memory().await.unwrap();
+        assert_eq!(frame.grants().len(), 3);
+        assert_eq!(frame.grants[1].resource_observation.as_ref().unwrap().granted_kibibytes, None);
+        frame.grants.truncate(kept);
+        assert_eq!(frame.finish().unwrap().unread_counts, expected);
+    }
 }

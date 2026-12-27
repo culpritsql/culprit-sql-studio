@@ -1,7 +1,7 @@
 //! Settled native input to a MySQL or MariaDB scan. The host binds the original to its saved envelope.
 use culprit_model::catalog::IndexUsageScope;
 use culprit_model::{
-    DatabaseLocation, Result, SnapshotBase, StateSourceCoverage,
+    DatabaseLocation, PostureSnapshot, Result, SnapshotBase, StateSourceCoverage,
     native_counters::NativeCounterSet,
     resources::{FileScope, OperationalCounter, OperationalCounterKind, Replica, SequenceCapacity},
     t,
@@ -9,11 +9,13 @@ use culprit_model::{
 use culprit_protocol::{CollectionBudget, CollectionTarget, ObservationReadContext};
 use std::collections::BTreeSet;
 
+pub(crate) mod counted;
 pub mod pressure;
 mod replica;
 pub mod signals;
 pub mod statement_outcomes;
 pub use replica::error_label;
+pub(crate) use replica::project_channel;
 
 use crate::{
     galera::ClusterHealth, jobs::EventAcquisition, native_failures::error_log::MysqlErrorLogSnapshot,
@@ -104,7 +106,7 @@ pub struct ScanOriginals {
     pub operations: ScanOperations,
     pub channels: Option<ChannelRead>,
     pub connections: Option<ConnectionStatusRead>,
-    pub unencrypted_sessions: Option<u64>,
+    pub posture: PostureSnapshot,
     pub events: Option<EventAcquisition>,
     pub error_log: Option<MysqlErrorLogSnapshot>,
     pub session_memory: Option<SessionMemorySnapshot>,
@@ -144,7 +146,7 @@ impl MysqlAcquisition {
             || originals
                 .events
                 .as_ref()
-                .is_some_and(|read| !read.is_valid_read(true) || read.context.target.database() != Some(identity))
+                .is_some_and(|read| !read.is_valid() || read.context.target.database() != Some(identity))
             || originals.error_log.as_ref().is_some_and(|read| !read.is_valid())
             || originals.session_memory.as_ref().is_some_and(|read| !read.is_valid())
         {

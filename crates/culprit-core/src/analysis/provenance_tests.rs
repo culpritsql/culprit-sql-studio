@@ -49,6 +49,10 @@ struct Extra {
     version: Option<&'static str>,
 }
 impl Check for Extra {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         let mut info = crate::analysis::all()[0].info_in(engines);
         info.id = culprit_model::CheckId::parse(&self.id).unwrap();
@@ -214,6 +218,10 @@ struct ObservedDescription {
 }
 
 impl Check for ObservedDescription {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         let count = self.descriptions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let id = if count == 0 { None } else { self.replacement }.unwrap_or("observed-description");
@@ -280,6 +288,10 @@ fn a_changed_extension_identity_is_rejected_before_it_can_run() {
 fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
     struct NeverCalled;
     impl Check for NeverCalled {
+        fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+            culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+        }
+
         fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> CheckInfo {
             panic!("ownership must be checked before metadata");
         }
@@ -372,6 +384,10 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
     }
 
     impl Check for CheckWitness {
+        fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+            culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+        }
+
         fn info_in(&self, _: CheckEngines<'_>) -> CheckInfo {
             self.callback();
             CheckInfo {

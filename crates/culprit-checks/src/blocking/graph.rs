@@ -1,9 +1,13 @@
 //! Who holds the locks everyone else waits for: a tree for each session at the head of a queue.
 use super::status::blocking_status;
-use super::wording::{advice, lock_phrase, session_headline, transaction_name};
-use culprit_model::{format, i18n::ReportText, t};
+use super::wording::{advice, lock_phrase, named_prepared, session_headline, transaction_name};
+use culprit_model::{
+    format,
+    i18n::{Message, ReportText},
+    message, t,
+};
 use culprit_protocol::{
-    ActivityWaitOwner, Session, TransactionWaitOwner,
+    ActivityBlockingStatus, ActivityWaitOwner, Session, TransactionWaitOwner,
     activity::LockWait,
     blocking::{BlockNode, Blocking, BlockingChain, BlockingClassifier, HeadKind},
 };
@@ -57,7 +61,7 @@ impl<'a, Native: Clone> Graph<'a, Native> {
             return None;
         }
 
-        // Heads hold locks and wait on nobody. A cycle (a deadlock being resolved right now) has no such session, so the
+        // Nobody is known to block a head. A cycle (a deadlock being resolved right now) has no such session, so the
         // smallest id in it stands in as the head.
         let mut heads: Vec<&str> = children.keys().copied().filter(|id| !has_parent.contains(id)).collect();
         let mut placed: BTreeSet<&str> = BTreeSet::new();
@@ -77,7 +81,7 @@ impl<'a, Native: Clone> Graph<'a, Native> {
                 let mut seen = BTreeSet::new();
                 let mut ancestors = BTreeSet::new();
                 let tree = self.node(classifier, head, &mut seen, &mut ancestors);
-                build_chain_in(classifier, tree)
+                build_chain_in(classifier, tree, has_parent.contains(head))
             })
             .filter(|c| c.waiters > 0)
             .collect();
@@ -89,7 +93,7 @@ impl<'a, Native: Clone> Graph<'a, Native> {
                 .then_with(|| b.waiters.cmp(&a.waiters))
                 .then_with(|| a.tree.key.cmp(&b.tree.key))
         });
-        Some(Blocking { chains, waiting: has_parent.len() as u32 })
+        Some(Blocking { chains, waiting: has_parent.len() as u32, note: None })
     }
 
     fn node<C: BlockingClassifier + ?Sized>(
@@ -133,7 +137,7 @@ impl<'a, Native: Clone> Graph<'a, Native> {
         let (session, transaction) = match owner {
             Some(ActivityWaitOwner::Session { id, .. }) => (id.as_str(), None),
             Some(ActivityWaitOwner::Transaction { native_id, owner }) => {
-                (native_id.as_str(), Some(transaction_name(*owner, native_id)))
+                (native_id.as_str(), Some(transaction_name(*owner, native_id).render()))
             }
             Some(ActivityWaitOwner::Unknown { native_id, .. }) => (native_id.as_str(), None),
             None => (id, None),
@@ -168,15 +172,6 @@ fn collect<'a>(id: &'a str, children: &BTreeMap<&'a str, BTreeSet<&'a str>>, pla
     }
 }
 
-fn descendants<Native>(node: &BlockNode<Native>) -> Vec<&BlockNode<Native>> {
-    let mut out = Vec::new();
-    for child in &node.children {
-        out.push(child);
-        out.extend(descendants(child));
-    }
-    out
-}
-
 fn most_common<T: Ord>(items: impl Iterator<Item = T>) -> Option<T> {
     let mut counts: BTreeMap<T, usize> = BTreeMap::new();
     for item in items {
@@ -185,8 +180,28 @@ fn most_common<T: Ord>(items: impl Iterator<Item = T>) -> Option<T> {
     counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0))).map(|(k, _)| k)
 }
 
-fn head_kind<C: BlockingClassifier + ?Sized>(classifier: &C, session: Option<&Session>) -> HeadKind {
-    session.map_or(HeadKind::Unknown, |s| classifier.classify_head_state(&s.state, s.transaction_ms.is_some()))
+/// A server also names those as blockers that are only ahead in the queue. So a head that waits for somebody unknown isn't
+/// said to hold a lock, whatever its state is. `is_blocked` says that the read names its blocker, as in a cycle.
+fn head_kind<C: BlockingClassifier + ?Sized>(classifier: &C, session: Option<&Session>, is_blocked: bool) -> HeadKind {
+    match session {
+        None => HeadKind::Unknown,
+        Some(session) if session.waiting_on_lock == Some(true) && !is_blocked => HeadKind::Waiting,
+        Some(session) => classifier.classify_head_state(&session.state, session.transaction_ms.is_some()),
+    }
+}
+
+/// For a read that can lack somebody who waits, or whom they wait for: nobody knows then whether a chain goes on behind its
+/// head. The row of the head doesn't settle that, because some engines never say there whom a session waits for.
+pub(crate) fn doubt_heads<Native>(blocking: &mut Blocking<Native>) {
+    let add = |text: &mut ReportText, sentence| *text = Message::append_paragraph(text.message(), sentence).into();
+    for chain in &mut blocking.chains {
+        // The words for a head without a row, and for one that is seen waiting, leave it open already. A transaction that has
+        // no session waits for nobody.
+        if chain.tree.context.as_ref().is_some_and(|head| head.waiting_on_lock != Some(true)) {
+            add(&mut chain.headline, message!("view.case.headline.may_go_on"));
+            add(&mut chain.advice, message!("core.blocking.advice.may_go_on", head = chain.head.as_str()));
+        }
+    }
 }
 
 /// Link the most common resource to its recorded waiter. The most common wait
@@ -203,11 +218,12 @@ fn lock_witness<Native>(direct: &[BlockNode<Native>]) -> Option<&BlockNode<Nativ
 fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     classifier: &C,
     tree: BlockNode<Native>,
+    is_blocked: bool,
 ) -> BlockingChain<Native> {
     let head = tree.session.as_str();
     let session = tree.context.as_ref();
-    let kind = head_kind(classifier, session);
-    let all = descendants(&tree);
+    let kind = head_kind(classifier, session, is_blocked);
+    let all = tree.descendants();
     let waiters = all.iter().map(|node| node.key.as_str()).collect::<BTreeSet<_>>().len() as u32;
     let longest_wait_ms = all
         .iter()
@@ -235,19 +251,35 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
         }
         None => t!("core.blocking.behind", n = waiters, count = format::digits(waiters.to_string())),
     };
+    let mut behind_head = tree.children.iter().filter_map(|node| node.context.as_ref()).peekable();
+    let is_only_candidate = behind_head.peek().is_some()
+        && behind_head.all(|session| session.blocking_status == Some(ActivityBlockingStatus::OnlyCandidate));
+    let prepared = tree.owner.as_ref().and_then(named_prepared);
     let headline = ReportText::worded(|| match &tree.owner {
+        _ if let Some(id) = prepared => {
+            let count = format::digits(waiters.to_string());
+            t!("core.blocking.headline.prepared_named", id = id, n = waiters, count = count)
+        }
         Some(ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, .. }) => {
             t!("core.blocking.headline.prepared", n = waiters, count = format::digits(waiters.to_string()))
         }
         Some(ActivityWaitOwner::Transaction { .. }) => {
             t!("core.blocking.headline.transaction", n = waiters, count = format::digits(waiters.to_string()))
         }
-        _ => session_headline(kind, head, session, &behind()),
+        _ => {
+            let headline = session_headline(kind, head, session, &behind());
+            if is_only_candidate { [headline, t!("core.blocking.headline.likely")].join(" ") } else { headline }
+        }
     });
     let wait_type = wait_type.filter(|w| classifier.is_lock_wait_type(w));
     let advice = ReportText::worded(|| match &tree.owner {
+        Some(ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, .. })
+            if let Some(advice) = classifier.prepared_transaction_advice() =>
+        {
+            advice
+        }
         Some(ActivityWaitOwner::Transaction { .. }) => t!("core.blocking.advice.transaction"),
-        Some(_) if session.is_some() => t!("core.blocking.advice.native_session"),
+        Some(_) if session.is_some() && kind != HeadKind::Waiting => t!("core.blocking.advice.native_session"),
         _ => advice(classifier, kind, head, wait_type.as_deref()),
     });
     BlockingChain {
@@ -263,12 +295,13 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
         headline,
         advice,
         tree,
+        case: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::analyze_graph_in;
+    use super::{analyze_graph_in, doubt_heads};
     use crate::blocking::made_up_engine::{ENGINE, MadeUpEngine};
     use culprit_model::{dialect::MaintenanceKind, reports::dashboard::TileStatus};
     use culprit_protocol::{
@@ -281,7 +314,10 @@ mod tests {
         Session {
             resource_usage: None,
             progress_eligible: None,
+            blocking_status: None,
             sql_context: None,
+            code: None,
+            sql_unavailable: None,
             activity_key: None,
             action_target: None,
             id: id.into(),
@@ -317,6 +353,55 @@ mod tests {
         analyze_graph_in(&ENGINE, sessions, locks, unresolved)
     }
 
+    /// PostgreSQL only says that there is a prepared one. MySQL says which, so somebody can end it.
+    #[test]
+    fn a_prepared_transaction_that_the_server_names_is_said_to_block_and_how_to_end_it() {
+        let said = |id: &str| {
+            let owner = TransactionWaitOwner::Prepared;
+            let prepared = ActivityWaitOwner::Transaction { native_id: id.into(), owner };
+            let chain = analyze(&[waiter("2", id), waiter("3", "2")], &[], &[prepared]).unwrap().chains.remove(0);
+            assert_eq!((chain.head.as_str(), chain.waiters), (id, 2));
+            [chain.headline.as_str().to_owned(), chain.advice.as_str().to_owned()]
+        };
+        let headline = "The prepared transaction trx 1943 blocks 2 sessions, and no session works in it.";
+        assert_eq!(said("trx 1943"), [headline, "End it with CUSTOM ROLLBACK."]);
+        let [headline, advice] = said("0");
+        assert!(headline.contains("individual transactions remain unresolved"), "{headline}");
+        assert_eq!(advice, "End it with CUSTOM ROLLBACK.");
+    }
+
+    /// Only a head that seems to wait for nobody needs the doubt. The words for the others leave it open already.
+    #[test]
+    fn a_read_that_can_lack_a_wait_says_so_about_a_head_that_seems_to_wait_for_nobody() {
+        let mut ahead = running("1");
+        ahead.waiting_on_lock = Some(true);
+        let mut unknown = running("1");
+        unknown.waiting_on_lock = None;
+        let prepared = ActivityWaitOwner::Transaction { native_id: "1".into(), owner: TransactionWaitOwner::Prepared };
+        for (case, head, owners, is_doubted) in [
+            ("it runs", Some(running("1")), vec![], true),
+            ("nobody says whether it waits", Some(unknown), vec![], true),
+            ("it waits", Some(ahead), vec![], false),
+            ("it has no row", None, vec![], false),
+            ("it is a transaction", None, vec![prepared], false),
+        ] {
+            let sessions: Vec<_> = head.into_iter().chain([waiter("2", "1")]).collect();
+            let certain = analyze(&sessions, &[], &owners).unwrap().chains.remove(0);
+            let mut graph = analyze(&sessions, &[], &owners).unwrap();
+            doubt_heads(&mut graph);
+            let doubted = graph.chains.remove(0);
+            let and = |said: &str, doubt: &str| if is_doubted { format!("{said} {doubt}") } else { said.to_owned() };
+            assert_eq!(
+                *doubted.headline,
+                and(&certain.headline, "Whether it was waiting itself isn't known."),
+                "{case}"
+            );
+            let advice = "Find out whether session 1 waits for another one before you end it.";
+            assert_eq!(*doubted.advice, and(&certain.advice, advice), "{case}");
+            assert_eq!(doubted.head_kind, certain.head_kind, "{case}");
+        }
+    }
+
     /// A session the engine named as the owner, and whose row can't be proven to be the same session.
     fn unmatched(id: &str) -> ActivityWaitOwner {
         ActivityWaitOwner::Session { id: id.into(), generation: None }
@@ -330,6 +415,22 @@ mod tests {
             object: Some(object.into()),
             index: None,
             native: None,
+        }
+    }
+
+    #[test]
+    fn a_head_that_waits_itself_is_never_said_to_hold_the_lock() {
+        for (waits, kind) in
+            [(Some(true), HeadKind::Waiting), (Some(false), HeadKind::Running), (None, HeadKind::Running)]
+        {
+            let head = Session { waiting_on_lock: waits, ..running("1") };
+            let graph = analyze(&[head, waiter("2", "1")], &[], &[]).unwrap();
+            let chain = &graph.chains[0];
+            assert_eq!((chain.head.as_str(), chain.head_kind, chain.waiters), ("1", kind, 1));
+            let is_unsure = waits == Some(true);
+            assert_eq!(chain.headline.contains("may only be ahead in the queue"), is_unsure, "{}", chain.headline);
+            assert_eq!(chain.headline.contains("holding locks"), !is_unsure, "{}", chain.headline);
+            assert_eq!(chain.advice.contains("Whom session 1 waits for"), is_unsure, "{}", chain.advice);
         }
     }
 
@@ -540,6 +641,7 @@ mod tests {
         assert_eq!(b.chains.len(), 1);
         assert_eq!(b.chains[0].waiters, 1);
         assert_eq!(b.waiting, 2, "its head waits as well");
+        assert_ne!(b.chains[0].head_kind, HeadKind::Waiting, "the read says for whom");
     }
 
     /// SQL Server reports these owners as sessions -2 and -3, PostgreSQL a prepared transaction as session 0. None of

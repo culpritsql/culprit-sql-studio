@@ -51,14 +51,20 @@ impl FileAccounting {
         self.queries
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| (count < self.maximum).then(|| count + 1))
             .map_err(|_| CollectionStop::QueryLimit.error())?;
-        self.record(sql, progress, work)
+        self.record(sql, progress, work, ReadMetricsRecorder::finish)
     }
     // Cleanup still runs when the source has exhausted its query allowance.
     pub(crate) fn cleanup<T>(&self, sql: &str, progress: &ReadProgress, work: impl FnOnce() -> Result<T>) -> Result<T> {
         self.queries.fetch_add(1, Ordering::Relaxed);
-        self.record(sql, progress, work)
+        self.record(sql, progress, work, ReadMetricsRecorder::finish_cleanup)
     }
-    fn record<T>(&self, sql: &str, progress: &ReadProgress, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    fn record<T>(
+        &self,
+        sql: &str,
+        progress: &ReadProgress,
+        work: impl FnOnce() -> Result<T>,
+        finish: fn(&ReadMetricsRecorder, Option<&str>, std::time::Duration, &ReadProgress, &ReadTaskOutcome),
+    ) -> Result<T> {
         let id = self.metrics.begin(sql);
         self.publish();
         let started = std::time::Instant::now();
@@ -68,9 +74,13 @@ impl FileAccounting {
             Some(culprit_model::ErrorDetail::CollectionStopped(reason)) => ReadTaskOutcome::stopped(*reason),
             _ => ReadTaskOutcome { failed: result.is_err(), ..Default::default() },
         };
-        self.metrics.finish(id.as_deref(), started.elapsed(), progress, &outcome);
+        finish(&self.metrics, id.as_deref(), started.elapsed(), progress, &outcome);
         self.publish();
         result
+    }
+    /// One deadline spans all statements of a file, so no statement has a limit of its own.
+    pub(crate) fn stopped_read(&self) -> culprit_model::error::StoppedRead {
+        self.metrics.stopped_read(None)
     }
     pub(crate) fn snapshot(&self) -> (u32, Option<ClientReadMetrics>) {
         let metrics = self.metrics.snapshot().map(|mut metrics| {
@@ -84,7 +94,11 @@ impl FileAccounting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::{Error, ErrorCode, plan::digest};
+    use culprit_model::{
+        Error, ErrorCode,
+        error::{StoppedRead, TimeLimit},
+        plan::digest,
+    };
     use culprit_protocol::ReadStopCount;
 
     #[test]
@@ -104,6 +118,30 @@ mod tests {
             assert_eq!(metrics.templates[0].stop_causes, [ReadStopCount { reason, tasks: 1 }]);
             assert_eq!(metrics.templates[0].unconfirmed_cancellations, 0);
         }
+    }
+
+    #[test]
+    fn the_statement_that_ended_the_read_stays_its_end_when_a_rollback_follows() {
+        let refused = || Err::<(), _>(Error::new(ErrorCode::QueryFailed, "refused"));
+        for (end, limit) in [(CollectionStop::TimedOut, Some(TimeLimit::Capture)), (CollectionStop::Cancelled, None)] {
+            let accounting = FileAccounting::new(2);
+            let progress = ReadProgress::default();
+            accounting.statement("SELECT 1", &progress, || Ok(())).unwrap();
+            assert_eq!(accounting.stopped_read(), StoppedRead::ended(), "nothing has failed yet");
+            accounting.statement("SELECT 2", &progress, || Err::<(), _>(end.error())).unwrap_err();
+            accounting.cleanup("ROLLBACK", &progress, || Ok(())).unwrap();
+            accounting.cleanup("ROLLBACK", &progress, refused).unwrap_err();
+            let read = accounting.stopped_read();
+            assert_eq!(read.statement.unwrap().template_id, digest(b"SELECT 2"));
+            assert_eq!(read.limit, limit);
+            // Its cost still counts.
+            let (queries, metrics) = accounting.snapshot();
+            assert_eq!((queries, metrics.unwrap().templates.len()), (4, 3));
+        }
+        let accounting = FileAccounting::new(1);
+        accounting.statement("SELECT 3", &ReadProgress::default(), refused).unwrap_err();
+        let read = accounting.stopped_read();
+        assert_eq!((read.statement.unwrap().template_id, read.limit), (digest(b"SELECT 3"), None));
     }
 
     #[test]

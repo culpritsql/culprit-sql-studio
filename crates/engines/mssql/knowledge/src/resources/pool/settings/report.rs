@@ -6,11 +6,16 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     locate_error, message,
 };
-use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{
+    CollectionStop, NativeReadContext,
+    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
+    own_rows::{HostRow, SharedBody},
+    saved_report::{OwnRead, ReadBody},
+    settings::SettingObservation,
+};
 
-use super::PoolSettingsRows;
-use crate::labelled::{Authority, LabelledRead, LabelledRow};
-use culprit_protocol::settings::SettingObservation;
+use super::{PoolSettingsRows, lent_membership, recorded_rows};
+use crate::facts::snapshot::{FactIn, OwnSource};
 
 pub const SECTION: GenericDecl = GenericDecl {
     id: "pool_settings",
@@ -32,13 +37,28 @@ pub const SECTION: GenericDecl = GenericDecl {
     ],
 };
 
-pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
-    let Some(Authority::Settings(membership)) = read.authority else { return Err(locate_error!(invalid())) };
-    let settings = read.rows_of(|row| if let LabelledRow::Setting(setting) = row { Some(setting) } else { None })?;
-    let rows = membership
-        .checked_rows(settings.into_iter().map(|(_, setting)| setting), read.read_complete)
+pub(crate) fn explain_saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<GenericSection> {
+    let settings = read.rows.iter().map(|row| match row.body {
+        ReadBody::Shared(SharedBody::Setting(setting)) => Ok(setting),
+        _ => Err(locate_error!(invalid())),
+    });
+    let rows = lent_membership::<Row>(read)?
+        .checked_rows(settings.collect::<Result<Vec<_>>>()?, read.is_complete())
         .ok_or_else(|| locate_error!(invalid()))?;
-    explain_read(&read.context, read.coverage, rows)
+    explain_read(&read.context, read.only_source()?, rows)
+}
+
+/// The settings of a whole capture, as a scan keeps it and as the machine that took it does.
+pub fn explain_capture<Source>(read: &CapturedSnapshotRead<Source, SettingObservation>) -> Result<GenericSection>
+where
+    Source: OwnSource + CapturedPopulation<SettingObservation, Record: From<SettingObservation>>,
+{
+    read.verified_rows()?;
+    let source = &read.description;
+    let rows = recorded_rows(source, &read.observations, read.read_complete)?;
+    let header = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
+    let [coverage] = header.sources.as_slice() else { return Err(locate_error!(invalid())) };
+    explain_read(&source.operational_context()?, coverage, rows)
 }
 
 fn explain_read(
@@ -149,7 +169,7 @@ pub fn invalid() -> Error {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::resources::pool::settings::{
         MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership, MssqlPoolSettingsPoint,
@@ -162,7 +182,7 @@ mod tests {
     use culprit_model::{ErrorCode, SectionStatus, SharedResourceIdentity, t};
     use culprit_protocol::{CollectionTarget, SourcePartition};
 
-    fn membership(
+    pub(crate) fn membership(
         elastic_pool: Option<SharedResourceIdentity>,
         point: Option<MssqlPoolSettingsPoint>,
     ) -> MssqlPoolSettingsMembership {

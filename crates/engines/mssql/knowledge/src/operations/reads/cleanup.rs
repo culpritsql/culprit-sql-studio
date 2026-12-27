@@ -1,21 +1,24 @@
 //! Cleanup observations must retain their original authority and process through final verification.
-use crate::activity::profile::{ActivityBinding, supports_builtin_census};
+use crate::activity::profile::ActivityBinding;
 use crate::cleanup::capture::CleanupRead;
 use crate::cleanup::capture::CleanupRow;
+use crate::facts::{MssqlFact, snapshot::SnapshotSample};
 use crate::local_source::Context;
 use crate::operations::reads::{open_transactions, version_store};
 use crate::operations::transactions::{MssqlCleanupHorizon, oldest_open_transaction};
+use crate::resources::sample::{ResourcePoint, ResourceSample};
 use crate::row::invalid_data;
 use crate::session::FrozenDeclaration;
 use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::SqlServerSession;
 use crate::sources;
-use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage};
+use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage, locate_error};
 use culprit_model::{Result, Source};
 use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
+    captured_snapshot::OperationalSource, source_observation::CollectionSource,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,8 +82,9 @@ pub struct RetainedCleanup<'a> {
 }
 
 impl<'a> RetainedCleanup<'a> {
-    /// A dedicated read requires the originating instance and epoch even if
-    /// every point is missing. A database Operational read can also carry other sources.
+    /// A dedicated read names the instance that answered and its epoch even if every point is missing, or says like
+    /// [`cleanup_read_context`] that Azure SQL Database told neither. A database Operational read can also carry other
+    /// sources.
     pub fn from_snapshot<D>(
         target: &CollectionTarget,
         partition: &SourcePartition,
@@ -89,20 +93,36 @@ impl<'a> RetainedCleanup<'a> {
     ) -> Result<Self> {
         let eligible = match snapshot.dataset {
             DatasetFields::Cleanup => {
-                crate::dataset::IncidentFamily::Cleanup.qualify(target, partition).is_ok()
+                (knows_only_its_database(target, partition)
+                    || crate::dataset::IncidentFamily::Cleanup.qualify(target, partition).is_ok())
                     && snapshot.sources.iter().all(|entry| CleanupFamily::declared(&entry.source).is_some())
             }
             DatasetFields::Operational => target.engine() == crate::ID && target.database().is_some(),
             _ => false,
         };
         if !eligible {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "mssql.cleanup.source"));
         }
         let mut read = Self { horizon: None, tempdb_bytes: None, persistent: false };
         for (source, point) in rows {
             read.record(source, point)?;
         }
         Ok(read)
+    }
+
+    pub fn from_rows<Request: 'a, Source: 'a, Point: 'a, Row>(
+        source: &impl CleanupSource<Row>,
+        rows: impl IntoIterator<Item = &'a Row>,
+    ) -> Result<Self>
+    where
+        Row: ResourceSample + SnapshotSample<NativeFact = MssqlFact<Request, Source, Point>> + 'a,
+    {
+        let (target, partition) = source.target_partition();
+        let snapshot = source
+            .operational_header()
+            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "mssql.cleanup.header"))?;
+        let points = rows.into_iter().map(|row| (row.sample_identity().source.as_str(), CleanupPoint::of(row)));
+        Self::from_snapshot(target, partition, snapshot, points)
     }
 
     fn record(&mut self, source: &str, sample: Option<CleanupPoint<'a>>) -> Result<()> {
@@ -117,7 +137,7 @@ impl<'a> RetainedCleanup<'a> {
                 self.persistent = true;
             }
             (None, None) => {}
-            _ => return Err(DeliveryProblem::Integrity.error()),
+            _ => return Err(locate_error!(DeliveryProblem::Integrity.error(), "mssql.cleanup.point")),
         }
         Ok(())
     }
@@ -131,6 +151,28 @@ pub enum CleanupPoint<'a> {
     Horizon(&'a MssqlCleanupHorizon),
     Tempdb(f64),
     Persistent,
+}
+
+/// The capture that cleanup rows were read in.
+pub trait CleanupSource<Row>: CollectionSource + OperationalSource<Row> {}
+
+impl<Source: CollectionSource + OperationalSource<Row>, Row> CleanupSource<Row> for Source {}
+
+impl<'a> CleanupPoint<'a> {
+    /// `None` is a row of another read.
+    pub fn of<Request: 'a, Source: 'a, Point: 'a, Row>(row: &'a Row) -> Option<Self>
+    where
+        Row: ResourceSample + SnapshotSample<NativeFact = MssqlFact<Request, Source, Point>>,
+    {
+        match row.native_fact() {
+            Some(MssqlFact::MssqlCleanupHorizon(point)) => Some(Self::Horizon(point)),
+            Some(MssqlFact::MssqlPersistentVersionStore(_)) => Some(Self::Persistent),
+            _ => {
+                let ResourcePoint::Gauge(sample) = row.resource_point()? else { return None };
+                Self::from_gauge(&row.sample_identity(), sample)
+            }
+        }
+    }
 }
 
 impl CleanupPoint<'_> {
@@ -192,12 +234,8 @@ impl FrozenDeclaration for Capture {
         }
         let context = Context::read(io, &self.host, self.port).await?;
         require_cleanup_owner(&context)?;
-        if matches!(self.profile, Some(ActivityBinding::Builtin(_)))
-            && !supports_builtin_census(context.activity.edition, context.activity.major)
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
         if let Some(approval) = &self.profile {
+            approval.check_release(context.activity.edition, context.activity.major)?;
             approval
                 .guard()
                 .bind_native(&cleanup_read_context(&context, &context.activity.at)?, context.connection_generation())?;
@@ -217,7 +255,7 @@ impl FrozenDeclaration for Capture {
                     coverage
                 }
                 Ok(None) => StateSourceCoverage::not_applicable(source),
-                Err(error) => crate::session::source_failure(source, error)?,
+                Err(error) => crate::session::source_failure(source, error, crate::rights::STATE)?,
             };
             sources.push(coverage);
         }
@@ -258,6 +296,15 @@ impl FrozenDeclaration for Capture {
         Ok(true)
     }
 }
+/// How [`cleanup_read_context`] saves the primary of a database in Azure whose process nobody could name. Its transactions
+/// are still those of this database at that time. Nothing says that a later read reaches the same process, so no incident
+/// follows one of its sessions.
+fn knows_only_its_database(target: &CollectionTarget, partition: &SourcePartition) -> bool {
+    *partition == SourcePartition::Target
+        && target.engine() == crate::ID
+        && target.database().is_some_and(|database| database.incarnation.is_some())
+}
+
 pub fn cleanup_read_context(before: &Context, observed_until: &str) -> Result<NativeReadContext> {
     let partition = if before.is_qualified() { before.source_partition()? } else { SourcePartition::Target };
     let context = NativeReadContext {
@@ -293,6 +340,7 @@ fn require_cleanup_owner(context: &Context) -> Result<()> {
         }
         return Err(CollectionStop::SourceUnavailable.error());
     }
+    context.require_server()?;
     if !matches!(context.source_instance(), Some(member) if member.kind == SharedResourceKind::Instance) {
         return Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,
@@ -304,3 +352,6 @@ fn require_cleanup_owner(context: &Context) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -153,6 +153,7 @@ originals! {
     statement_work_original -> Capture,
     task_space_evidence_cases -> Vec<Capture>,
     recorded_spills -> Capture,
+    one_node_original -> Capture,
     native_source_overhead_read_metrics -> ReadWorkMetrics,
     qualification -> (CollectionDescription,TelemetryRecord,RecipeCostReceipt),
 }

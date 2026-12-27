@@ -579,11 +579,8 @@ fn ads_profile(
     roster: &Roster,
     skipped: &mut Vec<SkippedImport>,
 ) -> Option<SourceCandidate> {
-    let profile = match provider {
-        Some(name) => connstr::candidate_profiles(Some(roster))
-            .find(|p| p.connection_display().ads_providers.iter().any(|known| known.eq_ignore_ascii_case(name)))?,
-        None => connstr::candidate_profiles(Some(roster)).find(|p| p.connection_display().ads_default_provider)?,
-    };
+    let profile = connstr::candidate_profiles(Some(roster))
+        .find(|profile| (profile.connection_display().ads_matches_provider)(provider))?;
     let engine = profile.id.clone();
     let origin = first_str(o, &["connectionName", "profileName", "databaseDisplayName"]);
     let (mut spec, mut classifier, admitted) = match str_at(o, "connectionString") {
@@ -736,15 +733,6 @@ fn select_driver_engine(
     Some(chosen.id.clone())
 }
 
-fn jtds_url(url: &str, roster: &Roster) -> bool {
-    connstr::candidate_profiles(Some(roster)).any(|p| {
-        p.connection_display()
-            .jtds_jdbc_schemes
-            .iter()
-            .any(|scheme| url.get(..scheme.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme)))
-    })
-}
-
 fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandidates> {
     let doc: Json = serde_json::from_str(text).map_err(|e| invalid_json(file, &e))?;
     let mut out = Vec::new();
@@ -764,7 +752,8 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
         let manual = str_at(cfg, "configurationType").is_none_or(|t| !t.eq_ignore_ascii_case("url"));
         let url = str_at(cfg, "url").filter(|_| !manual);
         let (mut spec, mut classifier, admitted) = match url {
-            Some(url) if jtds_url(url, roster) => match datagrip_url(url, Some(engine.clone()), roster) {
+            Some(url) if connstr::is_imported_url(url, roster) => match datagrip_url(url, Some(engine.clone()), roster)
+            {
                 Some(connstr::ImportUrlParse::Parsed(parsed)) => {
                     let Some(final_engine) = parsed.spec.engine.clone() else { continue };
                     let Ok(admitted) = roster.resolve(&final_engine) else { continue };
@@ -1193,10 +1182,10 @@ fn datagrip_user_names(doc: &roxmltree::Document) -> BTreeMap<String, String> {
     out
 }
 
-/// JDBC URLs, including jTDS (`jdbc:jtds:sqlserver://host:port/db;k=v`) which `connstr` parses for import.
+/// JDBC URLs, including those of drivers that only other tools use.
 fn datagrip_url(url: &str, picked: Option<EngineId>, roster: &Roster) -> Option<connstr::ImportUrlParse> {
-    let parsed = if jtds_url(url, roster) {
-        connstr::parse_jtds_for_import_as(url, picked, roster).ok()?
+    let parsed = if connstr::is_imported_url(url, roster) {
+        connstr::parse_imported_url_as(url, picked, roster).ok()?
     } else {
         connstr::parse_for_import_as(url, picked, roster).ok()?
     };
@@ -2260,7 +2249,6 @@ fn export_types() {
 fn connstr_and_import_production_code_contains_zero_engine_ids_or_mssql_xml_imports() {
     for (name, source) in [
         ("connstr.rs", include_str!("connstr.rs")),
-        ("connstr/properties.rs", include_str!("connstr/properties.rs")),
         ("import.rs", include_str!("import.rs")),
         ("import/tls.rs", include_str!("import/tls.rs")),
     ] {

@@ -1,5 +1,4 @@
 use super::*;
-use culprit_collector::service::CLOCK_MOVED_BACK;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
@@ -86,23 +85,25 @@ fn expired_backfill_is_an_explicit_gap_and_a_failed_window_is_never_silently_ski
 }
 #[test]
 fn clock_rollback_and_invalid_saved_times_never_move_a_confirmed_cursor_backwards() {
-    for (at, locator) in [("2026-11-11T00:00:00Z", Some(CLOCK_MOVED_BACK)), ("bad", None)] {
+    for (at, waits) in [("2026-11-11T00:00:00Z", true), ("bad", false)] {
         let checkpoint = Checkpoint { last_until: Some(at.into()), ..Default::default() };
         let error = request(&schedule(), &CollectionSubject::Database, &checkpoint, now()).unwrap_err();
-        let rule = error.diagnostic().and_then(|diagnostic| diagnostic.code_rule());
-        assert_eq!(rule.as_ref().map(|rule| rule.as_str()), locator);
+        assert_eq!(error.detail == CollectionStop::ClockMovedBack.error().detail, waits, "{at}");
     }
 }
 
 #[test]
-fn saved_windows_cannot_relax_the_configured_budget_or_widen_the_source_read() {
-    let (mut pending, _) = request(&schedule(), &CollectionSubject::Database, &Checkpoint::default(), now()).unwrap();
-    pending.selection = CollectionSelection::ResourceHistory {
-        from: "2026-11-09T12:00:00Z".into(),
-        until: "2026-11-10T12:00:00Z".into(),
-    };
-    let checkpoint = Checkpoint { pending: Some(pending), ..Default::default() };
-    assert!(request(&schedule(), &CollectionSubject::Database, &checkpoint, now()).is_err());
+fn a_saved_request_keeps_its_window_and_cannot_relax_the_configured_budget() {
+    // Its period is shorter by now. A whole day is the most that any request may ask for.
+    for (from, fits) in [("2026-11-09T12:00:00Z", true), ("2026-11-09T11:59:59Z", false)] {
+        let (mut pending, _) =
+            request(&schedule(), &CollectionSubject::Database, &Checkpoint::default(), now()).unwrap();
+        pending.selection =
+            CollectionSelection::ResourceHistory { from: from.into(), until: "2026-11-10T12:00:00Z".into() };
+        let checkpoint = Checkpoint { pending: Some(pending.clone()), ..Default::default() };
+        let resumed = request(&schedule(), &CollectionSubject::Database, &checkpoint, now());
+        assert_eq!(resumed.ok().map(|(request, _)| request), fits.then_some(pending));
+    }
     let (mut pending, _) = request(&schedule(), &CollectionSubject::Database, &Checkpoint::default(), now()).unwrap();
     pending.budget.total_timeout_ms += 1;
     let checkpoint = Checkpoint { pending: Some(pending), ..Default::default() };

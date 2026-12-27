@@ -22,7 +22,7 @@ fn snapshot() -> Snapshot {
 /// An explicit ten-day source counter period for the unused-index scenarios.
 fn counted_for_ten_days(mut s: Snapshot) -> Snapshot {
     s.server.started_at = Some("2026-10-01T12:00:00Z".into());
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     s
 }
 
@@ -205,7 +205,7 @@ fn an_index_added_this_week_is_not_unused_yet() {
     let mut s = snapshot();
     // An explicitly known 41-day usage counter period.
     s.server.started_at = Some("2026-08-31T12:00:00Z".into());
-    s.pressure.as_mut().unwrap().uptime_hours = Some(41.0 * 24.0);
+    culprit_core::dated_counters::counted_for(&mut s, 41.0 * 24.0);
     fn index(s: &mut Snapshot) -> &mut culprit_core::IndexStat {
         s.indexes.iter_mut().find(|i| i.name == "ix_support_tickets_customer_id").unwrap()
     }
@@ -255,7 +255,7 @@ fn an_index_added_this_week_is_not_unused_yet() {
     assert!(f.summary.contains("in the 41 days since the server last restarted"), "{}", f.summary);
 
     // The old server timestamp cannot replace missing source counter age.
-    s.pressure.as_mut().unwrap().uptime_hours = None;
+    s.indexes.iter_mut().for_each(|index| index.counters_since = None);
     let (f, cleaned) = unused(&s);
     assert!(f.is_none());
     assert!(!cleaned);
@@ -422,11 +422,7 @@ fn one_request_seen_waiting_for_a_worker_is_worth_watching_not_high() {
         )
     };
     s.pressure = Some(Pressure {
-        base: culprit_model::resources::Pressure {
-            uptime_hours: Some(120.0),
-            signals: vec![signal(1.0)],
-            ..Default::default()
-        },
+        base: culprit_model::resources::Pressure { signals: vec![signal(1.0)], ..Default::default() },
         ..Default::default()
     });
     let report = {

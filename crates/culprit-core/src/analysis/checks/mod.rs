@@ -3,14 +3,14 @@
 //!
 //! | Area | What it looks at |
 //! |---|---|
-//! | `queries/` | statements: their time, round trips, plan warnings, plan insights, regressions and plan changes, parameter sensitivity, spread, spills |
+//! | `queries/` | statements: their time, round trips, plan warnings, plan insights, regressions, parameter sensitivity, spread, spills |
 //! | `indexes/`, `index_health/` | indexes to add, unused, duplicate or overlapping ones, foreign keys, scans |
 //! | `signals/` | beyond time: failures, storage, connections, locks, replication, table shape |
-//! | `pressure/` | the server: memory, compiles, workers, cleanup, tier limits, checkpoints |
-//! | `maintenance/` | statistics, heaps, dead rows, transaction ID age |
+//! | `pressure/` | the server: workers, connections, cleanup, network and lock waits |
+//! | `maintenance/` | statistics |
 //! | `tuning/` | what the engine already recommends, and statements sent with literals |
 //! | `config/` | settings, per engine |
-//! | `deadlocks.rs`, `actual.rs` | deadlocks, and whether the engine keeps actual plans |
+//! | `deadlocks.rs` | deadlocks |
 
 /// Bind one shipped check to its Kit diagnosis and its declared evidence gate.
 macro_rules! check {
@@ -23,8 +23,8 @@ macro_rules! check {
             }
 
             $(
-                fn observation(&self) -> Option<fn(&crate::SnapshotDraft) -> bool> {
-                    Some($predicate)
+                fn observed(&self, snapshot: &crate::SnapshotDraft) -> Option<bool> {
+                    Some($predicate(snapshot))
                 }
             )?
 
@@ -38,7 +38,6 @@ macro_rules! check {
     };
 }
 
-mod clickhouse;
 pub(crate) mod config;
 pub(crate) mod context;
 pub(crate) mod deadlocks;
@@ -47,26 +46,16 @@ pub(crate) mod indexes;
 pub(crate) mod maintenance;
 #[cfg(test)]
 mod missing_evidence;
-pub(crate) mod mssql;
-pub(crate) mod mysql;
-pub(crate) mod postgres;
+pub(crate) mod own;
 pub(crate) mod posture;
 pub(crate) mod pressure;
 pub(crate) mod queries;
 pub(crate) mod signals;
-mod sqlite;
 pub mod tuning;
 #[cfg(test)]
-mod unknown_values;
-pub(crate) mod yugabyte;
+mod unknown_values_tests;
 
-use culprit_check_kit::SharedCheck as Shared;
-use culprit_clickhouse_knowledge::ClickhouseCheck as Clickhouse;
-use culprit_mssql::MssqlCheck as Mssql;
-use culprit_mysql_knowledge::MysqlCheck as Mysql;
-use culprit_postgres_knowledge::PostgresCheck as Postgres;
-use culprit_sqlite_knowledge::SqliteCheck as Sqlite;
-use culprit_yugabyte_knowledge::YugabyteCheck as Yugabyte;
+use culprit_check_kit::{SharedCheck as Shared, evidence::requirements::Beside};
 
 pub(crate) trait KitCheck: Send + Sync {
     fn declaration(&self) -> &'static culprit_check_kit::CheckDecl;
@@ -77,7 +66,8 @@ pub(crate) trait KitCheck: Send + Sync {
         self.declaration().info(engines.roster().engines(), crate::engines::builtin_analysis_policies())
     }
 
-    fn observation(&self) -> Option<fn(&crate::SnapshotDraft) -> bool> {
+    /// Whether the scan has what the check is about. `None` is a check whose declared sources say it.
+    fn observed(&self, _: &crate::SnapshotDraft) -> Option<bool> {
         None
     }
 
@@ -85,13 +75,14 @@ pub(crate) trait KitCheck: Send + Sync {
         &self,
         snapshot: &crate::SnapshotDraft,
         engine: culprit_model::engine_access::EngineAccess,
+        contributions: &culprit_check_kit::Contributions,
     ) -> culprit_model::check_evidence::CheckEvidence {
-        crate::analysis::evidence::assess_registered(
-            self.declaration().requires,
-            snapshot,
-            engine,
-            self.observation().map(|present| present(snapshot)),
-        )
+        let beside = Beside {
+            observed: self.observed(snapshot),
+            plans_of_day: contributions.plans_of_day.as_ref(),
+            whole_server: contributions.whole_server.as_ref(),
+        };
+        crate::analysis::evidence::assess_registered(self.declaration().requires, snapshot, engine, beside)
     }
 
     fn diagnose(&self, context: &context::CheckContext<'_>) -> culprit_model::error::Result<Vec<crate::Finding>>;
@@ -99,47 +90,61 @@ pub(crate) trait KitCheck: Send + Sync {
 
 #[cfg(test)]
 pub(crate) fn test_kit_run(check: &dyn KitCheck, snapshot: &crate::SnapshotDraft) -> Vec<crate::Finding> {
+    test_context(snapshot, |context| check.diagnose(context).unwrap())
+}
+
+/// What a check of the pipeline is given for this scan.
+#[cfg(test)]
+pub(crate) fn test_context<R>(
+    snapshot: &crate::SnapshotDraft,
+    read: impl FnOnce(&context::CheckContext<'_>) -> R,
+) -> R {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let inputs = super::portable::ScanInputs::new(source).unwrap();
     let supplied = culprit_check_kit::Contributions::default();
     let scan = inputs.scan(&supplied).unwrap();
-    check.diagnose(&context::CheckContext::new(source, &scan).unwrap()).unwrap()
+    read(&context::CheckContext::new(source, &scan).unwrap())
+}
+
+/// Runs one check of an engine's own list.
+#[cfg(test)]
+pub(crate) fn test_own_run(
+    declaration: &'static culprit_check_kit::CheckDecl,
+    snapshot: &crate::SnapshotDraft,
+) -> Vec<crate::Finding> {
+    test_kit_run(own_check(declaration), snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn own_check(declaration: &'static culprit_check_kit::CheckDecl) -> BuiltinCheck {
+    builtins().find(|check| std::ptr::eq(check.declaration(), declaration)).unwrap()
 }
 
 pub(crate) type BuiltinCheck = &'static dyn KitCheck;
 
-/// Give every entry of the owners' lists the check that Core runs for it. An entry without a row doesn't compile.
+/// Give every shared check what Core runs for it. One without a row doesn't compile.
 macro_rules! check_table {
-    ($($area:ident { $($owner:ident::$check:ident => $registered:path,)+ })+) => {
+    ($($area:ident { $(Shared::$check:ident => $registered:path,)+ })+) => {
         $(pub(crate) const $area: &[BuiltinCheck] = &[$(&$registered,)+];)+
 
-        /// Every area's checks, in the order they run. Findings that rank the same keep this order.
+        static ORDER: std::sync::LazyLock<Vec<own::Slot>> =
+            std::sync::LazyLock::new(|| own::ordered([$($area,)+].into_iter().flatten().copied()));
+
+        /// Every area's checks, in the order they run, and each engine's own ones in the place that it chose. Findings
+        /// that rank the same keep this order.
         pub(crate) fn builtins() -> impl Iterator<Item = BuiltinCheck> {
-            [$($area,)+].into_iter().flatten().copied()
+            ORDER.iter().map(|slot| slot as BuiltinCheck)
         }
 
-        const _: () = {
-            #[allow(dead_code, reason = "It's only matched, to prove that the table has every entry of every list")]
-            enum Listed {
-                Shared(Shared),
-                Mssql(Mssql),
-                Mysql(Mysql),
-                Postgres(Postgres),
-                Sqlite(Sqlite),
-                Yugabyte(Yugabyte),
-                Clickhouse(Clickhouse),
-            }
-            let _: fn(Listed) = |check| match check {
-                $($(Listed::$owner($owner::$check) => {})+)+
-            };
+        const _: fn(Shared) = |check| match check {
+            $($(Shared::$check => {})+)+
         };
     };
 }
 
 check_table! {
     INDEXES {
-        Mssql::MissingIndex => indexes::MissingIndexCheck,
         Shared::FilteredScan => indexes::FilteredScanCheck,
         Shared::UnusedIndex => indexes::UnusedIndexCheck,
         Shared::DuplicateIndex => indexes::DuplicateIndexCheck,
@@ -151,31 +156,21 @@ check_table! {
         Shared::ScanHeavy => index_health::ScanHeavyCheck,
     }
     TUNING {
-        Mssql::TuningAdvice => tuning::TuningAdviceCheck,
         Shared::QueryFamily => tuning::QueryFamilyCheck,
     }
     QUERIES {
-        Sqlite::LoggedErrors => sqlite::LoggedErrorsCheck,
         Shared::RepeatedRequest => queries::repeated_request::RepeatedRequestCheck,
         Shared::HeavyQuery => queries::HeavyQueryCheck,
-        Yugabyte::InternalRetries => yugabyte::internal_retries::InternalRetriesCheck,
         Shared::ChattyQuery => queries::ChattyQueryCheck,
         Shared::PlanWarnings => queries::PlanWarningsCheck,
         Shared::PlanInsights => queries::PlanInsightsCheck,
-        Mssql::PlanRegression => queries::PlanRegressionCheck,
         Shared::Regression => queries::RegressionCheck,
         Shared::UnstableQuery => queries::UnstableQueryCheck,
         Shared::ParameterSensitive => queries::ParameterSensitiveCheck,
-        Postgres::ParallelWorkerShortfall => queries::ParallelWorkerShortfallCheck,
         Shared::TempSpill => queries::TempSpillCheck,
     }
     MAINTENANCE {
-        Clickhouse::ClickhouseHealth => clickhouse::ColumnarHealthCheck,
         Shared::StaleStatistics => maintenance::StaleStatsCheck,
-        Mssql::HeapTable => maintenance::HeapTableCheck,
-        Postgres::DeadRows => maintenance::DeadRowsCheck,
-        Postgres::XidAge => maintenance::XidAgeCheck,
-        Postgres::MultixactAge => postgres::multixact_age::MultixactAgeCheck,
     }
     CONFIG {
         Shared::Config => config::ConfigCheck,
@@ -192,45 +187,27 @@ check_table! {
         Shared::Deadlocks => deadlocks::DeadlocksCheck,
     }
     PRESSURE {
-        Mssql::MemoryGrant => pressure::MemoryGrantCheck,
-        Mssql::MemoryQueue => pressure::MemoryQueueCheck,
-        Mssql::CompilePressure => pressure::CompilePressureCheck,
-        Mssql::CompileQueue => pressure::CompileQueueCheck,
-        Mssql::CompilationPolicy => pressure::CompilationPolicyCheck,
-        Mssql::SyncStatsRefresh => pressure::SyncStatsRefreshCheck,
         Shared::WorkerPressure => pressure::WorkerPressureCheck,
         Shared::HeldCleanup => pressure::HeldCleanupCheck,
         Shared::NetworkWait => pressure::NetworkWaitCheck,
-        Mssql::TierLimit => pressure::TierLimitCheck,
-        Postgres::CheckpointPressure => pressure::CheckpointPressureCheck,
-        Mysql::RowLockWaits => pressure::RowLockWaitsCheck,
     }
     SIGNALS {
-        Mssql::StorageCapacity => mssql::storage_capacity::StorageCapacityCheck,
-        Mssql::LogReuseBlocked => mssql::log_reuse_blocked::LogReuseBlockedCheck,
         Shared::SequenceCapacity => signals::sequence_capacity::SequenceCapacityCheck,
         Shared::OperationalErrors => signals::operational_errors::OperationalErrorsCheck,
-        Mysql::ClusterHealth => mysql::cluster_health::ClusterHealthCheck,
-        Sqlite::SqliteWal => sqlite::WalCheck,
         Shared::FailingQuery => signals::FailingQueryCheck,
         Shared::PlanningTime => signals::PlanningTimeCheck,
-        Postgres::JitOverhead => signals::JitOverheadCheck,
         Shared::LogVolume => signals::LogVolumeCheck,
         Shared::LockTime => signals::LockTimeCheck,
+        Shared::WorkShare => signals::WorkShareCheck,
+        Shared::ContentionShare => signals::ContentionShareCheck,
+        Shared::GrowingWork => signals::GrowingWorkCheck,
+        Shared::RepeatedWait => signals::RepeatedWaitCheck,
+        Shared::SampledShare => signals::SampledShareCheck,
         Shared::BigResult => signals::BigResultCheck,
-        Mssql::HotRows => signals::HotRowsCheck,
-        Mssql::LockEscalations => signals::LockEscalationsCheck,
-        Mssql::LastPageInsert => signals::LastPageInsertCheck,
         Shared::UntrustedConstraint => signals::UntrustedConstraintCheck,
-        Mysql::MissingHistogram => signals::MissingHistogramCheck,
-        Postgres::HotUpdates => signals::HotUpdatesCheck,
-        Shared::TableBloat => signals::TableBloatCheck,
         Shared::LargeRows => signals::LargeRowsCheck,
         Shared::SlowStorage => signals::SlowStorageCheck,
         Shared::ConnectionChurn => signals::ConnectionChurnCheck,
         Shared::ReplicaLag => signals::ReplicaLagCheck,
-    }
-    ACTUAL_PLANS {
-        Mssql::LastActualPlans => mssql::actual::LastActualPlansCheck,
     }
 }

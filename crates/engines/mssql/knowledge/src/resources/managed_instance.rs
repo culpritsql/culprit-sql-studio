@@ -1,13 +1,21 @@
 //! Native MI intervals belong to the service history, independently of the reader's current process.
 use crate::{
     catalog::MssqlCatalogAvailability,
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, OwnSource},
+    },
     row::{NativeRow, invalid_data, optional_integer, optional_text, text},
 };
 use culprit_model::{
-    Result, SharedResourceKind, SourceState, StateSourceCoverage,
+    Result, SharedResourceKind, SourceState, StateSourceCoverage, locate_error,
+    resources::{DataIoAccounting, ResourceMeasurement},
     time::{ObservationBounds, canonical_time},
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SampleHistoryHeader, SourcePartition,
+    own_intervals::{IntervalsOf, OwnInterval},
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -75,18 +83,6 @@ impl MssqlManagedInstanceResourceSample {
         visitor.check_integrity(self.is_valid())
     }
 
-    /// The historical interval cannot supply current replica identity, role or database-level I/O accounting.
-    pub fn analytical_measurement<Role>(&self) -> culprit_model::resources::ResourceMeasurement<Role> {
-        use culprit_model::resources::{DataIoAccounting, ResourceMeasurement};
-        ResourceMeasurement {
-            data_io_accounting: DataIoAccounting::Unknown,
-            at: self.ended_at.clone(),
-            replica_id: None,
-            replica_role: None,
-            metrics: vec![self.cpu_metric()],
-        }
-    }
-
     pub fn cpu_metric(&self) -> culprit_model::resources::ResourceMetricSample {
         use culprit_model::resources::{ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit};
         ResourceMetricSample {
@@ -138,6 +134,18 @@ pub struct MssqlManagedInstanceResourceHistory {
     pub native_rows: u32,
     pub layout: MssqlManagedInstanceResourceLayout,
 }
+impl MssqlManagedInstanceResourceHistory {
+    /// The header that a capture of this history records.
+    pub fn header(&self) -> SampleHistoryHeader {
+        SampleHistoryHeader::BoundedSource {
+            from: self.from.clone(),
+            until: self.until.clone(),
+            observed_at: self.observed_at.clone(),
+            coverage: Box::new(self.coverage.clone()),
+        }
+    }
+}
+
 /// Service history and its independently observed current reader, before the host attaches the archive envelope.
 pub struct ManagedInstanceHistoryFrame {
     pub owner: culprit_model::SharedResourceIdentity,
@@ -324,6 +332,49 @@ pub fn decode_frame_sample(row: &NativeRow) -> Result<Option<MssqlManagedInstanc
         }
         Some(_) => Err(invalid_data()),
     }
+}
+
+impl OwnInterval for MssqlManagedInstanceResourceSample {
+    fn at(&self) -> &str {
+        &self.ended_at
+    }
+
+    /// The historical interval cannot supply current replica identity, role or database-level I/O accounting.
+    fn measurement<Role>(&self) -> ResourceMeasurement<Role> {
+        ResourceMeasurement {
+            data_io_accounting: DataIoAccounting::Unknown,
+            at: self.ended_at.clone(),
+            replica_id: None,
+            replica_role: None,
+            metrics: vec![self.cpu_metric()],
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}
+
+impl<Source: OwnSource> IntervalsOf<Source> for MssqlManagedInstanceResourceSample {
+    fn belongs_to(&self, source: &Source) -> Result<()> {
+        let accepted = recorded_history(source)?.accepts(self);
+        accepted.then_some(()).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
+    fn check_all<'a>(source: &'a Source, rows: impl IntoIterator<Item = &'a Self>, complete: bool) -> Result<()> {
+        recorded_history(source)?.intervals(rows, complete).map(drop)
+    }
+}
+
+/// The history that a capture recorded, with the time that it covers.
+pub fn recorded_history<Source: OwnSource>(source: &Source) -> Result<&MssqlManagedInstanceResourceHistory> {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    // A snapshot is another kind of read, even if it names a history.
+    let (Some(MssqlFact::MssqlManagedInstanceResourcesScope(history)), None) = (scope, source.operational_header())
+    else {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    if source.partition_is_consistent() { Ok(history) } else { Err(locate_error!(CollectionStop::InvalidPage.error())) }
 }
 
 #[cfg(test)]

@@ -3,7 +3,9 @@ use super::*;
 use crate::{conn::SessionKind, test_support::config};
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
+use tokio::time::Instant;
 mod protocol;
+mod stops;
 
 pub(super) struct ObservedSession {
     id: i64,
@@ -134,14 +136,19 @@ async fn fully_received_server_errors_preserve_source_failure_without_claiming_u
     ] {
         let (mut reader, mut observer, session) = fixture().await;
         let result = reader.query(sql, vec![], 1).await;
-        let shutdown = reader.close().await;
         assert_quiet(&mut observer, &session).await;
         assert!(
             matches!(result, Err(ReadError::Source(_))),
             "a complete server response must preserve its typed source error: {result:?}"
         );
-        assert_eq!(shutdown, SourceShutdown::Quiescent);
+        // A complete response leaves the reader usable until its owner closes it.
         assert!(reader.query("SELECT 1 AS n", vec![], 1).await.is_ok());
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        assert_quiet(&mut observer, &session).await;
+        assert!(matches!(
+            reader.query("SELECT 1 AS n", vec![], 1).await,
+            Err(ReadError::Stopped(CollectionStop::InvalidPage))
+        ));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -270,6 +277,9 @@ struct RefusedEpoch<'a> {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for RefusedEpoch<'_> {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
@@ -315,7 +325,7 @@ async fn a_refused_epoch_leaves_the_database_identified_on_the_same_connection()
     let original_error = original_error.expect("the actual native epoch query must fail");
     let context = result.expect("only the epoch is missing");
     assert!(context.instance.is_none());
-    assert_eq!(context.qualification_error, Some(original_error.code));
+    assert_eq!(context.qualification_error.map(|failure| failure.code()), Some(original_error.code));
     assert_eq!(held, original_generation);
     assert_eq!(calls, 3, "the platform, the refused epoch and the database");
     assert_eq!(shutdown, SourceShutdown::Quiescent);

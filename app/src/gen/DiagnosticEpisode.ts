@@ -2,8 +2,8 @@
 import type { DiagnosticReport } from "./DiagnosticReport";
 import type { DiagnosticSignal } from "./DiagnosticSignal";
 import type { DiagnosticSourceKind } from "./DiagnosticSourceKind";
+import type { EngineDiagnosis } from "./EngineDiagnosis";
 import type { EpisodeHistory } from "./EpisodeHistory";
-import type { MssqlDiagnosticReport } from "./MssqlDiagnosticReport";
 import type { OriginalObservationVerdict } from "./OriginalObservationVerdict";
 import type { SourceReadAnswer } from "./SourceReadAnswer";
 import type { SourceReadFocus } from "./SourceReadFocus";
@@ -12,4 +12,4 @@ import type { SourceReadStages } from "./SourceReadStages";
 /**
  * Bind the journal record to this host's registered signals, reports and follow-ups.
  */
-export type DiagnosticEpisode = EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport<OriginalObservationVerdict, MssqlDiagnosticReport>, SourceReadStages<SourceReadFocus, SourceReadAnswer>>;
+export type DiagnosticEpisode = EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport<OriginalObservationVerdict, EngineDiagnosis>, SourceReadStages<SourceReadFocus, SourceReadAnswer>>;

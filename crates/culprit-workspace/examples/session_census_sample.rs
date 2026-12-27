@@ -2,6 +2,8 @@
 
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
+#[path = "support/recordings.rs"]
+mod recordings;
 
 use crate::capture_fixtures::session_census::SessionCensusCase;
 use crate::capture_fixtures::session_census::recent::RecentClientCase;
@@ -9,7 +11,7 @@ use crate::capture_fixtures::session_census::recent::recent_client_evidence;
 use crate::capture_fixtures::session_census::session_census_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)
@@ -55,10 +57,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         let report = culprit_core::analysis::session_census::explain(&read)?;
         cases.insert(name, serde_json::json!({ "read": read, "report": report }));
     }
-    let path = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/session-census.sample.json"));
+    let path = recordings::folder().join("session-census.sample.json");
     std::fs::write(path, serde_json::to_string_pretty(&cases)? + "\n")?;
     Ok(())
 }

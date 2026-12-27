@@ -84,7 +84,7 @@ fn an_archive_gap_cannot_rewrite_native_membership_counts_or_permission_failure_
     let mut input = snapshot(vec![slot("consumer-a", "lost")]);
     input.observations.clear();
     let error = explain(&input, true).unwrap_err();
-    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()), Some("view.replication.read"));
+    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()), Some("view.replication.read"));
     assert_eq!(
         serde_json::to_value(error).unwrap(),
         serde_json::to_value(Error::invalid(t!("view.replication.invalid"))).unwrap(),

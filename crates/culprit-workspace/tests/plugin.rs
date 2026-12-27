@@ -43,6 +43,7 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
     let declaration = RecipeDescriptor {
         id: "external.focused-page".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
@@ -50,6 +51,8 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
+        uses: None,
     };
     let registration = culprit_workspace::ProviderRegistration::new(
         engine_ids::POSTGRES,
@@ -179,6 +182,10 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
 struct Marker(Arc<culprit_model::Roster>);
 
 impl Check for Marker {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("acme.marker").expect("declared check ID"),
@@ -464,11 +471,17 @@ impl ProviderReads for SharedResourceReplay {
         snapshot.options = Some(options.clone());
         match self.evidence {
             SharedResourceEvidence::Instance => {
-                snapshot.pressure.get_or_insert_with(Default::default).native.instance_resources =
-                    Some(Box::new(instance_resources_read()));
+                // By hand, because the setter refuses another engine's scan before its boundary can.
+                snapshot.observations.push(culprit_core::Observation::new(
+                    culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
+                    culprit_model::MeasurementScope::Server,
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::InstanceResourcesRead(Box::new(instance_resources_read())),
+                    )),
+                ));
             }
             SharedResourceEvidence::MemoryClerks => {
-                culprit_core::facts::mssql::set_saved_section(
+                culprit_mssql::facts::scan::set_saved_section(
                     &mut snapshot,
                     culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
                     Some(Box::new(memory_clerk_read())),
@@ -536,7 +549,10 @@ fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: 0,
-            sources: vec![StateSourceCoverage::collected(culprit_core::source_id::MEMORY_CLERKS.into(), 0)],
+            sources: vec![StateSourceCoverage::collected(
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
+                0,
+            )],
         }),
     };
     let capture = DiagnosticCaptureRef {
@@ -548,7 +564,7 @@ fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: digest(b"fixture-clerk-manifest"),
+        manifest_sha256: digest(b"fixture-clerk-manifest").into(),
         source_scope_id: description.captured_range().unwrap().scope_id,
     };
     culprit_core::telemetry::VerifiedOperationalRead::captured(description, capture, vec![], vec![], true)
@@ -608,7 +624,7 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_c
     let report = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::Instance).await.unwrap();
     let snapshot = &report.snapshot;
     assert_shared_resource_fallbacks(snapshot, 0);
-    assert!(snapshot.pressure.as_ref().unwrap().native.instance_resources.as_ref().unwrap().is_valid());
+    assert!(culprit_mssql::facts::scan::instance_resources(snapshot).unwrap().is_valid());
     assert!(snapshot.source_outcome(culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE).is_none());
 }
 
@@ -629,15 +645,11 @@ async fn a_plugged_in_provider_cannot_claim_another_engines_shared_resources() {
 async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_clerk_coverage() {
     let report = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::MemoryClerks).await.unwrap();
     let snapshot = &report.snapshot;
-    assert!(
-        culprit_core::analysis::labelled::explain_scan(
-            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-            snapshot
-        )
-        .unwrap()
-        .is_some()
-    );
-    assert!(snapshot.source_outcome(culprit_core::source_id::MEMORY_CLERKS).is_none());
+    // The provider asked the source and got no clerk, which is an answer.
+    let clerks = report.sections.section("memory_clerks").unwrap();
+    assert_eq!(clerks.header.status, culprit_model::SectionStatus::Empty);
+    assert_eq!(clerks.header.observed_rows, Some(0));
+    assert!(snapshot.source_outcome(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).is_none());
     assert_shared_resource_fallbacks(snapshot, 0);
     let no_read = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::None).await.unwrap();
     assert_shared_resource_fallbacks(&no_read.snapshot, 1);
@@ -1160,10 +1172,7 @@ impl culprit_cloud::PostureProvider for CloudPostureStub {
     fn recognizes(&self, conn: &culprit_cloud::CloudConnection) -> bool {
         conn.host.ends_with(".posture.invalid")
     }
-    async fn read_posture(
-        &self,
-        _: &culprit_cloud::CloudConnection,
-    ) -> Result<culprit_model::posture::PostureSnapshot> {
+    async fn read_posture(&self, _: &culprit_cloud::CloudConnection) -> Result<culprit_cloud::CloudPosture> {
         if self.fail {
             return Err(Error::new(ErrorCode::PermissionDenied, "private-posture-error-781")
                 .with_hint("private-posture-hint-942"));
@@ -1173,7 +1182,8 @@ impl culprit_cloud::PostureProvider for CloudPostureStub {
             tls_enforced: Some(false),
             backup_retention_days: Some(2),
             ..Default::default()
-        })
+        }
+        .into())
     }
 }
 
@@ -1540,7 +1550,7 @@ async fn provider_defaults_preserve_canonical_refusals_and_hints() {
     check(
         provider.explain_hypothetical("SELECT 1", &[]).await,
         "PostgreSQL does not support virtual index planning (--with-index)",
-        Some("Virtual index planning is supported on PostgreSQL when the `hypopg` extension is installed."),
+        None,
     );
     check(
         provider.preview("SELECT 1", 1).await,

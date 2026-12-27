@@ -46,6 +46,8 @@ pub(super) fn description_rows() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
             ("id", Val::Int(1)),
             ("starts", Val::Text("2020-01-01T06:00:00Z".into())),
             ("ends", Val::Text("2020-01-01T07:00:00Z".into())),
+            ("has_older", Val::Int(1)),
+            ("has_newer", Val::Int(1)),
         ])]),
         Ok(vec![culprit_mssql_knowledge::query_store::reads::replicas::fixture::row(1, 1, None)]),
         Ok(vec![Rec::of(&[("plan_id", Val::Int(0))])]),
@@ -180,7 +182,7 @@ async fn native_group_binding_reuses_the_catalog_read_and_keeps_query_runtime_an
         assert_eq!(runtime.key.native.qualifiers["replica_group_id"], ["1", "7"][index]);
         assert_eq!(wait.key.native.qualifiers["replica_group_id"], ["1", "7"][index]);
         assert_eq!(runtime.metric(&RuntimeMetricKey::Duration).unwrap().average, Some([1_000.0, 3_000.0][index]));
-        assert_eq!(wait.total.integer(), Some([7, 90][index]));
+        assert_eq!(wait.total.as_ref().and_then(|total| total.integer()), Some([7, 90][index]));
     }
     assert_eq!(reader.query_count(), 11, "description plus the existing two bounded pressure/page pairs");
     assert_eq!(
@@ -268,7 +270,7 @@ async fn query_history_freezes_native_wait_semantics_without_an_additional_read(
                 HistoryRow::Fragment {
                     measurement: QueryStoreFragment::QueryWaits(WaitMeasurement { category, total, .. }),
                     ..
-                } if category == "3" && total.integer() == Some(20)
+                } if category == "3" && total.as_ref().and_then(|total| total.integer()) == Some(20)
             ));
             assert_eq!(reader.query_count(), 9, "one pressure read and one bounded retained-history page");
         }
@@ -347,4 +349,27 @@ async fn failed_history_retry_retires_authority_before_serving_more_pages() {
     assert!(reader.recheck().await.is_err());
     assert_eq!(reader.query_count(), attempts, "stale metadata cannot authorize another read");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_history_that_stops_names_its_part_and_leaves_the_page_to_the_collector() {
+    use crate::read::ReadError;
+    use culprit_model::error::ReadStep;
+    let late = || Err(ReadError::Stopped(CollectionStop::TimedOut));
+    let described = description_rows().len();
+    // Each page looks at the load before it asks for its rows.
+    for (failing, step) in [(1, ReadStep::Describe), (described, ReadStep::Page), (described + 1, ReadStep::Page)] {
+        let mut replies = description_rows();
+        replies.push(Ok(vec![pressure()]));
+        replies.truncate(failing);
+        replies.push(late());
+        let session = FakeRead::new(replies);
+        let mut reader = history_reader(session, CollectionBudget::default(), "fixture.invalid".into(), 1433).unwrap();
+        if reader.observe().await.is_ok() {
+            assert!(reader.read_page(TelemetryStream::QueryRuntime, None).await.is_err());
+        }
+        let _ = reader.close().await;
+        let read = reader.stopped_read().unwrap();
+        assert_eq!((read.step, read.page), (Some(step), None), "{failing}");
+    }
 }

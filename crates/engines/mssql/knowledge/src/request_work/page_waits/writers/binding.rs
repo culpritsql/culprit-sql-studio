@@ -6,9 +6,9 @@ use super::*;
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlPageWritePlanProof {
     pub target_key: String,
-    pub native_plan_sha256: String,
-    pub native_statement_sha256: String,
-    pub input_sha256: String,
+    pub native_plan_sha256: OriginalDigest,
+    pub native_statement_sha256: OriginalDigest,
+    pub input_sha256: OriginalDigest,
     pub accesses: Vec<MssqlPageWriteAccess>,
 }
 
@@ -16,13 +16,15 @@ impl MssqlPageWritePlanProof {
     pub fn new<Request: RequestObservation>(
         target: &MappedPageTarget,
         candidate: &PageWaitWriterCandidate<Request>,
-        native_plan_sha256: String,
-        native_statement_sha256: String,
+        native_plan_sha256: impl Into<OriginalDigest>,
+        native_statement_sha256: impl Into<OriginalDigest>,
         mut accesses: Vec<MssqlPageWriteAccess>,
     ) -> Result<Self> {
+        let (native_plan_sha256, native_statement_sha256) = (native_plan_sha256.into(), native_statement_sha256.into());
         accesses.sort_by_key(|access| access.node_id);
         let target_key = target.writer_target_key()?;
-        let input_sha256 = input(&target_key, &native_plan_sha256, &native_statement_sha256, candidate, &accesses)?;
+        let input_sha256 =
+            input(&target_key, &native_plan_sha256, &native_statement_sha256, candidate, &accesses)?.into();
         let value = Self { target_key, native_plan_sha256, native_statement_sha256, input_sha256, accesses };
         if !value.matches(target, candidate) {
             return Err(culprit_model::locate_error!(invalid()));
@@ -31,9 +33,10 @@ impl MssqlPageWritePlanProof {
     }
 
     pub fn is_valid(&self) -> bool {
-        [&self.target_key, &self.native_plan_sha256, &self.native_statement_sha256, &self.input_sha256]
-            .into_iter()
-            .all(|value| valid_digest(value))
+        valid_digest(&self.target_key)
+            && [&self.native_plan_sha256, &self.native_statement_sha256, &self.input_sha256]
+                .into_iter()
+                .all(OriginalDigest::is_valid)
             && (1..=MAX_PAGE_WAIT_WRITE_ACCESSES).contains(&self.accesses.len())
             && self.accesses.windows(2).all(|pair| pair[0].node_id < pair[1].node_id)
     }

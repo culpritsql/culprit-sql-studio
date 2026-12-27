@@ -1,11 +1,18 @@
 //! Native SHOW GLOBAL VARIABLES metadata and projection for live and retained reads.
 
-use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
+use culprit_check_kit::own_settings::OwnSettings;
+use culprit_protocol::{
+    NativeReadContext, SourcePartition,
+    settings::{SettingDefaultSource, SettingNature, SettingObservation},
+};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use ts_rs::TS;
 
 use culprit_model::{
-    MeasurementScope, Result,
+    EngineOwners, MeasurementScope, Platform, ProductDescriptor, Result,
     catalog::{MAX_NATIVE_SETTING_VALUE_BYTES, Setting},
+    i18n::CatalogKey,
 };
 
 use crate::{
@@ -24,7 +31,16 @@ pub const NON_CONFIG_SETTINGS: &[&str] = &[DIGEST_LOST, UNTRACKED_STATEMENTS, UN
 
 pub const SOURCE: &str = "global-variables";
 pub const NAMESPACE: &str = "global";
-pub const MAX_ROWS: u32 = 23;
+pub const MAX_ROWS: u32 = 24;
+
+pub(crate) const PAGE_CHECKSUMS: &str = "innodb_checksum_algorithm";
+pub const TURN_ON_CHECKSUMS: CatalogKey<'static> = culprit_model::catalog_key!("provider.mysql.page_checksums.turn_on");
+
+/// Whether the server compares each page that it reads with its checksum. With `none` it writes a fixed number instead.
+pub fn page_checksums(settings: &[Setting]) -> Option<bool> {
+    let algorithm = Setting::unique_server(settings, PAGE_CHECKSUMS)?.value.to_ascii_lowercase();
+    (!algorithm.is_empty()).then_some(!matches!(algorithm.as_str(), "none" | "strict_none"))
+}
 
 /// Global long_query_time is measured in seconds. A session override or another recorded
 /// value with the same name cannot establish the server's logging threshold.
@@ -53,6 +69,7 @@ impl VariableSet {
         match self {
             Self::Configuration => all_setting_names()
                 .chain(EXTRA_CONFIGURATION_NAMES.iter().copied())
+                .chain(crate::audit_trail::VARIABLES)
                 .find(|candidate| candidate.eq_ignore_ascii_case(requested))
                 .ok_or_else(invalid),
             Self::Status => STATUS
@@ -156,6 +173,61 @@ fn default_source(field: &GlobalVariable) -> SettingDefaultSource {
     if field.compiled_default.is_some() { SettingDefaultSource::EngineSpec } else { SettingDefaultSource::Unknown }
 }
 
+/// MySQL and MariaDB each have variables and versions of their own, so their settings are saved in two formats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum MysqlSettingsFormat {
+    MysqlGlobalVariables,
+    MariaDbGlobalVariables,
+}
+
+impl From<Flavor> for MysqlSettingsFormat {
+    fn from(flavor: Flavor) -> Self {
+        match flavor {
+            Flavor::Mysql => Self::MysqlGlobalVariables,
+            Flavor::Mariadb => Self::MariaDbGlobalVariables,
+        }
+    }
+}
+
+impl MysqlSettingsFormat {
+    fn flavor(self) -> Flavor {
+        match self {
+            Self::MysqlGlobalVariables => Flavor::Mysql,
+            Self::MariaDbGlobalVariables => Flavor::Mariadb,
+        }
+    }
+}
+
+impl OwnSettings for MysqlSettingsFormat {
+    fn project(self, row: &SettingObservation) -> Option<Setting> {
+        project(self.flavor(), row)
+    }
+
+    fn product_version(self, version: &str) -> Option<(&'static str, String)> {
+        product_version(self.flavor(), version)
+    }
+
+    fn product_label(self, product: &ProductDescriptor, version: &str) -> String {
+        culprit_mysql_portable::version::product_label(product, version)
+    }
+
+    /// The settings are saved in these formats on every service.
+    fn platform(self) -> Option<Platform> {
+        None
+    }
+
+    fn partition(self, read: &NativeReadContext) -> Option<&SourcePartition> {
+        read.names_its_instance().then_some(&SourcePartition::Target)
+    }
+
+    /// Every row that this format has is one of the server's own settings.
+    fn governs(self, _: &SettingObservation, _: Option<bool>) -> Option<bool> {
+        Some(true)
+    }
+}
+
 /// An admitted native reading has one effective value and may carry its product's declared default.
 pub fn project(flavor: Flavor, row: &SettingObservation) -> Option<Setting> {
     if !row.is_valid() {
@@ -215,6 +287,23 @@ mod tests {
         for value in ["", "-1", "unknown", "NaN", "inf", "1e308"] {
             assert_eq!(threshold(value), None, "{value}");
         }
+    }
+
+    #[test]
+    fn only_a_server_without_an_algorithm_leaves_its_pages_unchecked() {
+        let checked = |scope: &str, value: &str| {
+            page_checksums(&[Setting {
+                name: PAGE_CHECKSUMS.into(),
+                scope: scope.into(),
+                value: value.into(),
+                default_value: None,
+            }])
+        };
+        for algorithm in ["crc32", "strict_crc32", "full_crc32", "innodb"] {
+            assert_eq!(checked("server", algorithm), Some(true), "{algorithm}");
+        }
+        assert_eq!((checked("server", "none"), checked("server", "STRICT_NONE")), (Some(false), Some(false)));
+        assert_eq!((checked("server", ""), checked("session", "none"), page_checksums(&[])), (None, None, None));
     }
 
     #[test]

@@ -1,11 +1,16 @@
 //! Bounded retained catalog heads are acquisition-time context, never proof of a historical executor or DDL continuity.
+//! The newest query history is kept beside them, for captures that name statements without their texts.
 
 use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
+use culprit_core::retained_synthesis::collected_evidence::needs_statements;
+use culprit_evidence::original_projection::{
+    catalog::{places, qualify},
+    references::RefusedOriginal,
+};
 use culprit_model::locate_error;
-use culprit_model::time::ObservationBounds;
-use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{DiagnosticCaptureRef, SourcePartition, synthesis_catalog::CatalogPolicy};
 
 fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
     let dataset = source.observation.snapshot()?.dataset;
@@ -25,23 +30,45 @@ fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
     .then_some(dataset)
 }
 
-fn family(dataset: SnapshotDataset) -> Result<String> {
-    crate::collector::synthesis::synthesis_metadata_key(&("synthesis-catalog-family-v1", dataset))
+/// What an analysis can read beside the capture that it is about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Companion {
+    Catalog(SnapshotDataset),
+    StatementTexts,
 }
 
-/// A route name/member process alone cannot prove a database incarnation across independent catalog captures.
-/// Sources without a native database generation remain useful originals, with explicit missing catalog context.
-fn scope(source: &CollectionDescription) -> Result<Option<String>> {
+pub(super) fn holds_statements(source: &CollectionDescription) -> bool {
+    source.query_history().is_some()
+}
+
+pub(super) fn companion(source: &CollectionDescription) -> Option<Companion> {
+    if holds_statements(source) { Some(Companion::StatementTexts) } else { dataset(source).map(Companion::Catalog) }
+}
+
+fn family(companion: Companion) -> Result<String> {
+    match companion {
+        Companion::Catalog(dataset) => {
+            crate::collector::synthesis::synthesis_metadata_key(&("synthesis-catalog-family-v1", dataset))
+        }
+        Companion::StatementTexts => {
+            crate::collector::synthesis::synthesis_metadata_key(&("synthesis-statement-texts-v1",))
+        }
+    }
+}
+
+/// Catalogs lie under the address of their database. That doesn't prove much, so `qualify` judges each one by the rule of
+/// its engine. The texts of statements lie only under a database that nobody can mistake for another one.
+fn filed_at(source: &CollectionDescription, companion: Companion) -> Result<Option<String>> {
     let Some(database) = source.target.database() else { return Ok(None) };
-    if database.incarnation.is_none() || !source.partition_is_consistent() || !source.partition.is_qualified() {
+    let is_certain = companion != Companion::StatementTexts || database.incarnation.is_some();
+    if !is_certain || !source.partition_is_consistent() || !source.partition.is_qualified() {
         return Ok(None);
     }
-    crate::collector::synthesis::synthesis_metadata_key(&(
-        "synthesis-catalog-scope-v1",
-        &source.target,
-        &source.partition,
-    ))
-    .map(Some)
+    place(source, &source.partition).map(Some)
+}
+
+fn place(source: &CollectionDescription, partition: &SourcePartition) -> Result<String> {
+    crate::collector::synthesis::synthesis_metadata_key(&("synthesis-catalog-scope-v1", &source.target, partition))
 }
 
 pub(super) fn retain(
@@ -51,70 +78,108 @@ pub(super) fn retain(
     from: &str,
     until: &str,
 ) -> Result<()> {
-    let Some(dataset) = dataset(source) else {
+    let Some(companion) = companion(source) else {
         return Ok(());
     };
-    // Few versions are kept. The later parts of a large catalog would push out the last whole one.
-    let continues =
-        |source: &culprit_model::StateSourceCoverage| source.part.as_ref().is_some_and(|part| part.after.is_some());
-    if source.observation.snapshot().is_some_and(|snapshot| snapshot.sources.iter().any(continues)) {
+    let Some(scope) = filed_at(source, companion)? else {
         return Ok(());
+    };
+    heads::retain(tx, original, source, &scope, &family(companion)?, from, until)
+}
+
+/// Whether the capture beside this one belongs to its database, whatever time it is from.
+fn belongs(
+    companion: Companion,
+    policy: &CatalogPolicy,
+    primary: &CollectionDescription,
+    other: &CollectionDescription,
+) -> bool {
+    match companion {
+        Companion::Catalog(_) => qualify(policy, primary, other).is_some(),
+        Companion::StatementTexts => {
+            needs_statements(primary) && primary.target == other.target && primary.partition == other.partition
+        }
     }
-    let Some(scope) = scope(source)? else {
-        return Ok(());
-    };
-    heads::retain(tx, original, source, &scope, &family(dataset)?, from, until)
 }
 
 /// Results are metadata hints only. The caller reopens every selected body through the same canonical reader,
 /// then checks these exact native scope and acquisition bounds before providing it to the pure analyzer.
-pub(super) fn select(conn: &JournalRead<'_>, primary: &SynthesisCapture) -> Result<CatalogSelection> {
-    let Some(scope_key) = scope(primary.source())? else { return Ok(CatalogSelection::UnknownScope) };
+pub(super) fn select(
+    conn: &JournalRead<'_>,
+    primary: &SynthesisCapture,
+    policy: &CatalogPolicy,
+) -> Result<CatalogSelection> {
     let as_of = culprit_model::parse_utc_instant(primary.collected_from()).map_err(|_| locate_error!(integrity()))?;
-    let candidates = heads::select(conn, &scope_key)?;
-    let mut selected = Vec::new();
-    let mut families = std::collections::BTreeMap::<String, u32>::new();
-    for hint in candidates {
-        let heads::Hint { capture, source, from, until, family: retained_family } = hint;
-        if !capture.is_valid()
-            || scope(&source)?.as_deref() != Some(&scope_key)
-            || dataset(&source).map(family).transpose()?.as_deref() != Some(&retained_family)
-            || source.captured_range()?.scope_id != capture.source_scope_id
-            || ObservationBounds::new(&from, &until).is_none()
-        {
-            return Err(locate_error!(integrity()));
+    let needs_statements = needs_statements(primary.source());
+    let texts = family(Companion::StatementTexts)?;
+    let places = places(primary.source());
+    let (mut selected, mut broken) = (Vec::new(), Vec::new());
+    let (mut dropped, mut others) = (false, places.is_empty());
+    for partition in &places {
+        let scope_key = place(primary.source(), partition)?;
+        let missing = heads::dropped(conn, &scope_key, primary.original())?;
+        dropped |= missing.iter().any(|family| needs_statements || *family != texts);
+        let mut families = std::collections::BTreeMap::<String, u32>::new();
+        let listed = heads::select(conn, &scope_key, primary.original(), |hint| {
+            let companion = companion(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
+            if filed_at(&hint.source, companion)?.as_deref() != Some(&scope_key) || family(companion)? != hint.family {
+                return Err(locate_error!(integrity()));
+            }
+            let until = culprit_model::parse_utc_instant(&hint.until).map_err(|_| locate_error!(integrity()))?;
+            Ok((hint, companion, until))
+        })?;
+        let can_belong = |broken: &heads::BrokenHint| {
+            // A capture takes its catalogs from before it, and only some captures need the texts.
+            if broken.family == texts { needs_statements } else { !broken.is_newer }
+        };
+        broken.extend(listed.broken.into_iter().filter(can_belong).map(|broken| broken.refused));
+        for (hint, companion, until) in listed.entries {
+            let is_catalog = companion != Companion::StatementTexts;
+            if is_catalog && until > as_of {
+                continue;
+            }
+            if !belongs(companion, policy, primary.source(), &hint.source) {
+                others |= is_catalog;
+                continue;
+            }
+            let count = families.entry(hint.family.clone()).or_default();
+            if *count >= MAX_SYNTHESIS_RETAINED_VERSIONS {
+                continue;
+            }
+            *count += 1;
+            // The texts first. Without them this analysis can judge nothing, and a missing catalog costs it nothing.
+            let version = if is_catalog { *count } else { 0 };
+            selected.push((version, hint));
         }
-        let until_time = culprit_model::parse_utc_instant(&until).map_err(|_| locate_error!(integrity()))?;
-        if until_time > as_of || capture.capture == primary.original().capture {
-            continue;
-        }
-        let family = capture_journal::encode(&dataset(&source).ok_or_else(|| locate_error!(integrity()))?)?;
-        let count = families.entry(family).or_default();
-        if *count >= MAX_SYNTHESIS_RETAINED_VERSIONS {
-            continue;
-        }
-        *count += 1;
-        selected.push(CatalogHint { capture, source, from, until, family: retained_family });
     }
-    Ok(CatalogSelection::Known(selected))
+    // The newest of each kind first, so an older version takes no place that another kind needs.
+    selected.sort_by_key(|(version, _)| *version);
+    let has_catalog = selected.iter().any(|(version, _)| *version > 0);
+    let catalogs = selected.into_iter().map(|(_, hint)| hint).collect();
+    Ok(CatalogSelection { catalogs, broken, dropped, unqualified: others && !has_catalog })
 }
 
-pub(super) enum CatalogSelection {
-    UnknownScope,
-    Known(Vec<CatalogHint>),
+pub(super) struct CatalogSelection {
+    pub catalogs: Vec<CatalogHint>,
+    /// What the queue remembers of these can't be right, so nobody can say whether they are catalogs of this database.
+    pub broken: Vec<RefusedOriginal>,
+    /// Whether the queue needed the room of a capture that this analysis would have read.
+    pub dropped: bool,
+    /// Whether nobody can say for any catalog that it is of this database.
+    pub unqualified: bool,
 }
 pub(super) type CatalogHint = heads::Hint;
 
-pub(super) fn matches_anchor(catalog: &SynthesisCapture, anchor: &SynthesisCapture) -> bool {
-    if dataset(catalog.source()).is_none() {
-        return false;
-    }
-    let (Ok(Some(left)), Ok(Some(right))) = (scope(catalog.source()), scope(anchor.source())) else { return false };
+pub(super) fn matches_anchor(catalog: &SynthesisCapture, anchor: &SynthesisCapture, policy: &CatalogPolicy) -> bool {
+    let Some(companion) = companion(catalog.source()) else { return false };
     let (Ok(until), Ok(as_of)) = (
         culprit_model::parse_utc_instant(catalog.collected_until()),
         culprit_model::parse_utc_instant(anchor.collected_from()),
     ) else {
         return false;
     };
-    left == right && until <= as_of
+    // A query keeps its text as long as its entry lives, so the texts may be newer than the capture.
+    (companion == Companion::StatementTexts || until <= as_of)
+        && matches!(filed_at(catalog.source(), companion), Ok(Some(_)))
+        && belongs(companion, policy, anchor.source(), catalog.source())
 }

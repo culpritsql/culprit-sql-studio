@@ -5,16 +5,18 @@ use culprit_check_kit::first_few;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
     Wording, Words,
+    counter_period::CounterPeriod,
     evidence::severity_for_workload_time,
-    settings::{CounterClock, counter_rate_per_day, setting_change, setting_decision, setting_words},
+    settings::{counter_rate_per_day, setting_change, setting_decision, setting_words},
     workload_finding::number as numeric,
 };
 use culprit_model::{
-    Fix, Profile, Result, ServerInfo, Severity, SnapshotBase, Unit,
+    Fix, MetricKey, Profile, Result, ServerInfo, Severity, SnapshotBase, Unit,
     catalog::TableStat,
     catalog_key,
     finding::{Category, Confidence, FindingCause},
-    format,
+    format, key,
+    resources::signal_id,
     span::span_words,
     t,
     time::RATE_MIN_HOURS,
@@ -178,6 +180,8 @@ pub enum Case<'s> {
     /// WAL buffers filled this many times.
     WalBuffers {
         full: f64,
+        /// Since the statistics of the WAL were reset. They have a time of their own.
+        hours: f64,
         current: Option<&'s str>,
     },
 }
@@ -237,16 +241,13 @@ fn health<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
         out.push(Case::SharedBuffers { shared, data, slow_io });
     }
 
-    let uptime_hours = fields.pressure.as_ref().and_then(|p| p.uptime_hours);
-    if let Some(full) = fields
-        .pressure
-        .as_ref()
-        .and_then(|p| p.signal(&culprit_model::MetricKey::from_static("wal-buffers-full")))
-        .map(|s| s.value)
-        && counter_rate_per_day(uptime_hours, full).is_some_and(|r| r >= 24_000.0)
+    let filled = MetricKey::from_static(signal_id::WAL_BUFFERS_FULL);
+    let filled = fields.pressure.as_ref().and_then(|p| p.signal(&filled));
+    if let Some((full, hours)) = filled.and_then(|signal| Some((signal.value, signal.counted_hours?)))
+        && counter_rate_per_day(Some(hours), full).is_some_and(|r| r >= 24_000.0)
         && value(base, &["wal_buffers"]).and_then(bytes).is_none_or(|b| b < 64.0 * 1024.0 * 1024.0)
     {
-        out.push(Case::WalBuffers { full, current: value(base, &["wal_buffers"]) });
+        out.push(Case::WalBuffers { full, hours, current: value(base, &["wal_buffers"]) });
     }
     out
 }
@@ -264,7 +265,6 @@ fn verdict(case: &Case<'_>) -> Verdict {
 
 fn evidence<'s>(
     case: Case<'s>,
-    clock: CounterClock,
     profile: &'static Profile,
     workload: Option<&'s Workload>,
 ) -> Decision<PostgresConfigCase<'s>> {
@@ -293,7 +293,7 @@ fn evidence<'s>(
     };
     let track_io = matches!(case, Case::TrackIoTiming);
     let statistics_capture = matches!(case, Case::StatementsNotTracked | Case::StatementsEvicted { .. });
-    let mut decision = setting_decision(PostgresConfigCase { case, clock, profile, workload }, key, severity);
+    let mut decision = setting_decision(PostgresConfigCase { case, profile, workload }, key, severity);
     decision.evidence.metrics = metrics;
     if statistics_capture {
         decision.facts.cause = Some(FindingCause::StatisticsCapture);
@@ -310,7 +310,6 @@ fn words<P, C, V, W>(
     profile: &Profile,
     workload: Option<&Workload<P, C, V, W>>,
     taken_at: &str,
-    clock: CounterClock,
 ) -> Words {
     match *case {
         Case::TrackIoTiming => {
@@ -379,14 +378,16 @@ fn words<P, C, V, W>(
             words.verify = vec![t!("check.config.verify.after_restart")];
             words
         }
-        Case::WalBuffers { full, current } => {
+        Case::WalBuffers { full, hours, current } => {
             let current = match current {
                 Some(current) => format::name(current),
                 None => t!("check.config.wal_buffers.auto_sized"),
             };
             let change =
                 setting_change(server, "wal_buffers", &SettingValue::size(64, AdviceSizeUnit::Megabytes), profile);
-            let (count, since) = (format::count(full), clock.words());
+            let period = CounterPeriod { start: key!("support.since.reset"), days: Some(hours / 24.0) };
+            let since = period.say();
+            let count = format::count(full);
             let mut words = setting_words(
                 t!("check.config.wal_buffers.title", n = full, count = &count, since = &since),
                 t!("check.config.wal_buffers.summary", current = current, n = full, count = &count, since = &since),
@@ -713,7 +714,6 @@ fn statements_evicted_words<P, C, V, W>(
 
 pub struct PostgresConfigCase<'s> {
     case: Case<'s>,
-    clock: CounterClock,
     profile: &'static Profile,
     workload: Option<&'s Workload>,
 }
@@ -743,15 +743,8 @@ impl Diagnosis for PostgresConfigDiagnosis {
         let base = scan.base();
         let fields = base.fields();
         let profile = scan.engine().spec();
-        let clock = CounterClock::observed(
-            &fields.server,
-            fields.workload.as_ref(),
-            fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-            fields.taken_at.as_str(),
-            profile,
-        );
         let workload = fields.workload.as_ref();
-        Ok(decide(base, configuration).into_iter().map(|case| evidence(case, clock, profile, workload)).collect())
+        Ok(decide(base, configuration).into_iter().map(|case| evidence(case, profile, workload)).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -759,7 +752,7 @@ impl Diagnosis for PostgresConfigDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(&case.case, wording.server(), case.profile, case.workload, wording.taken_at().as_str(), case.clock)
+        words(&case.case, wording.server(), case.profile, case.workload, wording.taken_at().as_str())
     }
 }
 
@@ -824,9 +817,8 @@ mod tests {
         assert_eq!(per_round_at(5.0), 5.0);
     }
 
-    #[test]
-    fn shared_buffers_slow_io_counts_only_typed_io_waits() {
-        let mut fields = culprit_model::SnapshotBaseFields {
+    fn server_fields() -> culprit_model::SnapshotBaseFields {
+        culprit_model::SnapshotBaseFields {
             id: "s1".into(),
             connection: "pg".into(),
             environment: culprit_model::Environment::Production,
@@ -860,6 +852,8 @@ mod tests {
                 window_hours: Some(24.0),
                 total_time_ms: 100_000.0,
                 total_cpu_ms: None,
+                recorded_totals: None,
+                contributors: None,
                 total_executions: 1_000.0,
                 query_count: 1.0,
                 queries: Vec::new(),
@@ -901,6 +895,8 @@ mod tests {
                 overflow_bytes: None,
                 partition_of: None,
                 counters_since: None,
+                counted_from: None,
+                unfinished_index_operation: None,
                 kind: None,
                 definition: None,
             }],
@@ -941,7 +937,34 @@ mod tests {
             scan_request: None,
             notes: Vec::new(),
             sources: Vec::new(),
+            closed: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn wal_buffers_need_a_measured_rate_of_a_thousand_full_writes_an_hour() {
+        use crate::fixtures::scripted::row;
+        use crate::scan::pressure::{ScanPressure, push_wal_buffers_full_signal};
+
+        let warns = |full, reset| {
+            let mut fields = server_fields();
+            let mut pressure = ScanPressure::default();
+            let native = row(&[("wal_buffers_full", Some(full)), ("stats_reset", reset)]);
+            push_wal_buffers_full_signal(&native, "2026-10-15T12:00:00Z", &mut pressure);
+            fields.pressure = Some(pressure.base);
+            let base = SnapshotBase::assemble(fields, culprit_model::Coverage::default()).unwrap();
+            health(&base, None).iter().any(|case| matches!(case, Case::WalBuffers { .. }))
         };
+        let two_hours = Some("2026-10-15T10:00:00Z");
+        assert!(warns("2000", two_hours));
+        assert!(!warns("1999", two_hours));
+        assert!(!warns("2000", Some("2026-10-15T11:30:00Z")));
+        assert!(!warns("2000", None));
+    }
+
+    #[test]
+    fn shared_buffers_slow_io_counts_only_typed_io_waits() {
+        let mut fields = server_fields();
         let base_non_io = SnapshotBase::assemble(fields.clone(), culprit_model::Coverage::default()).unwrap();
         let non_io_case = decide(&base_non_io, None)
             .into_iter()

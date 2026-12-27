@@ -166,7 +166,7 @@ static CODECS: [CodecRegistration<FixtureSeventhPlanFacts>; 1] = [CodecRegistrat
 }];
 
 static HOOKS: PlanContributions<FixtureSeventhPlanFacts> =
-    PlanContributions { compare_runtime_inputs: None, insights: fixture_insights, view: fixture_view };
+    PlanContributions { runtime_inputs: None, insights: fixture_insights, view: fixture_view };
 
 fn fixture_insights(
     input: ContributionInput<'_>,
@@ -312,8 +312,12 @@ mod evidence {
     use super::*;
 
     const SCAN_ID: &str = "00000000-0000-0000-0000-000000000007";
-    const SOURCE: Source =
-        Source { name: "fixture count", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };
+    const SOURCE: Source = Source {
+        name: "fixture count",
+        reads: catalog_key!("engine.query_log.source.reads"),
+        delivers: &[],
+        needs: &[],
+    };
     const MEASUREMENT: &str = "rows_read";
     culprit_check_kit::check_list! {
         /// The checks that only this engine needs. Core doesn't know it, so it has no row for them.
@@ -411,10 +415,13 @@ mod evidence {
             total_cpu_ms: None,
             total_executions: 140.0,
             query_count: 1.0,
+            recorded_totals: None,
+            contributors: None,
             queries: vec![QueryStat {
                 recompile_on_execution: None,
                 native_identity: None,
                 native_plan_identity: None,
+                statement: None,
                 requests: Some(RequestEvidence {
                     requests: 12,
                     repeated_requests: 5,
@@ -425,6 +432,7 @@ mod evidence {
                 id: "q-orders".into(),
                 query_hash: None,
                 text: "SELECT id FROM orders WHERE customer_id = ?".into(),
+                text_is_cut: false,
                 parameters: None,
                 object_name: None,
                 executions: 140.0,
@@ -506,6 +514,7 @@ mod evidence {
                 scan_request: None,
                 notes: Vec::new(),
                 sources: Vec::new(),
+                closed: Vec::new(),
             },
             coverage,
         )
@@ -636,6 +645,7 @@ mod evidence {
         let measured = MeasuredAccessCheck(CheckDecl::new(
             SeventhCheck::MeasuredAccess,
             Category::Queries,
+            culprit_check_kit::who::MEASURED_STATEMENT,
             &[culprit_check_kit::evidence::requirements::Requirement::Source(SOURCE.name)],
             || culprit_check_kit::CheckText {
                 title: "Measured access".into(),

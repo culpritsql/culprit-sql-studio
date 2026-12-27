@@ -5,8 +5,10 @@
 use super::driver::DeliveryPolicy;
 use super::journal::DeliveryJournal;
 use super::journal::{HydrationPriority, unread};
+use super::operation::is_its_own;
 use super::recovery::{RecoveryStore, is_lost};
-use super::worker::{Report, fatal};
+use super::worker::Report;
+use crate::ending::Ending;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_model::error_detail::DeliveryProblem;
@@ -41,11 +43,11 @@ impl<'a, D: RangeDomain + PartialEq> Scans<'a, D> {
         // can't be taken for one that delivery never had.
         self.journal.compact_retired(COMPACTED_A_TURN).await?;
         let current = self.current.step(self.journal, self.store, self.policy, now, cancellation, report).await;
-        if current.as_ref().err().is_some_and(fatal) {
+        if current.as_ref().is_err_and(|error| Ending::of(error).is_some()) {
             return current;
         }
         let historical = self.historical.step(self.journal, self.store, self.policy, now, cancellation, report).await;
-        if historical.as_ref().err().is_some_and(fatal) {
+        if historical.as_ref().is_err_and(|error| Ending::of(error).is_some()) {
             return historical;
         }
         current.and(historical)
@@ -98,7 +100,7 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
                     let range = culprit_evidence::delivery::recovery::reopen(store, &id);
                     match until_stopped(cancellation, range).await {
                         // It stays on the list, so the ranges behind it can't wait for it.
-                        Err(error) if is_lost(&error) => {
+                        Err(error) if is_lost(&error) || is_its_own(&error) => {
                             pass_over(journal, &id, error, report).await?;
                             page.range_ids.retain(|other| *other != id);
                         }
@@ -115,6 +117,7 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
                 self.candidate = Some(candidate);
                 Ok(())
             }
+            Err(error) if is_its_own(&error) => pass_over(journal, &candidate.manifest().range_id, error, report).await,
             result => result,
         }
     }
@@ -142,7 +145,7 @@ async fn pass_over(
     report: &Report<'_>,
 ) -> Result<()> {
     if journal.pass_over(id, &error).await? {
-        report.emit(Some(&unread(id, DeliveryPhase::Committed)), Err(error))?;
+        report.emit(Some(&unread(id, DeliveryPhase::Committed)), Err(error));
     }
     Ok(())
 }

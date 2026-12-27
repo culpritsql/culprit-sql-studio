@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { NativeIdentity } from "../gen/NativeIdentity";
+import type { NativeValue as NativeProperty } from "../gen/NativeValue";
 import { contextPreview } from "../lib/context-preview";
 import { t } from "../lib/i18n";
 import { Id } from "./ui/Id";
@@ -19,13 +20,16 @@ export function NativeTime({ label, at }: { label: string; at: string | null | u
 }
 
 export function NativeReference({ identity }: { identity: NativeIdentity }) {
-  return <><Id value={identity.id} /><NativeProperties properties={identity.qualifiers} /></>;
+  return <><Id value={identity.original ?? identity.id} /><NativeProperties properties={identity.qualifiers} /></>;
 }
 
-export function NativeProperties({ properties }: { properties: Record<string, string> }) {
+/** A value that somebody may not see has a number in its place, which is the same wherever this answer has the value. */
+const written = (property: NativeProperty) => typeof property === "string" ? property : property.original;
+
+export function NativeProperties({ properties }: { properties: Record<string, NativeProperty> }) {
   const entries = Object.entries(properties);
   return entries.length > 0 && <details>
     <summary>{t("ui.memory_participants.native_properties")}</summary>
-    <dl>{entries.map(([name, value]) => <div key={name}><dt><code>{name}</code></dt><dd><code>{value}</code></dd></div>)}</dl>
+    <dl>{entries.map(([name, value]) => <div key={name}><dt><code>{name}</code></dt><dd><code>{written(value)}</code></dd></div>)}</dl>
   </details>;
 }

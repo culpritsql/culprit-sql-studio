@@ -78,7 +78,7 @@ pub async fn read<R: QueryRead>(reader: &mut R, meta: &Metadata, focus_pid: u32,
             records.push(record);
         }
     }
-    let mut frame = ActivityFrame { at, records, locks: vec![] };
+    let mut frame = ActivityFrame::of(at, records);
     classify(&mut frame);
     synchronize(&frame, &mut caches)?;
     Ok(Reading { frame, caches, slrus, native_rows, limited })

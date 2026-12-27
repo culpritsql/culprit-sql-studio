@@ -190,7 +190,7 @@ impl Captured {
     pub fn capture_ref(&self) -> Result<DiagnosticCaptureRef> {
         Ok(DiagnosticCaptureRef {
             capture: self.manifest.capture.clone(),
-            manifest_sha256: self.manifest_sha256.clone(),
+            manifest_sha256: self.manifest_sha256.clone().into(),
             source_scope_id: self.source()?.captured_range()?.scope_id,
         })
     }

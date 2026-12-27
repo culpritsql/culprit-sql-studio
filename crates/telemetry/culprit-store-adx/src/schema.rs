@@ -185,6 +185,10 @@ impl RowProjection for Schema {
     fn column_type(&self, column: &OutputColumn) -> String {
         column.kind.kusto_type().into()
     }
+    /// Kusto keeps the time of an ingestion beside the columns, as long as the table's policy says so.
+    fn filled_by_the_warehouse(&self) -> &[(&'static str, &'static str)] {
+        &[]
+    }
     fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
         self.project(source)
     }

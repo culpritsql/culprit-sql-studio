@@ -5,6 +5,8 @@ use crate::{
     rows::Rec,
 };
 use culprit_mysql_knowledge::activity::MysqlActivityPoint;
+#[cfg(test)]
+use culprit_mysql_knowledge::reads::capture::profile::measured;
 use culprit_protocol::connection::ConnectionSpec;
 #[cfg(test)]
 use culprit_protocol::{CollectionReadFields, SourcePartition};
@@ -36,46 +38,49 @@ pub(in crate::telemetry) fn context(at: &str, server: u64) -> Result<Vec<Rec>> {
         ("login", "reader@%".into()),
         ("performance_schema", 1u64.into()),
         ("read_only", 0u64.into()),
+        ("innodb_read_only", 0u64.into()),
         ("observed_at", at.into()),
     ])])
 }
 pub(in crate::telemetry) fn epoch() -> Result<Vec<Rec>> {
-    Ok(vec![Rec::from_values(vec![("observed_second", 10_000u64.into()), ("uptime", 100u64.into())])])
-}
-pub(in crate::telemetry) fn visibility() -> Result<Vec<Rec>> {
     Ok(vec![Rec::from_values(vec![
-        ("database_wide", 1u64.into()),
-        ("process_wide", 1u64.into()),
         ("native_member", "f54a461c-0001-4000-8000-000000000001".into()),
+        ("observed_second", 10_000u64.into()),
+        ("uptime", 100u64.into()),
     ])])
+}
+/// Where the answer to `SHOW GRANTS` stands. If only this one comes too late, the read goes on without it.
+#[cfg(test)]
+pub(in crate::telemetry) const GRANTS: usize = 2;
+pub(in crate::telemetry) fn grants() -> Result<Vec<Rec>> {
+    Ok(culprit_mysql_knowledge::grants::test_support::answer("SELECT, PROCESS"))
 }
 fn reader(after: Result<Vec<Rec>>) -> ActivityReader<Read> {
     ActivityReader {
         io: Read::with(vec![
             context("2020-01-01T06:00:00Z", 1),
             epoch(),
-            visibility(),
+            grants(),
             Ok(consumers(true)),
             Ok(vec![row(1, "Query", true), row(2, "Sleep", false)]),
             after,
             epoch(),
-            visibility(),
         ])
         .with_native_phases()
-        .with_query_budget(20, 7),
+        .with_query_budget(bounded_budget(&CollectionBudget::default()).max_queries, 7),
         connector: connector(),
         verified: None,
         budget: bounded_budget(&CollectionBudget::default()),
         generation: None,
+        earlier_polls: Default::default(),
     }
 }
 #[cfg(test)]
 #[tokio::test]
-async fn the_complete_native_phase_ledger_fits_twenty_and_frozen_paging_runs_no_optional_work() {
+async fn a_quiet_poll_asks_nothing_optional_and_paging_asks_nothing_at_all() {
     let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
-    assert_eq!(reader.budget.max_queries, 20);
     let frame = observe_frame(&mut reader).await;
-    assert_eq!(reader.query_count(), 20, "includes PREPARE, EXECUTE and all seven native setup phases");
+    assert_eq!(reader.query_count(), 17, "includes PREPARE, EXECUTE and all seven native setup phases");
     assert!(frame.snapshot.coverage.complete_scope);
     assert_eq!(frame.snapshot.database_writable, Some(true));
     assert!(matches!(&frame.context.partition, SourcePartition::InstanceLocal { member:Some(member),epoch:Some(_) }
@@ -90,7 +95,7 @@ async fn the_complete_native_phase_ledger_fits_twenty_and_frozen_paging_runs_no_
         CollectionReadFields::Page { records, next_cursor: None } if records.len() == 2
     ));
     assert!(reader.verify().await.unwrap());
-    assert_eq!(reader.query_count(), 20, "verification uses frozen before/after evidence");
+    assert_eq!(reader.query_count(), 17, "verification uses frozen before/after evidence");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[cfg(test)]
@@ -110,7 +115,7 @@ async fn source_or_terminal_identity_recheck_failure_withholds_observation_and_s
 #[cfg(test)]
 #[tokio::test]
 async fn construction_has_no_native_work_and_close_keeps_it_empty() {
-    let mut source = native_source(connector(), &bounded_budget(&CollectionBudget::default()));
+    let mut source = native_source(connector(), &bounded_budget(&CollectionBudget::default()), Default::default());
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
@@ -133,9 +138,9 @@ fn tighter_baseline_budget_remains_tighter_for_every_owned_constraint() {
 #[tokio::test]
 async fn a_missing_native_member_retains_partial_activity_and_never_supplies_an_action_owner() {
     let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
-    for index in [2, 7] {
+    for index in [1, 6] {
         reader.io.replies[index] =
-            Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", crate::rows::Value::Null)])]);
+            Ok(vec![epoch().unwrap().remove(0).with_fields(&[("native_member", crate::rows::Value::Null)])]);
     }
     let capture = observe_frame(&mut reader).await;
     assert_eq!(capture.rows.len(), 2);
@@ -143,7 +148,7 @@ async fn a_missing_native_member_retains_partial_activity_and_never_supplies_an_
     let coverage = &capture.snapshot.coverage;
     assert_eq!(coverage.state, culprit_model::SourceState::Partial);
     assert!(!coverage.complete_scope);
-    assert_eq!(reader.query_count(), 20);
+    assert_eq!(reader.query_count(), 17);
     assert!(capture.context.is_valid());
 }
 
@@ -151,16 +156,13 @@ async fn a_missing_native_member_retains_partial_activity_and_never_supplies_an_
 #[tokio::test]
 async fn a_changed_native_member_withholds_the_whole_original_frame() {
     let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
-    reader.io.replies[7] = Ok(vec![
-        visibility()
-            .unwrap()
-            .remove(0)
-            .with_fields(&[("native_member", "f54a461c-0001-4000-8000-000000000002".into())]),
+    reader.io.replies[6] = Ok(vec![
+        epoch().unwrap().remove(0).with_fields(&[("native_member", "f54a461c-0001-4000-8000-000000000002".into())]),
     ]);
     let error = reader.observe().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert!(reader.verified.is_none());
-    assert_eq!(reader.query_count(), 20);
+    assert_eq!(reader.query_count(), 17);
 }
 
 #[cfg(test)]
@@ -172,14 +174,14 @@ async fn baseline_member_projection_respects_native_mariadb_variable_versions_in
             let row = reader.io.replies[index].as_mut().unwrap().remove(0);
             reader.io.replies[index] = Ok(vec![row.with_fields(&[("version", version.into())])]);
         }
-        for index in [2, 7] {
-            reader.io.replies[index] = Ok(vec![visibility().unwrap().remove(0).with_fields(&[(
+        for index in [1, 6] {
+            reader.io.replies[index] = Ok(vec![epoch().unwrap().remove(0).with_fields(&[(
                 "native_member",
                 member.map(crate::rows::Value::from).unwrap_or(crate::rows::Value::Null),
             )])]);
         }
         let capture = observe_frame(&mut reader).await;
-        assert_eq!(reader.query_count(), 20);
+        assert_eq!(reader.query_count(), 17);
         assert_eq!(capture.snapshot.coverage.complete_scope, member.is_some());
         let projections =
             reader.io.queries.iter().filter(|(sql, _, _)| sql.contains(" AS native_member")).collect::<Vec<_>>();
@@ -236,9 +238,9 @@ pub(in crate::telemetry) async fn original_actor_on(
         let row = reader.io.replies[index].as_mut().unwrap().remove(0);
         reader.io.replies[index] = Ok(vec![row.with_fields(&[("version", version.into())])]);
     }
-    for index in [2, 7] {
+    for index in [1, 6] {
         reader.io.replies[index] =
-            Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", member.into())])]);
+            Ok(vec![epoch().unwrap().remove(0).with_fields(&[("native_member", member.into())])]);
     }
     reader.io.replies[4] = Ok(vec![native]);
     let frame = observe_frame(&mut reader).await;
@@ -260,7 +262,9 @@ fn admitted(reader: &mut ActivityReader<Read>) {
             context.has_qualified_local_owner() && context.database_writable == Some(true)
         },
     }));
-    reader.connector = Arc::new(reader.connector.with_profile(NativeProfile::builtin(guard, || Ok(true))));
+    reader.connector = Arc::new(
+        reader.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(measured::EVERY)),
+    );
 }
 
 #[cfg(test)]
@@ -274,16 +278,16 @@ async fn source_owned_baseline_admission_binds_both_supported_native_members_and
             let row = reader.io.replies[index].as_mut().unwrap().remove(0);
             reader.io.replies[index] = Ok(vec![row.with_fields(&[("version", version.into())])]);
         }
-        for index in [2, 7] {
+        for index in [1, 6] {
             reader.io.replies[index] =
-                Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", member.into())])]);
+                Ok(vec![epoch().unwrap().remove(0).with_fields(&[("native_member", member.into())])]);
         }
         admitted(&mut reader);
         let frame = observe_frame(&mut reader).await;
         assert!(frame.context.has_qualified_local_owner());
         assert!(frame.snapshot.coverage.complete_scope);
         assert!(reader.verify().await.unwrap());
-        assert_eq!(reader.query_count(), 20);
+        assert_eq!(reader.query_count(), 17);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -293,11 +297,11 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
     for case in ["missing-member", "unsupported-version", "readonly", "missing-role"] {
         let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
         if case == "missing-member" {
-            reader.io.replies[2] =
-                Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", crate::rows::Value::Null)])]);
+            reader.io.replies[1] =
+                Ok(vec![epoch().unwrap().remove(0).with_fields(&[("native_member", crate::rows::Value::Null)])]);
         } else {
             let (field, value) = match case {
-                "unsupported-version" => ("version", "8.0.42".into()),
+                "unsupported-version" => ("version", "5.7.44".into()),
                 "readonly" => ("read_only", 1u64.into()),
                 "missing-role" => ("read_only", crate::rows::Value::Null),
                 _ => unreachable!(),
@@ -308,13 +312,57 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
         admitted(&mut reader);
         assert!(reader.observe().await.is_err());
         assert!(reader.verified.is_none());
-        assert!(reader.query_count() <= 12);
+        assert!(reader.query_count() <= 11);
         assert!(
             reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("FROM performance_schema.threads")),
             "no population query can borrow invalid native profile authority"
         );
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_poll_that_the_server_can_not_answer_says_why_and_reads_no_session() {
+    use culprit_model::error::SourceRefusal;
+    use culprit_mysql_knowledge::reads::native::metadata::no_performance_schema;
+    // The reply of the server that says it, and what it says there.
+    for (index, field, value, reason) in [
+        (0, "performance_schema", 0u64, no_performance_schema()),
+        (0, "read_only", 1, SourceRefusal::ReadOnly),
+        (0, "innodb_read_only", 1, SourceRefusal::ReadOnly),
+    ] {
+        let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
+        let row = reader.io.replies[index].as_mut().unwrap().remove(0);
+        reader.io.replies[index] = Ok(vec![row.with_fields(&[(field, value.into())])]);
+        if field == "performance_schema" {
+            // Then nobody asks when the server started.
+            reader.io.replies.remove(1);
+        }
+        admitted(&mut reader);
+        let refused = reader.observe().await.err().unwrap();
+        assert_eq!(refused.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref()), Some(&reason));
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable, "only this read rests");
+        assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("FROM performance_schema.threads")));
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_login_without_process_keeps_its_poll_and_is_told_that_row_locks_are_unknown() {
+    let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
+    reader.io.replies[GRANTS] = Ok(culprit_mysql_knowledge::grants::test_support::answer("SELECT"));
+    admitted(&mut reader);
+    let frame = observe_frame(&mut reader).await;
+    assert_eq!(frame.rows.len(), 2);
+    assert!(frame.rows.iter().all(|row| row.waiting_on_lock.is_none() && row.open_transactions.is_none()));
+    let coverage = &frame.snapshot.coverage;
+    assert_eq!(coverage.error_code, Some(culprit_model::ErrorCode::PermissionDenied));
+    assert_eq!(coverage.missing_right, Some(culprit_model::MissingRight::Named { rights: vec!["PROCESS".into()] }));
+    assert!(!coverage.complete_scope);
+    assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("INNODB_TRX")), "the server refuses it");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[test]

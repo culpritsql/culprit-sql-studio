@@ -8,7 +8,10 @@ use crate::{
     operations::{GLOBAL_STATUS, INNODB_METRICS, complete_counter_source},
 };
 use culprit_model::{Result, native_counters::NativeCounterSet};
-use culprit_protocol::{DiagnosticEvidenceRef, StateSnapshotDescription, counter_history::CounterEvidence};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, StateSnapshotDescription, counter_history::CounterEvidence, diagnostic_revision::Moment,
+    own_histories::FollowUp,
+};
 
 /// Only changes obtained from the operational snapshot can be replayed against it.
 #[derive(Clone, Copy)]
@@ -39,6 +42,17 @@ impl<'a> OperationalChange<'a> {
                 &change.after.reference,
                 &change.seconds_since_flush.reference,
             ),
+        }
+    }
+
+    /// `None` for what lasts.
+    pub fn happened(self) -> Result<Option<Moment>> {
+        match self {
+            Self::Wait(wait) => Moment::between(&wait.before.observed_at, &wait.after.observed_at).map(Some),
+            Self::ConnectionRefusals(change) => {
+                Moment::between(&change.observed_from, &change.observed_until).map(Some)
+            }
+            Self::PurgeBacklog(_) => Ok(None),
         }
     }
 
@@ -109,6 +123,14 @@ impl OperationalReadings {
             }
             OperationalChange::ConnectionRefusals(interval) => self.refusal_change(before).as_ref() == Some(interval),
         }
+    }
+
+    /// What this read and the one before it say about something that lasts.
+    pub fn follow_up<'a>(&'a self, before: &'a Self, change: OperationalChange<'_>) -> Option<FollowUp<'a>> {
+        let OperationalChange::PurgeBacklog(crossing) = change else { return None };
+        let (before, now) = (before.innodb.purge()?, self.innodb.purge()?);
+        let is_over = crossing.is_over(before, now)?;
+        Some(FollowUp { evidence: CounterEvidence::pair(&before.reference, &now.reference), is_over })
     }
 
     pub fn contains_after(&self, change: OperationalChange<'_>) -> bool {

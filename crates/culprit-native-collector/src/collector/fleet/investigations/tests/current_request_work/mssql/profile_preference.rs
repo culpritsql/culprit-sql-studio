@@ -7,6 +7,7 @@ use crate::capture_fixtures::current_execution_profile::current_execution_profil
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_work;
 use crate::capture_fixtures::current_execution_profile::relational_inputs::current_execution_profile_result_with_input_context;
 use crate::collector::fleet::admission_state::FocusedJob;
+use crate::collector::fleet::investigations::tests::source_reads::archive::Archive;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{
     coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest, time::SourceContinuity,
@@ -450,6 +451,30 @@ async fn cold_archived_pending_profile_authenticates_originals_to_eof_and_retain
     assert_eq!(resolved.source_reads, answered.source_reads);
     assert!(!resolved.has_owed_question());
     assert!(!runtime.enroll().await);
+}
+
+/// The archive takes a diagnosis only if the rows that led to its questions are there and show what the questions say.
+#[tokio::test]
+async fn the_archive_refuses_a_question_about_running_work_that_its_row_does_not_show() {
+    use crate::collector::delivery::diagnostic_recovery::authenticate_followup;
+    let archive = Archive::new().await;
+    let mut runtime = prepared(ProfileRoute::Admitted, Some(&archive.owner)).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let mut intent = next_intent(&runtime, &job).await;
+    archive.acknowledge(&mut runtime).await;
+    authenticate_followup(&archive.store, &intent).await.unwrap();
+
+    let DiagnosticFocus::SourceRead { focus } = &mut intent.focus else { panic!("{:?}", intent.focus) };
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(work)) =
+        &mut focus.prerequisite
+    else {
+        panic!("{:?}", focus.prerequisite)
+    };
+    work.observed_until = "2020-01-01T12:59:59Z".into();
+    let refused = authenticate_followup(&archive.store, &intent).await.unwrap_err();
+    let rule = refused.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test());
+    assert_eq!(rule, Some("delivery.diagnostic_source_read.prerequisite.input_matches"));
 }
 
 mod cursor;

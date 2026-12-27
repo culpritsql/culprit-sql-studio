@@ -1,13 +1,13 @@
 //! Bounded supplied Extended Events XML and shared event normalization. Binary .xel framing lives in `super::xel`.
-use super::{
-    ExtendedEventsBatch, ExtendedEventsFormat, ImportedEventDeadlock, ImportedEventLocation, MssqlExtendedEventKind,
-    MssqlExtendedEventObservation, native_clock::digest,
-};
+use super::{ExtendedEventsBatch, ExtendedEventsFormat, MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_model::{
     ClientName, Error, Result,
     deadlock::Deadlock,
     format as fmt,
-    plan::{ActivityClient, DefinitionPayload, NativeLogIssue, NativeLogLimits, NativeLogProblem, PayloadUnavailable},
+    plan::{
+        ActivityClient, DefinitionPayload, ImportedEventDeadlock, ImportedEventLocation, NativeLogIssue,
+        NativeLogLimits, NativeLogProblem, PayloadUnavailable,
+    },
     t,
 };
 use roxmltree::{Document, Node};
@@ -379,7 +379,7 @@ impl<'a, 'input> EventFields<'a, 'input> {
 pub fn parse_xel_batch(input: &[u8], limits: NativeLogLimits) -> Result<ExtendedEventsBatch> {
     let parsed = super::xel::parse_xel(input, limits)
         .map_err(|problem| problem_error(problem, ExtendedEventsFormat::Xel, limits))?;
-    Ok(into_batch(parsed, ExtendedEventsFormat::Xel, input))
+    Ok(into_batch(parsed, ExtendedEventsFormat::Xel))
 }
 
 /// Decode exported SQL Server Extended Events XML (`<events>`, `<RingBufferTarget>`, or `<event>`) into a typed Core batch, refusing binary `.xel`.
@@ -393,24 +393,12 @@ pub fn parse_xml_batch(input: &[u8], limits: NativeLogLimits) -> Result<Extended
     }
     let parsed =
         parse_xml(input, limits).map_err(|problem| problem_error(problem, ExtendedEventsFormat::Xml, limits))?;
-    Ok(into_batch(parsed, ExtendedEventsFormat::Xml, input))
+    Ok(into_batch(parsed, ExtendedEventsFormat::Xml))
 }
 
-fn into_batch(parsed: ParsedEventXml, format: ExtendedEventsFormat, input: &[u8]) -> ExtendedEventsBatch {
-    let artifact_sha = digest(input);
-    let tag = match format {
-        ExtendedEventsFormat::Xel => "xel",
-        ExtendedEventsFormat::Xml => "xml",
-    };
-    let deadlocks = parsed
-        .deadlocks
-        .into_iter()
-        .enumerate()
-        .map(|(ordinal, (position, mut graph))| {
-            graph.id = digest(format!("portable-xe-graph-v1:{tag}:{artifact_sha}:{position}:{ordinal}").as_bytes());
-            ImportedEventDeadlock { position, graph }
-        })
-        .collect();
+fn into_batch(parsed: ParsedEventXml, format: ExtendedEventsFormat) -> ExtendedEventsBatch {
+    let deadlocks =
+        parsed.deadlocks.into_iter().map(|(position, graph)| ImportedEventDeadlock { position, graph }).collect();
     ExtendedEventsBatch {
         format,
         records: parsed.records,

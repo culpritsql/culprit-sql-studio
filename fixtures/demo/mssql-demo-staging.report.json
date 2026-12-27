@@ -73,10 +73,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.tables_unmeasured",
+          "key": "evidence.tables_undated",
           "kind": "catalog"
         },
-        "text": "Some tables lack the measurements this check needs."
+        "text": "Some tables don't say since when their usage is counted, or it is less than an hour. So nobody knows how much that is in a day."
       },
       "status": "insufficient-evidence",
       "title": "Many indexes on write-heavy tables"
@@ -377,7 +377,17 @@
     },
     {
       "check": "config",
-      "reason": null,
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
+      "reason_about": [
+        "config:maxdop"
+      ],
       "status": "findings",
       "title": "Configuration"
     },
@@ -425,10 +435,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.posture_unmeasured",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "Security and backup posture metadata was not collected in this scan."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
@@ -460,6 +470,19 @@
       "title": "Physical integrity check overdue"
     },
     {
+      "check": "damaged-pages",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
+      "status": "insufficient-evidence",
+      "title": "Damaged pages in the database"
+    },
+    {
       "check": "deadlocks",
       "reason": {
         "source": {
@@ -484,6 +507,19 @@
       },
       "status": "insufficient-evidence",
       "title": "Recorded memory grant/use imbalance"
+    },
+    {
+      "check": "query-spills",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
+      "status": "insufficient-evidence",
+      "title": "Statements that keep running out of memory"
     },
     {
       "check": "memory-queue",
@@ -539,8 +575,15 @@
     },
     {
       "check": "sync-stats-refresh",
-      "reason": null,
-      "status": "assessed",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
+      "status": "insufficient-evidence",
       "title": "Queries stalling on synchronous statistics refresh"
     },
     {
@@ -609,10 +652,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Files and logs near their allocation limits"
@@ -622,10 +665,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Transaction log reuse held back near capacity"
@@ -635,10 +678,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Identity and sequence allocation limits"
@@ -743,6 +786,28 @@
       },
       "status": "unavailable",
       "title": "Queries with material recorded lock waits"
+    },
+    {
+      "check": "work-share",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
+      "status": "unavailable",
+      "title": "Statements with most of one kind of recorded work"
     },
     {
       "check": "big-result",
@@ -912,6 +977,51 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": [
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "view.case.status.unestablished",
+                  "kind": "catalog"
+                },
+                "text": "What was recorded doesn't show who or what is responsible."
+              },
+              {
+                "source": {
+                  "arguments": {},
+                  "key": "who.mssql.tier",
+                  "kind": "catalog"
+                },
+                "text": "The counters show which limit was reached. They don't say which statement used the most of it."
+              }
+            ]
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 56.25,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -1114,7 +1224,7 @@
       "category": "indexes",
       "caveats": [],
       "check": "unindexed-fk",
-      "confidence": "high",
+      "confidence": "low",
       "facts": {
         "advice": {
           "application": "unspecified",
@@ -1126,6 +1236,34 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "low",
+            "reasons": []
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 11.806179973983888,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "catalog_refs": [
           {
             "kind": "table",
@@ -1257,6 +1395,16 @@
           "verify": [
             {
               "arguments": {
+                "sql": {
+                  "kind": "word",
+                  "value": "SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);"
+                }
+              },
+              "key": "core.engines.mssql.look_for_a_build",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
                 "child": {
                   "kind": "text",
                   "value": "shop.ticket_events"
@@ -1315,6 +1463,7 @@
       "title": "ticket_events has no index on ticket_id, its foreign key to support_tickets",
       "verification_basis": "rescan",
       "verify": [
+        "SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.\nSELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);",
         "Re-scan once the index exists: this finding should be gone, and a delete from shop.support_tickets then finds the rows of shop.ticket_events it checks through the index, not by scanning the table."
       ]
     },
@@ -1337,6 +1486,34 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "medium",
+            "reasons": []
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 8.025886535644531,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "catalog_refs": [
           {
             "index": "ix_orders_status",
@@ -1570,6 +1747,34 @@
           "upkeep_on_connection_close": false
         },
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "high",
+            "reasons": []
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 8.000617980957031,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "catalog_refs": [
           {
             "index": "ix_products_sku",
@@ -1775,6 +1980,34 @@
       "confidence": "medium",
       "facts": {
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "medium",
+            "reasons": []
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 6.4,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "histogram_columns": [],
         "index_keys": [],
         "large_rows": null,
@@ -1870,6 +2103,34 @@
       "confidence": "medium",
       "facts": {
         "bloat": null,
+        "case": {
+          "claims": [],
+          "confidence": {
+            "level": "medium",
+            "reasons": []
+          },
+          "headline": null,
+          "impact": {
+            "over_day": [],
+            "score": 6.4,
+            "shares": [],
+            "waiting": null
+          },
+          "participants": {
+            "counted_ends": [],
+            "edges": [],
+            "entries": [],
+            "omits_looks": false,
+            "omitted_edges": 0,
+            "omitted_entries": 0,
+            "omitted_shared_waits": 0,
+            "parts": [],
+            "shared_waits": [],
+            "shortens_texts": false,
+            "small_holders": null
+          },
+          "status": "unestablished"
+        },
         "cause": "statistics-capture",
         "histogram_columns": [],
         "index_keys": [],
@@ -2083,6 +2344,7 @@
         "repeated-request",
         "heavy-query",
         "internal-retries",
+        "terminated-queries",
         "chatty-query",
         "plan-warnings",
         "plan-insights",
@@ -2093,6 +2355,8 @@
         "parallel-worker-shortfall",
         "temp-spill",
         "clickhouse-health",
+        "disk-space",
+        "part-limit",
         "stale-stats",
         "heap-table",
         "dead-rows",
@@ -2105,8 +2369,10 @@
         "audit-disabled",
         "backup-retention-short",
         "integrity-check-overdue",
+        "damaged-pages",
         "deadlocks",
         "memory-grant",
+        "query-spills",
         "memory-queue",
         "compile-pressure",
         "compile-queue",
@@ -2118,6 +2384,7 @@
         "tier-limit",
         "checkpoint-pressure",
         "row-lock-waits",
+        "metadata-lock-waits",
         "storage-capacity",
         "log-reuse-blocked",
         "sequence-capacity",
@@ -2129,6 +2396,7 @@
         "jit-overhead",
         "log-volume",
         "lock-time",
+        "work-share",
         "big-result",
         "hot-rows",
         "lock-escalations",
@@ -2166,6 +2434,7 @@
         "a regression carries its plan change",
         "one plan story per query",
         "a scan that came with a plan change carries the regression",
+        "one finding for a statement whose runs swing",
         "dead rows are the table's empty space",
         "updates that aren't HOT explain their WAL",
         "large values explain the log their writes make",
@@ -2173,12 +2442,14 @@
         "dead rows absorb the table's stale statistics",
         "a replication slot's finding carries the cleanup it holds back",
         "a heavy query another finding explains",
+        "another finding about the same statement says it too",
         "statements that stopped running",
         "nothing is created for statements that stopped",
         "statements that ran once",
         "a table that is gone has nothing to change",
         "a finding whose statements stopped has nothing to check",
         "query-driven index changes need measured work",
+        "what to end or to look at before an index changes",
         "query evidence leads with absolute cost and period",
         "names without the database",
         "identical complete caveats are shown once"
@@ -2190,6 +2461,20 @@
       "version": "0.7.1"
     }
   },
+  "refinement": [
+    {
+      "finding": "unindexed-fk:shop.ticket_events(ticket_id)",
+      "outcome": {
+        "first": "look-for-build",
+        "kind": "before-fix"
+      },
+      "queries": [],
+      "rule": "before-index-change",
+      "tables": [
+        "shop.ticket_events"
+      ]
+    }
+  ],
   "sections": [],
   "snapshot": {
     "columns": [
@@ -2634,7 +2919,7 @@
             }
           ],
           "headline": "Key-lookup deadlock on shop.customers: a read through ix_customers_email and a write to the same rows took their locks in opposite order; session 61's transaction was rolled back.",
-          "id": "948217a42dfae823",
+          "id": "40de602f1da8800dcf292a8e2ae7e0c888a247d18b704440f0ed92fa0a0343c0",
           "messages": {
             "explanation": {
               "arguments": {
@@ -2843,7 +3128,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -2873,7 +3158,7 @@
         "columns": [
           "email"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -2903,7 +3188,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -2933,7 +3218,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -2963,7 +3248,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -2993,7 +3278,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3024,7 +3309,7 @@
           "customer_id",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3054,7 +3339,7 @@
         "columns": [
           "status"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3085,7 +3370,7 @@
           "status",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3115,7 +3400,7 @@
         "columns": [
           "channel"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3145,7 +3430,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3175,7 +3460,7 @@
         "columns": [
           "product_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3205,7 +3490,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3235,7 +3520,7 @@
         "columns": [
           "customer_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3265,7 +3550,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3341,7 +3626,6 @@
     "pressure": {
       "cpus": null,
       "files": [],
-      "grants": [],
       "numa_nodes": null,
       "oldest_transaction": null,
       "replicas": [],
@@ -3906,8 +4190,7 @@
           "unit": "percent",
           "value": 73.97654166666666
         }
-      ],
-      "uptime_hours": null
+      ]
     },
     "query_families": [],
     "resources": [
@@ -7046,6 +7329,10 @@
     ],
     "tables": [
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 17506304.0,
         "dead_rows": null,
@@ -7075,6 +7362,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 64495616.0,
         "dead_rows": null,
@@ -7104,6 +7395,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 62070784.0,
         "dead_rows": null,
@@ -7133,6 +7428,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 1646592.0,
         "dead_rows": null,
@@ -7162,6 +7461,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 27992064.0,
         "dead_rows": null,
@@ -7191,6 +7494,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 39460864.0,
         "dead_rows": null,
@@ -7334,14 +7641,14 @@
       ],
       "separator": " "
     },
-    "index_counting": "in the recorded counters",
+    "index_counting": "in the 2 minutes since the server last restarted",
     "index_notes": [
       {
         "finding": null,
         "index": "uq_products_sku",
         "schema": "shop",
         "table": "products",
-        "text": "Never read in the recorded counters; it still enforces uniqueness",
+        "text": "Never read in the 2 minutes since the server last restarted; it still enforces uniqueness",
         "tone": "low"
       },
       {
@@ -7365,7 +7672,7 @@
         "index": "ix_orders_status_created",
         "schema": "shop",
         "table": "orders",
-        "text": "No reads recorded over a period the counters don't establish; a week of known counting is needed before calling it unused",
+        "text": "No reads in the 2 minutes since the server last restarted; a week of counting is needed before calling it unused",
         "tone": "low"
       },
       {
@@ -7373,7 +7680,7 @@
         "index": "ix_order_items_product_id",
         "schema": "shop",
         "table": "order_items",
-        "text": "Never read in the recorded counters, but it backs foreign key fk_order_items_product: without it, deleting or updating a products row scans order_items",
+        "text": "Never read in the 2 minutes since the server last restarted, but it backs foreign key fk_order_items_product: without it, deleting or updating a products row scans order_items",
         "tone": "low"
       },
       {
@@ -7381,7 +7688,7 @@
         "index": "ix_support_tickets_customer_id",
         "schema": "shop",
         "table": "support_tickets",
-        "text": "Never read in the recorded counters, but it backs foreign key fk_support_tickets_customer: without it, deleting or updating a customers row scans support_tickets",
+        "text": "Never read in the 2 minutes since the server last restarted, but it backs foreign key fk_support_tickets_customer: without it, deleting or updating a customers row scans support_tickets",
         "tone": "low"
       }
     ],

@@ -15,8 +15,8 @@ fn conditions(row: &ReplicationObservation, sample: &NativeReplicationSample) ->
 }
 
 fn explain(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Option<ReplicationEntry> {
-    with_sample(row, sample, culprit_postgres_knowledge::family::replica_view::explain)
-        .map(|details| native_entry(row, details, Some(sample)))
+    with_sample(row, sample, |native| culprit_postgres_knowledge::family::replica_view::describe(native, sample))
+        .map(|(details, session)| native_entry(row, details, session))
 }
 
 use std::collections::BTreeMap;

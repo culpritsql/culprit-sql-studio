@@ -56,7 +56,7 @@ async fn a_forged_reference_with_a_real_capture_id_cannot_change_analysis() {
     let before = harness.checkpoint().await;
     let episode = &before.episodes[0];
     let mut forged = episode.latest.clone();
-    forged.payload_sha256 = digest(b"another row");
+    forged.payload_sha256 = digest(b"another row").into();
     assert!(forged.is_valid());
     let error = set_analysis(&mut harness.outbox, &forged, &episode.id, DiagnosticAnalysisStatus::Collecting, None)
         .await
@@ -72,6 +72,9 @@ async fn another_actor_in_the_same_capture_cannot_supply_an_episodes_admission_e
     let mut second = first.clone();
     second.key.session.id = "other-session".into();
     second.key.request.as_mut().unwrap().id = "other-request".into();
+    // Everybody who waits for the same page shares one incident, so this one waits for another.
+    second.wait.as_mut().unwrap().identified_resources[0].native =
+        NativeIdentity::new("7:1:4145").qualified("source", "native-wait-resource");
     assert!(second.is_valid());
     harness.capture(baseline(0, vec![first, second])).await;
     harness.work(1).await;

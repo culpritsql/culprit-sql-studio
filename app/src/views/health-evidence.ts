@@ -3,11 +3,11 @@ import type { CleanupRead } from "../components/CleanupEvidence";
 import type { Engine } from "../gen/Engine";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { Report } from "../gen/Report";
-import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
+import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
 import type { Snapshot } from "../gen/Snapshot";
 import { ENGINES } from "../lib/engines";
 import type { HealthTabProps } from "../components/Health";
-import type { HealthSection } from "../components/HealthEvidence";
+import type { HealthSection, RequestMemoryRead, SessionMemoryRead } from "../components/HealthEvidence";
 import { adapterFor, firstAvailable } from "../lib/engine-adapters";
 import * as readers from "./health-readers";
 
@@ -22,7 +22,9 @@ export type HealthReader = {
   instanceHealth?: (props: InstanceHealthProps) => HealthSection;
   extractCleanupReads?: (snapshot: Pick<Snapshot, "observations">) => CleanupRead[];
   matchCleanupFact?: (body?: ObservationBody) => { detail: ReactNode } | null;
-  extractSessionMemory?: (snapshot: Pick<Snapshot, "observations">) => SessionMemorySnapshot | null;
+  extractRetention?: (snapshot: Pick<Snapshot, "observations">) => RetentionSnapshot | null;
+  requestMemory?: (report: Report) => RequestMemoryRead | null;
+  sessionMemory?: (report: Report) => SessionMemoryRead | null;
   hasTerminationHistory?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => boolean;
   resolveNodeHealthSummary?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => "available" | "unavailable" | null;
 };
@@ -55,8 +57,16 @@ export function matchNativeCleanupFact(body?: ObservationBody): { detail: ReactN
   return body?.kind === "engine" ? healthReader(body.data.engine)?.matchCleanupFact?.(body) ?? null : null;
 }
 
-export function extractNativeSessionMemory(snapshot: Pick<Snapshot, "observations">): SessionMemorySnapshot | null {
-  return firstAvailable(readers, (reader) => reader.extractSessionMemory?.(snapshot));
+export function extractNativeRetention(snapshot: Pick<Snapshot, "observations">): RetentionSnapshot | null {
+  return firstAvailable(readers, (reader) => reader.extractRetention?.(snapshot));
+}
+
+export function nativeRequestMemory(report: Report): RequestMemoryRead | null {
+  return firstAvailable(readers, (reader) => reader.requestMemory?.(report));
+}
+
+export function nativeSessionMemory(report: Report): SessionMemoryRead | null {
+  return firstAvailable(readers, (reader) => reader.sessionMemory?.(report));
 }
 
 export function hasNativeTerminationHistory(snapshot: Pick<Snapshot, "server" | "observations" | "sources">): boolean {

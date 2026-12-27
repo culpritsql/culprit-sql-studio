@@ -6,6 +6,10 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::derived_diagnosis::{
+    DerivedCase,
+    participants::{DerivedParticipant, DerivedStatement, DerivedWhen},
+};
 use culprit_workspace::reports::fixtures::ReportFixture;
 use std::sync::{Mutex, mpsc};
 
@@ -159,6 +163,10 @@ impl UnboundFix {
 }
 
 impl culprit_core::Check for UnboundFix {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: Self::check_id(),
@@ -434,7 +442,7 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let mut original = success(&s, "query", args.clone()).await;
     assert_base_response(&original, "a2d54cf6b5cd32a94f876f95e683400654f18bc86f787e8d508c27fa526a61a0");
     let mut exact = args.clone();
-    exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap()[0].id);
+    exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap().reports[0].id);
     assert_eq!(success(&s, "query", exact).await, original);
     let row = &mut original["query"];
     assert_eq!(row["text"], SQL);
@@ -569,13 +577,15 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     let f = disclosure_fixture("live-disclosure", None);
     let s = server(&f, Options::default());
     let args = json!({"connection":CONNECTION});
-    for (tool, digest) in [
-        ("live", "6cb1e3985fe5a4c2fb04aa343a17fa30cc2dc8c5ee0740da7c760ea19e4d3d2b"),
-        ("blocking", "2b1b7d38e3beb704770e5d7f7ea9f8a3d66da4dbfc11467e97b5888f64a6b3f8"),
-    ] {
+    let sessions = ["incomplete", "notes", "sessions", "sessions_total", "shortages", "taken_at", "waiting", "waits"];
+    let chains = ["chains", "incomplete", "notes", "shortages", "taken_at", "waiting"];
+    for (tool, parts) in [("live", &sessions[..]), ("blocking", &chains[..])] {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         let original = success(&s, tool, args.clone()).await;
-        assert_base_response(&original, digest);
+        let named: Vec<_> = original.as_object().unwrap().keys().collect();
+        assert_eq!(named, parts, "{tool}: what does a new part show to a reader without the originals?");
+        // Workspace's test of a shortage says what a reader sees of one. Nobody here waits for memory or a worker.
+        assert_eq!((&original["shortages"], &original["notes"]), (&json!([]), &json!([])));
         let expected = masked_live_response(tool, original);
         f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
         let stats = success(&s, tool, args.clone()).await;
@@ -586,6 +596,10 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
 
 // A saved query has no provider await. Pause inside its normal report recheck instead.
 impl culprit_core::Check for ReadGate {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("paused-report-read").expect("declared check ID"),
@@ -771,7 +785,10 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
         assert!(error, "{tool}");
         assert_eq!(
             value["error"],
-            json!(culprit_model::error::Error::internal(culprit_model::t!("mcp.error.store_unavailable")))
+            json!(
+                culprit_model::error::Error::internal(culprit_model::t!("mcp.error.store_unavailable"))
+                    .with_detail(culprit_model::ErrorDetail::ConnectionStoreUnreadable)
+            )
         );
         assert_no_literals(&value);
     }
@@ -1051,18 +1068,13 @@ struct SweepWarehouse {
 impl SweepWarehouse {
     fn new(plan_canary: &str) -> Self {
         use culprit_core::telemetry::{SnapshotDataset, TelemetryCollection};
-        use culprit_core::{
-            DerivedIncident, DerivedIncidentQuery, IncidentReadReport, PublishedDatabaseResource, PublishedResources,
-        };
+        use culprit_core::{DerivedIncident, IncidentReadReport, PublishedDatabaseResource, PublishedResources};
         use culprit_model::{
             coverage::StateSourceCoverage,
             plan::{DefinitionPayload, digest},
             time::SourceContinuity,
         };
-        use culprit_model::{
-            derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext},
-            plan::NodeKind,
-        };
+        use culprit_model::{derived_diagnosis::DerivedDisplayContext, plan::NodeKind};
         use culprit_protocol::{
             IncidentDatabaseSelector, IncidentReadGap, PublishedResourceCoverage, PublishedResourceGap,
             PublishedResourcePosition, PublishedResourceTime, WarehouseFleetFreshness, WarehouseFleetReport,
@@ -1124,18 +1136,12 @@ impl SweepWarehouse {
             entry.original.clone().or_else(|| entry.evidence.iter().find_map(|row| row.reference.clone())).unwrap();
         entry.original = Some(ref_a.clone());
         let mut ref_b = ref_a.clone();
-        ref_b.manifest_sha256 = "b".repeat(64);
-        let mssql_grammar = culprit_portable_roster::builtin_roster()
-            .require(&culprit_portable_roster::engine_ids::MSSQL)
-            .unwrap()
-            .grammar();
-        let query = DerivedIncidentQuery {
-            causal_role: None,
-            identity: None,
-            sql: DefinitionPayload::sql_with_grammar("SELECT name FROM dbo.orders", mssql_grammar),
-            caller: None,
-            evidence: vec![ref_a.clone()],
-        };
+        ref_b.manifest_sha256 = "b".repeat(64).into();
+        let statement =
+            DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT name FROM dbo.orders".into()));
+        let mut case = culprit_checks::case::Case::default();
+        case.add(DerivedParticipant::without_session(statement, DerivedWhen::Unknown, None, ref_a.clone())).unwrap();
+        let case = case.judge(culprit_checks::case::who::LOCK_HOLDER);
         let messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages = serde_json::from_str(
             include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incident-history.sample.messages.json")),
         )
@@ -1148,6 +1154,7 @@ impl SweepWarehouse {
             discovery_complete: false,
             incidents: vec![DerivedIncident {
                 analysis_id: digest(b"sweep formatter analysis"),
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 database: Some(selector.database.clone()),
                 display: DerivedDisplayContext {
                     connection_alias: "saved-route".into(),
@@ -1158,16 +1165,13 @@ impl SweepWarehouse {
                 original_interval: None,
                 revision_reference: ref_a.clone(),
                 victim_summary: messages.victim_summary.render(),
-                affected_queries: vec![query.clone()],
-                culprit_queries: vec![],
-                candidate_queries: vec![query],
-                attribution_status: DerivedAttributionStatus::CandidatesOnly,
-                mechanism: None,
+                earlier: None,
+                case: DerivedCase::new(case.verdict, Vec::new(), case.participants),
                 developer_action: messages.developer_action.render(),
                 verification: messages.verification.render(),
-                caller: None,
                 messages,
             }],
+            interpretations: vec![],
             analyses: vec![],
             history,
             relationships: vec![],
@@ -1284,6 +1288,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
             originals: vec![],
             workload: culprit_core::WindowWorkload::NotRequested,
             next: None,
+            answers: Default::default(),
             incidents: self.incident.clone(),
             incident_limitations: vec![],
             published: vec![],
@@ -1565,6 +1570,7 @@ impl ProviderReads for CanarySweepProvider {
             database_writable: Some(true),
         };
         let identity = CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x0102".into(),
             sql_handle: "0x0304".into(),
             statement_start_bytes: 0,
@@ -1617,6 +1623,8 @@ impl ProviderReads for CanarySweepProvider {
                 status: culprit_model::resources::SignalStatus::Good,
                 measurement_scope: None,
                 limit: None,
+                counted_hours: None,
+                counted_from: None,
                 label_message: culprit_model::i18n::Message::from("CANARY_ENGINE_ERR_SIGNAL_canary_secret_app_5109"),
             }],
             active_sessions: Some(1.0),
@@ -1643,6 +1651,9 @@ impl ProviderReads for CanarySweepProvider {
                 session: Some("9876543".into()),
                 victim: true,
                 statement: Some(SQL.into()),
+                statement_is_cut: false,
+                query_hash: None,
+                is_only_batch: false,
                 procedure: Some("canary_secret_database_8471.shop.sp_order".into()),
                 login: Some("canary_secret_login_9214".into()),
                 host: Some("canary_secret_host_6352.internal".into()),
@@ -1821,6 +1832,10 @@ impl Provider for CanarySweepProvider {
 struct CanaryFindingCheck;
 
 impl culprit_core::Check for CanaryFindingCheck {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("test.canary-table").unwrap(),
@@ -2273,9 +2288,10 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
     let raw_capture_id_stats = capture_fixture_stats.manifest.capture.observation_id.clone();
     let s_stats = server(&f, Options::default()).with_local_captures(capture_reader_stats).with_warehouse(delegation);
 
-    let values = [VALUE_CANARY, SQL_LITERAL_CANARY, ENGINE_ERR_CANARY, XEL_CANARY];
+    // The key of a request covers the server's name of its statement, and that can be made of the text with its values.
+    let values = [VALUE_CANARY, SQL_LITERAL_CANARY, ENGINE_ERR_CANARY, XEL_CANARY, REQUEST_KEY_CANARY];
     // A shared answer names what the owner's own answer names.
-    let names = [DATABASE_CANARY, LOGIN_CANARY, FINDING_ID_CANARY, REQUEST_KEY_CANARY];
+    let names = [DATABASE_CANARY, LOGIN_CANARY, FINDING_ID_CANARY];
     // Both lists hold the calls of a tool in the same order.
     let mut named = std::collections::BTreeMap::<&str, std::collections::VecDeque<_>>::new();
     for (tool, _, planted) in &granted_invocations {
@@ -2441,7 +2457,7 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
 
     // One session has one ID in `live`, `blocking` and `query_progress`.
     assert_eq!(progress_reply["session"], SESSION_CANARY);
-    assert_eq!(progress_reply["request_key"], REQUEST_KEY_CANARY);
+    assert!(progress_reply["request_key"].is_null());
     let live_sessions = live_reply["sessions"].as_array().unwrap();
     let live_waiter = live_sessions.iter().find(|s| s["id"] == SESSION_CANARY).expect("the waiter in live");
     assert_eq!(live_waiter["blocked_by"], BLOCKER_SESSION);
@@ -2516,7 +2532,7 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
     let f = fixture_with_factory("dashboard-corrupt-report", Some(factory));
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let dir = f.ws.reports().directory(CONNECTION).unwrap();
-    let report_id = f.ws.reports().history(CONNECTION).unwrap()[0].id.clone();
+    let report_id = f.ws.reports().history(CONNECTION).unwrap().reports[0].id.clone();
     let path = dir.join(format!("{report_id}.json"));
     *path_slot.lock().unwrap() = Some(path.clone());
 
@@ -2935,6 +2951,10 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     struct AllSubjectVerifyCheck;
 
     impl culprit_core::Check for AllSubjectVerifyCheck {
+        fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+            culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+        }
+
         fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
             culprit_model::finding::CheckInfo {
                 id: culprit_model::CheckId::parse("test.all-subjects").unwrap(),

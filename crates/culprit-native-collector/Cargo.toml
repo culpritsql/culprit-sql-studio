@@ -12,8 +12,6 @@ doctest = false
 [features]
 # The service that recovers a journal and delivers captures to a warehouse.
 analytical-delivery = ["dep:culprit-auth", "dep:culprit-store-registry", "culprit-store-registry/analytical-delivery"]
-# Accept PostgreSQL log files. The host sets it when it installs the PostgreSQL provider.
-postgres = []
 test-support = [
     "culprit-collector/test-support", "culprit-collector-host/test-support", "culprit-core/test-support",
     "dep:tempfile",
@@ -22,6 +20,7 @@ test-support = [
 [dependencies]
 culprit-admission.workspace = true
 culprit-auth = { workspace = true, optional = true }
+culprit-checks.workspace = true
 culprit-collector.workspace = true
 culprit-collector-host.workspace = true
 culprit-core.workspace = true
@@ -29,12 +28,12 @@ culprit-evidence.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
-culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-protocol.workspace = true
 culprit-read.workspace = true
 culprit-store-registry = { workspace = true, optional = true }
 async-trait.workspace = true
 chrono.workspace = true
+futures-util.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
@@ -47,7 +46,6 @@ tokio-util.workspace = true
 winapi-util = "0.1"
 
 [dev-dependencies]
-culprit-checks.workspace = true
 culprit-clickhouse-knowledge.workspace = true
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
@@ -55,9 +53,10 @@ culprit-model = { workspace = true, features = ["test-support"] }
 culprit-mssql = { workspace = true, features = ["native-test-support"] }
 culprit-mysql-knowledge.workspace = true
 # The crate's own tests read the fixtures that its hosts' tests read.
-culprit-native-collector = { path = ".", features = ["analytical-delivery", "postgres", "test-support"] }
+culprit-native-collector = { path = ".", features = ["analytical-delivery", "test-support"] }
 culprit-plans.workspace = true
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
+culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-process = { workspace = true, features = ["test-support"] }
 culprit-synthesis.workspace = true
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }

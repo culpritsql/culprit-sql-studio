@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub const POSTURE_SOURCE: &str = "posture";
+/// The read of an engine that says whether its server keeps an audit trail. It records which right is missing.
+pub const AUDIT_TRAIL_SOURCE: &str = "audit-trail";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -69,9 +71,23 @@ pub struct PostureSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub days_without_integrity_check: Option<f64>,
+    /// Whether the server writes a checksum with each page, so that it notices when the disk gives a damaged one back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub page_checksums: Option<bool>,
     /// Non-secret coverage notes describing partial control-plane or catalog visibility.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverage_notes: Vec<LocalizedText>,
+}
+
+/// What a read says about the upkeep of a database. Without a backup or a check on record, only the age of the database
+/// is known. That must never pass for the age of one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UpkeepReading {
+    LastFullBackup { days: f64 },
+    NoFullBackup { database_days: f64 },
+    LastIntegrityCheck { days: f64 },
+    NoIntegrityCheck { database_days: f64 },
 }
 
 impl PostureSnapshot {
@@ -89,6 +105,7 @@ impl PostureSnapshot {
             || self.days_without_full_backup.is_some()
             || self.last_integrity_check_days.is_some()
             || self.days_without_integrity_check.is_some()
+            || self.page_checksums.is_some()
             || !self.coverage_notes.is_empty()
     }
 
@@ -100,6 +117,17 @@ impl PostureSnapshot {
         });
         if !known {
             self.coverage_notes.push(note);
+        }
+    }
+
+    pub fn record(&mut self, reading: UpkeepReading) {
+        match reading {
+            UpkeepReading::LastFullBackup { days } => self.last_full_backup_days = Some(days),
+            UpkeepReading::NoFullBackup { database_days } => self.days_without_full_backup = Some(database_days),
+            UpkeepReading::LastIntegrityCheck { days } => self.last_integrity_check_days = Some(days),
+            UpkeepReading::NoIntegrityCheck { database_days } => {
+                self.days_without_integrity_check = Some(database_days)
+            }
         }
     }
 
@@ -145,6 +173,9 @@ impl PostureSnapshot {
         if self.days_without_integrity_check.is_none() {
             self.days_without_integrity_check = other.days_without_integrity_check;
         }
+        if self.page_checksums.is_none() {
+            self.page_checksums = other.page_checksums;
+        }
         for note in other.coverage_notes {
             self.record_coverage_note(note);
         }
@@ -185,6 +216,7 @@ mod tests {
             ("last_full_backup_days", PostureSnapshot { last_full_backup_days: Some(0.0), ..empty() }),
             ("days_without_full_backup", PostureSnapshot { days_without_full_backup: Some(0.0), ..empty() }),
             ("last_integrity_check_days", PostureSnapshot { last_integrity_check_days: Some(0.0), ..empty() }),
+            ("page_checksums", PostureSnapshot { page_checksums: Some(true), ..empty() }),
             (
                 "coverage_notes",
                 PostureSnapshot { coverage_notes: vec![crate::LocalizedText::engine("note")], ..empty() },

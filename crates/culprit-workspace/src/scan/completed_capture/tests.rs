@@ -22,7 +22,7 @@ fn attempt(id: &str, digest: &str) -> DiagnosticAttemptReceipt {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: Some(digest.repeat(64)),
+        manifest_sha256: Some(digest.repeat(64).into()),
     }
 }
 fn input<'a>(
@@ -35,9 +35,7 @@ fn input<'a>(
         attempt,
         cancellation,
         analysis: CompletedCaptureAnalysis::from_dataset(
-            culprit_core::LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
-            ),
+            crate::capture_fixtures::own_reports::instance_resources::ANALYSIS,
             culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
                 culprit_mssql_portable::capture::MssqlDataset::ProcessCpu,
             )),
@@ -76,11 +74,8 @@ fn exact_repeated_claims_remain_valid_but_unknown_attestation_and_cancellation_d
     );
     // Analysis choice is not capture identity. Each real reader still authenticates its selected native family.
     let mut other_analysis = input(&delivery, &first, &cancellation);
-    other_analysis.analysis = CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-        culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-        ),
-    ));
+    other_analysis.analysis =
+        CompletedCaptureAnalysis::new(crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS);
     assert!(validate_selection(&[input(&delivery, &first, &cancellation), other_analysis]).is_ok());
     assert!(validate_selection(&[input(&delivery, &absent, &cancellation)]).is_err());
     cancellation.cancel();
@@ -174,8 +169,7 @@ fn original_local_deadline_includes_selection_preflight_before_any_original_work
 #[test]
 fn replay_scope_and_scan_attachment_require_independent_authority() {
     use culprit_core::LocalCaptureAnalysisKind;
-    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-    let analysis = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::InstanceResources);
+    let analysis = crate::capture_fixtures::own_reports::instance_resources::ANALYSIS;
     assert!(CompletedCaptureAnalysis::new(analysis).plan().is_err());
     for dataset in [
         SnapshotDataset::Settings,
@@ -188,4 +182,22 @@ fn replay_scope_and_scan_attachment_require_independent_authority() {
     assert!(
         matches!(CompletedCaptureAnalysis::from_dataset(analysis,cpu).plan(),Ok(Attachment::Snapshot{dataset,..}) if dataset == cpu)
     );
+    // An engine's own report is kept if the engine says how. Its kind and its dataset decide, never the rows.
+    for kind in culprit_core::EngineReportKind::of_captures() {
+        let analysis = LocalCaptureAnalysisKind::Engine(kind);
+        let LocalCaptureReadPlan::Snapshot(datasets) = analysis.read_plan() else {
+            assert_eq!(analysis.read_plan(), LocalCaptureReadPlan::ResourceSamples, "{kind:?}");
+            assert!(CompletedCaptureAnalysis::new(analysis).plan().is_ok(), "{kind:?}: a scan keeps every history");
+            continue;
+        };
+        for &dataset in datasets {
+            let plan = CompletedCaptureAnalysis::from_dataset(analysis, dataset).plan();
+            assert_eq!(plan.is_ok(), kind.keep(dataset).is_some(), "{kind:?} {dataset:?}");
+        }
+    }
+    let counters =
+        culprit_core::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::PerformanceCounters);
+    let of_a_database = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters));
+    assert!(counters.keep(of_a_database).is_some());
+    assert!(counters.keep(SnapshotDataset::Operational).is_none(), "a scan reads the server's counters itself");
 }

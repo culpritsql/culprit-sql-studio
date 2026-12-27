@@ -184,8 +184,8 @@ impl BudgetArgs {
 pub(crate) struct ActivityTuning {
     #[arg(long,default_value_t=culprit_protocol::collector_fleet::ActivityPolicy::default().blocked_after_ms/1000,help=culprit_model::t!("activity.cli.blocked"))]
     blocked_seconds: u32,
-    #[arg(long,default_value_t=culprit_protocol::collector_fleet::ActivityPolicy::default().running_after_ms/1000,help=culprit_model::t!("activity.cli.running"))]
-    running_seconds: u32,
+    #[arg(long,help=culprit_model::t!("activity.cli.running"))]
+    running_seconds: Option<u32>,
 }
 impl ActivityTuning {
     pub(crate) fn policy(&self) -> Result<culprit_protocol::collector_fleet::ActivityPolicy> {
@@ -196,7 +196,7 @@ impl ActivityTuning {
         };
         let policy = culprit_protocol::collector_fleet::ActivityPolicy {
             blocked_after_ms: milliseconds(self.blocked_seconds)?,
-            running_after_ms: milliseconds(self.running_seconds)?,
+            running_after_ms: self.running_seconds.map(milliseconds).transpose()?,
         };
         policy.validate()?;
         Ok(policy)
@@ -218,7 +218,7 @@ impl OnceArgs {
                     match name {
                         "query-history" => CollectionSelection::QueryHistory { from, until },
                         "resource-history" => CollectionSelection::ResourceHistory { from, until },
-                        _ => CollectionSelection::DeadlockHistory { from, until },
+                        _ => CollectionSelection::DeadlockHistory { from, until, after: None },
                     }
                 }
                 "activity" => {

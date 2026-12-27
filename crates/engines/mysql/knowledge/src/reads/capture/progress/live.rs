@@ -1,8 +1,14 @@
 //! Existing interactive display and optional native plan inspection; no application statement is executed.
 use super::*;
-use crate::reads::acquire::native_plan::MysqlPlan;
-use culprit_model::Counter;
+use crate::activity::{ACCESS_DENIED, WITHOUT_A_PLAN, says_that_no_plan_is_ready};
+use crate::innodb_transactions::{self, lists::InnodbLists};
+use crate::reads::{
+    acquire::native_plan::MysqlPlan,
+    session::{ended_at_time_limit, missing_reason},
+};
 use culprit_model::{
+    Counter, Error,
+    error::DatabaseCode,
     format,
     i18n::{Message, ReportText},
     message,
@@ -15,12 +21,41 @@ fn no_operator_progress() -> Message {
     message!("provider.mysql.progress.no_operator_progress")
 }
 
-/// [`no_operator_progress`], when the plan it is executing couldn't be read either (the server's `error`).
 fn plan_unavailable(error: &str) -> Message {
-    Message::paragraph(vec![
-        no_operator_progress(),
-        message!("provider.mysql.progress.plan_unavailable", error = error),
-    ])
+    message!("provider.mysql.progress.plan_unavailable", error = error)
+}
+
+/// Why there's no plan. MariaDB says how far the operators are only with the plan, so there's nothing to add.
+fn without_plan(flavor: Flavor, why: Message) -> PlanEvidence {
+    let note = match flavor {
+        Flavor::Mysql => Message::paragraph(vec![no_operator_progress(), why]),
+        Flavor::Mariadb => why,
+    };
+    PlanEvidence { note: Some(note.into()), ..Default::default() }
+}
+
+/// Only the query for the plan failed, so the answer keeps the rest. Any other error ends it.
+fn plan_refused(flavor: Flavor, error: Error) -> Result<PlanEvidence> {
+    let number = match error.diagnostic().and_then(|detail| detail.native_code()) {
+        Some(DatabaseCode::Number(number)) => Some(number),
+        _ => None,
+    };
+    let (said, is_late) = (error.message.clone(), ended_at_time_limit(&error));
+    if !optional(&error) {
+        missing_reason(error)?;
+    }
+    let why = match (flavor, number) {
+        (_, Some(number)) if WITHOUT_A_PLAN.contains(&number) => no_plan(),
+        (Flavor::Mysql, Some(ACCESS_DENIED)) => message!("provider.mysql.progress.plan_of_another_login"),
+        // Tried on 11.8: for a statement that waits for a row, the server is silent until the wait is over.
+        (Flavor::Mariadb, _) if is_late => message!("provider.mysql.progress.no_answer"),
+        _ => plan_unavailable(&said),
+    };
+    Ok(without_plan(flavor, why))
+}
+
+fn no_plan() -> Message {
+    message!("provider.mysql.progress.no_plan")
 }
 
 fn mariadb_no_analyze() -> Message {
@@ -48,6 +83,33 @@ pub(super) fn mariadb_phase(state: Option<&str>, stage: u64, stages: u64) -> Str
     }
 }
 
+/// Culprit asks only a server that says which one it is, because a proxy can send the next statement to another one. MariaDB
+/// says it only since some of its releases. Before 10.9 it has no plan of a running statement either way.
+pub(super) fn of_an_unknown_server((flavor, version): (Flavor, &str)) -> PlanEvidence {
+    match flavor {
+        Flavor::Mysql => PlanEvidence::default(),
+        Flavor::Mariadb if !crate::activity::live_plan_supported(flavor, version) => {
+            without_plan(flavor, mariadb_no_analyze())
+        }
+        Flavor::Mariadb => without_plan(flavor, message!("provider.mysql.progress.unknown_server")),
+    }
+}
+
+/// Whether the session is known to wait for a row or in `GET_LOCK()`. Until that's over it doesn't write its plan, and each
+/// look would wait for it until the time limit. A session that waits for a table answers at once that it has none.
+async fn waits_for_a_lock<R: QueryRead>(reader: &mut R, version: &str, session: u64, state: &str) -> Result<bool> {
+    if crate::activity::waits_for_the_application(state) {
+        return Ok(true);
+    }
+    let sql = innodb_transactions::waits_for_a_row_query(session, InnodbLists::of(Flavor::Mariadb, version));
+    match reader.read(&sql, vec![], 1).await {
+        Ok(rows) => Ok(rows.first().map(|row| row.unsigned("waits")).transpose()?.flatten() == Some(1)),
+        // Without the right PROCESS nobody knows, and the time limit has to do.
+        Err(error) if optional(&error) => Ok(false),
+        Err(error) => missing_reason(error).map(|_| false),
+    }
+}
+
 pub(super) async fn plan<R: QueryRead>(
     reader: &mut R,
     (flavor, version): (Flavor, &str),
@@ -61,30 +123,25 @@ pub(super) async fn plan<R: QueryRead>(
         return Ok(PlanEvidence::default());
     }
     if !crate::activity::live_plan_supported(flavor, version) {
-        return Ok(PlanEvidence { note: Some(mariadb_no_analyze().into()), ..Default::default() });
+        return Ok(without_plan(flavor, mariadb_no_analyze()));
+    }
+    if flavor == Flavor::Mariadb && waits_for_a_lock(reader, version, session, &point.state).await? {
+        return Ok(without_plan(flavor, message!("provider.mysql.progress.waits_for_a_lock")));
     }
     let sql = crate::activity::live_plan_sql(flavor, session);
-    let record = match reader.explain(&sql).await {
-        Ok(record) => record,
-        Err(error) if optional(&error) => {
-            return Ok(PlanEvidence {
-                note: Some(
-                    match flavor {
-                        Flavor::Mysql => plan_unavailable(&error.message),
-                        Flavor::Mariadb => mariadb_no_analyze(),
-                    }
-                    .into(),
-                ),
-                ..Default::default()
-            });
-        }
-        Err(error) => return Err(error),
+    // MySQL can't prepare it, and it holds nothing but a number.
+    let rows = match reader.read(&sql, vec![], 1).await {
+        Ok(rows) => rows,
+        Err(error) => return plan_refused(flavor, error),
     };
-    let Some(json) = record.and_then(|record| record.first_text()) else {
-        return Ok(PlanEvidence::default());
+    let Some(json) = rows.first().and_then(|row| row.first_text()) else {
+        return Ok(without_plan(flavor, no_plan()));
     };
     if json.len() > max_plan_bytes {
         return Err(CollectionStop::ByteLimit.error());
+    }
+    if flavor == Flavor::Mysql && says_that_no_plan_is_ready(&json) {
+        return Ok(without_plan(flavor, no_plan()));
     }
     let kind = if flavor == Flavor::Mariadb { PlanKind::Actual } else { PlanKind::Estimated };
     let mut plan = match crate::reads::acquire::native_plan::parse_in(
@@ -95,9 +152,7 @@ pub(super) async fn plan<R: QueryRead>(
         policy,
     ) {
         Ok(plan) => plan,
-        Err(error) => {
-            return Ok(PlanEvidence { note: Some(plan_unavailable(&error.message).into()), ..Default::default() });
-        }
+        Err(error) => return Ok(without_plan(flavor, plan_unavailable(&error.message))),
     };
     plan.edit_portable(|plan| {
         plan.raw = None;
@@ -152,15 +207,10 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Mys
             progress.plan = Some(*plan);
         }
     }
-    // A stage's native work estimate is never the completion percentage of the whole statement.
-    if progress.note.is_none() && progress.phase_fraction.is_none() {
-        progress.note = Some(
-            match flavor {
-                Flavor::Mysql => no_operator_progress(),
-                Flavor::Mariadb => mariadb_no_analyze(),
-            }
-            .into(),
-        );
+    // A stage's native work estimate is never the completion percentage of the whole statement. MariaDB says with the plan
+    // how far each operator is, and if there's no plan, its note already says why.
+    if flavor == Flavor::Mysql && progress.note.is_none() && progress.phase_fraction.is_none() {
+        progress.note = Some(no_operator_progress().into());
     }
     progress
 }
@@ -176,15 +226,24 @@ mod tests {
                      has examined so far. ALTER TABLE and other long statements report stage progress when \
                      performance_schema stage events are on.";
         assert_eq!(no_operator_progress().render(), mysql);
+        let note = |flavor, why| without_plan(flavor, why).note.unwrap().as_str().to_owned();
+        let unknown = plan_unavailable("Unknown thread id: 42");
         assert_eq!(
-            plan_unavailable("Unknown thread id: 42").render(),
+            note(Flavor::Mysql, unknown.clone()),
             format!("{mysql} Its plan couldn't be shown: Unknown thread id: 42")
         );
+        assert_eq!(note(Flavor::Mariadb, unknown), "Its plan couldn't be shown: Unknown thread id: 42");
         assert_eq!(
             mariadb_no_analyze().render(),
             "MariaDB reports a running statement's operators through SHOW ANALYZE, which needs MariaDB 10.9 or newer. \
              Culprit shows how long it has run and, for plans MariaDB counts as it goes, how many rows it has examined \
              so far."
+        );
+        let unknown_server = note(Flavor::Mariadb, message!("provider.mysql.progress.unknown_server"));
+        assert_eq!(
+            unknown_server,
+            "This server doesn't say which one it is, so Culprit doesn't ask it for the plan of a running statement. \
+             Behind a proxy, another server could answer. MariaDB says it since 10.11.9, 11.4.3 and 11.5.2."
         );
         assert_eq!(stage_progress_basis(), "MySQL's own stage progress (WORK_COMPLETED of WORK_ESTIMATED)");
         assert_eq!(mariadb_progress_basis(), "MariaDB's own progress report for this statement");

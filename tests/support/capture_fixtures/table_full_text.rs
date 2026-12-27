@@ -2,8 +2,8 @@ use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnap
 use crate::capture_fixtures::database_properties::{DatabasePropertiesCase, database_properties_evidence};
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_mssql::catalog::tables::{
-    MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, MssqlTableSizeSource, MssqlTableSnapshot,
-    MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration,
+    MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, MssqlTableIndexOperation,
+    MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration,
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
@@ -41,6 +41,10 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
     };
     let table = MssqlTableSnapshot {
         heap_configuration: None,
+        index_operation: MssqlTableIndexOperation {
+            availability: MssqlCatalogAvailability::Available,
+            unfinished: None,
+        },
         temporal_configuration: MssqlTableTemporalConfiguration {
             temporal_type_availability: MssqlCatalogAvailability::Available,
             temporal_type: Some(0),

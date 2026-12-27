@@ -1,10 +1,21 @@
-use super::{DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, TelemetryRecord};
-use crate::telemetry::{SessionNativeContext, SourceObservation};
+use super::{
+    DiagnosticEpisode, DiagnosticLifecycle, DiagnosticSignal, IncidentExplanations, NativeProjection, TelemetryRecord,
+};
+use crate::telemetry::{EngineSignal, SessionNativeContext, SourceObservation};
 use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::NativeActivityIdentity;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
-use culprit_protocol::{ActivityCondition, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    ActivityCondition,
+    collector_fleet::ActivityPolicy,
+    derived_diagnosis::explanation::IncidentExplanation,
+    diagnostic_revision::{EarlierIncident, NotFollowed, ReadLacks, UnseenEnd},
+};
+
+mod blocking;
+mod broken_parts;
+mod log_rate;
 
 fn opening(first: &NativeProjection<'_>) -> DiagnosticEpisode {
     let TelemetryRecord::Activity(actor) = &first.records()[0].row().record else { panic!("expected activity") };
@@ -53,7 +64,7 @@ fn assert_substitution_refused(
     IncidentExplanations::new(&[first]).for_episode_in(changed, &full).unwrap();
     for inputs in [[first, later], [later, first]] {
         let explanations = IncidentExplanations::new(&inputs);
-        let refusal = explanations.for_episode_in(changed, &full).err().expect("substituted original");
+        let refusal = explanations.for_episode_in(changed, &full).expect_err("substituted original");
         assert_eq!(
             refusal.detail,
             Some(culprit_model::error::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Integrity,))
@@ -70,7 +81,7 @@ async fn reopened_latest_and_peak_receipts_are_checked_even_without_a_report() {
     let later = later.verified_original().unwrap();
     let latest = later.reference(0).unwrap();
     let mut changed = latest.clone();
-    changed.payload_sha256 = culprit_model::plan::digest(b"substituted activity receipt");
+    changed.payload_sha256 = culprit_model::plan::digest(b"substituted activity receipt").into();
     let mut episode = opening(&first);
     let mut replacement = episode.clone();
     episode.latest = latest.clone();
@@ -97,7 +108,7 @@ async fn a_capture_only_recovery_must_match_the_reopened_empty_original() {
     let mut capture = empty.original().clone();
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: capture.clone() });
     let mut replacement = episode.clone();
-    capture.manifest_sha256 = culprit_model::plan::digest(b"substituted recovery manifest");
+    capture.manifest_sha256 = culprit_model::plan::digest(b"substituted recovery manifest").into();
     replacement.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture });
     assert_substitution_refused(&first, &empty, &episode, &replacement);
 }
@@ -172,6 +183,9 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         request_schema: None,
         thread_type: None,
         thread_name: None,
+        last_statement_ms: None,
+        unseen_owners: Default::default(),
+        unnamed_waiters: None,
     })));
     assert!(actor.is_valid());
     let later = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
@@ -191,7 +205,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
     admitted.for_episode_in(&episode, &full).unwrap();
     assert!(admitted.explanation_started.get().is_some());
     let excluded = IncidentExplanations::new(&only_valid);
-    let refusal = excluded.for_episode_in(&episode, &excluding).err().expect("excluded original");
+    let refusal = excluded.for_episode_in(&episode, &excluding).expect_err("excluded original");
     let expected = excluding.require(&first.source().target.engine()).unwrap_err();
     assert_eq!(serde_json::to_value(refusal).unwrap(), serde_json::to_value(expected).unwrap());
     assert!(excluded.explanation_started.get().is_none());
@@ -200,7 +214,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         let originals: [&NativeProjection<'_>; 2] = order.map(|original| original);
         for roster in [&full, &excluding] {
             let explanations = IncidentExplanations::new(&originals);
-            let error = explanations.for_episode_in(&episode, roster).err().expect("invalid typed session owner");
+            let error = explanations.for_episode_in(&episode, roster).expect_err("invalid typed session owner");
             let expected = culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource);
             assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
             assert!(explanations.explanation_started.get().is_none());
@@ -219,11 +233,12 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     let TelemetryRecord::Activity(waiter) = &mut rows[0] else { panic!("expected activity") };
     let wait = waiter.wait.as_mut().unwrap();
     (wait.native_type, wait.identified_resources) = (Some("PAGELATCH_EX".into()), vec![page.clone()]);
-    let signal = DiagnosticSignal::Mssql(crate::telemetry::MssqlDiagnosticSignal::PageWait {
+    let signal = DiagnosticSignal::Engine(EngineSignal::Mssql(crate::telemetry::MssqlDiagnosticSignal::PageWait {
         key: waiter.key.clone(),
         statement_identity: waiter.statement_identity.clone(),
+        code: None,
         resource: page,
-    });
+    }));
     let at = source.observation.activity().unwrap().at.clone();
     let poll = ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await;
     let poll = poll.verified_original().unwrap();
@@ -236,7 +251,47 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     .unwrap();
     assert!(episode.report.is_none());
     let roster = culprit_portable_roster::builtin_roster();
-    let explanation = IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap();
-    let told = explanation.victim_summary.expect("the poll names the wait").render();
+    let explanation = IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap().explanation;
+    let told = explanation.victim_summary.as_ref().expect("the poll names the wait").render();
     assert!(told.contains("7:1:4144") && told.contains("PAGELATCH_EX"), "{told}");
+
+    // Once nobody reads its database any more, the answer is the same and says that nobody has looked since.
+    let mut unobserved = episode.clone();
+    unobserved.lifecycle = DiagnosticLifecycle::NoLongerObserved;
+    let last = IncidentExplanations::new(&[&poll]).for_episode_in(&unobserved, &roster).unwrap().explanation;
+    let says_all_of = |explanation: &IncidentExplanation, episode: &DiagnosticEpisode| {
+        let said = culprit_checks::following::open_end(episode);
+        assert!(!said.is_empty());
+        said.iter().all(|sentence| explanation.limitations.contains(sentence))
+    };
+    assert!(!says_all_of(&explanation, &unobserved) && says_all_of(&last, &unobserved));
+    assert_eq!((&last.action, &last.claims), (&explanation.action, &explanation.claims));
+
+    // The same when Culprit itself can't go on with it.
+    let stopped = NotFollowed { rule: Some("diagnostic.commit.size".into()), since: episode.last_seen_at.clone() };
+    let mut ended = episode.clone();
+    (ended.lifecycle, ended.not_followed) = (DiagnosticLifecycle::NotFollowed, Some(stopped.clone()));
+    let last = IncidentExplanations::new(&[&poll]).for_episode_in(&ended, &roster).unwrap().explanation;
+    assert!(says_all_of(&last, &ended));
+    assert_eq!((&last.action, &last.claims), (&explanation.action, &explanation.claims));
+
+    // As long as a poll can't show the end, the open incident gives the reason.
+    let mut open = episode.clone();
+    let missed = UnseenEnd { since: episode.last_seen_at.clone(), until: None, why: ReadLacks::Limit { taken: 500 } };
+    (open.lifecycle, open.unseen_end) = (DiagnosticLifecycle::Uncertain, Some(missed));
+    let last = IncidentExplanations::new(&[&poll]).for_episode_in(&open, &roster).unwrap().explanation;
+    assert!(!says_all_of(&explanation, &open) && says_all_of(&last, &open));
+
+    // The incident after one that nobody could follow names it.
+    let earlier = EarlierIncident {
+        id: ended.id.clone(),
+        first_seen_at: ended.first_seen_at.clone(),
+        lifecycle: ended.lifecycle,
+        ended_at: stopped.since.clone(),
+    };
+    let mut next = episode.clone();
+    next.earlier = Some(earlier.clone());
+    let next = IncidentExplanations::new(&[&poll]).for_episode_in(&next, &roster).unwrap().explanation;
+    let link = culprit_checks::following::goes_on_from(&earlier);
+    assert!(next.claims.iter().any(|(_, claim)| *claim == link), "{:?}", next.claims);
 }

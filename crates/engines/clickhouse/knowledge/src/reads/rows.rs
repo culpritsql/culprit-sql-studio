@@ -80,6 +80,8 @@ impl TableRow {
             overflow_bytes: None,
             partition_of: None,
             counters_since: None,
+            counted_from: None,
+            unfinished_index_operation: None,
             definition: None,
         })
     }
@@ -103,6 +105,16 @@ impl ColumnRow {
         })
     }
 }
+/// A failed query, with what the read counted of all failures in the same time. A kind is a statement and its error.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FailureRow {
+    #[serde(flatten)]
+    pub failure: ClickHouseFailure,
+    pub kinds: u64,
+    /// So many of the kinds are frequent enough for an incident.
+    pub enough_kinds: u64,
+}
+
 /// Unnamed ClickHouse tuples arrive in their declared SQL column order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
@@ -169,6 +181,8 @@ pub struct FamilyRow {
     pub total_cpu_us: u64,
     pub latency_samples: u64,
     pub p95_ms: Option<f64>,
+    pub stddev_ms: f64,
+    pub network_send_us: Option<u64>,
     pub examples: Vec<ExampleRow>,
 }
 impl FamilyRow {
@@ -180,7 +194,7 @@ impl FamilyRow {
         }
     }
     pub fn fact(&self, owner: &Identity, window: &Window, sample: DefinitionPayload) -> Result<ClickHouseQueryFamily> {
-        if self.node != owner.node || self.executions == 0 {
+        if self.node != owner.node || self.executions == 0 || !self.stddev_ms.is_finite() || self.stddev_ms < 0.0 {
             return Err(invalid_response());
         }
         Ok(ClickHouseQueryFamily {
@@ -191,6 +205,8 @@ impl FamilyRow {
                 total_cpu_us: self.total_cpu_us,
                 latency_samples: self.latency_samples,
                 p95_ms: self.p95_ms,
+                stddev_ms: self.stddev_ms,
+                network_send_us: self.network_send_us,
                 examples: self.examples.iter().map(|e| e.execution(owner, &self.family)).collect(),
             })),
             node: self.node.clone(),
@@ -247,6 +263,9 @@ pub struct ProcessRow {
     pub written_bytes: u64,
     pub memory_bytes: Option<u64>,
     pub cpu_us: Option<u64>,
+    pub slept_us: Option<u64>,
+    /// The first word of the query, if it names work on the storage itself. Empty for any other.
+    pub maintenance: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]

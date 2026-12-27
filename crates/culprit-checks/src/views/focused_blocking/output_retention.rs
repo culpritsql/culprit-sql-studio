@@ -23,12 +23,8 @@ pub fn report<Relation>(evidence: OutputBlockingEvidence<Relation>) -> OutputBlo
         .iter()
         .map(|case| {
             let mechanism = match &case.dependency {
-                OutputBlockingDependency::NativeSession => {
-                    ReportText::from(message!("view.output_blocking.mechanism.session"))
-                }
-                OutputBlockingDependency::GrantedRelation { .. } => {
-                    ReportText::from(message!("view.output_blocking.mechanism.relation"))
-                }
+                OutputBlockingDependency::NativeSession => ReportText::from(native_session()),
+                OutputBlockingDependency::GrantedRelation { .. } => ReportText::from(granted_relation()),
             };
             BlockingExplanation {
                 key: case.key.clone(),
@@ -42,13 +38,13 @@ pub fn report<Relation>(evidence: OutputBlockingEvidence<Relation>) -> OutputBlo
     let mut limitations = vec![
         ReportText::from(message!("view.output_blocking.limit.point")),
         ReportText::from(message!("view.output_blocking.limit.cause")),
-        ReportText::from(message!("view.output_blocking.limit.sql")),
+        ReportText::from(owner_sql()),
     ];
     if evidence.status != OutputBlockingStatus::Observed {
         limitations.push(ReportText::from(message!("view.output_blocking.limit.absence")));
     }
     if evidence.cases.iter().any(|case| matches!(&case.dependency, OutputBlockingDependency::NativeSession)) {
-        limitations.push(ReportText::from(message!("view.output_blocking.limit.resource")));
+        limitations.push(ReportText::from(lock_unknown()));
     }
     if evidence.cases.iter().any(|case| case.owner.wait_ms.is_none()) {
         limitations.push(ReportText::from(message!("view.output_blocking.limit.duration")));
@@ -72,4 +68,20 @@ pub fn report<Relation>(evidence: OutputBlockingEvidence<Relation>) -> OutputBlo
         }
     }
     OutputBlockingReport { evidence, summary, explanations, limitations }
+}
+
+pub(super) fn native_session() -> Message {
+    message!("view.output_blocking.mechanism.session")
+}
+
+pub(super) fn granted_relation() -> Message {
+    message!("view.output_blocking.mechanism.relation")
+}
+
+pub(super) fn owner_sql() -> Message {
+    message!("view.output_blocking.limit.sql")
+}
+
+pub(super) fn lock_unknown() -> Message {
+    message!("view.output_blocking.limit.resource")
 }

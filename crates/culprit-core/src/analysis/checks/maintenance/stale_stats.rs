@@ -3,7 +3,7 @@
 use super::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::context::CheckContext;
+use crate::{analysis::checks::context::CheckContext, engines::place::engine_of};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::{indexes::AdmittedCatalog, stale_statistics::StaleStatsDiagnosis};
 
@@ -17,14 +17,13 @@ pub(crate) fn bind<'a>(
     let queries = source.wire().queries();
     let plans = source.plans();
     let access = source.access();
-    let checks = crate::native_spec(source.engine()).checks();
+    let own = engine_of(&source.engine().id());
     let captured = scan
         .application_queries()
         .filter_map(|(position, _)| {
             let plan = crate::analysis::support::check_query_plan(queries.get(position)?, Some(plans))?.wire();
             access.require_owner(plan.engine_id()).ok()?;
-            let mut names = Vec::new();
-            checks.compiled_plan_statistics(plan, &mut names);
+            let names = own?.compiled_statistics(plan);
             (!names.is_empty()).then_some((position, names))
         })
         .collect();

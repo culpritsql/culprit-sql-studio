@@ -31,16 +31,18 @@ pub(super) async fn assert_selection(emulator: &Emulator, commands: &[String]) {
         ),
         ("FriendlySmokeHeadUnknownClock", " | extend RecordedAt=datetime(null)".to_owned(), 0),
     ] {
-        let head = head(commands, name, &format!("(FriendlySmokeHeadBasis(asof){input})"));
+        let head = head(commands, name, &format!("(FriendlySmokeHeadBasis(Episodes,asof){input})"));
         emulator.management(true, &head);
-        assert_eq!(count(emulator, &format!("{name}(now())")).await, expected, "{name}");
+        assert_eq!(count(emulator, &format!("{name}({EVERY_EPISODE},now())")).await, expected, "{name}");
     }
-    newer_unpinned_revision(emulator, commands).await;
+    newer_revision_by_other_rules(emulator, commands).await;
 }
 async fn columns(emulator: &Emulator, name: &str) -> Vec<Vec<Value>> {
     emulator
         .values(
-            format!("{name}(now()) | getschema | project ColumnName,ColumnType | sort by ColumnName asc"),
+            format!(
+                "{name}({EVERY_EPISODE},now()) | getschema | project ColumnName,ColumnType | sort by ColumnName asc"
+            ),
             BTreeMap::new(),
             vec![
                 Column { column_name: "ColumnName".into(), column_type: "string".into() },
@@ -51,23 +53,24 @@ async fn columns(emulator: &Emulator, name: &str) -> Vec<Vec<Value>> {
 }
 fn head(commands: &[String], name: &str, input: &str) -> String {
     let head = matrix::copied(commands, "FriendlySmokeHeads", name);
-    assert_eq!(head.matches("FriendlySmokeHeadBasis(asof)").count(), 1);
-    head.replacen("FriendlySmokeHeadBasis(asof)", input, 1)
+    assert_eq!(head.matches("FriendlySmokeHeadBasis(Episodes,asof)").count(), 1);
+    head.replacen("FriendlySmokeHeadBasis(Episodes,asof)", input, 1)
 }
-async fn newer_unpinned_revision(emulator: &Emulator, commands: &[String]) {
+async fn newer_revision_by_other_rules(emulator: &Emulator, commands: &[String]) {
     let mut basis = matrix::copied(commands, "FriendlySmokeHeadBasis", "FriendlySmokeHeadRawRevisionBasis");
     let original = "let Rows=OriginalRows;";
     assert_eq!(basis.matches(original).count(), 1);
     // Keep the real eligibility/completeness proof. Only this synthetic census's rows gain a newer raw
-    // revision, whose foreign rules cannot be accepted by the configured interpretation policy.
+    // revision, which only rules other than the configured ones analyzed.
     basis = basis.replacen(original,
         "let Rows=OriginalRows | mv-expand CulpritHeadRevision=dynamic([0,1]) to typeof(long) | extend Revision=Revision+todecimal(CulpritHeadRevision),RulesVersion=iff(CulpritHeadRevision == 1,\"not-the-configured-rules\",RulesVersion) | project-away CulpritHeadRevision;", 1);
     emulator.management(true, &basis);
-    let head = head(commands, "FriendlySmokeHeadUnpinnedRawRevision", "FriendlySmokeHeadRawRevisionBasis(asof)");
+    let head = head(commands, "FriendlySmokeHeadOtherRules", "FriendlySmokeHeadRawRevisionBasis(Episodes,asof)");
     emulator.management(true, &head);
-    assert_eq!(
-        count(emulator, "FriendlySmokeHeadUnpinnedRawRevision(now())").await,
-        0,
-        "a newer raw revision without a configured interpretation must not revive the older head"
-    );
+    for (revision, expected) in [(1, 0), (2, 1)] {
+        let call =
+            format!("FriendlySmokeHeadOtherRules({EVERY_EPISODE},now()) | where Revision == todecimal({revision})");
+        let why = "the newest state of an incident is shown, whichever rules analyzed it";
+        assert_eq!(count(emulator, &call).await, expected, "revision {revision}: {why}");
+    }
 }

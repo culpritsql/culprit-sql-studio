@@ -34,6 +34,9 @@ struct ProfiledRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for ProfiledRead {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
@@ -114,14 +117,14 @@ fn profiled(
     )
 }
 #[tokio::test]
-async fn exact_profile_reuses_the_original_three_reads_and_preserves_writable_or_readonly_native_role() {
+async fn exact_profile_reuses_the_original_four_reads_and_preserves_writable_or_readonly_native_role() {
     for writable in [true, false] {
         let (mut reader, profile, _) = profiled(context(writable), writable);
         let pending =
             capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile.binding()).await.unwrap();
         let completed = pending.finish(&mut reader).await.unwrap();
         assert_eq!(completed.snapshot.database_writable, Some(writable));
-        assert_eq!(reader.query_count(), 3);
+        assert_eq!(reader.query_count(), 4);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(reader.session().original.closed, 1);
     }
@@ -162,7 +165,7 @@ async fn a_foreign_native_profile_or_unknown_role_stops_before_activity_populati
 }
 #[tokio::test]
 async fn retirement_between_authority_population_or_final_work_never_commits_or_heals_on_reactivation() {
-    for retire_after in [1, 2, 3] {
+    for retire_after in [1, 2, 3, 4] {
         let (mut reader, profile, active) = profiled(context(true), true);
         reader.fixture_session_mut().retire_after = Some(retire_after);
         let result = async {
@@ -183,18 +186,18 @@ async fn retirement_between_authority_population_or_final_work_never_commits_or_
 #[tokio::test]
 async fn a_retired_held_connection_is_not_replaced_before_the_next_internal_dispatch() {
     let (mut reader, profile, _) = profiled(context(true), true);
-    reader.fixture_session_mut().change_connection_after = Some(2);
+    reader.fixture_session_mut().change_connection_after = Some(3);
     let pending = capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile.binding()).await.unwrap();
     let error = pending.finish(&mut reader).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert_eq!(reader.query_count(), 2);
+    assert_eq!(reader.query_count(), 3);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn an_unconfirmed_original_close_is_not_healed_by_profile_retirement() {
     let (mut reader, profile, _) = profiled(context(true), true);
-    reader.fixture_session_mut().retire_after = Some(2);
+    reader.fixture_session_mut().retire_after = Some(3);
     reader.fixture_session_mut().original.shutdown = SourceShutdown::Unconfirmed;
     let pending = capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile.binding()).await.unwrap();
     assert!(pending.finish(&mut reader).await.is_err());

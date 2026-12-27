@@ -35,7 +35,7 @@ fn the_catalog_holds_what_every_engine_declares() {
     let mut declared = BTreeSet::from(source_id::ARCHIVE_FRAMEWORK_SOURCES);
     declared.insert(culprit_model::posture::POSTURE_SOURCE);
     for owner in culprit_portable_roster::builtin_roster().engines() {
-        let sources = culprit_core::native_spec(owner).scan().sources();
+        let sources = culprit_core::own_policies(&owner.id()).sources;
         assert!(source_id::ARCHIVE_FRAMEWORK_SOURCES.iter().all(|source| sources.archive.contains(source)));
         assert!(sources.described.len() > 4, "{owner:?}");
         declared.extend(sources.names());

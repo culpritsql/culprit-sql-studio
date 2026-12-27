@@ -65,7 +65,7 @@ pub fn index_key_part(
     column_name: Option<&str>,
     expression: Option<&str>,
     sub_part: Option<u64>,
-    collation: Option<&str>,
+    descending: bool,
     uncollected_fallback: &str,
 ) -> String {
     let base = match (column_name.filter(|s| !s.is_empty()), expression.filter(|s| !s.is_empty())) {
@@ -77,7 +77,7 @@ pub fn index_key_part(
         Some(prefix) => format!("{base}({prefix})"),
         None => base,
     };
-    if collation == Some("D") { format!("{base} DESC") } else { base }
+    if descending { format!("{base} DESC") } else { base }
 }
 
 #[cfg(test)]
@@ -89,9 +89,9 @@ mod tests {
         assert_eq!(delete_rule(Some(" restrict ")).as_deref(), Some("RESTRICT"));
         assert_eq!(delete_rule(Some("NO ACTION")), None);
         assert_eq!(delete_rule(None), None);
-        assert_eq!(index_key_part(Some("amount"), Some("ignored"), Some(8), Some("D"), "withheld"), "amount(8) DESC");
-        assert_eq!(index_key_part(None, Some("abs(amount)"), None, None, "withheld"), "(abs(amount))");
-        assert_eq!(index_key_part(None, None, None, None, "withheld"), "withheld");
+        assert_eq!(index_key_part(Some("amount"), Some("ignored"), Some(8), true, "withheld"), "amount(8) DESC");
+        assert_eq!(index_key_part(None, Some("abs(amount)"), None, false, "withheld"), "(abs(amount))");
+        assert_eq!(index_key_part(None, None, None, false, "withheld"), "withheld");
     }
 
     #[test]

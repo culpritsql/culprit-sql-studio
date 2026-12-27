@@ -212,3 +212,44 @@ fn recorded_time_is_counted_for_the_period_an_interval_started_in() {
     asked.retain(|part| !sql.contains(part));
     assert_eq!(asked, [""; 0], "not in {sql}");
 }
+
+/// A query that the comparison leaves out may have changed as well.
+#[tokio::test]
+async fn a_comparison_of_the_busiest_queries_says_that_there_are_others() {
+    let row = |id: i64| {
+        NativeRow::of(&[
+            ("replica_group_id", Val::Int(7)),
+            ("query_id", Val::Int(id)),
+            ("plan_id", Val::Int(id)),
+            ("recent", Val::Int(id % 2)),
+            ("executions", Val::Int(1)),
+            ("total_ms", Val::Int(id)),
+        ])
+    };
+    let without_text = |id: &i64| {
+        let row = crate::query_store::reads::fixture::definition_row("");
+        let id = Val::Int(*id);
+        replace(&row, &[("id", id.clone()), ("query_id", id), ("source_bytes", Val::Null), ("payload", Val::Null)])
+    };
+    for (count, told) in [(400, false), (401, true)] {
+        let rows = (1..=count).map(row).collect();
+        let mut replies = vec![Ok(vec![layout()]), Ok(groups()), Ok(vec![]), Ok(vec![]), Ok(rows)];
+        let kept: Vec<_> = (1 + i64::from(told)..=count).collect();
+        for ids in kept.chunks(128) {
+            let page: Vec<_> = ids.iter().map(without_text).collect();
+            replies.extend([Ok(page.clone()), Ok(page)]);
+        }
+        replies.push(Ok(groups()));
+        let mut reader = Reader::new(FakeRead::new(replies));
+        reader.select_population(Some(&NativeIdentity::new("7"))).unwrap();
+        let (baseline, recent) = periods();
+        let result = collect(&mut reader, &baseline, &recent).await.unwrap().unwrap();
+        assert_eq!(result.queries.len(), 400);
+        assert_eq!(result.queries.iter().any(|query| query.query_id == "1"), !told, "the one with the least time");
+        let notes: Vec<_> = result.notes.iter().map(|note| note.to_string()).collect();
+        let note = "Only the 400 queries that took the most time in these two periods were compared. Others may have \
+                    changed too.";
+        assert_eq!(notes, if told { vec![note] } else { vec![] });
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}

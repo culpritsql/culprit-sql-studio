@@ -207,16 +207,9 @@ fn a_complete_parameter_population_is_bounded_without_accepting_its_prefix_or_un
         let b = changed(&a, "RetrievedFromCache=\"true\"", "RetrievedFromCache=\"false\"");
         assert_eq!(compare(&a, &b), if count == MAX_PLAN_PARAMETERS { Relation::Same } else { Relation::Unavailable });
     }
-    let a = crate::plan::test_support::parse(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../provider/tests/data/scalar-reuse/lookup.sqlplan"
-    )))
-    .unwrap();
-    let b = crate::plan::test_support::parse(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../provider/tests/data/scalar-reuse/scan.sqlplan"
-    )))
-    .unwrap();
+    use crate::plan::test_support::{REUSED_LOOKUP, SINGLE_SCAN, parse};
+    let a = parse(REUSED_LOOKUP).unwrap();
+    let b = parse(SINGLE_SCAN).unwrap();
     let unknown = changed(
         &b,
         r#"<ColumnReference Column="@p"/></Identifier>"#,

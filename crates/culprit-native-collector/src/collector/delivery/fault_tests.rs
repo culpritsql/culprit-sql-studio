@@ -363,7 +363,7 @@ async fn receipt_timeout_preserves_the_submitted_attempt_and_recovers_without_re
         let result = driver.step(&id, &owner, now).await;
         let error = result.as_ref().unwrap_err();
         assert_eq!(problem(error.clone()), DeliveryProblem::Transport);
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.operation.deadline"));
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("delivery.operation.deadline"));
 
         let health = crate::collector::health::tests::health();
         health.delivery(&result).unwrap();
@@ -510,7 +510,7 @@ async fn a_crash_after_quarantine_preserves_status_and_current_health_without_a_
     let journal = DeliveryJournal::open(&path, contract()).unwrap();
     let entry = journal.status(&id).await.unwrap();
     assert_eq!(entry.phase, DeliveryPhase::Quarantined);
-    assert_eq!(entry.quarantine_rule.unwrap().as_str(), "delivery.test.receipt_matches");
+    assert_eq!(entry.quarantine_rule.unwrap().to_string(), "delivery.test.receipt_matches");
     let backlog = journal.health_reader().backlog().await.unwrap();
     assert_eq!(backlog.quarantined, 1);
     assert_eq!(backlog.quarantine_rules.by_rule.values().copied().sum::<u32>(), 1);

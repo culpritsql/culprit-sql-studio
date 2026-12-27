@@ -1,20 +1,26 @@
 {
   "_meta": {
     "source_hashes": {
+      "incident.unanswered.clickhouse.long_request": "3a91bfde6dc748a04815cd6811a1751ef18278a0201f8e3da6830a19c446c11b",
       "provider.clickhouse.copied": "893a0840f09729d8276cd7bf77cda112be79cd3c0cd5d7a6829cc8098f98eca4",
       "provider.clickhouse.copy_selection": "640e437c3ed8b0609bea6d76d96086b59a69ba1100ed51a1059b98ee43841b54",
+      "provider.clickhouse.counted_failures": "868c1b0847dd1ea8a572e31498fe217a59b1e57af0ec76185bb6d474fa19b36a",
       "provider.clickhouse.ddl": "d7da7f0e1e6e24e823a5becf38dc4361dd63cb66ae2c0d3f78ae5e596184222d",
       "provider.clickhouse.execution_only": "c4ff4881c32ce99ef879a1d94491003c094250957a5b599bf68a6d9f4edc2a9a",
       "provider.clickhouse.health_scope": "348c23f92b3dccce67f1d1d3274c39d38e2c32f778364b98e3406d8628b9f900",
       "provider.clickhouse.health_title": "b10f5a55ae836d8c316239dcaddad4b0062392cfa49fcb76b29a926c1f2836d1",
-      "provider.clickhouse.part_context": "f4168d7f986eb99fa3af1b5a621aadb86ec317e185a878deb3da9d0359de5293"
+      "provider.clickhouse.part_context": "f4168d7f986eb99fa3af1b5a621aadb86ec317e185a878deb3da9d0359de5293",
+      "provider.clickhouse.regression_summary": "7e92365a7ea4ef4b7e7e0a055e59222f4c76808992e3ef0b5d26823e6c853146"
     }
   },
+  "incident.unanswered.clickhouse.long_request": "В system.query_log есть его предыдущие выполнения. Сравните, сколько строк они прочитали и сколько памяти использовали.",
   "provider.clickhouse.copied": "Выборка для этого выполнения скопирована.",
   "provider.clickhouse.copy_selection": "Скопировать выборку коллектора",
+  "provider.clickhouse.counted_failures": "За прочитанный период инструкция завершилась таким сбоем в {failures} из {runs} выполнений.",
   "provider.clickhouse.ddl": "Используйте SHOW CREATE TABLE для просмотра собственного определения таблицы ClickHouse и ключа сортировки.",
   "provider.clickhouse.execution_only": "Только выполнение",
   "provider.clickhouse.health_scope": "Проверьте строки, записанные на этом узле, и полноту данных каждой системной таблицы.",
   "provider.clickhouse.health_title": "Операции ClickHouse",
-  "provider.clickhouse.part_context": "Включить историю кусков (parts)"
+  "provider.clickhouse.part_context": "Включить историю кусков (parts)",
+  "provider.clickhouse.regression_summary": "Семейство распределённых запросов {family} за последние {window} выполнялось в среднем {recent} (успешных запросов: {runs}). За предыдущие {window} среднее время составляло {earlier}."
 }

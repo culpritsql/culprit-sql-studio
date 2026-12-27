@@ -2,7 +2,7 @@
 from contextlib import ExitStack
 import re
 
-NATIVE_SELECTION = "registry::mysql::fixture::replication::galera::owned_galera_factory_outbox_retains_real_node_queues_totals_and_original_scope_without_cluster_health_claim"
+NATIVE_SELECTION = "real_server::replication::galera::owned_galera_factory_outbox_retains_real_node_queues_totals_and_original_scope_without_cluster_health_claim"
 GALERA_OPTIONS = ("--wsrep-provider=/usr/lib/libgalera_smm.so", "--wsrep-on=ON", "--wsrep-cluster-address=gcomm://", "--wsrep-new-cluster", "--binlog-format=ROW")
 
 
@@ -38,9 +38,9 @@ class MariaDbGalera:
         return values[2]
 
     def verify(self, selected_tests=None):
-        expected = [("culprit-workspace", NATIVE_SELECTION)]
+        expected = [("culprit-mysql-host", NATIVE_SELECTION)]
         if selected_tests and selected_tests != expected:
             raise RuntimeError("the owned Galera fixture only runs its exact native positive selector")
         uid = self.require_owned()
-        self.database.test("culprit-workspace", NATIVE_SELECTION, test_features=("mysql-native-tests",), environment={
+        self.database.test("culprit-mysql-host", NATIVE_SELECTION, environment={
             "CULPRIT_MARIADB_GALERA_SINGLE_NODE": "1", "CULPRIT_MARIADB_GALERA_SERVER_UID": uid})

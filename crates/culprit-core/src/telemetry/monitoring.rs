@@ -1,13 +1,13 @@
 //! The closed selection binds native targets and execution questions. Read owns the original approval.
 use super::{
-    CollectionRequest, CollectionSelection, DiagnosticSourceKind, RecipeCostScope, RecipeSelector, SnapshotInput,
-    SourceReadQuestion,
+    CollectionRequest, CollectionSelection, DiagnosticSourceKind, NativeDataset, NativeSettingsContext,
+    RecipeCostScope, RecipeSelector, RecordedExecutionFocus, SnapshotInput,
 };
-use culprit_protocol::{CollectionBudget, ProfileSelection, RecipePurpose};
+use culprit_model::EngineId;
+use culprit_protocol::{CollectionBudget, ProfileSelection, RecipePurpose, source_observation::AcquisitionPolicy};
 
 impl ProfileSelection for RecipeSelector {
     type Diagnostic = DiagnosticSourceKind;
-    type Shared = <SourceReadQuestion as culprit_protocol::source_read::ReadQuestion>::SharedAuthority;
 
     fn validated_budget(request: &CollectionRequest) -> Option<&CollectionBudget> {
         request.validate().ok()?;
@@ -34,7 +34,7 @@ impl ProfileSelection for RecipeSelector {
                 RecipePurpose::Investigation,
                 Some(RecipeCostScope::RecordedExecution(scope)),
             ) if target.is_recorded_execution_selection(*dataset) => {
-                target.matches_recorded_execution_scope(*dataset, scope)
+                RecordedExecutionFocus::is_asked_in(scope, *dataset, target)
             }
             (_, _, Some(RecipeCostScope::RecordedExecution(_))) => false,
             (CollectionSelection::Snapshot { dataset, input: Some(SnapshotInput::Target(target)) }, _, _)
@@ -46,6 +46,10 @@ impl ProfileSelection for RecipeSelector {
             | (_, RecipePurpose::Investigation, Some(RecipeCostScope::NativeRead(_))) => false,
             _ => true,
         }
+    }
+
+    fn servers_have_role(engine: &EngineId) -> bool {
+        <NativeDataset as AcquisitionPolicy<NativeSettingsContext>>::servers_have_role(engine)
     }
 }
 

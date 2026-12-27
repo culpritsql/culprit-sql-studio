@@ -1,10 +1,12 @@
 //! The checks an owner ships, each named once.
 //!
-//! A declaration takes its ID from its owner's list, and the host's table has a row for each entry. So a check that was
-//! written but never registered doesn't compile.
+//! A declaration takes its ID from its owner's list. The host's table has a row for each shared entry, so one that was
+//! never registered doesn't compile. A test in the host compares each engine's list with the checks that run.
 
 /// An entry of a list that [`check_list!`](macro@crate::check_list) made.
-pub trait ListedCheck: Copy {
+pub trait ListedCheck: Copy + 'static {
+    const ALL: &'static [Self];
+
     /// The check's ID in reports, commands and dismissals.
     fn name(self) -> &'static str;
 
@@ -35,6 +37,8 @@ macro_rules! check_list {
         }
 
         impl $crate::ListedCheck for $list {
+            const ALL: &'static [Self] = Self::ALL;
+
             fn name(self) -> &'static str {
                 Self::name(self)
             }
@@ -53,10 +57,12 @@ check_list! {
         ChattyQuery = "chatty-query",
         Config = "config",
         ConnectionChurn = "connection-churn",
+        ContentionShare = "contention-share",
         Deadlocks = "deadlocks",
         DuplicateIndex = "duplicate-index",
         FailingQuery = "failing-query",
         FilteredScan = "filtered-scan",
+        GrowingWork = "growing-work",
         HeavyQuery = "heavy-query",
         HeldCleanup = "held-cleanup",
         IntegrityCheckOverdue = "integrity-check-overdue",
@@ -76,18 +82,29 @@ check_list! {
         QueryFamily = "query-family",
         Regression = "regression",
         RepeatedRequest = "repeated-request",
+        RepeatedWait = "repeated-wait",
         ReplicaLag = "replica-lag",
+        SampledShare = "sampled-share",
         ScanHeavy = "scan-heavy",
         SequenceCapacity = "sequence-capacity",
         SlowStorage = "slow-storage",
         StaleStatistics = "stale-stats",
-        TableBloat = "table-bloat",
         TempSpill = "temp-spill",
         UnencryptedConnections = "unencrypted-connections",
         UnindexedForeignKey = "unindexed-fk",
         UnstableQuery = "unstable-query",
         UntrustedConstraint = "untrusted-constraint",
         UnusedIndex = "unused-index",
+        WorkShare = "work-share",
         WorkerPressure = "worker-pressure",
+    }
+}
+
+check_list! {
+    /// Names under which more than one check reports. An engine without a check of that name reports the same trouble
+    /// through a shared check, and it keeps its name in reports and dismissals. So does an expiring last partition, which
+    /// PostgreSQL reports with its own check of the space in tables.
+    pub enum SharedFinding {
+        TableSpace = "table-bloat",
     }
 }

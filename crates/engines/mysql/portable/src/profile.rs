@@ -21,13 +21,12 @@ use culprit_model::profile::{
     storage_file_name, wait_per_unit,
 };
 use culprit_model::{
-    Ability, Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, CoverageInput, DateCastIndexUse,
-    EngineAbilities, Fix, HistogramStrategy, IndexState, IndexVisibility, IndexWriteAccounting, LockCapture,
-    LockHistory, MeasurementScope, PartitionTail, PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy,
-    PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
-    SequenceAllocationAdvice, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness,
-    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
-    catalog_key, key, t,
+    Ability, Capability, CleanupEvidence, ConstraintValidation, CoverageInput, DateCastIndexUse, EngineAbilities, Fix,
+    HistogramStrategy, IndexState, IndexStep, IndexVisibility, IndexWriteAccounting, LockCapture, LockHistory,
+    MeasurementScope, PartitionTail, PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy, PlanningStep,
+    ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice,
+    ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, catalog_key, key, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{Result, SignalScope, WaitScope};
@@ -68,15 +67,25 @@ pub const MARIADB_PRODUCT: ProductDescriptor = ProductDescriptor {
 
 pub static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT, MARIADB_PRODUCT];
 
-const MYSQL_LOCK_WAIT_STATES: &[&str] = &[
+/// What the process list calls a statement that waits for a lock, or for a table that everybody has to close first. A wait
+/// for a row has no such name there. A session that waits for a lock which the application itself made up ("User lock") isn't
+/// in here.
+pub const LOCK_WAIT_STATES: &[&str] = &[
+    "Waiting for backup lock",
+    "Waiting for check constraint metadata lock",
     "Waiting for commit lock",
-    "Waiting for table level lock",
     "Waiting for event metadata lock",
+    "Waiting for foreign key metadata lock",
     "Waiting for global read lock",
+    "Waiting for resource groups metadata lock",
     "Waiting for schema metadata lock",
     "Waiting for stored function metadata lock",
+    "Waiting for stored package body metadata lock",
     "Waiting for stored procedure metadata lock",
+    "Waiting for table flush",
+    "Waiting for table level lock",
     "Waiting for table metadata lock",
+    "Waiting for tablespace metadata lock",
     "Waiting for trigger metadata lock",
 ];
 
@@ -131,7 +140,7 @@ fn is_public_mysql_progress_phase(phase: &str) -> bool {
 }
 
 fn is_public_mysql_progress_wait(wait: &str) -> bool {
-    MYSQL_LOCK_WAIT_STATES.iter().any(|known| wait.eq_ignore_ascii_case(known))
+    LOCK_WAIT_STATES.iter().any(|known| wait.eq_ignore_ascii_case(known))
         || MYSQL_PUBLIC_WAITS.iter().any(|known| wait.eq_ignore_ascii_case(known))
 }
 
@@ -141,17 +150,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         saved_product: Some(|recorded| recorded.contains(MARIADB_PRODUCT.label).then_some(MARIADB_PRODUCT.label)),
         external_history_hint: None,
         url_schemes: &["mysql:", "mariadb:", "jdbc:mysql:", "jdbc:mariadb:"],
-        semicolon_jdbc_schemes: &[],
-        jtds_jdbc_schemes: &[],
-        supports_libpq_properties: false,
-        supports_ado_server_properties: false,
-        ado_host_keyword_selects_engine: false,
+        address_formats: &[],
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[],
         inferred_host_tokens: &["mysql"],
-        passwordless_cloud_host_promotes_to_entra: false,
-        ads_default_provider: false,
-        ads_providers: &["MYSQL"],
+        cloud_sign_in: None,
+        ads_matches_provider: |provider| provider.is_some_and(|name| name.eq_ignore_ascii_case("MYSQL")),
         dbeaver_matches_driver: |driver| driver.contains("mysql") || driver.contains("mariadb"),
         datagrip_matches_driver: |driver| driver.contains("mysql") || driver.contains("mariadb"),
         parse_server_endpoint: None,
@@ -321,6 +325,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
                 entra: culprit_model::profile::FlexibleEntraSource::Administrators,
                 hidden_databases: &[],
                 skip_default: false,
+                io_metric: culprit_model::profile::FlexibleIoMetric::ConsumptionUsed,
             }),
         }),
         rds: Ok(&[
@@ -360,16 +365,15 @@ static PLAN: PlanProfile = PlanProfile {
     native_plan_extension: None,
     native_plan_save_label: key!("ui.plans.share.save_native"),
     native_plan_save_hint: key!("ui.plans.share.save_native_hint"),
-    at_prefixed_compiled_parameters: false,
+    captured_parameters: None,
     primary_key_size_note: None,
     distributed_query_workers: false,
     plans_may_be_generic: false,
     plan_omits_filter_predicates: false,
     supports_plan_trigger_timings: false,
-    deadlock_key_lookup_uses_rcsi: false,
+    deadlock_key_lookup_avoided_by_row_versions: false,
     deadlock_write_lock_hint_sql: "SELECT … FROM … WHERE … FOR UPDATE;",
     has_uncosted_plan_sort_and_temp_steps: true,
-    supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: false,
     preserve_subplan_references: false,
     redact_parameter_type: None,
@@ -395,6 +399,7 @@ static PLAN: PlanProfile = PlanProfile {
 static CATALOG: CatalogProfile = CatalogProfile {
     tables_dataset_proves_statistics_coverage: false,
     inactive_index_state,
+    before_an_index_change,
     hide_index,
     unused_index_advice,
     change_setting,
@@ -417,14 +422,20 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     capability_labels: &[(Capability::PerformanceSchema, catalog_key!("core.model.capability.performance_schema"))],
     query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Changes,
-    uuid_storage: Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" }),
+    uuid_storage: Some(UuidStorage {
+        data_type: "binary(16)",
+        cost: catalog_key!("check.unindexed_fk.summary.uuid_text_cost.mysql"),
+    }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
         health_empty: key!("ui.health.empty_hint"),
         generic_plan_context: key!("ui.plan_surface.generic_settings"),
         statistics_freshness: StatisticsFreshness::PerTable,
         statistics_absence_known: false,
-        workload_windowed_by_default: false,
+        windowed_history: None,
+        spill_hint: Some(key!("ui.measured_run.spill.mysql")),
+        reads_hint: Some(key!("ui.measured_run.reads.mysql")),
+        large_values_hint: None,
         deadlock_source: key!("ui.deadlocks.source.mysql"),
         wait_history: key!("ui.waits_panel.no_history.mysql"),
         deadlock_time_window: true,
@@ -468,6 +479,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     ],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
+    every_index_matters: false,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
     counts_per_index_writes: false,
     enforces_integer_column_bounds: true,
@@ -485,7 +497,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         planning: PlanningStep::Planning,
         planning_label: key!("core.engines.planning.planning"),
         planning_setting: None,
-        compilation_history: false,
+        statement_history: None,
         reads: PLAN_POLICY.read_unit,
         reads_label: PLAN_POLICY.read_per_run_key,
         write_rows: None,
@@ -526,13 +538,11 @@ static REPORTING: ReportingProfile = ReportingProfile {
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: true,
-    per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::ServerRestart,
     counter_start_override,
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("queries.bulk_insert.mysql"), args: &[] },
     sequence_allocation_advice,
-    deadlocks_keep_latest_only: true,
+    undated_latest_deadlock: Some(catalog_key!("core.engines.mysql.undated_deadlock")),
     unstable_query_guidance: UnstableQueryGuidance {
         verify_log_key: key!("check.unstable_query.verify.slow_query_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
@@ -549,11 +559,15 @@ static REPORTING: ReportingProfile = ReportingProfile {
         key: catalog_key!("core.blocking.advice.prevent.mysql"),
         args: &[],
     },
-    reader_lock_rcsi_advice: None,
+    prepared_transaction_advice: Some(TextSpec { key: catalog_key!("core.blocking.advice.prepared.mysql"), args: &[] }),
+    reader_lock_advice: None,
     session_activity: classify_mysql_session,
     blocking_lock_kind: classify_mysql_lock,
     is_lock_wait_type: culprit_model::profile::no_wait_match,
     is_reader_lock_wait: culprit_model::profile::no_wait_match,
+    // InnoDB gives the start of a transaction in whole seconds.
+    start_times_round_to_ms: 1_000,
+    lock_can_belong_to_session: is_kept_by_the_session,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mysql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
     explain_aggregate_run_variation: false,
@@ -755,6 +769,13 @@ fn index_advice_sources(server: ServerPolicyInput<'_>, _: bool) -> Option<String
     })
 }
 
+/// A build that fails or is stopped leaves nothing behind, and an operation can't be paused. A hidden index is up to
+/// date, so nobody builds it again.
+fn before_an_index_change(server: ServerPolicyInput<'_>, step: IndexStep<'_>) -> Option<Message> {
+    matches!(step, IndexStep::Create)
+        .then(|| message!("core.engines.mysql.look_before_a_create", server = server.name()))
+}
+
 fn no_metadata_only_type_widening(_: &str, _: TypeParameters, _: &str, _: TypeParameters) -> bool {
     false
 }
@@ -832,14 +853,14 @@ fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, _: bool) -> (WaitS
     let name = period.server.name();
     (
         WaitScope::SinceStartup,
-        match period.uptime_hours {
-            Some(uptime) => {
+        match period.hours_up {
+            Some(hours) => {
                 let keys = [
                     catalog_key!("view.waits.source.performance_schema_days_ago"),
                     catalog_key!("view.waits.source.performance_schema_hours_ago"),
                     catalog_key!("view.waits.source.performance_schema_minutes_ago"),
                 ];
-                wait_per_unit(uptime, keys, &[("server", culprit_model::i18n::Arg::from(name))])
+                wait_per_unit(hours, keys, &[("server", culprit_model::i18n::Arg::from(name))])
             }
             None => t!("view.waits.source.performance_schema", server = name),
         },
@@ -878,11 +899,39 @@ fn classify_mysql_session(state: &str, has_transaction_ms: bool) -> culprit_mode
     }
 }
 
+/// How a person calls the locks that aren't on a table, a schema or a routine. MariaDB has one for all of a backup.
+fn server_wide_lock(resource: &str) -> Option<&'static str> {
+    match resource {
+        "GLOBAL" => Some("global read lock"),
+        "COMMIT" => Some("commit lock"),
+        "BACKUP" | "BACKUP LOCK" => Some("backup lock"),
+        "USER LEVEL LOCK" => Some("user-level lock"),
+        "TABLE FLUSH" => Some("table flush"),
+        _ => None,
+    }
+}
+
+/// The locks of GET_LOCK, FLUSH TABLES WITH READ LOCK and LOCK INSTANCE FOR BACKUP stay when a transaction ends. It isn't a
+/// transaction either that keeps a table open.
+fn is_kept_by_the_session(wait_type: Option<&str>, resource: Option<&str>) -> bool {
+    const STATES: [&str; 5] = [
+        "User lock",
+        "Waiting for backup lock",
+        "Waiting for commit lock",
+        "Waiting for global read lock",
+        "Waiting for table flush",
+    ];
+    wait_type.is_some_and(|state| STATES.contains(&state)) || resource.and_then(server_wide_lock).is_some()
+}
+
 fn classify_mysql_lock(
     _wait_type: Option<&str>,
     mode: Option<&str>,
     resource: Option<&str>,
 ) -> Option<ClassifiedLockKind> {
+    if let Some(name) = resource.and_then(server_wide_lock) {
+        return Some(ClassifiedLockKind::Named(name.into()));
+    }
     let mode = mode?;
     let parts: Vec<&str> = mode.split(',').map(str::trim).collect();
     let base = parts.first().copied().unwrap_or("");
@@ -977,9 +1026,31 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
-    redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES", "TABLE"],
-    redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "UNIQUE", "FULLTEXT", "SPATIAL"],
-    declares_parameters: None,
+    redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES", "TABLE", "CALL"],
+    redact_ddl_modifiers: &[
+        "OR REPLACE",
+        "TEMPORARY",
+        "UNIQUE",
+        "FULLTEXT",
+        "SPATIAL",
+        "ALGORITHM =",
+        "DEFINER =",
+        "SQL SECURITY DEFINER",
+        "SQL SECURITY INVOKER",
+    ],
+    redact_definition_kinds: &[
+        "PROCEDURE",
+        "FUNCTION",
+        "TRIGGER",
+        "DATABASE",
+        "SCHEMA",
+        "USER",
+        "ROLE",
+        "EVENT",
+        "SERVER",
+        "TABLESPACE",
+    ],
+    own_syntax: None,
     redact_explain_forms: &[
         &["FORMAT", "=", "JSON"],
         &["FORMAT", "=", "TREE"],
@@ -993,34 +1064,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     ],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[
-        &["CREATE", "USER"],
-        &["CREATE", "ROLE"],
-        &["CREATE", "DATABASE"],
-        &["CREATE", "SCHEMA"],
-        &["CREATE", "PROCEDURE"],
-        &["CREATE", "FUNCTION"],
-        &["CREATE", "TRIGGER"],
-        &["CREATE", "EVENT"],
-        &["CREATE", "SERVER"],
-        &["CREATE", "TABLESPACE"],
-        &["ALTER", "USER"],
-        &["ALTER", "DATABASE"],
         &["ALTER", "INSTANCE"],
-        &["ALTER", "EVENT"],
-        &["ALTER", "PROCEDURE"],
-        &["ALTER", "FUNCTION"],
-        &["ALTER", "SERVER"],
-        &["ALTER", "TABLESPACE"],
-        &["DROP", "USER"],
-        &["DROP", "ROLE"],
-        &["DROP", "DATABASE"],
-        &["DROP", "SCHEMA"],
-        &["DROP", "PROCEDURE"],
-        &["DROP", "FUNCTION"],
-        &["DROP", "TRIGGER"],
-        &["DROP", "EVENT"],
-        &["DROP", "SERVER"],
-        &["DROP", "TABLESPACE"],
         &["CREATE"],
         &["ALTER"],
         &["DROP"],
@@ -1056,12 +1100,31 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         &["RESTART"],
         &["CHANGE"],
         &["START"],
+        &["START", "TRANSACTION"],
+        &["START", "TRANSACTION", "READ", "ONLY"],
+        &["START", "TRANSACTION", "READ", "WRITE"],
+        &["START", "TRANSACTION", "WITH", "CONSISTENT", "SNAPSHOT"],
         &["STOP"],
         &["BEGIN"],
+        &["BEGIN", "WORK"],
         &["COMMIT"],
+        &["COMMIT", "WORK"],
+        &["COMMIT", "AND", "CHAIN"],
         &["ROLLBACK"],
+        &["ROLLBACK", "WORK"],
+        &["ROLLBACK", "AND", "CHAIN"],
+        &["ROLLBACK", "TO"],
+        &["ROLLBACK", "TO", "SAVEPOINT"],
         &["SAVEPOINT"],
         &["RELEASE"],
+        &["RELEASE", "SAVEPOINT"],
+        &["XA", "START"],
+        &["XA", "BEGIN"],
+        &["XA", "END"],
+        &["XA", "PREPARE"],
+        &["XA", "COMMIT"],
+        &["XA", "ROLLBACK"],
+        &["XA", "RECOVER"],
         &["LOCK"],
         &["UNLOCK"],
         &["TRUNCATE"],
@@ -1129,6 +1192,8 @@ fn classify_non_create(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> 
         MaintenanceKind::TableRepair
     } else if word(tokens, 0, "ANALYZE") {
         MaintenanceKind::Statistics
+    } else if word(tokens, 0, "CHECK") && word(tokens, 1, "TABLE") {
+        MaintenanceKind::IntegrityCheck
     } else {
         return Ok(None);
     };
@@ -1205,7 +1270,11 @@ static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
         estimate_fix: |outer| culprit_model::message!("insight.nested_loops.fix.estimate_mysql", outer = outer),
         verify: |inner| culprit_model::message!("insight.nested_loops.verify.mysql", inner = inner),
     }),
-    exclude_loop_inner: Some(|node| node.facts().join_buffer.is_some() || node.facts().join_buffer_join_type.is_some()),
+    judges_loop: Some(|join| {
+        join.children.last().is_some_and(|inner| {
+            inner.any(&|node| node.facts().join_buffer.is_some() || node.facts().join_buffer_join_type.is_some())
+        })
+    }),
 };
 
 fn not_in_subquery(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_model::plan::PlanNode>> {
@@ -1249,6 +1318,89 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// It lists an index when its build ends, and a login without `PROCESS` can't see who builds one.
+    #[test]
+    fn whoever_creates_an_index_can_look_for_a_build_that_isnt_listed() {
+        let said = |product: &'static ProductDescriptor, step| {
+            let (version, database) = ("8.4.6", "app");
+            let server =
+                ServerPolicyInput { product, version, edition: None, platform: None, database, capabilities: &[] };
+            before_an_index_change(server, step).map(|said| said.render())
+        };
+        for product in [&PRIMARY_PRODUCT, &MARIADB_PRODUCT] {
+            let look = said(product, IndexStep::Create).unwrap();
+            for part in [product.label, "SHOW FULL PROCESSLIST", "PROCESS privilege"] {
+                assert!(look.contains(part), "{part} is missing in {look}");
+            }
+        }
+        assert_eq!(said(&PRIMARY_PRODUCT, IndexStep::Rebuild), None, "a hidden index is up to date");
+    }
+
+    #[cfg(feature = "native-profile")]
+    #[test]
+    fn a_check_is_named_by_both_of_its_words() {
+        for (sql, kind) in
+            [("CHECK TABLE orders EXTENDED", Some(MaintenanceKind::IntegrityCheck)), ("DROP TABLE orders", None)]
+        {
+            let named = culprit_model::sql::maintenance_statement_for_grammar(sql, &GRAMMAR).unwrap();
+            assert_eq!(named, kind, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_statement_about_a_transaction_keeps_its_keywords_and_hides_every_value() {
+        for (sql, shown) in [
+            ("COMMIT", "COMMIT"),
+            ("commit work;", "COMMIT WORK;"),
+            ("START TRANSACTION", "START TRANSACTION"),
+            ("START TRANSACTION WITH CONSISTENT SNAPSHOT", "START TRANSACTION WITH CONSISTENT SNAPSHOT"),
+            ("START REPLICA USER = 'secret'", "START …"),
+            ("XA START 'order-4711', 'b', 1", "XA START …"),
+            ("XA END 'order-4711'", "XA END …"),
+            ("XA PREPARE X'4711'", "XA PREPARE …"),
+            ("XA COMMIT 'order-4711' ONE PHASE", "XA COMMIT …"),
+            ("XA ROLLBACK 'order-4711'", "XA ROLLBACK …"),
+            ("XA RECOVER", "XA RECOVER"),
+            ("SAVEPOINT order_4711", "SAVEPOINT …"),
+            ("ROLLBACK TO SAVEPOINT order_4711", "ROLLBACK TO SAVEPOINT …"),
+            ("COMMIT /* secret */ WORK", "COMMIT WORK …"),
+            (
+                "BEGIN; SET @tenant = 'secret'; UPDATE t SET n = 4711; COMMIT",
+                "BEGIN; SET …; UPDATE t SET n = ?; COMMIT",
+            ),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
+
+    #[test]
+    fn a_lock_of_the_application_or_of_a_backup_can_belong_to_the_session() {
+        let can = |state| PROFILE.lock_can_belong_to_session(state, None);
+        for state in LOCK_WAIT_STATES.iter().chain(&["User lock"]) {
+            let kept = ["User lock", "backup lock", "commit lock", "global read lock", "table flush"];
+            assert_eq!(can(Some(state)), kept.iter().any(|kind| state.ends_with(kind)), "{state}");
+        }
+        assert!(!can(None));
+        for (resource, name) in [
+            ("GLOBAL", Some("global read lock")),
+            ("COMMIT", Some("commit lock")),
+            ("BACKUP LOCK", Some("backup lock")),
+            ("BACKUP", Some("backup lock")),
+            ("USER LEVEL LOCK", Some("user-level lock")),
+            ("TABLE FLUSH", Some("table flush")),
+            ("METADATA", None),
+            ("SCHEMA", None),
+        ] {
+            assert_eq!(PROFILE.lock_can_belong_to_session(None, Some(resource)), name.is_some(), "{resource}");
+            let mode = "INTENTION_EXCLUSIVE";
+            let kind =
+                name.map_or(ClassifiedLockKind::NamedMode(mode.into()), |name| ClassifiedLockKind::Named(name.into()));
+            assert_eq!(classify_mysql_lock(None, Some(mode), Some(resource)), Some(kind), "{resource}");
+        }
+    }
 
     #[test]
     fn saved_mariadb_version_recognition_is_independent_of_display_label() {
@@ -1331,6 +1483,62 @@ mod tests {
         let ca_modes: Vec<_> = tls.modes.iter().filter(|mode| mode.uses_ca).map(|mode| mode.value.as_str()).collect();
         assert_eq!(ca_modes, ["VERIFY_CA", "VERIFY_IDENTITY"]);
         assert!(tls.mode(&tls.default_mode).unwrap().verifies_identity);
+    }
+
+    #[test]
+    fn a_call_shows_its_procedure_and_hides_the_values_in_its_brackets() {
+        for (sql, shown) in [
+            ("CALL close_day", "CALL close_day"),
+            ("CALL close_day(day.id, /* Ada */ 'Ada')", "CALL close_day(day.id, /* … */ '?')"),
+            ("CALL /* Ada */ close_day(5, 'Ad", "CALL /* … */ close_day(?, …"),
+            ("CALL shop.close_day(@day, 5, 'Ada', NULL)", "CALL shop.close_day(@day, ?, '?', ?)"),
+            (r#"CALL `shop`.`Close Day`("Ada", ?); CALL b(-1)"#, r#"CALL `shop`.`Close Day`("?", ?); CALL b(-?)"#),
+        ] {
+            assert_eq!(culprit_model::sql::redact_sql_with_grammar(sql, &GRAMMAR), shown);
+        }
+    }
+
+    #[test]
+    fn a_definition_shows_its_name_and_hides_its_account_and_its_body() {
+        for (sql, shown) in [
+            ("CREATE PROCEDURE shop.close_day(IN p_day date) SELECT 'secret', 7", "CREATE PROCEDURE shop.close_day …"),
+            (
+                "CREATE DEFINER=`ada`@`%` PROCEDURE `shop`.`Close Day`() SELECT 'secret'",
+                "CREATE DEFINER=… PROCEDURE `shop`.`Close Day` …",
+            ),
+            (
+                "CREATE OR REPLACE DEFINER = 'ada'@'prod-host' FUNCTION total() RETURNS int RETURN 7",
+                "CREATE OR REPLACE DEFINER = … FUNCTION total …",
+            ),
+            (
+                "CREATE TRIGGER audit BEFORE UPDATE ON shop.orders FOR EACH ROW SET NEW.note = 'secret'",
+                "CREATE TRIGGER audit BEFORE UPDATE ON shop.orders …",
+            ),
+            (
+                "CREATE ALGORITHM=UNDEFINED DEFINER=ada@localhost SQL SECURITY DEFINER VIEW open_orders AS SELECT 7",
+                "CREATE ALGORITHM=… DEFINER=… SQL SECURITY DEFINER VIEW open_orders AS SELECT ?",
+            ),
+            (
+                "CREATE DEFINER=ada@localhost EVENT shop.nightly ON SCHEDULE EVERY 1 DAY DO TRUNCATE TABLE shop.logs",
+                "CREATE DEFINER=… EVENT shop.nightly …",
+            ),
+            ("CREATE PROCEDURE shop.close_day /* secret */ () SELECT 'secr", "CREATE PROCEDURE shop.close_day …"),
+            ("ALTER PROCEDURE close_day COMMENT 'secret'", "ALTER PROCEDURE close_day …"),
+            ("DROP PROCEDURE IF EXISTS shop.close_day", "DROP PROCEDURE IF EXISTS shop.close_day"),
+            ("CREATE DATABASE shop", "CREATE DATABASE shop"),
+            ("CREATE SCHEMA IF NOT EXISTS `Shop` COMMENT 'secret'", "CREATE SCHEMA IF NOT EXISTS `Shop` …"),
+            ("CREATE USER ada IDENTIFIED BY 'secret'", "CREATE USER ada …"),
+            ("CREATE USER 'ada'@'%' IDENTIFIED BY 'secret'", "CREATE USER …"),
+            ("CREATE ROLE reader", "CREATE ROLE reader"),
+            ("ALTER SERVER s OPTIONS (USER 'ada', PASSWORD 'secret')", "ALTER SERVER s …"),
+            ("ALTER TABLESPACE ts ENCRYPTION = 'Y'", "ALTER TABLESPACE ts …"),
+            ("ALTER INSTANCE ROTATE INNODB MASTER KEY", "ALTER INSTANCE …"),
+            ("DROP DATABASE shop", "DROP DATABASE shop"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_with_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_with_grammar(&redacted, &GRAMMAR), shown);
+        }
     }
 
     #[test]

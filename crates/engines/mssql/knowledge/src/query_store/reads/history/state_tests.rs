@@ -11,21 +11,25 @@ use culprit_model::{Counter, SourceState};
 use culprit_protocol::CollectionSubject;
 
 #[tokio::test]
-async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_database_absence() {
-    let queued = replace(&crate::operations::reads::queues::fixture::row(), &[("unattributed_count", Val::Int(1))]);
-    let budget = budget();
-    let mut reader = FakeRead::new(vec![Ok(vec![pressure(false)]), Ok(vec![queued])]);
-    let declaration = OperationalRequest.capture(opening(CollectionSubject::Database, budget)).unwrap();
-    let (coverage, mut batches) = declaration
-        .read_one_family(&mut reader, &database_context(), point::Family::Queue(QueueKind::WorkerTasks), true)
-        .await
-        .unwrap();
-    assert_eq!(coverage.state, SourceState::Partial);
-    assert!(!coverage.complete_scope);
-    assert_eq!(coverage.records, 1);
-    assert_eq!(batches.len(), 1);
-    let batch = batches.pop().unwrap();
-    let OperationalPopulation::Queue(sample) = batch.population else { panic!("queue") };
-    assert_eq!(sample.count, Counter::new(0));
-    assert_eq!(sample.unattributed_count, Counter::new(1));
+async fn requests_of_an_unknown_database_leave_its_queue_incomplete_unless_all_wait_for_the_same_workers() {
+    for (kind, complete, state) in [
+        (QueueKind::WorkerTasks, true, SourceState::Collected),
+        (QueueKind::MemoryGrants, false, SourceState::Partial),
+        (QueueKind::CompilationRequests, false, SourceState::Partial),
+    ] {
+        let queued = replace(&crate::operations::reads::queues::fixture::row(), &[("unattributed_count", Val::Int(1))]);
+        let budget = budget();
+        let mut reader = FakeRead::new(vec![Ok(vec![pressure(false)]), Ok(vec![queued])]);
+        let declaration = OperationalRequest.capture(opening(CollectionSubject::Database, budget)).unwrap();
+        let (coverage, mut batches) = declaration
+            .read_one_family(&mut reader, &database_context(), point::Family::Queue(kind), true)
+            .await
+            .unwrap();
+        assert_eq!((coverage.state, coverage.complete_scope, coverage.records), (state, complete, 1), "{kind:?}");
+        assert_eq!(batches.len(), 1);
+        let batch = batches.pop().unwrap();
+        let OperationalPopulation::Queue(sample) = batch.population else { panic!("queue") };
+        assert_eq!(sample.count, Counter::new(0));
+        assert_eq!(sample.unattributed_count, Counter::new(1), "the row says that its database is unknown");
+    }
 }

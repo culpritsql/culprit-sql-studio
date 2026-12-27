@@ -99,6 +99,7 @@ mod live {
     use super::*;
     use crate::{
         connect::{Flavor, Scope},
+        leaving::{Leaves, Leaving},
         rows::tagged,
     };
     use mysql_async::prelude::Queryable;
@@ -188,19 +189,24 @@ mod live {
              WHERE a.COLUMN_NAME <> b.COLUMN_NAME AND b.COLUMN_NAME <> c.COLUMN_NAME"
         );
         let change = format!("UPDATE {table} SET id = id + 10 WHERE SLEEP(20) = 0");
-        for (sql, writes) in [(read, false), (change, true)] {
+        let cases =
+            [Leaves::AtOnce, Leaves::WithTheAnswer].map(|leaves| [(leaves, &read, false), (leaves, &change, true)]);
+        for (leaves, sql, writes) in cases.into_iter().flatten() {
             let provider = provider();
-            let owner = provider.clone();
-            let statement = sql.clone();
-            let mut task = tokio::spawn(async move {
+            let (owner, statement) = (provider.clone(), sql.clone());
+            let mut leaving = Leaving::start(leaves, async move {
                 if writes { owner.execute(&statement, 10).await } else { owner.run(&statement, 10).await }
             });
             tokio::select! {
                 () = until_running(&observer, &table, 1) => {}
-                ended = &mut task => panic!("{sql} ended by itself: {ended:?}"),
+                ended = &mut leaving.running => panic!("{sql} ended by itself: {ended:?}"),
             }
-            task.abort();
-            assert!(task.await.unwrap_err().is_cancelled());
+            if leaving.leave(sql).await {
+                assert_eq!(running(&observer, &table).await, 0, "{sql}: the server has said that it ended");
+                assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+                assert_eq!(provider.run("SELECT 1", 1).await.unwrap().rows, [[1]], "the connection can be used again");
+                continue;
+            }
             until_running(&observer, &table, 0).await;
             assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "nobody waited for the proof");
         }

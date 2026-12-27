@@ -2,27 +2,30 @@ use super::*;
 use crate::collector::synthesis::{
     AutomaticSynthesis, SynthesisCapture, SynthesisContextIssue, SynthesisDeferral, SynthesisTurn,
 };
+use culprit_checks::case::Case;
 use culprit_model::{
     ComponentVersion,
     analysis_provenance::AnalysisOrigin,
     coverage::StateSourceCoverage,
     derived_diagnosis::{
-        DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedInputRole, DerivedOutputCoverage,
-        DerivedOutputCoverageSet, DerivedOutputGap,
+        DerivedDiagnosisCounts, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
     },
+    error::ReadInterval,
     error_detail::{DeliveryProblem, OutboxProblem},
     limits::OperationGuard,
     plan::digest,
 };
-use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     ActivityPopulation, CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
-    IncidentDatabaseSelector, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState, TelemetryStream,
+    DiagnosticEvidenceRef, IncidentDatabaseSelector, OutboxCaptureState, OutboxLimits, SourcePartition, SourceShutdown,
+    SourceWorkState, TelemetryStream,
     collector_fleet::ActivityPolicy,
-    derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{
+        DerivedCase, DerivedDiagnosisDescription, DerivedInputReference, participants::DerivedParticipant,
+    },
 };
 
 #[derive(Clone, Debug)]
@@ -30,6 +33,10 @@ struct Seen {
     primary: DiagnosticCaptureRef,
     context: Vec<DiagnosticCaptureRef>,
     issues: Vec<SynthesisContextIssue>,
+    /// Each with what is wrong and whether its content is the one that was asked for.
+    refused: Vec<(DiagnosticCaptureRef, Option<culprit_model::ErrorDetail>, bool)>,
+    /// Those of them that would have said what the machines had left, with the time of the read.
+    refused_machines: Vec<(DiagnosticCaptureRef, ReadInterval)>,
     primary_rows: usize,
 }
 struct QueueAnalysis {
@@ -43,11 +50,21 @@ impl Synthesizer for QueueAnalysis {
     fn rules_version(&self) -> &str {
         "queue-controlled-1"
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         self.seen.lock().unwrap().push(Seen {
             primary: input.primary().original().clone(),
             context: input.context().iter().map(|capture| capture.original().clone()).collect(),
             issues: input.context_issues().to_vec(),
+            refused: input
+                .refused()
+                .iter()
+                .map(|refused| (refused.capture.clone(), refused.why.detail, refused.is_intact))
+                .collect(),
+            refused_machines: input
+                .refused()
+                .iter()
+                .filter_map(|refused| Some((refused.capture.clone(), refused.machines_at.clone()?)))
+                .collect(),
             primary_rows: input.primary().records().len(),
         });
         let mut description = DerivedDiagnosisDescription {
@@ -59,6 +76,8 @@ impl Synthesizer for QueueAnalysis {
             recorded_at: input.recorded_at().into(),
             observed_from: input.primary().collected_from().into(),
             observed_until: input.primary().collected_until().into(),
+            judged_read_from: input.primary().collected_from().into(),
+            judged_read_until: input.primary().collected_until().into(),
             inputs: input
                 .captures()
                 .map(|capture| DerivedInputReference {
@@ -71,6 +90,7 @@ impl Synthesizer for QueueAnalysis {
             input_read_complete: true,
             counts: DerivedDiagnosisCounts { incidents: 0, findings: 0, changes: 0 },
             context_issues: input.derived_context_issues(),
+            left_out: None,
             finding_evaluations: DerivedFindingEvaluations::default(),
             change_evaluations: vec![],
             output_coverage: DerivedOutputCoverageSet {
@@ -89,19 +109,46 @@ impl Synthesizer for QueueAnalysis {
         if let Some(owner) = &self.cancel {
             drop(owner.lock().unwrap().take());
         }
-        Ok(DerivedDiagnosis { description, incidents: vec![], findings: vec![], changes: vec![] })
+        let diagnosis = DerivedDiagnosis { description, incidents: vec![], findings: vec![], changes: vec![] };
+        Ok(diagnosis.into())
     }
 }
 fn automatic(seen: Arc<Mutex<Vec<Seen>>>, cancel: Option<Arc<Mutex<Option<OperationGuard>>>>) -> AutomaticSynthesis {
     AutomaticSynthesis::new(Arc::new(QueueAnalysis { seen, cancel }), CompletedCaptureBudget::default()).unwrap()
 }
-async fn install(outbox: &mut Outbox, automatic: &AutomaticSynthesis) {
+/// The last file of a capture isn't the one that was saved any more.
+fn damage(root: &Path, manifest: &CollectionManifest) {
+    let file = &manifest.files.last().unwrap().file;
+    let path = root.join("captures").join(&manifest.capture.observation_id).join(file);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.push(b'x');
+    fs::write(path, bytes).unwrap();
+}
+/// What the queue remembers of a capture isn't what it wrote down any more.
+async fn change_entry(outbox: &Outbox, capture: &DiagnosticCaptureRef, change: &str) {
+    let change = format!("UPDATE synthesis_context_heads SET {change} WHERE observation_id=?1");
+    let id = capture.capture.observation_id.clone();
+    let changed = outbox.files.run(move || move |files| Ok(files.journal.test_conn().execute(&change, [id]).unwrap()));
+    assert_eq!(changed.await.unwrap(), 1);
+}
+pub(in crate::collector) async fn install(outbox: &mut Outbox, automatic: &AutomaticSynthesis) {
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
     outbox.register_automatic_synthesis(automatic, operation.handle(), ()).await.unwrap();
 }
-async fn turn(outbox: &Outbox, automatic: &AutomaticSynthesis) -> SynthesisTurn {
+pub(in crate::collector) async fn turn(outbox: &Outbox, automatic: &AutomaticSynthesis) -> SynthesisTurn {
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
     outbox.delivery().synthesize_pending(automatic, operation.handle(), ()).await.unwrap()
+}
+/// How many captures got their analysis before nothing was left.
+async fn turns(outbox: &Outbox, automatic: &AutomaticSynthesis) -> usize {
+    for done in 0.. {
+        match turn(outbox, automatic).await {
+            SynthesisTurn::Committed { .. } => {}
+            SynthesisTurn::Idle => return done,
+            other => panic!("{other:?}"),
+        }
+    }
+    unreachable!()
 }
 async fn backlog(outbox: &Outbox) -> crate::collector::synthesis::SynthesisBacklog {
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
@@ -110,7 +157,7 @@ async fn backlog(outbox: &Outbox) -> crate::collector::synthesis::SynthesisBackl
 
 async fn counts(outbox: &Outbox) -> (u32, u32, u32, u32) {
     outbox.files.run(|||files|{
-        Ok(files.journal.test_conn().query_row("SELECT (SELECT count(*) FROM synthesis_jobs),(SELECT count(*) FROM synthesis_processed),(SELECT count(*) FROM synthesized_outputs),(SELECT count(*) FROM diagnostic_pins WHERE owner LIKE 'synthesis:job:%')",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap())
+        Ok(files.journal.test_conn().query_row("SELECT (SELECT count(*) FROM synthesis_jobs),(SELECT count(*) FROM synthesis_processed),(SELECT count(*) FROM synthesized_outputs),(SELECT count(DISTINCT replace(owner,'synthesis:plan:','synthesis:job:')||':'||observation_id) FROM diagnostic_pins WHERE owner LIKE 'synthesis:job:%' OR owner LIKE 'synthesis:plan:%')",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap())
     }).await.unwrap()
 }
 
@@ -127,7 +174,7 @@ impl Synthesizer for JobChangeAnalysis {
         "queue-job-1"
     }
 
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         use culprit_synthesis::checks_synthesis::{SynthesisRequest, analyze_originals_in, replay_captures_in};
         let checks = culprit_core::retained_synthesis::ChecksSynthesizer::new(
             Arc::new(culprit_core::analysis::Pipeline::builtin()),
@@ -135,10 +182,13 @@ impl Synthesizer for JobChangeAnalysis {
         )?;
         let roster = culprit_portable_roster::builtin_roster();
         let context = input.context().iter().collect::<Vec<_>>();
+        let verify = SynthesisCapture::verified_original;
+        let refuse = |capture: &SynthesisCapture, why| Ok(capture.refused(why));
         let mut output =
-            replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
+            replay_captures_in(input.primary(), &context, input.refused(), verify, refuse, |originals, refused| {
                 let request = SynthesisRequest {
                     originals,
+                    refused,
                     recorded_at: input.recorded_at(),
                     display: input.display(),
                     context_issues: input.derived_context_issues(),
@@ -146,21 +196,30 @@ impl Synthesizer for JobChangeAnalysis {
                     analyzer: self.analyzer(),
                     rules_version: self.rules_version(),
                 };
-                analyze_originals_in(request, |selection, roster| checks.prepare(selection, roster))
-            })?;
+                analyze_originals_in(request, |selection, roster| checks.prepare(selection, roster, Default::default()))
+                    .map(|replayed| replayed.diagnosis)
+            })?
+            .reply;
         let [row] = output.changes.as_mut_slice() else { panic!("one Timescale job event") };
         let event = &mut row.change;
         let job = event.job_execution.as_mut().expect("verified native job");
-        assert!(matches!(job.reference.native, culprit_core::JobExecutionIdentity::TimescaleHistory(_)));
+        assert!(matches!(
+            job.reference.native,
+            culprit_core::JobExecutionIdentity::Postgres(
+                culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleRunIdentity::History(_)
+            )
+        ));
         if self.foreign {
             // Keep the genuine source receipt and assessment so this still reaches
             // the selected roster's rejection of the substituted native identity.
-            job.reference.native = culprit_core::JobExecutionIdentity::MssqlAgentActive(
-                culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
-                    job_id: "orders".into(),
-                    agent_session_id: "1".into(),
-                    started_without_offset: "2020-01-01T10:00:00".into(),
-                },
+            job.reference.native = culprit_core::JobExecutionIdentity::Mssql(
+                culprit_mssql::agent_jobs::recorded::AgentRunIdentity::Active(
+                    culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
+                        job_id: "orders".into(),
+                        agent_session_id: "1".into(),
+                        started_without_offset: "2020-01-01T10:00:00".into(),
+                    },
+                ),
             );
             job.status = culprit_model::JobExecutionStatus::InProgress;
             event.at.clone_from(&job.reference.acquisition.observed_from);
@@ -168,7 +227,7 @@ impl Synthesizer for JobChangeAnalysis {
             event.id = format!("job-execution:{}:{}", job.reference.key()?, event.at);
         }
         input.validate_diagnosis(&output, &self.analyzer())?;
-        Ok(output)
+        Ok(output.into())
     }
 }
 
@@ -191,13 +250,13 @@ async fn scoped_worker_rejects_a_foreign_analyzer_reply_before_reserving_output(
         let manifest = captured_fixture(&mut outbox, source, rows).await;
         let expected = original(&root, &manifest);
         match turn(&outbox, &automatic).await {
-            SynthesisTurn::Failed { primary, code } if foreign => {
+            SynthesisTurn::Failed { primary, code, .. } if foreign => {
                 assert_eq!(primary, expected);
                 assert_eq!(code, roster.require(&engine_ids::MSSQL).unwrap_err().code);
                 assert_eq!(counts(&outbox).await, (0, 1, 0, 0));
                 assert_eq!(outbox.status(20, None).await.unwrap().entries.len(), 1);
             }
-            SynthesisTurn::Committed { primary, output, queue_retired: true } if !foreign => {
+            SynthesisTurn::Committed { primary, output, queue_retired: true, lost: None, .. } if !foreign => {
                 assert_eq!(primary, expected);
                 assert_eq!(counts(&outbox).await, (0, 1, 1, 0));
                 assert_eq!(
@@ -210,11 +269,12 @@ async fn scoped_worker_rejects_a_foreign_analyzer_reply_before_reserving_output(
     }
 }
 
-struct IncidentCallerAnalysis {
-    mismatched: bool,
+/// Says who waited, and names the server's engine or another one.
+struct AffectedSession {
+    engine: culprit_model::EngineId,
 }
 
-impl Synthesizer for IncidentCallerAnalysis {
+impl Synthesizer for AffectedSession {
     fn analyzer(&self) -> ComponentVersion {
         QueueAnalysis { seen: Arc::default(), cancel: None }.analyzer()
     }
@@ -223,22 +283,18 @@ impl Synthesizer for IncidentCallerAnalysis {
         "queue-controlled-1"
     }
 
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        let mut output = QueueAnalysis { seen: Arc::default(), cancel: None }.synthesize(input)?;
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
+        let mut output = QueueAnalysis { seen: Arc::default(), cancel: None }.synthesize(input)?.diagnosis;
         let primary = input.primary();
-        let SourceObservation::Diagnostics(_) = &primary.source().observation else { return Ok(output) };
+        let SourceObservation::Diagnostics(_) = &primary.source().observation else {
+            return Ok(output.into());
+        };
         let [activity] = input.context() else { panic!("expected the authenticated activity original") };
         let TelemetryRecord::Activity(observation) = &activity.records()[0].record else { panic!("activity") };
-        let mut caller = DerivedCaller::from_activity(observation, &activity.reference(0)?)?.unwrap();
-        if self.mismatched {
-            caller.session_context.as_mut().unwrap().native =
-                Some(Box::new(SessionNativeContext::Mysql(MysqlSessionContext {
-                    default_database: Some("orders".into()),
-                    request_schema: None,
-                    thread_type: None,
-                    thread_name: None,
-                })));
-        }
+        let mut case = Case::default();
+        case.add(affected(observation, activity.reference(0)?))?;
+        let case = case.judge(culprit_checks::case::who::LOCK_HOLDER);
+        let case = DerivedCase::new(case.verdict, Vec::new(), case.participants);
         let TelemetryRecord::Operational(row) = &primary.records()[0].record else { panic!("revision") };
         let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body else { panic!("revision") };
         let reference = primary.reference(0)?;
@@ -253,7 +309,6 @@ impl Synthesizer for IncidentCallerAnalysis {
             &entry,
             None,
             None,
-            None,
             culprit_model::message!("view.synthesis.verify"),
         );
         let description = &mut output.description;
@@ -262,38 +317,34 @@ impl Synthesizer for IncidentCallerAnalysis {
         description.analysis_id = description.expected_analysis_id()?;
         output.incidents.push(DerivedIncident {
             analysis_id: description.analysis_id.clone(),
+            engine: self.engine.clone(),
             database: primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?,
             display: description.display.clone(),
             entry,
             original_interval: None,
             revision_reference: reference,
             victim_summary: messages.victim_summary.render(),
-            affected_queries: vec![DerivedIncidentQuery {
-                causal_role: None,
-                identity: Some(DerivedQueryIdentity::Activity {
-                    actor: observation.key.clone(),
-                    statement: observation.statement_identity.clone(),
-                }),
-                sql: observation.statement.clone(),
-                caller: Some(caller.clone()),
-                evidence: vec![caller.evidence.clone()],
-            }],
-            culprit_queries: vec![],
-            candidate_queries: vec![],
-            attribution_status: DerivedAttributionStatus::Unestablished,
-            mechanism: None,
+            earlier: None,
+            case,
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
-            caller: Some(caller),
             messages,
         });
         output.validate()?;
-        Ok(output)
+        Ok(output.into())
     }
 }
 
+fn affected(
+    observation: &culprit_core::telemetry::ActivityObservation,
+    evidence: DiagnosticEvidenceRef,
+) -> DerivedParticipant {
+    let role = culprit_model::derived_diagnosis::DerivedParticipantRole::Affected;
+    DerivedParticipant::from_activity(observation, [role], "2020-01-01T12:00:00Z", Some(false), evidence)
+}
+
 #[tokio::test]
-async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
+async fn an_incident_is_saved_only_with_the_engine_that_its_evidence_was_read_from() {
     use crate::capture_fixtures::blocking::blocking_evidence_with_backend_context;
     use culprit_model::EngineRefusal;
 
@@ -306,9 +357,9 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
             culprit_portable_roster::builtin_roster()
         };
         let budget = CompletedCaptureBudget::default();
+        let engine = if mismatched { engine_ids::MYSQL } else { engine_ids::POSTGRES };
         let worker =
-            AutomaticSynthesis::new_in(Arc::new(IncidentCallerAnalysis { mismatched }), budget, Arc::new(roster))
-                .unwrap();
+            AutomaticSynthesis::new_in(Arc::new(AffectedSession { engine }), budget, Arc::new(roster)).unwrap();
         install(&mut outbox, &worker).await;
 
         let (mut source, mut rows) = blocking_evidence_with_backend_context();
@@ -323,7 +374,12 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
         let TelemetryRecord::Activity(observation) = &mut rows[0] else { panic!("activity") };
         observation.wait = None;
         observation.waiting_on_lock = Some(false);
-        observation.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+        observation.elapsed_ms = Some(culprit_model::Counter::new(420_000));
+        observation.client = Some(culprit_model::plan::ActivityClient {
+            application: Some("nightly-import".into()),
+            user: Some("orders_job".into()),
+            host: Some("worker-7".into()),
+        });
         let native = captured_fixture(&mut outbox, source, rows).await;
         let native_ref = original(&root, &native);
         assert!(matches!(turn(&outbox, &worker).await, SynthesisTurn::Committed { .. }));
@@ -331,14 +387,15 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
         let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
         let [row] = input.rows.as_slice() else { panic!("expected one native input row") };
         let TelemetryRecord::Activity(observation) = &row.row.record else { panic!("activity") };
-        let expected = DerivedCaller::from_activity(observation, &row.reference).unwrap().unwrap();
-        assert_eq!(expected.evidence.capture_ref(), native_ref);
+        let expected = affected(observation, row.reference.clone());
+        assert_eq!(row.reference.capture_ref(), native_ref);
         let at = "2020-01-01T12:00:03Z";
+        let earlier = a_second_earlier(&input.source, &input.parent);
         let observed = observe_diagnostic_activity(
             &input.source,
             &input.parent,
             &[DiagnosticActivityRow { reference: &row.reference, observation }],
-            input.checkpoint.as_ref(),
+            input.checkpoint.as_ref().or(Some(&earlier)),
             &ActivityPolicy::default(),
             at,
         )
@@ -360,15 +417,15 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
 
         let state = turn(&outbox, &worker).await;
         if mismatched {
-            let SynthesisTurn::Failed { primary, code } = state else {
-                panic!("expected a context refusal: {state:?}")
+            let SynthesisTurn::Failed { primary, code, .. } = state else {
+                panic!("expected a refusal of the other engine: {state:?}")
             };
             assert_eq!(primary.capture, diagnostic);
             assert_eq!(code, culprit_model::Error::from(EngineRefusal::InvalidSource).code);
             assert_eq!(counts(&outbox).await, (0, 2, 1, 0));
             assert_eq!(outbox.status(20, None).await.unwrap().captures, 3);
         } else {
-            let SynthesisTurn::Committed { primary, output, queue_retired: true } = state else {
+            let SynthesisTurn::Committed { primary, output, queue_retired: true, .. } = state else {
                 panic!("expected a committed incident: {state:?}")
             };
             assert_eq!(primary.capture, diagnostic);
@@ -382,8 +439,9 @@ async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
                 .unwrap();
             let row: ExportedRecord = serde_json::from_str(&body).unwrap();
             let TelemetryRecord::DerivedIncident(incident) = row.record else { panic!("expected the sealed incident") };
-            assert_eq!(incident.caller.as_ref(), Some(&expected));
-            assert_eq!(incident.affected_queries[0].caller.as_ref(), Some(&expected));
+            let [saved] = incident.case.participants.entries.as_slice() else { panic!("one session") };
+            assert_eq!((&saved.actor, &saved.sightings), (&expected.actor, &expected.sightings));
+            assert_eq!((&saved.client, &saved.statements), (&expected.client, &expected.statements));
         }
     }
 }
@@ -408,7 +466,8 @@ async fn automatic_jobs_pin_committed_originals_survive_restart_and_never_enroll
         "a persisted host policy cannot run with no installed callback"
     );
     install(&mut outbox, &automatic).await;
-    let SynthesisTurn::Committed { primary: actual, output, queue_retired } = turn(&outbox, &automatic).await else {
+    let SynthesisTurn::Committed { primary: actual, output, queue_retired, .. } = turn(&outbox, &automatic).await
+    else {
         panic!()
     };
     assert_eq!(actual, primary);
@@ -576,8 +635,12 @@ async fn archival_releases_derived_pins_and_retires_completed_queue_and_output_m
     let prepared = delivery.prepare(&output.capture.observation_id, contract, vec![]).await.unwrap();
     let derived = stage_and_commit(&store, &owner, Some(&native.manifest().range_id), &prepared).await.unwrap();
     delivery.mark_archived(&derived).await.unwrap();
-    assert!(delivery.evict(&native).await.unwrap());
-    assert_eq!(counts(&outbox).await, (0, 0, 0, 0));
+    // The newest history stays for captures that name statements without their texts. The next one takes its place.
+    assert!(!delivery.evict(&native).await.unwrap());
+    complete(&mut outbox).await;
+    assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    assert!(outbox.delivery().evict(&native).await.unwrap());
+    assert_eq!(counts(&outbox).await, (0, 1, 1, 0), "only the next history is left");
     assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Idle));
     assert!(store.load(&derived.manifest().range_id).await.is_ok());
 }
@@ -594,11 +657,18 @@ async fn captured_fixture(
             from: source.query_history().unwrap().interval.from.clone(),
             until: source.query_history().unwrap().interval.until.clone(),
         },
+        TelemetryCollection::DeadlockHistory => {
+            let read = source.observation.events().unwrap();
+            CollectionSelection::DeadlockHistory { from: read.from.clone(), until: read.until.clone(), after: None }
+        }
         TelemetryCollection::Activity => CollectionSelection::plain_activity(),
         _ => panic!("this fixture uses existing catalog/history/activity readers only"),
     };
-    let request =
-        CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
+    let subject = match &source.target {
+        CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
+        _ => CollectionSubject::Database,
+    };
+    let request = CollectionRequest { subject, selection, budget: CollectionBudget::default() };
     let mut lease = outbox.reserve("fixture", &request).await.unwrap();
     let mut files =
         crate::collector::record_verification::create(lease.directory(), request, lease.identity().clone(), None)
@@ -733,8 +803,103 @@ async fn a_catalog_over_the_allowance_is_named_and_left_out_and_the_smaller_ones
     for attempt in attempts {
         assert_eq!(attempt.context, [original(&root, tables)]);
         let left_out = [newer, older].map(|manifest| original(&root, manifest));
-        assert_eq!(attempt.issues, left_out.map(|capture| SynthesisContextIssue::CatalogOverLimit { capture }));
+        let no_room = Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::NoRoom));
+        assert_eq!(attempt.refused, left_out.clone().map(|capture| (capture, no_room, false)));
+        assert_eq!(attempt.issues, left_out.map(|capture| SynthesisContextIssue::NoRoom { capture }));
     }
+}
+
+#[tokio::test]
+async fn an_analysis_and_the_status_name_a_catalog_that_the_queue_had_no_room_for_until_the_next_one_is_saved() {
+    use crate::capture_fixtures::{
+        index_configuration::{IndexConfigurationCase, index_configuration_evidence},
+        table_temporal::TableTemporalCase,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let observer = automatic(seen.clone(), None);
+    install(&mut outbox, &observer).await;
+    let (tables, rows) = catalog_with_native_incarnation(TableTemporalCase::Partial);
+    let mut history = source();
+    history.target = tables.target.clone();
+    captured_fixture(&mut outbox, tables.clone(), rows.clone()).await;
+    assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    // A third of the queue in one entry is more than all entries together may hold.
+    let grow =
+        "UPDATE synthesis_context_heads SET bytes=(SELECT json_extract(limits_json,'$.max_bytes')/3 FROM metadata)";
+    let grown = outbox.files.run(|| move |files| Ok(files.journal.test_conn().execute(grow, []).unwrap())).await;
+    assert_eq!(grown.unwrap(), 1);
+    let (mut indexes, index_rows) = index_configuration_evidence(IndexConfigurationCase::Mixed);
+    indexes.target = tables.target.clone();
+    let indexes = captured_fixture(&mut outbox, indexes, index_rows).await;
+    let without = captured_fixture(&mut outbox, history.clone(), history_rows(&history)).await;
+    assert_eq!(outbox.status(1, None).await.unwrap().dropped_context, [("fixture".to_owned(), 1)].into());
+    for _ in 0..2 {
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+    let again = captured_fixture(&mut outbox, tables, rows).await;
+    let with = captured_fixture(&mut outbox, history.clone(), history_rows(&history)).await;
+    assert!(outbox.status(1, None).await.unwrap().dropped_context.is_empty());
+    for _ in 0..2 {
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+
+    let seen = seen.lock().unwrap();
+    let analysis = |manifest: &CollectionManifest| {
+        let found = seen.iter().find(|seen| seen.primary.capture == manifest.capture).unwrap();
+        (found.context.clone(), found.issues.clone())
+    };
+    let (context, issues) = analysis(&without);
+    assert_eq!(context, [original(&root, &indexes)]);
+    assert_eq!(issues, [SynthesisContextIssue::CatalogDropped]);
+    assert_eq!(issues[0].derived_issue(), culprit_model::derived_diagnosis::DerivedContextIssue::CatalogDropped);
+    let (context, issues) = analysis(&with);
+    assert_eq!(context, [original(&root, &again), original(&root, &indexes)]);
+    assert!(issues.is_empty(), "{issues:?}");
+}
+
+#[tokio::test]
+async fn compile_counters_are_analyzed_beside_the_newest_query_history_of_their_database_and_say_when_it_had_to_go() {
+    use crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases;
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let observer = automatic(seen.clone(), None);
+    install(&mut outbox, &observer).await;
+    let case = |name| compilation_definition_evidence_cases().into_iter().find(|case| case.name == name).unwrap();
+    let (texts, text_rows) = case("matched").definitions.unwrap();
+    let (other_texts, other_rows) = case("changed_namespace").definitions.unwrap();
+    let (counters, counter_rows) = case("matched").current;
+
+    let older = captured_fixture(&mut outbox, texts.clone(), text_rows.clone()).await;
+    let newest = captured_fixture(&mut outbox, texts, text_rows).await;
+    let other = captured_fixture(&mut outbox, other_texts.clone(), other_rows.clone()).await;
+    let counted = captured_fixture(&mut outbox, counters.clone(), counter_rows.clone()).await;
+    for _ in 0..4 {
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+    // The queue needs the room, and the history leaves for the next one of another database.
+    let grow =
+        "UPDATE synthesis_context_heads SET bytes=(SELECT json_extract(limits_json,'$.max_bytes')/3 FROM metadata)";
+    outbox.files.run(|| move |files| Ok(files.journal.test_conn().execute(grow, []).unwrap())).await.unwrap();
+    captured_fixture(&mut outbox, other_texts, other_rows).await;
+    let counted_again = captured_fixture(&mut outbox, counters, counter_rows).await;
+    for _ in 0..2 {
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+
+    let seen = seen.lock().unwrap();
+    let analysis = |manifest: &CollectionManifest| {
+        let found = seen.iter().find(|seen| seen.primary.capture == manifest.capture).unwrap();
+        (found.context.clone(), found.issues.clone())
+    };
+    let no_catalog = vec![SynthesisContextIssue::CatalogNotRetainedAsOf];
+    assert_eq!(analysis(&counted), (vec![original(&root, &newest)], no_catalog.clone()));
+    for history in [&older, &newest, &other] {
+        assert_eq!(analysis(history), (vec![], no_catalog.clone()), "no other analysis reads these texts");
+    }
+    assert_eq!(analysis(&counted_again), (vec![], vec![SynthesisContextIssue::CatalogDropped]));
 }
 
 #[tokio::test]
@@ -787,11 +952,7 @@ async fn late_canonical_corruption_never_reaches_analysis_or_installs_a_successf
     let observer = automatic(seen.clone(), None);
     install(&mut outbox, &observer).await;
     let primary = complete(&mut outbox).await;
-    let last = primary.files.last().unwrap();
-    let path = root.join("captures").join(&primary.capture.observation_id).join(&last.file);
-    let mut bytes = fs::read(&path).unwrap();
-    bytes.push(b'x');
-    fs::write(path, bytes).unwrap();
+    damage(&root, &primary);
     assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Failed { .. }));
     assert!(seen.lock().unwrap().is_empty());
     assert_eq!(counts(&outbox).await, (0, 1, 0, 0));
@@ -843,7 +1004,9 @@ async fn a_real_pending_diagnostic_follows_exact_native_ancestry_and_missing_arc
     let seen = Arc::new(Mutex::new(vec![]));
     let observer = automatic(seen.clone(), None);
     install(&mut outbox, &observer).await;
-    let actor:ActivityObservation=serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
+    let actor:ActivityObservation=serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"420000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
+    super::super::restored_diagnostics::earlier_poll(&mut outbox, actor.clone(), SourcePartition::Target).await;
+    assert!(turns(&outbox, &observer).await > 0);
     let primary = super::super::eviction::activity(&mut outbox, "2020-01-01T06:00:00Z", Some(actor)).await;
     let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     let native_original = input.parent.clone();
@@ -917,7 +1080,8 @@ async fn automatic_diagnostic_context_is_the_exact_authenticated_original_with_i
     let seen = Arc::new(Mutex::new(vec![]));
     let observer = automatic(seen.clone(), None);
     install(&mut outbox, &observer).await;
-    let actor:ActivityObservation=serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
+    let actor:ActivityObservation=serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"420000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
+    super::super::restored_diagnostics::earlier_poll(&mut outbox, actor.clone(), SourcePartition::Target).await;
     let native = super::super::eviction::activity(&mut outbox, "2020-01-01T06:00:00Z", Some(actor)).await;
     let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     let diagnostic = outbox
@@ -927,9 +1091,7 @@ async fn automatic_diagnostic_context_is_the_exact_authenticated_original_with_i
         )
         .await
         .unwrap();
-    for _ in 0..2 {
-        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
-    }
+    turns(&outbox, &observer).await;
     let seen = seen.lock().unwrap();
     let diagnostic = seen.iter().find(|entry| entry.primary.capture == diagnostic).unwrap();
     assert_eq!(diagnostic.context, vec![original(&root, &native)]);
@@ -951,7 +1113,7 @@ impl Synthesizer for HeldAnalysis {
     fn rules_version(&self) -> &str {
         self.ordinary.rules_version()
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         self.entered.lock().unwrap().take().unwrap().send(()).unwrap();
         let (mutex, ready) = self.release.as_ref();
         let mut released = mutex.lock().unwrap();
@@ -1025,10 +1187,25 @@ async fn malformed_terminal_health_cannot_be_reported_as_an_empty_healthy_queue(
     assert!(outbox.delivery().synthesis_backlog(operation.handle(), ()).await.is_err());
 }
 
+pub(in crate::collector) mod answers;
+mod broken_entries;
+mod counter_incidents;
+mod failed_without_a_lock;
 mod failures;
+mod held_up_hour;
+mod hours;
 mod informational;
+pub(in crate::collector) mod later_history;
+mod machines;
+mod no_room;
+mod out_of_time;
 
 mod points;
+mod refused_context;
+mod replication_series;
+mod rules_versions;
+mod statement_incidents;
+mod unchanged;
 
 #[tokio::test]
 async fn backfill_cursor_jobs_and_pins_commit_together_in_capture_order_across_epochs() {

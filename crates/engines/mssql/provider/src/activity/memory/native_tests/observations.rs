@@ -139,8 +139,9 @@ pub(super) async fn capture(
                 &layout,
                 IdentityDetail::Endpoint,
                 frame.context.request_page_server_read_capability,
+                super::super::sql::Described::Everybody,
             ),
-            selectors: super::super::super::selectors(frame.activity(), &targets, false)?,
+            selectors: frame.activity().text_selectors(&targets, 16 * 1024)?,
         };
         reader.enrich_memory(&mut frame).await?;
         let context = reader.verify_memory_context(&frame.owner).await?;

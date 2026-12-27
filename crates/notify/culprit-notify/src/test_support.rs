@@ -1,7 +1,20 @@
 //! Deterministic in-memory credential fixture for offline notification sink unit tests.
+use crate::{AlertedStatement, CaseStatement};
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
-use culprit_model::{Error, Result, Secret};
+use culprit_model::{
+    Error, Result, Secret,
+    derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus},
+};
 use std::{collections::BTreeMap, sync::Arc};
+
+/// The statement of a case that has proven it.
+pub fn responsible(sql: &str) -> AlertedStatement {
+    AlertedStatement::Case(CaseStatement {
+        sql: sql.into(),
+        kind: AnsweredStatementKind::Responsible,
+        status: DerivedAttributionStatus::StatementConfirmed,
+    })
+}
 
 /// In-memory `CredentialResolver` serving static fixture secrets by profile name.
 #[derive(Default)]

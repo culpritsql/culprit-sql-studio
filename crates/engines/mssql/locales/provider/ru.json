@@ -7,6 +7,7 @@
       "provider.mssql.connect.redirect_invalid_target": "910a6254330787d17e46afc6e483dbc5dbc20a1e7690f66758c437cd4bf5b85a",
       "provider.mssql.connect.redirect_refused": "d2ed793b3b563771b30def94de4035edc85a6d70e043eaa57f77ed1de51d45dc",
       "provider.mssql.connect.redirect_requires_readonly": "f2299928921940667b11e6f06aef5a0be89fc1c0e3976030fd1e922851e68eea",
+      "provider.mssql.deadlocks.configured_file_unavailable": "b7722386d203f3d542c41fd2207d21b4b8320ea5949f23f03a0ba9cb2d031220",
       "provider.mssql.error.object_reference.hint": "7e0a0ed7f744d836fa53b9895784bf55a635aea1ffeaa3cb17e30f6658aa3db8",
       "provider.mssql.error.redirected_twice": "e43627ab10ca4e56cbb031d98dddfccaed552138d112b33ffe412430addd4986",
       "provider.mssql.error.timeout": "5f9554907e0dc2637ec26c22cca0beaf3758cde769969d8751e4e9138e96d367",
@@ -18,9 +19,11 @@
       "provider.mssql.source.configured_log_rates": "af55865d9977648f34dc297610756d970a42866d123431247bb0519ca80230d5",
       "provider.mssql.source.full_text_populations": "a71d44e1207deec661a1b5cad2386393a26519d108a89376b94bb17c5ddc454a",
       "provider.mssql.source.geo_replication_links": "1e3590fd110a873107f9e9cf42b37694df0733616128b195b4ee31348d70ae19",
+      "provider.mssql.source.index_usage": "edd7cd43331825f1dc935f7af9e734c0bd70e6eb18fa44919db9c3713a2e3ba3",
       "provider.mssql.source.managed_instance_resources": "d06b39d8e1ff633ea1f1fcaf93ca0a9fd2b8c9fa882145d9f6dd191b52b84b8a",
       "provider.mssql.source.memory_clerks": "013a9eabd51c305806db0703bbc1b85a9305461c7ff6ae96ecd6e8c6cfb7aa35",
       "provider.mssql.source.pool_governance_settings": "1dc2a4c184694fff9f906c95f41d8dee4894eb672520eb6607eed1949aec8cc4",
+      "provider.mssql.source.sessions": "c33687aafb2b1b9f63ccd3bc7d991529776f726f731196340dcb5449c9d156a5",
       "provider.mssql.source.table_memory": "92c677de8582fc0c1e5780c02136b06a17e837cf167b2d0f0e31ea601bb21ccd",
       "provider.mssql.source.tempdb_metadata_memory": "2e8c6ddd1308258d40f4bc456c5795b42369b54da1537ef80e6affc960242934"
     }
@@ -31,6 +34,7 @@
   "provider.mssql.connect.redirect_invalid_target": "Перенаправление SQL Server на недопустимый целевой узел отклонено",
   "provider.mssql.connect.redirect_refused": "Перенаправление со шлюза Azure SQL на внешний узел отклонено",
   "provider.mssql.connect.redirect_requires_readonly": "Перенаправление SQL Server отклонено, так как это подключение не запрашивало намерение только для чтения",
+  "provider.mssql.deadlocks.configured_file_unavailable": "Culprit не удалось прочитать файл событий сеанса system_health в SQL Server. Нужен один файл, указанный в сеансе только по имени или по полному пути.",
   "provider.mssql.error.object_reference.hint": "Проверьте имя и базу данных указанного объекта.",
   "provider.mssql.error.redirected_twice": "SQL Server дважды перенаправил подключение",
   "provider.mssql.error.timeout": "SQL Server не ответил вовремя",
@@ -42,9 +46,11 @@
   "provider.mssql.source.configured_log_rates": "Настроенные ограничения скорости записи в журнал транзакций из sys.dm_user_db_resource_governance.",
   "provider.mssql.source.full_text_populations": "Метаданные выбранных собственных полнотекстовых заполнений.",
   "provider.mssql.source.geo_replication_links": "sys.dm_geo_replication_link_status (связи георепликации)",
+  "provider.mssql.source.index_usage": "счётчики использования индексов",
   "provider.mssql.source.managed_instance_resources": "Собственная история ресурсов Azure SQL Managed Instance.",
   "provider.mssql.source.memory_clerks": "распределение памяти ядра СУБД по компонентам",
   "provider.mssql.source.pool_governance_settings": "Текущие собственные настройки пользовательского пула ресурсов через проверенного участника",
+  "provider.mssql.source.sessions": "подключённые сеансы и то, что они выполняют",
   "provider.mssql.source.table_memory": "Текущий выделенный и используемый объём памяти для одной выбранной таблицы, оптимизированной для памяти, и её индексов.",
   "provider.mssql.source.tempdb_metadata_memory": "функция размещения метаданных tempdb в памяти и её потребители"
 }

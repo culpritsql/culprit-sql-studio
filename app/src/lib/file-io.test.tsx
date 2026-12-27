@@ -34,6 +34,16 @@ test("the storage panel says what the report says, whatever the files would aver
   expect(evidence).not.toContain("beyond-lead");
 });
 
+test("the storage panel says how many files it doesn't show", () => {
+  const files = Array.from({ length: 13 }, (_, n) => file(`file-${n}`));
+  const panel = (props: object) => renderToStaticMarkup(createElement(StorageLatency, { files, engine: "mssql", report: reportSaying("Said."), ...props }));
+  const said = (shown: number, total: number) => t("ui.beyond_time.storage.shown", { shown: String(shown), total: String(total) });
+  expect(panel({})).toContain(said(12, 13));
+  expect(panel({ compact: true })).toContain(said(8, 13));
+  expect(panel({ unlisted: [{ files: 2, total: file("") }, { files: 3, total: file("", { kind: "log" }) }] })).toContain(said(12, 18));
+  expect(panel({ files: files.slice(0, 12) })).not.toContain("Showing");
+});
+
 test("a storage row's identity includes the full native context", () => {
   const write = file("log", { kind: "log", writes: 1000, write_ms: 2000 });
   const flush = { ...write, write_operation: "flush" as const };
@@ -104,4 +114,19 @@ test("a storage table states the accounting most files share once and names only
   const markup = renderToStaticMarkup(createElement(StorageLatency, { files, engine: "mssql", report: reportSaying("One sentence.") }));
   expect(markup.split(ioContext(plain)).length - 1).toBe(1);
   expect(markup).toContain(ioContext(cache));
+});
+
+test("a storage table that shows only some files says how many there are", () => {
+  const files = (length: number) => Array.from({ length }, (_, index) => file(`file-${index}`));
+  const markup = (length: number, compact: boolean) =>
+    renderToStaticMarkup(createElement(StorageLatency, { files: files(length), engine: "mssql", report: reportSaying("One sentence."), compact }));
+  for (const [compact, room] of [[false, 12], [true, 8]] as const) {
+    const cut = markup(room + 1, compact);
+    expect(cut).toContain(t("ui.beyond_time.storage.shown", { shown: String(room), total: String(room + 1) }));
+    expect(cut).toContain(`file-${room - 1}<`);
+    expect(cut).not.toContain(`file-${room}<`);
+    const whole = markup(room, compact);
+    expect(whole).toContain(`file-${room - 1}<`);
+    expect(whole).not.toContain("Showing");
+  }
 });

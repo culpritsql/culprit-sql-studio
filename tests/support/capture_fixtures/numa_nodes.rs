@@ -1,6 +1,6 @@
 //! Controlled original node populations for source-free conformance, never native/production-cost proof.
 
-use super::{CollectionDescription, SnapshotDataset, SourceObservation, TelemetryRecord, numa_node_header_is_valid};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
 use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::NumaNodeCase;
@@ -10,10 +10,10 @@ use culprit_model::{
     native_counters::{NativeCounterSample, NativeCounterSet},
     runtime_measurement::MeasurementValue,
 };
-use culprit_mssql::resources::numa_nodes::NumaNodeRead;
 use culprit_mssql::resources::{
     native_fields::MssqlNativeFieldKind,
-    numa_nodes::{MSSQL_NUMA_NODES_SOURCE, MssqlNumaNodePoint},
+    numa_nodes::{MSSQL_NUMA_NODES_SOURCE, MssqlNumaNodePoint, NumaNodeRead},
+    processor_capture::ProcessorRead,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::instance::MssqlNumaNodeKind;
@@ -107,7 +107,7 @@ pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<Tel
     header.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes));
     header.sources = sources;
     header.records = rows.len() as u32;
-    assert!(numa_node_header_is_valid(&source));
+    assert!(ProcessorRead::NumaNodes.matches_source(&source));
     assert!(source.partition_is_consistent());
     (source, rows)
 }

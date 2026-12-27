@@ -4,7 +4,7 @@ use super::super::log::{
 };
 use super::NativeLogProblem;
 use culprit_model::{
-    ClientName, Deadlock, GrammarProfile, Result,
+    ClientName, Deadlock, Digest, GrammarProfile, Result,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     sql::redact_sql_for_grammar,
 };
@@ -158,6 +158,7 @@ fn safe_graph(graph: Deadlock, redact_statement: impl Fn(&str) -> Option<String>
         });
     }
     Ok(PostgresLogDeadlock {
+        id: Digest::parse(&graph.id)?,
         processes: graph
             .processes
             .into_iter()
@@ -253,6 +254,7 @@ pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRe
                     context: context.as_deref(),
                     reporter: process_id.as_deref(),
                     statement: statement.as_deref(),
+                    logged_at: &timestamp,
                     at: PostgresLogFailureObservation::qualified_timestamp(&timestamp),
                 },
             )

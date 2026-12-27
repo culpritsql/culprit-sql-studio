@@ -7,7 +7,7 @@ use crate::{
     request_work::memory::ExecutionGrantState,
     test_support::{page_waits, request_memory},
 };
-use culprit_model::{MeasurementScope, SourceOutcome, SourceState, StateSourceCoverage, plan::DefinitionPayload};
+use culprit_model::{MeasurementScope, StateSourceCoverage, plan::DefinitionPayload};
 use culprit_mssql_portable::PROFILE;
 use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{
@@ -77,6 +77,28 @@ fn the_single_row_of_the_version_store_fits_any_key() {
     assert!(fact.valid_sample_from("version store") && fact.matches_sample_key("any"));
     store.available_columns.clear();
     assert!(!Fact::MssqlPersistentVersionStore(Box::new(store)).valid_sample_from("version store"));
+}
+
+/// A read names its row of space itself: a filegroup, the log, or tempdb.
+#[test]
+fn a_row_of_space_fits_any_key_and_only_the_read_of_its_population() {
+    use crate::pressure_checks::allocation::{FILE_CAPACITY_SOURCE, LOG_CAPACITY_SOURCE};
+    let mut space = rows::space();
+    let fact = Fact::OperationalSpace(Box::new(space.clone()));
+    assert!(fact.is_named_by_its_read() && fact.matches_sample_key("filegroup:1"));
+    assert!(fact.valid_sample_from(FILE_CAPACITY_SOURCE) && !fact.valid_sample_from(LOG_CAPACITY_SOURCE));
+    assert_eq!(fact.sample_scope(), MeasurementScope::Database);
+    assert!(matches!(fact.snapshot_disposition(), FactShareDisposition::OutsideSnapshot));
+    space.observed_at.clear();
+    assert!(!Fact::OperationalSpace(Box::new(space)).valid_sample_from(FILE_CAPACITY_SOURCE), "read at no time");
+}
+
+/// Everything else has one key, which its values give.
+#[test]
+fn a_sample_with_its_own_key_is_not_named_by_its_read() {
+    for rows::Row { fact, .. } in rows::all() {
+        assert!(!fact.is_named_by_its_read(), "{fact:?}");
+    }
 }
 
 #[test]
@@ -241,20 +263,7 @@ fn a_saved_read_holds_each_of_its_own_rows_once() {
 }
 
 #[test]
-fn a_section_starts_with_a_measurement_or_with_what_its_read_said() {
-    let outcome = |source: &str| SourceOutcome {
-        source: culprit_model::SourceId::parse(source).unwrap(),
-        state: SourceState::Unavailable,
-        reason: None,
-    };
-    let instance = outcome(crate::resources::instance::INSTANCE_RESOURCES_SOURCE);
-    let schedulers = outcome(crate::read_sources::resources::SCHEDULERS.id);
-    let other = outcome("sessions");
-    let starts = snapshot::has_instance_resource_sources;
-    assert!(starts(true, false, &[]) && starts(false, true, &[]));
-    assert!(starts(false, false, &[other.clone(), instance]) && starts(false, false, &[schedulers]));
-    assert!(!starts(false, false, &[other]) && !starts(false, false, &[]));
-
+fn the_change_captures_of_a_scan_need_one_saved_read() {
     assert!(snapshot::change_capture_has_originals(1, 0) && snapshot::change_capture_has_originals(0, 1));
     assert!(!snapshot::change_capture_has_originals(0, 0));
 }

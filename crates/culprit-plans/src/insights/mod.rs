@@ -14,8 +14,8 @@ use culprit_model::EngineId;
 use culprit_model::Severity;
 use culprit_model::format;
 use culprit_model::plan::{
-    INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, PlanKind, PlanNode, PlanPurpose, PlanWarning,
-    PortablePlan as Plan,
+    INDEX_KEEPS_AT_MOST, InsightDraft, MISESTIMATE_FACTOR, NodeKind, PlanKind, PlanNode, PlanPurpose, PlanWarning,
+    PortablePlan as Plan, SCAN_ROWS,
 };
 use culprit_model::sql::clean_identifier;
 use culprit_model::{
@@ -31,11 +31,8 @@ mod index;
 mod index_parent;
 pub use index_parent::original_indexed_view_input;
 mod parallelism;
-mod parameters;
 pub mod predicates;
 mod query;
-mod relational_inputs;
-mod relational_loops;
 pub use culprit_model::plan::{PlanRunContext, PlanRunTimes};
 mod statistics;
 
@@ -45,7 +42,6 @@ pub use catalog::{
 };
 use index::*;
 use parallelism::*;
-pub(crate) use parameters::{LookupReadComparison, lookup_read_comparison};
 use predicates::*;
 use query::*;
 use statistics::*;
@@ -67,10 +63,6 @@ pub fn table_gone(plan: &Plan, insight: &PlanInsight) -> Option<String> {
 /// Rows of the lookups/loops a rule needs before it's worth saying anything.
 const MANY_RUNS: f64 = 1_000.0;
 const MANY_LOOPS: f64 = 10_000.0;
-
-/// The materiality gate (`Draft::finish`): an insight is more than Low only when the operators it is about handle at
-/// least this many rows (`MANY_ROWS`) in a plan that does real work (`MATERIAL_MS`).
-const MANY_ROWS: f64 = 10_000.0;
 
 /// The note on a plan that updates optimizer statistics: no query advice applies to it.
 fn statistics_note() -> ReportText {
@@ -140,9 +132,19 @@ fn annotation_for(input: PlanInput<'_>) -> PlanInsights {
     PlanInsights { scan_context: Some(false), items: insights_in(input), note: coverage_note_in(input) }
 }
 
-/// Transitional saved entry retained for callers still moving to checked inputs.
+/// What this plan can't show, and which run it was made from. Transitional saved entry retained for callers still moving
+/// to checked inputs.
 #[doc(hidden)]
 pub fn coverage_note_in(input: PlanInput<'_>) -> Option<ReportText> {
+    let facts = input.wire().facts();
+    let stops =
+        facts.sample_limit_rows.map(|rows| message!("insight.note.sample_limit", rows = MessageValue::Count(rows)));
+    let sample = facts.sample_source.map(|source| source.message());
+    let known = uncovered(input).map(ReportText::into_message);
+    known.into_iter().chain(sample).chain(stops).reduce(Message::append_paragraph).map(Into::into)
+}
+
+fn uncovered(input: PlanInput<'_>) -> Option<ReportText> {
     let plan = input.wire();
     // A generic plan first needs a representative execution, independent of statement purpose.
     if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
@@ -177,7 +179,7 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
         return Vec::new();
     }
     let cx = Cx::from_input(input);
-    let rules: &[fn(&Cx) -> Vec<Draft>] = &[
+    let rules: &[fn(&Cx) -> Vec<InsightDraft>] = &[
         growth::deep_pagination,
         scan_filter,
         non_sargable,
@@ -186,7 +188,6 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
         parallel_skew,
         spill,
         misestimate,
-        parameters::context,
         nested_loops,
         big_sort,
         no_join_predicate,
@@ -202,7 +203,7 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
             {
                 continue;
             }
-            let mut insight = d.finish(&cx);
+            let mut insight = d.finish(cx.plan, &cx.input.policy());
             // An index for a table that is gone: nothing to create, whatever the plan read.
             if let Some(table) = table_gone_label(cx.plan, &insight, cx.input.policy()) {
                 insight.fix = culprit_model::message!("insight.table_gone.fix", table = table).into();
@@ -219,7 +220,7 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
 /// Whether an insight advises an index, a rewrite or statistics for nothing but the engine's own objects: a monitoring
 /// query's plan reads the catalog, whose tables and views no one can index, rewrite or analyze. Its objects are those
 /// of the operators it is about, or of everything below one that reads none (a sort, a join, the whole plan).
-fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
+fn on_system_objects(cx: &Cx, d: &InsightDraft) -> bool {
     if !matches!(d.area, InsightArea::Index | InsightArea::Query | InsightArea::Statistics) {
         return false;
     }
@@ -279,8 +280,7 @@ pub fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
     if input.is_system_object(object) || (!is_qualified_node(input.policy().plan, n) && reads_only_the_catalog(input)) {
         return false;
     }
-    let bar = culprit_model::plan::SCAN_ROWS;
-    n.table_rows.is_some_and(|rows| rows >= bar) || n.rows_read_total().is_some_and(|rows| rows >= bar)
+    n.table_rows.is_some_and(|rows| rows >= SCAN_ROWS) || n.rows_read_total().is_some_and(|rows| rows >= SCAN_ROWS)
 }
 
 // ── context ──────────────────────────────────────────────────────────────────────────────────────
@@ -294,8 +294,6 @@ struct Cx<'a> {
     node_ids_unique: bool,
     parent: HashMap<u32, &'a PlanNode>,
     total: f64,
-    /// Whether the plan does real work (see `MATERIAL_MS`).
-    material: bool,
     /// Whether the plan can state cost shares for unguessed steps.
     states_shares: bool,
     /// Steps whose cost rests on a default guess for a parameter ([`Plan::guesses`]).
@@ -315,8 +313,7 @@ impl<'a> Cx<'a> {
         // Under a Postgres Limit, children's costs assume they run to completion and add up to more than the root's.
         let own: f64 = nodes.iter().map(|n| n.self_cost).sum();
         let total = plan.total_cost.max(plan.root.subtree_cost).max(own);
-        let material = input.does_real_work();
-        let states_shares = plan.weighed() && material && input.uncosted_steps().is_empty();
+        let states_shares = input.states_shares();
         let guessed = plan.guesses().into_iter().map(|(id, _)| id).collect();
         Cx {
             input,
@@ -327,7 +324,6 @@ impl<'a> Cx<'a> {
             node_ids_unique: plan.root.has_unique_node_ids(),
             parent,
             total: if total > 0.0 { total } else { 1.0 },
-            material,
             states_shares,
             guessed,
         }
@@ -374,103 +370,6 @@ impl<'a> Cx<'a> {
 
     fn statement(&self) -> String {
         self.plan.statement.clone().unwrap_or_default().to_ascii_lowercase()
-    }
-}
-
-struct Draft {
-    rule: culprit_model::plan::PlanRuleId,
-    area: InsightArea,
-    floor: Severity,
-    cap: Severity,
-    impact: f64,
-    nodes: Vec<u32>,
-    index_hint: Option<culprit_model::plan::PlanIndexHint>,
-    /// Exact original node selected as an objectless operator’s index-advice subject.
-    index_subject_node: Option<u32>,
-    /// The insight is about everything below its first operator (the whole plan, a parallel branch): the materiality
-    /// gate counts the rows of the busiest operator there.
-    subtree: bool,
-    /// Time the problem itself measurably costs (compiling, JIT, waiting for memory): the gate weighs that instead of
-    /// rows.
-    cost_ms: Option<f64>,
-    /// `impact` is the rule's weight, not a share (see [`PlanInsight::fixed_weight`]).
-    fixed_weight: bool,
-    title: Message,
-    detail: Message,
-    fix: Message,
-    fix_sql: Option<culprit_model::AdviceSql>,
-    verify: Message,
-}
-
-impl Draft {
-    fn new(rule: culprit_model::plan::PlanRuleId, area: InsightArea, impact: f64, nodes: Vec<u32>) -> Draft {
-        Draft {
-            rule,
-            area,
-            floor: Severity::Low,
-            cap: Severity::High,
-            impact,
-            nodes,
-            index_hint: None,
-            index_subject_node: None,
-            subtree: false,
-            cost_ms: None,
-            fixed_weight: false,
-            title: Message::from(""),
-            detail: Message::from(""),
-            fix: Message::from(""),
-            fix_sql: None,
-            verify: Message::from(""),
-        }
-    }
-
-    /// Severity from the share of the plan's work, within the rule's floor and cap, then the one materiality gate: at
-    /// most Low unless the problem costs real work (`MANY_ROWS` rows in a material plan, or `MATERIAL_MS` of its own),
-    /// so no floor lifts a cheap plan's quirk.
-    fn finish(self, cx: &Cx) -> PlanInsight {
-        let by_impact = if self.fixed_weight {
-            Severity::Low
-        } else if self.impact >= 0.3 {
-            Severity::High
-        } else if self.impact >= 0.08 {
-            Severity::Medium
-        } else {
-            Severity::Low
-        };
-        let mut severity = by_impact.max(self.floor).min(self.cap);
-        if !self.material(cx) {
-            severity = severity.min(Severity::Low);
-        }
-        PlanInsight {
-            scan_context: Some(false),
-            rule: self.rule,
-            area: self.area,
-            severity,
-            impact: (self.impact * 1000.0).round() / 1000.0,
-            fixed_weight: self.fixed_weight,
-            nodes: self.nodes,
-            index_hint: self.index_hint,
-            title: self.title.into(),
-            detail: self.detail.into(),
-            fix: self.fix.into(),
-            fix_sql: self.fix_sql,
-            verify: self.verify.into(),
-        }
-    }
-
-    fn material(&self, cx: &Cx) -> bool {
-        if let Some(ms) = self.cost_ms {
-            return ms >= MATERIAL_MS;
-        }
-        let mut involved: Vec<&PlanNode> = Vec::new();
-        for n in self.nodes.iter().filter_map(|id| cx.node(*id)) {
-            if self.subtree {
-                n.walk(&mut involved);
-            } else {
-                involved.push(n);
-            }
-        }
-        cx.material && involved.into_iter().map(handled).fold(0.0, f64::max) >= MANY_ROWS
     }
 }
 
@@ -626,43 +525,7 @@ pub fn working_step_in(input: PlanInput<'_>) -> Option<&PlanNode> {
     input.wire().hottest().filter(|_| input.does_real_work())
 }
 
-/// The statement's measured run time, when the plan has one.
-fn elapsed_ms(plan: &Plan) -> Option<f64> {
-    plan.facts()
-        .elapsed_ms
-        .or_else(|| plan.root.act_time_ms.filter(|_| plan.kind == PlanKind::Actual))
-        .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || culprit_model::plan::self_times(plan).is_some()))
-}
-
-/// A scoped native leaf can interpret only evidence belonging to its plan's owner.
-fn owns_native_evidence(
-    input: PlanInput<'_>,
-    evidence: &impl culprit_model::EngineOwners<culprit_model::EngineId>,
-) -> bool {
-    culprit_model::OwnerVisitor::walk(evidence, &mut |id| *id == input.id()).is_ok()
-}
-
-/// Rows an operator handles: what it reads, returns, or takes from its inputs.
-fn handled(n: &PlanNode) -> f64 {
-    n.children.iter().map(rows_out).fold(rows_read(n).max(rows_out(n)), f64::max)
-}
-
 // ── helpers ──────────────────────────────────────────────────────────────────────────────────────
-
-/// Rows an operator hands to its parent across all its executions.
-fn rows_out(n: &PlanNode) -> f64 {
-    n.act_rows.unwrap_or_else(|| n.est_rows_total())
-}
-
-/// Rows an operator read (see `PlanNode::rows_read_total`), else what it returned.
-fn rows_read(n: &PlanNode) -> f64 {
-    n.rows_read_total().unwrap_or_else(|| rows_out(n))
-}
-
-/// `shop.orders` → "shop.orders"; falls back to the operator name.
-fn what_for_grammar(policy: PlanPolicy, n: &PlanNode) -> String {
-    actionable_object_for_grammar(policy, n).unwrap_or_else(|| n.op.clone())
-}
 
 fn actionable_relation<'a>(
     policy: &culprit_model::PlanProfile,
@@ -791,20 +654,6 @@ fn table_leaf(table: &str) -> String {
         .unwrap_or_else(|| clean_identifier(table))
 }
 
-/// A native classification can establish kind. A variable/temporary-shaped identifier without classification can
-/// only withhold advice that requires a persistent table; it cannot establish a local table variable or TVP.
-pub fn relational_input_kind(n: &PlanNode) -> Option<culprit_model::plan::RelationalInputKind> {
-    n.facts().relational_input.map(|input| input.qualified_kind()).or_else(|| {
-        n.names
-            .relation
-            .as_ref()
-            .map(|relation| relation.relation.as_str().to_owned())
-            .or_else(|| n.object.as_deref().map(table_leaf))
-            .filter(|name| name.starts_with(['@', '#']))
-            .map(|_| culprit_model::plan::RelationalInputKind::Unknown)
-    })
-}
-
 /// A spill smaller than this is at most Low: it costs little next to the work around it.
 const SPILL_MATERIAL_BYTES: f64 = 1024.0 * 1024.0;
 
@@ -842,9 +691,12 @@ pub(crate) fn with_owner<
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::Properties;
-    use culprit_model::plan::PlanKind;
+    mod access;
+    mod memory;
+
+    use culprit_model::plan::{PlanFacts, PlanKind, PlanSampleSource};
     use culprit_model::profile::PlanProfile;
+    use culprit_model::{PlanQueryWork, Properties};
 
     use super::*;
 
@@ -880,27 +732,113 @@ mod tests {
 
     /// The plan of an engine that infers joins without a condition and states when a plan is cheap.
     fn with_input<T>(root: PlanNode, ask: impl FnOnce(PlanInput<'_>) -> T) -> T {
-        let policy = crate::redact::test_plan_policy();
+        with_facts(root, PlanFacts::default(), ask)
+    }
+
+    fn with_facts<T>(root: PlanNode, facts: PlanFacts, ask: impl FnOnce(PlanInput<'_>) -> T) -> T {
         let profile = PlanProfile {
             plan_work_threshold: |_| Some(1_000.0),
             nested_loop_conditions_support_cross_join_inference: true,
-            ..*policy.plan
+            ..*crate::redact::test_plan_policy().plan
         };
-        let plan = Plan {
-            engine: policy.id.clone(),
+        let plan = Plan { facts, ..plan_of(PlanKind::Estimated, root) };
+        ask(PlanInput::for_policy(&plan, policy_of(profile)).unwrap())
+    }
+
+    fn plan_of(kind: PlanKind, root: PlanNode) -> Plan {
+        Plan {
+            engine: crate::redact::test_plan_policy().id.clone(),
             statement: None,
-            kind: PlanKind::Estimated,
+            kind,
             total_cost: 1.0,
             root,
             warnings: Vec::new(),
             index_hints: Vec::new(),
             props: Properties::new(),
-            facts: Default::default(),
+            facts: PlanFacts::default(),
             raw: None,
             insights: None,
             view: None,
+        }
+    }
+
+    fn policy_of(profile: PlanProfile) -> PlanPolicy {
+        PlanPolicy { plan: Box::leak(Box::new(profile)), ..crate::redact::test_plan_policy() }
+    }
+
+    /// The weight is Model's. Here it meets an engine's limit for real work: a cost of 1,000.
+    #[test]
+    fn a_finding_is_low_unless_its_steps_handle_many_rows_or_it_costs_time_itself() {
+        let weighed = |cost: f64, change: fn(&mut InsightDraft)| {
+            let scan = step(3, "Table scan", NodeKind::Scan, Some(20_000.0), Vec::new());
+            let filter = step(2, "Filter", NodeKind::Other, Some(5.0), vec![scan]);
+            let mut root = step(1, "Limit", NodeKind::Other, Some(1.0), vec![filter]);
+            root.subtree_cost = cost;
+            with_input(root, |plan| {
+                let mut draft = InsightDraft::new(PortablePlanRule::BigSort.id(), InsightArea::Query, 0.5, vec![1]);
+                change(&mut draft);
+                draft.finish(plan.wire(), &plan.policy()).severity
+            })
         };
-        ask(PlanInput::for_policy(&plan, PlanPolicy { plan: Box::leak(Box::new(profile)), ..policy }).unwrap())
+        assert_eq!(weighed(1_000.0, |_| ()), Severity::Low, "its own step and its input have five rows");
+        assert_eq!(weighed(1_000.0, |draft| draft.subtree = true), Severity::High);
+        assert_eq!(weighed(1_000.0, |draft| draft.nodes = vec![2]), Severity::High, "it takes 20,000 rows");
+        assert_eq!(weighed(999.0, |draft| draft.nodes = vec![2]), Severity::Low, "a cheap plan");
+        assert_eq!(weighed(999.0, |draft| draft.cost_ms = Some(10.0)), Severity::High);
+        assert_eq!(weighed(1_000.0, |draft| (draft.nodes, draft.cost_ms) = (vec![2], Some(9.0))), Severity::Low);
+    }
+
+    fn reads(id: u32, object: &str, expected: f64, rows: f64, runs: f64) -> PlanNode {
+        let mut scan = step(id, "Table scan", NodeKind::Scan, Some(expected), Vec::new());
+        scan.object = Some(object.into());
+        (scan.act_rows, scan.act_executions, scan.est_executions) = (Some(rows), Some(runs), runs);
+        scan
+    }
+
+    #[test]
+    fn a_loop_that_the_engine_judges_itself_gets_no_second_verdict() {
+        static JUDGED: PlanQueryWork = PlanQueryWork { judges_loop: Some(|_| true), ..PlanQueryWork::NONE };
+        let outer = reads(2, "orders", 10.0, 20_000.0, 1.0);
+        let inner = reads(3, "items", 1.0, 20_000.0, 20_000.0);
+        let join = step(1, "Nested loop", NodeKind::Join, Some(20_000.0), vec![outer, inner]);
+        let plan = plan_of(PlanKind::Actual, join);
+        let loops = |query_work| {
+            let profile = PlanProfile { query_work, ..*crate::redact::test_plan_policy().plan };
+            let found = insights_in(PlanInput::for_policy(&plan, policy_of(profile)).unwrap());
+            found.iter().filter(|insight| insight.rule == PortablePlanRule::NestedLoops.id()).count()
+        };
+        assert_eq!((loops(&PlanQueryWork::NONE), loops(&JUDGED)), (1, 0));
+    }
+
+    #[test]
+    fn the_engine_judges_two_runs_only_with_the_same_statement_and_inputs() {
+        use crate::plan_compare::{NativeRuntimeInputPair, NativeRuntimeInputRelation::*, compare_native_pair_in};
+        use culprit_model::plan::{CompareNativeInputs, NoNativePlanFacts, RuntimeInputs, SameInputFinding};
+        let run = |kind, statement: &str| Plan {
+            statement: Some(statement.into()),
+            ..plan_of(kind, reads(1, "orders", 1.0, 1.0, 1.0))
+        };
+        let actual = run(PlanKind::Actual, "SELECT 1");
+        let judged = |other: &Plan, compare: CompareNativeInputs<NoNativePlanFacts>| {
+            let inputs = RuntimeInputs {
+                compare,
+                judge_same: |[(_, a), (_, b)]| {
+                    let title = format!("{a} read more than {b}");
+                    Some(SameInputFinding { title, detail: "Its lookups did.".into(), steps: [3, 7] })
+                },
+            };
+            let pair = NativeRuntimeInputPair::new(&inputs, (&actual, None), (other, None));
+            let [a, b] =
+                [&actual, other].map(|plan| PlanInput::for_policy(plan, crate::redact::test_plan_policy()).unwrap());
+            let diff = compare_native_pair_in(pair, a, b, "cached", "fresh", Default::default()).unwrap();
+            let found = diff.scenarios.into_iter().find(|found| found.title == "cached read more than fresh");
+            found.map(|found| (found.a, found.b))
+        };
+        let same = run(PlanKind::Actual, "SELECT 1");
+        assert_eq!(judged(&same, |_, _| Same), Some((Some(3), Some(7))));
+        assert_eq!((judged(&same, |_, _| Different), judged(&same, |_, _| Unavailable)), (None, None));
+        assert_eq!(judged(&run(PlanKind::Actual, "SELECT 2"), |_, _| Same), None);
+        assert_eq!(judged(&run(PlanKind::Estimated, "SELECT 1"), |_, _| Same), None);
     }
 
     fn runs(rows: Option<f64>, reads: f64) -> PlanRunContext {
@@ -913,6 +851,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_plan_says_which_run_it_was_made_from_and_where_that_run_stops() {
+        let note = |facts: PlanFacts| {
+            with_facts(step(1, "Table scan", NodeKind::Scan, Some(5.0), Vec::new()), facts, coverage_note_in)
+        };
+        let sampled = |rows| PlanFacts {
+            sample_source: Some(PlanSampleSource::History),
+            sample_limit_rows: rows,
+            ..Default::default()
+        };
+        let source = "Planned from the latest run in performance_schema's statement history.";
+        let stops = "The sampled run has a LIMIT of 50, so a small result says nothing about how many rows the filter \
+                     matches.";
+        assert_eq!(note(PlanFacts::default()), None);
+        assert_eq!(note(sampled(None)).as_deref(), Some(source));
+        assert_eq!(note(sampled(Some(50.0))).as_deref(), Some(format!("{source} {stops}").as_str()));
+
+        // What the plan can't show comes first, and nothing of it is lost.
+        let generic = PlanFacts { generic_plan_reason: Some("parameters".into()), ..Default::default() };
+        let known = note(generic.clone()).unwrap().to_string();
+        let both = note(PlanFacts { sample_source: Some(PlanSampleSource::History), ..generic }).unwrap();
+        assert_eq!(both.as_str(), format!("{known} {source}"));
+
+        // A reader without access to values reads the same sentences. Only a number can stand where the limit is.
+        let grammar = crate::redact::test_plan_policy().grammar();
+        let shared = |message: Message| message.shared(grammar).unwrap().render();
+        assert_eq!(shared(note(sampled(Some(50.0))).unwrap().into_message()), format!("{source} {stops}"));
+        let planted = shared(message!("insight.note.sample_limit", rows = "SECRET-7"));
+        assert!(planted.contains("LIMIT of") && !planted.contains("SECRET-7"), "{planted}");
+    }
+
+    /// Only a plan that has run shows with which values it ran.
     #[test]
     fn runs_are_compared_only_with_an_estimate_that_the_plan_states() {
         let judge = |estimate, runs| {

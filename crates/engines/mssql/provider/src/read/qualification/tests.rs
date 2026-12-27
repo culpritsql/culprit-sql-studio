@@ -36,8 +36,25 @@ fn body(metrics: &SourceReadMetrics) -> &MssqlSessionReadWork<Qualification> {
 
 fn unconnected_qualification_session() -> ReadSession {
     let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
-    let admission = Arc::new(Admission::new(CollectionBudget::default()).unwrap());
+    let admission = Arc::new(Admission::new(CollectionBudget::default(), Default::default()).unwrap());
     ReadSession::qualification(pool, admission)
+}
+
+#[test]
+fn the_load_that_a_measured_read_checked_is_recorded_with_its_source() {
+    use culprit_model::{LimitedResource, MeasuredLoad, MeasurementScope};
+    let load = |scope| MeasuredLoad { scope, resource: LimitedResource::Cpu };
+    let (database, server) = (load(MeasurementScope::Database), load(MeasurementScope::Server));
+    let mut reader = protocol_reader();
+    reader.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(vec![database, server]));
+    let recorded = reader.owner.as_ref().unwrap().source_metrics().unwrap().client.measured_loads.passed;
+    assert_eq!(recorded, [database, server]);
+    let uses = ReadUse { workers: false, ..ReadUse::EVERYTHING };
+    reader.owner.as_mut().unwrap().declare(uses);
+    assert_eq!(reader.declared_use(), uses, "its check goes by the row of the read that is measured");
+    reader.owner = None;
+    reader.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(vec![database]));
+    assert_eq!(reader.declared_use(), ReadUse::EVERYTHING);
 }
 
 #[test]
@@ -45,7 +62,7 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
     let mut owner = unconnected_qualification_session();
     let pool = owner.pool.clone();
     let admission = owner.admission.as_ref().unwrap().clone();
-    let deadline = owner.deadline;
+    let deadline = owner.time.end();
     let budget = owner.budget.clone();
     let recorder = owner.connection_work.as_ref().unwrap().clone();
     let attempt = recorder.begin();
@@ -89,7 +106,7 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
     let source = owner.into_source_phase();
     assert!(Arc::ptr_eq(&source.pool, &pool));
     assert!(Arc::ptr_eq(source.admission.as_ref().unwrap(), &admission));
-    assert_eq!(source.deadline, deadline);
+    assert_eq!(source.time.end(), deadline);
     assert_eq!(source.budget, budget);
     assert_eq!(source.connection_generation, 7);
     assert!(source.cancellation_confirmed);
@@ -103,8 +120,9 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
     assert_eq!(source_metrics.client.connection_work, preparation.client.connection_work);
     let sealed = preparation.clone();
 
-    // An external handle still observes the same lifetime recorder. Its uncertainty cannot be erased by transfer.
-    drop(recorder.begin().phase(ReadConnectionStage::Acquire, None));
+    // An external handle still observes the same lifetime recorder. Its uncertainty cannot be erased by transfer. Only a
+    // stage that sends a statement leaves one.
+    drop(recorder.begin().phase(ReadConnectionStage::FirstQuery, Some(digest(b"SELECT /* culprit */ left"))));
     let updated = source.source_metrics().unwrap();
     assert_eq!(updated.client.connection_work.as_ref().unwrap().attempted, 2);
     assert!(updated.has_unconfirmed_work());
@@ -236,7 +254,9 @@ async fn failed_source_and_failed_observer_forbid_final_queries_and_preserve_ori
 #[tokio::test]
 async fn aggregate_budget_and_deadline_cannot_be_renewed_by_source_transition() {
     let mut reader = protocol_reader();
-    reader.admission = Arc::new(Admission::new(CollectionBudget { max_queries: 4, ..Default::default() }).unwrap());
+    reader.admission = Arc::new(
+        Admission::new(CollectionBudget { max_queries: 4, ..Default::default() }, Default::default()).unwrap(),
+    );
     reader.owner.as_mut().unwrap().admission = reader.admission.clone();
     reader.observer.admission = reader.admission.clone();
     assert!(reader.query("SELECT /* culprit */ original_source", vec![], 1).await.is_err());
@@ -247,10 +267,10 @@ async fn aggregate_budget_and_deadline_cannot_be_renewed_by_source_transition() 
     assert_eq!(reader.observer.queries(), observed);
     let mut reader = protocol_reader();
     reader.query("SELECT /* culprit */ 42 AS result", vec![], 1).await.unwrap();
-    let deadline = reader.admission.deadline;
+    let deadline = reader.admission.time.end();
     reader.admission.state.lock().unwrap().stopped = Some(CollectionStop::TimedOut);
     assert!(reader.finish_measurement().await.is_err());
-    assert_eq!(reader.admission.deadline, deadline);
+    assert_eq!(reader.admission.time.end(), deadline);
     let observed = reader.observer.queries();
     let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
@@ -293,7 +313,9 @@ async fn missing_repeated_or_interrupted_finish_cannot_be_repaired_by_cleanup() 
 }
 #[test]
 fn real_setup_guard_charges_same_parent_and_retains_unconfirmed_dropped_setup() {
-    let admission = Arc::new(Admission::new(CollectionBudget { max_queries: 2, ..Default::default() }).unwrap());
+    let admission = Arc::new(
+        Admission::new(CollectionBudget { max_queries: 2, ..Default::default() }, Default::default()).unwrap(),
+    );
     let source = SetupWork::new(admission.clone());
     let observer = SetupWork::new(admission.clone());
     source.begin("SET LOCK_TIMEOUT 2000").unwrap().finish(true);
@@ -305,8 +327,11 @@ fn real_setup_guard_charges_same_parent_and_retains_unconfirmed_dropped_setup() 
 }
 #[test]
 fn shared_byte_limit_remains_sticky_for_all_owners() {
-    let admission =
-        Admission::new(CollectionBudget { page_bytes: 1024, total_bytes: 1024, ..Default::default() }).unwrap();
+    let admission = Admission::new(
+        CollectionBudget { page_bytes: 1024, total_bytes: 1024, ..Default::default() },
+        Default::default(),
+    )
+    .unwrap();
     admission.charge(700).unwrap();
     admission.charge(300).unwrap();
     assert_eq!(admission.charge(25), Err(CollectionStop::ByteLimit));

@@ -11,6 +11,7 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy =
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &portable::ID,
+    // The application log lacks network wait time and storage latency.
     opt_in_checks: &[
         SharedCheck::Config,
         SharedCheck::DuplicateIndex,
@@ -20,10 +21,14 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     ],
     connection_churn: None,
     statements: StatementPolicy::EMPTY,
+    recorded_statements: None,
     large_value_advice: None,
+    large_value_storage: None,
+    audit_log: None,
     assess_statistics: |_| Default::default(),
     foreign_key_words: crate::foreign_key_words::FOREIGN_KEYS,
-    new_index_cost: None,
+    new_index_cost: |_| None,
+    turn_on_page_checksums: None,
     modify_existing_index: crate::guidance::modify_existing_index,
     plan: &PLAN_ANALYSIS_POLICY,
     brief_rules: &portable::BRIEF_RULES,
@@ -35,8 +40,10 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
+    declared: crate::reads::SOURCES,
     settings_sources: &[],
     operational_sources: &[],
+    room_for_requests: None,
     per_node_index_usage_source: None,
     counts_cancelled_runs: false,
     plan_cache_source: None,

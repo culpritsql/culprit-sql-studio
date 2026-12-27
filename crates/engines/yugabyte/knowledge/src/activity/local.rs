@@ -6,13 +6,14 @@ use crate::family::{
 use culprit_model::Result;
 use culprit_protocol::{
     CollectionStop, NativeRow,
-    activity::{ActivityBlockingStatus, ActivityIndex},
+    activity::{ActivityBlockingStatus, ActivityIndex, CountedSessions},
 };
 use std::future::Future;
 
 pub struct LocalParticipants {
     pub at: String,
     pub native_rows: u32,
+    pub counted: CountedSessions,
     pub limited: bool,
     pub fully_visible: bool,
     pub rows: Vec<Option<BackendPoint>>,
@@ -21,7 +22,7 @@ pub struct LocalParticipants {
 pub fn qualify(actor: ActivityRow, node: &str) -> Result<BackendPoint> {
     let mut point = actor.into_point()?;
     point.blocking_status = ActivityBlockingStatus::Unknown;
-    point.key.session.id = format!("{node}/{}", point.key.session.id);
+    point.key.session.id = super::session_id(node, &point.key.session.id);
     if let Some(identity) = &mut point.statement_identity {
         identity.qualifiers.insert("node".into(), node.into());
     }
@@ -34,7 +35,7 @@ pub async fn acquire<R: NativeRow, F: Future<Output = Result<Vec<R>>>>(
     limit: usize,
     query: impl FnOnce(usize) -> F,
 ) -> Result<LocalParticipants> {
-    let captured = activity::acquire(database, limit, query).await?;
+    let captured = activity::acquire(database, culprit_yugabyte_portable::PROFILE.grammar(), limit, query).await?;
     let fully_visible = captured
         .rows
         .iter()
@@ -43,12 +44,18 @@ pub async fn acquire<R: NativeRow, F: Future<Output = Result<Vec<R>>>>(
     let rows = captured
         .rows
         .into_iter()
-        .map(|(_, actor)| actor.map(|actor| qualify(actor, node)).transpose())
+        .map(|(row, actor)| {
+            let Some(actor) = actor else { return Ok(None) };
+            let mut point = qualify(actor, node)?;
+            point.session_context.transaction = row.value("transaction_id").flatten().and_then(super::node_id);
+            Ok(Some(point))
+        })
         .collect::<Result<Vec<_>>>()?;
     ActivityIndex::new(rows.iter().flatten())?;
     Ok(LocalParticipants {
         at: captured.observed_at,
         native_rows: captured.native_rows,
+        counted: captured.counted,
         limited: captured.limited,
         fully_visible,
         rows,

@@ -1,100 +1,96 @@
-//! Optional census-only connection context. The ordinary Live/incident frame is unchanged.
-use super::page_server_reads::Availability;
-use super::{IdentityDetail, sql};
+//! The connection of each session that is idle. A request names its own.
+use super::{IdentityDetail, roster::SessionNumber, text_list};
 use crate::activity::session_context::MssqlIdleSessionConnection;
-use crate::row::{NativeRow, invalid_data, optional_boolean, optional_text};
+use crate::row::{NativeRow, invalid_data, optional_boolean};
+use crate::sql_time::native_time;
 use culprit_model::Result;
+use std::collections::BTreeMap;
 
-const COLUMNS: &str =
-    ",@idle_connection_scope AS idle_connection_scope,@idle_connection_visibility AS idle_connection_visibility,
- COALESCE(pc.candidates,0) AS idle_connection_candidates,pc.connection_id AS idle_connection_id,
- pc.connected AS idle_connected_without_offset";
-const UNAVAILABLE: &str =
-    ",@idle_connection_scope AS idle_connection_scope,@idle_connection_visibility AS idle_connection_visibility,
- CAST(NULL AS int) AS idle_connection_candidates,CAST(NULL AS varchar(36)) AS idle_connection_id,
- CAST(NULL AS varchar(40)) AS idle_connected_without_offset";
+const SCOPE: &str = "idle_connection_scope";
+const VISIBILITY: &str = "idle_connection_visibility";
+const LIST: &str = "idle_connections";
+/// SQL Server allows no more connections at the same time, so this list is never cut off.
+const MOST_CONNECTIONS: usize = 32_767;
 
-// Group once before joining the census. Multiple parents yield only an ambiguity
-// marker. An active or ineligible session must never inherit connection details.
-const RELATION: &str = r#"
- LEFT MERGE JOIN (
-  SELECT c.session_id,CASE WHEN COUNT_BIG(*)=1 THEN 1 ELSE 2 END AS candidates,
-   CASE WHEN COUNT_BIG(*)=1 THEN MIN(CONVERT(varchar(36),c.connection_id)) END AS connection_id,
-   CASE WHEN COUNT_BIG(*)=1 THEN MIN(CONVERT(varchar(40),CAST(c.connect_time AS datetime2),126)) END AS connected
-  FROM sys.dm_exec_connections c
-  WHERE c.most_recent_session_id=c.session_id AND c.parent_connection_id IS NULL
-  GROUP BY c.session_id
- ) pc ON pc.session_id=s.session_id AND r.request_id IS NULL AND s.login_time IS NOT NULL
-   AND CONVERT(date,s.login_time)<>CONVERT(date,'19000101',112)
-   AND LOWER(s.status) NOT IN(N'dormant',N'preconnect')
-   AND COALESCE(roles.has_request,0)=0
-"#;
-
-pub fn query(identity: IdentityDetail, availability: Availability, database_scope: bool) -> String {
-    let select = |columns, relation| {
-        let rows = sql::census_rows(availability, columns, relation, database_scope);
-        sql::request_frame_select_with_context(&rows, identity, sql::QueryPolicy::Activity, "")
-    };
-    // Azure SQL never admits the instance-wide connection population. Keep the
-    // scope marker and avoid compiling a second, unreachable census plan.
+/// Reads the list into a variable, if the server shows everybody's connections.
+pub(super) fn declaration(identity: IdentityDetail) -> String {
+    // Azure SQL Database never shows the connections of a whole instance, so nobody asks it.
     if identity == IdentityDetail::AzureDatabase {
-        return format!(
-            "{}DECLARE /* culprit */ @idle_connection_scope bit=0,@idle_connection_visibility bit=NULL;\n{}",
-            sql::FRAME_CLOCK,
-            select(UNAVAILABLE, "")
-        );
+        return format!("DECLARE /* culprit */ @{SCOPE} bit=0,@{VISIBILITY} bit=NULL,@{LIST} varchar(max);\n");
     }
     format!(
-        "{clock}DECLARE /* culprit */ @idle_connection_scope bit={scope};\nDECLARE @idle_connection_visibility bit={permission};\nIF @idle_connection_scope=1 AND @idle_connection_visibility=1\nBEGIN\n{observed}\nEND\nELSE\nBEGIN\n{unavailable}\nEND",
-        clock = sql::FRAME_CLOCK,
+        "DECLARE /* culprit */ @{SCOPE} bit={scope},@{LIST} varchar(max);
+DECLARE @{VISIBILITY} bit={visibility};
+IF @{SCOPE}=1 AND @{VISIBILITY}=1
+ SELECT @{LIST}={list} OPTION(MAXDOP 1);
+",
         scope = super::visibility::connection_scope(),
-        permission = super::visibility::connections(),
-        observed = select(COLUMNS, RELATION),
-        unavailable = select(UNAVAILABLE, "")
+        visibility = super::visibility::connections(),
+        list = text_list::select(
+            MOST_CONNECTIONS,
+            &["c.session_id", "c.connection_id", "CONVERT(varchar(40),CAST(c.connect_time AS datetime2),126)"],
+            "FROM sys.dm_exec_connections c WHERE c.most_recent_session_id=c.session_id AND c.parent_connection_id IS NULL",
+        ),
     )
 }
 
-pub fn decode(row: &NativeRow, eligible: bool) -> Result<Option<MssqlIdleSessionConnection>> {
-    // The existing ordinary frame deliberately has no optional connection columns.
-    if !row.columns().any(|(name, _)| name == "idle_connection_visibility") {
-        return Ok(None);
-    }
-    if !eligible {
-        return Ok(None);
-    }
-    let scope = optional_boolean(row, "idle_connection_scope")?;
-    let permitted = optional_boolean(row, "idle_connection_visibility")?;
-    if scope != Some(true) {
-        if permitted.is_some() {
-            return Err(invalid_data());
-        }
-        empty_candidates(row)?;
-        return Ok(Some(MssqlIdleSessionConnection::ScopeUnavailable));
-    }
-    if permitted != Some(true) {
-        empty_candidates(row)?;
-        return Ok(Some(MssqlIdleSessionConnection::VisibilityUnavailable { permitted }));
-    }
-    let count = crate::row::integer(row, "idle_connection_candidates")?;
-    let connection = optional_text(row, "idle_connection_id")?;
-    let connected = optional_text(row, "idle_connected_without_offset")?;
-    Ok(Some(match count {
-        0 if connection.is_none() && connected.is_none() => MssqlIdleSessionConnection::Missing,
-        1 => MssqlIdleSessionConnection::Observed {
-            connection_id: connection.ok_or_else(invalid_data)?,
-            connected_without_offset: crate::sql_time::native_time(&connected.ok_or_else(invalid_data)?)?,
-        },
-        2 => MssqlIdleSessionConnection::Ambiguous,
-        _ => return Err(invalid_data()),
-    }))
+pub(super) fn columns() -> String {
+    [SCOPE, VISIBILITY, LIST].map(|name| format!(",@{name} AS {name}")).concat()
 }
 
-fn empty_candidates(row: &NativeRow) -> Result<()> {
-    if ["idle_connection_candidates", "idle_connection_id", "idle_connected_without_offset"]
-        .iter()
-        .any(|name| !row.columns().any(|(column, value)| column == *name && matches!(value, crate::row::Val::Null)))
-    {
-        return Err(invalid_data());
-    }
-    Ok(())
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum IdleConnections {
+    /// The question had no such part, or its answer was damaged.
+    #[default]
+    NotRead,
+    ScopeUnavailable,
+    VisibilityUnavailable {
+        permitted: Option<bool>,
+    },
+    Read(BTreeMap<SessionNumber, MssqlIdleSessionConnection>),
 }
+
+impl IdleConnections {
+    pub fn read(answer: &NativeRow) -> Result<Self> {
+        if !answer.columns().any(|(name, _)| name == SCOPE) {
+            return Ok(Self::NotRead);
+        }
+        let (scope, permitted) = (optional_boolean(answer, SCOPE)?, optional_boolean(answer, VISIBILITY)?);
+        Ok(match (scope, permitted, text_list::text(answer, LIST)) {
+            (Some(true), Some(true), list) => list.and_then(by_session).map_or(Self::NotRead, Self::Read),
+            (Some(true), permitted, None) => Self::VisibilityUnavailable { permitted },
+            (Some(false) | None, None, None) => Self::ScopeUnavailable,
+            _ => return Err(invalid_data()),
+        })
+    }
+
+    /// The caller knows that this session is idle and has signed in.
+    pub fn of(&self, session: SessionNumber) -> Option<MssqlIdleSessionConnection> {
+        match self {
+            Self::NotRead => None,
+            Self::ScopeUnavailable => Some(MssqlIdleSessionConnection::ScopeUnavailable),
+            Self::VisibilityUnavailable { permitted } => {
+                Some(MssqlIdleSessionConnection::VisibilityUnavailable { permitted: *permitted })
+            }
+            Self::Read(known) => Some(known.get(&session).cloned().unwrap_or(MssqlIdleSessionConnection::Missing)),
+        }
+    }
+}
+
+/// `None` if the text is damaged. Two connections of one session leave open which of them is its own.
+fn by_session(list: &str) -> Option<BTreeMap<SessionNumber, MssqlIdleSessionConnection>> {
+    let mut known = BTreeMap::new();
+    for [session, id, connected] in text_list::entries(list)? {
+        let connected_without_offset = native_time(connected).ok()?;
+        let one = crate::authority::native_guid(id)
+            .then(|| MssqlIdleSessionConnection::Observed { connection_id: id.into(), connected_without_offset })?;
+        known
+            .entry(session.parse().ok()?)
+            .and_modify(|known| *known = MssqlIdleSessionConnection::Ambiguous)
+            .or_insert(one);
+    }
+    Some(known)
+}
+
+#[cfg(test)]
+mod tests;

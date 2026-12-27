@@ -1,6 +1,7 @@
 //! Environment drift between two reports of the same engine: tables, columns, indexes, settings and version.
 
 use crate::analysis::indexes::IndexCatalogRows;
+use crate::engines::own_catalog::{EngineCatalog, own_catalog};
 use crate::{IndexStat, Report, SnapshotDraft as Snapshot};
 use culprit_checks::views::drift::{DriftInput, DriftSideId, DriftSnapshot};
 use culprit_model::reports::drift::Drift;
@@ -59,7 +60,7 @@ fn build_snapshot(s: &Snapshot) -> DriftSnapshot<'_> {
 struct IndexTarget<'a> {
     server: culprit_model::ResolvedServer<'a>,
     catalog: IndexCatalogRows<'a>,
-    policy: &'static dyn crate::NativeCatalogPolicy,
+    own: &'static dyn EngineCatalog,
 }
 
 impl<'a> IndexTarget<'a> {
@@ -68,18 +69,18 @@ impl<'a> IndexTarget<'a> {
         Some(Self {
             server,
             catalog: IndexCatalogRows::from_snapshot(snapshot),
-            policy: crate::native_spec(server.engine()).catalog(),
+            own: own_catalog(&server.engine().id()),
         })
     }
 
     fn create_sql(&self, index: &IndexStat) -> Option<culprit_model::SuggestedSql> {
         let table = self.catalog.table(&index.schema, &index.table);
-        if !self.policy.permits_drift_index(table, index) {
+        if !self.own.accepts_index(table, index) {
             return None;
         }
         culprit_check_kit::index_findings::recreate_index(
             self.server,
-            table.and_then(|table| table.kind.as_deref()),
+            self.catalog.target(&index.schema, &index.table),
             &index.base,
         )
     }
@@ -123,11 +124,10 @@ mod tests {
         let mut index = snapshot.indexes[0].clone();
         let table = snapshot.tables.iter_mut().find(|t| t.schema == index.schema && t.name == index.table).unwrap();
         table.kind = Some("hypertable".into());
-        table.native =
-            Some(crate::NativeTableFacts::Postgres(culprit_postgres_knowledge::timescale::HypertableStorage {
-                dimensions: vec!["observed_at".into()],
-                ..Default::default()
-            }));
+        table.native = Some(crate::NativeTableFacts::from(culprit_postgres_knowledge::timescale::HypertableStorage {
+            dimensions: vec!["observed_at".into()],
+            ..Default::default()
+        }));
         index.is_primary_key = false;
         index.is_clustered = false;
         index.is_unique = true;

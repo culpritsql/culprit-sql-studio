@@ -16,24 +16,24 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "a968e8b376234ce56fdfd9d79411f453cfd7dd787febc4ffcdc0abdfea2c0788",
-        "episode_id": "3812397ab0fc7bcf13016b3afda2c5f5f33fed706fae072a9b141d29dcf39f36",
+        "controller_version": 25,
+        "revision_id": "b3db7de9c0105550a08d8ac6833cd5d855070d89b24881b584d426a7c2aa0523",
+        "episode_id": "83ca45c7dfee73af665650b18dd1b667f3bdf698cbf47f276cdf8579e2b5f471",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
-        "scope_id": "4294eac332da2604462f5c6987fc2b3e84081487defa0c9e8e8cdfdd560f55dd",
+        "scope_id": "b98522e2ef2187e58bab812471acf2e4a9a46f26973bda2852365b4dca01cdb3",
         "source": "query_store",
         "scope": "database",
         "scope_label": "Original database scope",
         "revision": "2",
         "previous_revision": "1",
         "predecessor_selected": false,
-        "lifecycle": "uncertain",
+        "lifecycle": "active",
         "analysis": "recorded",
-        "title": "Recorded source-observation group · revision 2",
-        "phase": "Native continuity or recovery is uncertain. The event was recorded and needs no further analysis of its own.",
-        "first_seen_at": "2020-01-01T12:00:01Z",
-        "last_seen_at": "2020-01-01T12:00:01Z",
+        "title": "One statement failed in 7 of its 7 runs in an hour · revision 2",
+        "phase": "Observed active in this revision. The event was recorded and needs no further analysis of its own.",
+        "first_seen_at": "2020-01-01T07:00:00Z",
+        "last_seen_at": "2020-01-01T07:00:00Z",
         "recorded_at": "2020-01-01T12:00:04.000000000Z",
         "original": null,
         "evidence": [
@@ -139,7 +139,7 @@
                 }
               },
               "manifest_sha256": "df512f744bed170f67790e1d0c1efb3b3d38464c4a8fd4ef67e916315dad5c81",
-              "source_scope_id": "71979f4a8d1c0c54def649ba74e0c8c1312d45022e34d0de0811dc8b44f3d3db"
+              "source_scope_id": "d4b2423246886569025e52ffe4f163f704d05e604498526b9a3a5f5c8ce301b1"
             },
             "reference": null,
             "availability": "Unverified imported reference; payload availability not checked."
@@ -201,7 +201,7 @@
                 }
               },
               "manifest_sha256": "df512f744bed170f67790e1d0c1efb3b3d38464c4a8fd4ef67e916315dad5c81",
-              "source_scope_id": "71979f4a8d1c0c54def649ba74e0c8c1312d45022e34d0de0811dc8b44f3d3db"
+              "source_scope_id": "d4b2423246886569025e52ffe4f163f704d05e604498526b9a3a5f5c8ce301b1"
             },
             "reference": null,
             "availability": "Unverified imported reference; payload availability not checked."
@@ -212,7 +212,8 @@
         "followup_recipe_version": 1,
         "issue": null,
         "reasons": [
-          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
+          "In the hour that started at 2020-01-01T06:00:00Z, 7 of its 7 runs failed (100%).",
+          "In the 24 hours before that Culprit read, none of its runs failed.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
           "Query Store retained 9007199254740993 lifetime compilations for the original query incarnation, with a lifetime mean compilation time of 1500.5 µs. Last compilation: 2020-01-01T11:59:00.1533333Z.",
@@ -224,9 +225,10 @@
           "Blocking and competing execution-grant demand for the original execution interval remain unresolved.",
           "Original statistics and applied forcing context remain unresolved; compilation totals do not establish an exclusive cause.",
           "A follow-up capture was retained. The original work owner confirmed settlement.",
-          "A typed analysis reference is retained in this revision."
+          "A typed analysis reference is retained in this revision.",
+          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete."
         ],
-        "next_step": "Review the recorded event and the result of each follow-up read listed here. A recorded event alone does not show what caused it."
+        "next_step": "Find out what ended these runs. If the application cancels them, compare the time of one run with its timeout. If they ended with an error, look for its message in the log of the application."
       }
     ]
   },
@@ -247,24 +249,24 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "91e1908fc4e66b924ffe51481a110fe160ce89d6b855c1dd9c91304111b0a62f",
-        "episode_id": "3812397ab0fc7bcf13016b3afda2c5f5f33fed706fae072a9b141d29dcf39f36",
+        "controller_version": 25,
+        "revision_id": "81f966ad88c4e19ca314c410e16529d71b542d192dae0058f8aea0f55d51d3f9",
+        "episode_id": "83ca45c7dfee73af665650b18dd1b667f3bdf698cbf47f276cdf8579e2b5f471",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
-        "scope_id": "4294eac332da2604462f5c6987fc2b3e84081487defa0c9e8e8cdfdd560f55dd",
+        "scope_id": "b98522e2ef2187e58bab812471acf2e4a9a46f26973bda2852365b4dca01cdb3",
         "source": "query_store",
         "scope": "database",
         "scope_label": "Original database scope",
         "revision": "2",
         "previous_revision": "1",
         "predecessor_selected": false,
-        "lifecycle": "uncertain",
+        "lifecycle": "active",
         "analysis": "recorded",
-        "title": "Recorded source-observation group · revision 2",
-        "phase": "Native continuity or recovery is uncertain. The event was recorded and needs no further analysis of its own.",
-        "first_seen_at": "2020-01-01T12:00:01Z",
-        "last_seen_at": "2020-01-01T12:00:01Z",
+        "title": "One statement failed in 7 of its 7 runs in an hour · revision 2",
+        "phase": "Observed active in this revision. The event was recorded and needs no further analysis of its own.",
+        "first_seen_at": "2020-01-01T07:00:00Z",
+        "last_seen_at": "2020-01-01T07:00:00Z",
         "recorded_at": "2020-01-01T12:00:04.000000000Z",
         "original": null,
         "evidence": [
@@ -370,7 +372,7 @@
                 }
               },
               "manifest_sha256": "df512f744bed170f67790e1d0c1efb3b3d38464c4a8fd4ef67e916315dad5c81",
-              "source_scope_id": "71979f4a8d1c0c54def649ba74e0c8c1312d45022e34d0de0811dc8b44f3d3db"
+              "source_scope_id": "d4b2423246886569025e52ffe4f163f704d05e604498526b9a3a5f5c8ce301b1"
             },
             "reference": null,
             "availability": "Unverified imported reference; payload availability not checked."
@@ -432,7 +434,7 @@
                 }
               },
               "manifest_sha256": "df512f744bed170f67790e1d0c1efb3b3d38464c4a8fd4ef67e916315dad5c81",
-              "source_scope_id": "71979f4a8d1c0c54def649ba74e0c8c1312d45022e34d0de0811dc8b44f3d3db"
+              "source_scope_id": "d4b2423246886569025e52ffe4f163f704d05e604498526b9a3a5f5c8ce301b1"
             },
             "reference": null,
             "availability": "Unverified imported reference; payload availability not checked."
@@ -443,10 +445,11 @@
         "followup_recipe_version": 1,
         "issue": null,
         "reasons": [
-          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
+          "In the hour that started at 2020-01-01T06:00:00Z, 7 of its 7 runs failed (100%).",
+          "In the 24 hours before that Culprit read, none of its runs failed.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
-          "The retained compilation row has the same query number but a different native incarnation. It cannot replace the original query.",
+          "The number of the failed query now belongs to another query in Query Store, or Query Store recorded the query anew. So the compilations under this number say nothing about the runs that failed.",
           "These later compilation totals and their read clocks are independent of the original runtime interval. The acquisition member does not identify the historical executor or the plan used by the failed executions.",
           "Compilation context acquisition: 2020-01-01T12:00:02.000000000Z to 2020-01-01T12:00:03.000000000Z. Original runtime interval: 2020-01-01T06:00:00Z to 2020-01-01T07:00:00Z.",
           "The actual plan used by the failed execution population remains unestablished.",
@@ -455,9 +458,10 @@
           "Blocking and competing execution-grant demand for the original execution interval remain unresolved.",
           "Original statistics and applied forcing context remain unresolved; compilation totals do not establish an exclusive cause.",
           "A follow-up capture was retained. The original work owner confirmed settlement.",
-          "A typed analysis reference is retained in this revision."
+          "A typed analysis reference is retained in this revision.",
+          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete."
         ],
-        "next_step": "Review the recorded event and the result of each follow-up read listed here. A recorded event alone does not show what caused it."
+        "next_step": "Find out what ended these runs. If the application cancels them, compare the time of one run with its timeout. If they ended with an error, look for its message in the log of the application."
       }
     ]
   },
@@ -478,24 +482,24 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "863ed9d8310bec0b723ff3699acb72ed456d9d8052def77e8f99168fbf3f7355",
-        "episode_id": "3812397ab0fc7bcf13016b3afda2c5f5f33fed706fae072a9b141d29dcf39f36",
+        "controller_version": 25,
+        "revision_id": "936bc83956b1abd744543c9e9fe0d5efeb9f9c6d20f5877b98c40ef44d84affc",
+        "episode_id": "83ca45c7dfee73af665650b18dd1b667f3bdf698cbf47f276cdf8579e2b5f471",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
-        "scope_id": "4294eac332da2604462f5c6987fc2b3e84081487defa0c9e8e8cdfdd560f55dd",
+        "scope_id": "b98522e2ef2187e58bab812471acf2e4a9a46f26973bda2852365b4dca01cdb3",
         "source": "query_store",
         "scope": "database",
         "scope_label": "Original database scope",
         "revision": "2",
         "previous_revision": "1",
         "predecessor_selected": false,
-        "lifecycle": "uncertain",
+        "lifecycle": "active",
         "analysis": "recorded",
-        "title": "Recorded source-observation group · revision 2",
-        "phase": "Native continuity or recovery is uncertain. The event was recorded and needs no further analysis of its own.",
-        "first_seen_at": "2020-01-01T12:00:01Z",
-        "last_seen_at": "2020-01-01T12:00:01Z",
+        "title": "One statement failed in 7 of its 7 runs in an hour · revision 2",
+        "phase": "Observed active in this revision. The event was recorded and needs no further analysis of its own.",
+        "first_seen_at": "2020-01-01T07:00:00Z",
+        "last_seen_at": "2020-01-01T07:00:00Z",
         "recorded_at": "2020-01-01T12:00:04.000000000Z",
         "original": null,
         "evidence": [
@@ -601,7 +605,7 @@
                 }
               },
               "manifest_sha256": "df512f744bed170f67790e1d0c1efb3b3d38464c4a8fd4ef67e916315dad5c81",
-              "source_scope_id": "71979f4a8d1c0c54def649ba74e0c8c1312d45022e34d0de0811dc8b44f3d3db"
+              "source_scope_id": "d4b2423246886569025e52ffe4f163f704d05e604498526b9a3a5f5c8ce301b1"
             },
             "reference": null,
             "availability": "Unverified imported reference; payload availability not checked."
@@ -663,7 +667,7 @@
                 }
               },
               "manifest_sha256": "df512f744bed170f67790e1d0c1efb3b3d38464c4a8fd4ef67e916315dad5c81",
-              "source_scope_id": "71979f4a8d1c0c54def649ba74e0c8c1312d45022e34d0de0811dc8b44f3d3db"
+              "source_scope_id": "d4b2423246886569025e52ffe4f163f704d05e604498526b9a3a5f5c8ce301b1"
             },
             "reference": null,
             "availability": "Unverified imported reference; payload availability not checked."
@@ -674,7 +678,8 @@
         "followup_recipe_version": 1,
         "issue": null,
         "reasons": [
-          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
+          "In the hour that started at 2020-01-01T06:00:00Z, 7 of its 7 runs failed (100%).",
+          "In the 24 hours before that Culprit read, none of its runs failed.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
           "Query Store retained 9007199254740993 lifetime compilations for the original query incarnation, with a lifetime mean compilation time of 1500.5 µs. Last compilation: 2020-01-01T11:59:00.1533333Z.",
@@ -687,9 +692,10 @@
           "Blocking and competing execution-grant demand for the original execution interval remain unresolved.",
           "Original statistics and applied forcing context remain unresolved; compilation totals do not establish an exclusive cause.",
           "A follow-up capture was retained. The original work owner confirmed settlement.",
-          "A typed analysis reference is retained in this revision."
+          "A typed analysis reference is retained in this revision.",
+          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete."
         ],
-        "next_step": "Review the recorded event and the result of each follow-up read listed here. A recorded event alone does not show what caused it."
+        "next_step": "Find out what ended these runs. If the application cancels them, compare the time of one run with its timeout. If they ended with an error, look for its message in the log of the application."
       }
     ]
   },
@@ -710,24 +716,24 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "720a5529f018eaa671a0bfcd65e01beb9a41807c3a1ee9a93aa311467266b48c",
-        "episode_id": "3812397ab0fc7bcf13016b3afda2c5f5f33fed706fae072a9b141d29dcf39f36",
+        "controller_version": 25,
+        "revision_id": "d854167fbbec9c78b78976244f6831f16f2ca53df62d33b9e15e04651db1a05a",
+        "episode_id": "83ca45c7dfee73af665650b18dd1b667f3bdf698cbf47f276cdf8579e2b5f471",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
-        "scope_id": "4294eac332da2604462f5c6987fc2b3e84081487defa0c9e8e8cdfdd560f55dd",
+        "scope_id": "b98522e2ef2187e58bab812471acf2e4a9a46f26973bda2852365b4dca01cdb3",
         "source": "query_store",
         "scope": "database",
         "scope_label": "Original database scope",
         "revision": "2",
         "previous_revision": "1",
         "predecessor_selected": false,
-        "lifecycle": "uncertain",
+        "lifecycle": "active",
         "analysis": "recorded",
-        "title": "Recorded source-observation group · revision 2",
-        "phase": "Native continuity or recovery is uncertain. The event was recorded and needs no further analysis of its own.",
-        "first_seen_at": "2020-01-01T12:00:01Z",
-        "last_seen_at": "2020-01-01T12:00:01Z",
+        "title": "One statement failed in 7 of its 7 runs in an hour · revision 2",
+        "phase": "Observed active in this revision. The event was recorded and needs no further analysis of its own.",
+        "first_seen_at": "2020-01-01T07:00:00Z",
+        "last_seen_at": "2020-01-01T07:00:00Z",
         "recorded_at": "2020-01-01T12:00:04.000000000Z",
         "original": null,
         "evidence": [
@@ -833,7 +839,7 @@
                 }
               },
               "manifest_sha256": "df512f744bed170f67790e1d0c1efb3b3d38464c4a8fd4ef67e916315dad5c81",
-              "source_scope_id": "71979f4a8d1c0c54def649ba74e0c8c1312d45022e34d0de0811dc8b44f3d3db"
+              "source_scope_id": "d4b2423246886569025e52ffe4f163f704d05e604498526b9a3a5f5c8ce301b1"
             },
             "reference": null,
             "availability": "Unverified imported reference; payload availability not checked."
@@ -895,7 +901,7 @@
                 }
               },
               "manifest_sha256": "df512f744bed170f67790e1d0c1efb3b3d38464c4a8fd4ef67e916315dad5c81",
-              "source_scope_id": "71979f4a8d1c0c54def649ba74e0c8c1312d45022e34d0de0811dc8b44f3d3db"
+              "source_scope_id": "d4b2423246886569025e52ffe4f163f704d05e604498526b9a3a5f5c8ce301b1"
             },
             "reference": null,
             "availability": "Unverified imported reference; payload availability not checked."
@@ -906,7 +912,8 @@
         "followup_recipe_version": 1,
         "issue": null,
         "reasons": [
-          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
+          "In the hour that started at 2020-01-01T06:00:00Z, 7 of its 7 runs failed (100%).",
+          "In the 24 hours before that Culprit read, none of its runs failed.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
           "This bounded compilation capture did not retain the original query incarnation. That does not establish removal, recovery or zero compilation work.",
@@ -919,9 +926,10 @@
           "Blocking and competing execution-grant demand for the original execution interval remain unresolved.",
           "Original statistics and applied forcing context remain unresolved; compilation totals do not establish an exclusive cause.",
           "A follow-up capture was retained. The original work owner confirmed settlement.",
-          "A typed analysis reference is retained in this revision."
+          "A typed analysis reference is retained in this revision.",
+          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete."
         ],
-        "next_step": "Review the recorded event and the result of each follow-up read listed here. A recorded event alone does not show what caused it."
+        "next_step": "Find out what ended these runs. If the application cancels them, compare the time of one run with its timeout. If they ended with an error, look for its message in the log of the application."
       }
     ]
   },
@@ -942,9 +950,9 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "08651021a37fbb10146448c37bb364433902a74760edb03024aa8a9a1bc1f557",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "17826bc5b7b02e100c1605cb9e3ed0fa42a40d95d754cebfd0879e3d8eeb3de9",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -957,7 +965,7 @@
         "lifecycle": "active",
         "analysis": "pending",
         "title": "Long-running request observation · revision 1",
-        "phase": "Observed active in this revision. Analysis was pending.",
+        "phase": "Observed active in this revision. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -1005,7 +1013,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1053,7 +1061,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1068,9 +1076,9 @@
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "2b60b2043d58721477c088169d6f5f57a25a91fae3536f582b2087e7794790f7",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "c83fe7a4082a1ac96d567d11cd212c31f87c3fc7e5a495c2f544870f8441ebe2",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -1083,7 +1091,7 @@
         "lifecycle": "uncertain",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 2",
-        "phase": "Native continuity or recovery is uncertain. Analysis was deferred.",
+        "phase": "Native continuity or recovery is uncertain. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -1131,7 +1139,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1179,7 +1187,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1193,14 +1201,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "4e6e103161ad88770a8ba3df9722bc826ca1b0f81e4c156b2943469eb35e73a4",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "8e226fa0ee51967070f51e95d3cec7ff7fe38fb92833896866c8e8fb4cec1bd6",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -1213,7 +1221,7 @@
         "lifecycle": "active",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 3",
-        "phase": "Observed active in this revision. Analysis was deferred.",
+        "phase": "Observed active in this revision. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -1261,7 +1269,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1309,7 +1317,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1323,14 +1331,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "e947e16a6c3ef577dd4c01d1d99f711cf14b6430fd64b194706f2293affa54b2",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "bb5714fd603a648221f0ab54d0c1da507d7f669dc4867f43c0a9908b31dce9c3",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -1343,7 +1351,7 @@
         "lifecycle": "uncertain",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 4",
-        "phase": "Native continuity or recovery is uncertain. Analysis was deferred.",
+        "phase": "Native continuity or recovery is uncertain. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -1391,7 +1399,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1439,7 +1447,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1453,14 +1461,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "4865d9c09a19dc279ba1ac84e5ba10f537859e39cd142e7d7ce0e5870b1a3271",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "9574aa7451153f6107d423ebbd2f219a5823230911942ca09feac41fd412012c",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -1473,7 +1481,7 @@
         "lifecycle": "active",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 5",
-        "phase": "Observed active in this revision. Analysis was deferred.",
+        "phase": "Observed active in this revision. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -1521,7 +1529,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1569,7 +1577,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1583,14 +1591,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "2c030665fe0f422c1380a4926335e0060a3a0457c91d9fbad9735565e9b8843f",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "cd77a4fc4e1aa2f9d3dcf7738af49349e607ef38e3031de5cae683c687166ab1",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -1603,7 +1611,7 @@
         "lifecycle": "uncertain",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 6",
-        "phase": "Native continuity or recovery is uncertain. Analysis was deferred.",
+        "phase": "Native continuity or recovery is uncertain. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -1651,7 +1659,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1699,7 +1707,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1713,14 +1721,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "61b8d8a2ec1d556bfc024f8eb934cf4a2d70b382d9f736e6eab567b7a142c2ab",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "11dec7c5fc8eff6cce8bcd095357521b61cfe7b8bbffbb66377fde394f51f187",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -1733,7 +1741,7 @@
         "lifecycle": "active",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 7",
-        "phase": "Observed active in this revision. Analysis was deferred.",
+        "phase": "Observed active in this revision. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -1781,7 +1789,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1829,7 +1837,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1843,14 +1851,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "1c4725abed581f55100b5051a292d6f730ef0d84a28fc6a28984baf4e9388a50",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "3cb2e2e80657f485b12bdd3041cd3a93e652ccf025c6d6d3dd95007d741b06e1",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -1863,7 +1871,7 @@
         "lifecycle": "uncertain",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 8",
-        "phase": "Native continuity or recovery is uncertain. Analysis was deferred.",
+        "phase": "Native continuity or recovery is uncertain. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -1911,7 +1919,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1959,7 +1967,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -1973,14 +1981,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "3a40bbfac275dd3b76a1f3d1acdd62d62a9bf11d17fdd15be5b7786623d2ae01",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "0bee2c2b2c3841ffec5fe097b787f54f6066f9ac143da5c45cc6ae922aabc732",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -1993,7 +2001,7 @@
         "lifecycle": "active",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 9",
-        "phase": "Observed active in this revision. Analysis was deferred.",
+        "phase": "Observed active in this revision. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -2041,7 +2049,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2089,7 +2097,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2103,14 +2111,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "239e717f98a2edc14fcf53b8f0fc2549fd6c3a730caaa4921c92633e7e49e0ca",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "ec9afb12d650bc7b09ad8f75f5a27a6ba0d07582472d5208c52f34c6c1ccbef6",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -2123,7 +2131,7 @@
         "lifecycle": "uncertain",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 10",
-        "phase": "Native continuity or recovery is uncertain. Analysis was deferred.",
+        "phase": "Native continuity or recovery is uncertain. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -2171,7 +2179,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2219,7 +2227,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2233,14 +2241,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "e6b5c264a4419c372d3cbd0869a0695780edf3c83ac5c90541784c621a952e89",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "34565b38565c8568ba85d91a6fda5e4f36bf5bf3b529d022354230ccf1bd2eb0",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -2253,7 +2261,7 @@
         "lifecycle": "active",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 11",
-        "phase": "Observed active in this revision. Analysis was deferred.",
+        "phase": "Observed active in this revision. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -2301,7 +2309,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2349,7 +2357,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2363,14 +2371,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "195b9e2b4f44d50fe180a4e85b03d5b4330f0d4f18e5d6567c488141b08d11ec",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "0442aadbaa600548ab8ce4954608754921209fb9559fad01742a8e1aa1cc64e6",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -2383,7 +2391,7 @@
         "lifecycle": "uncertain",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 12",
-        "phase": "Native continuity or recovery is uncertain. Analysis was deferred.",
+        "phase": "Native continuity or recovery is uncertain. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -2431,7 +2439,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2479,7 +2487,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2493,14 +2501,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "98528e284e819b0ae7c22a17c856727044759fe4654ee618a557cb8aea115486",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "e1c185f726d2af5cfc4c124bb4d0111c718d4c2e144e4a164b08ac9e8abeccd1",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -2561,7 +2569,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2609,7 +2617,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2640,7 +2648,7 @@
           "kind": "evidence-unavailable"
         },
         "reasons": [
-          "Required original evidence was unavailable."
+          "The original sample that this question needs was no longer stored or could not be read."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       }
@@ -2663,9 +2671,9 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "08651021a37fbb10146448c37bb364433902a74760edb03024aa8a9a1bc1f557",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "17826bc5b7b02e100c1605cb9e3ed0fa42a40d95d754cebfd0879e3d8eeb3de9",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -2678,7 +2686,7 @@
         "lifecycle": "active",
         "analysis": "pending",
         "title": "Long-running request observation · revision 1",
-        "phase": "Observed active in this revision. Analysis was pending.",
+        "phase": "Observed active in this revision. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -2726,7 +2734,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2774,7 +2782,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2807,9 +2815,9 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "dc025682d328b2c72096230ad3301ee5f8a3d78ca0dc9dc1ca167bccb66093ad",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "23199f7c3b8cfc4f43a5cb1eecf1c1eece4327cb25427b84e299bdbed4e980da",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -2870,7 +2878,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2918,7 +2926,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -2949,7 +2957,7 @@
           "kind": "evidence-unavailable"
         },
         "reasons": [
-          "Required original evidence was unavailable.",
+          "The original sample that this question needs was no longer stored or could not be read.",
           "The immediately preceding revision was not selected; the earlier transition chain remains incomplete."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
@@ -2973,9 +2981,9 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "08651021a37fbb10146448c37bb364433902a74760edb03024aa8a9a1bc1f557",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "17826bc5b7b02e100c1605cb9e3ed0fa42a40d95d754cebfd0879e3d8eeb3de9",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -2988,7 +2996,7 @@
         "lifecycle": "active",
         "analysis": "pending",
         "title": "Long-running request observation · revision 1",
-        "phase": "Observed active in this revision. Analysis was pending.",
+        "phase": "Observed active in this revision. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -3036,7 +3044,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -3084,7 +3092,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -3099,9 +3107,9 @@
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "2b60b2043d58721477c088169d6f5f57a25a91fae3536f582b2087e7794790f7",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "c83fe7a4082a1ac96d567d11cd212c31f87c3fc7e5a495c2f544870f8441ebe2",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -3114,7 +3122,7 @@
         "lifecycle": "uncertain",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 2",
-        "phase": "Native continuity or recovery is uncertain. Analysis was deferred.",
+        "phase": "Native continuity or recovery is uncertain. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -3162,7 +3170,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -3210,7 +3218,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -3224,14 +3232,14 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "dc025682d328b2c72096230ad3301ee5f8a3d78ca0dc9dc1ca167bccb66093ad",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "23199f7c3b8cfc4f43a5cb1eecf1c1eece4327cb25427b84e299bdbed4e980da",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -3292,7 +3300,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -3340,7 +3348,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -3371,7 +3379,7 @@
           "kind": "evidence-unavailable"
         },
         "reasons": [
-          "Required original evidence was unavailable."
+          "The original sample that this question needs was no longer stored or could not be read."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       }
@@ -3394,9 +3402,9 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "d9597ce764a594f9104fd6d27124ddd121f53d5a0eb2e5a94429562ad8d201cb",
-        "episode_id": "b19650165d8dda98e9dce4beaf0fb498b5ada54e25960b2f0e1cc33231432d4a",
+        "controller_version": 25,
+        "revision_id": "1fcd5a7b04fb6af9037e51ce2f3ab758ee2d96b041bc0abb4d415110de114eed",
+        "episode_id": "2ecaad8fac64d080f9f39d47e3f253d75d625affc44e1320ef6b32d3229f7e85",
         "target_id": "e07fa26bc9d41533f42691d2889c08a1b1ee0f6c4875f9fe5daa309a58d3b996",
         "target_scope": "database",
         "scope_id": "fe309c90da5ab17593e4b35adb2610e44e9e702fee121fa9cfc19de66ff6a367",
@@ -3509,7 +3517,7 @@
                 }
               },
               "manifest_sha256": "104c1c9ce8f64810c66e4005b0503adc1adbcd9c4972c43359aa924e38aef04f",
-              "source_scope_id": "9a9fdb66e47c2733b48cdf3e9749ae77ded485deba06fea49e8f764a559a868f"
+              "source_scope_id": "4a8caa93de575ffe4542db2d9e8b1221d8775f172c58f62bc5b67ee2f613824a"
             },
             "reference": null,
             "availability": "Unverified imported reference; payload availability not checked."
@@ -3604,9 +3612,9 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "044f80499290cd9c329a4a0e572194e750cc32d4a68c7373e837f21dd1f54439",
-        "episode_id": "b19650165d8dda98e9dce4beaf0fb498b5ada54e25960b2f0e1cc33231432d4a",
+        "controller_version": 25,
+        "revision_id": "5ad8fbb6264a4615160371621ccff6ee5ea26ffb20863f2ac4f70e923cb6b6d8",
+        "episode_id": "2ecaad8fac64d080f9f39d47e3f253d75d625affc44e1320ef6b32d3229f7e85",
         "target_id": "e07fa26bc9d41533f42691d2889c08a1b1ee0f6c4875f9fe5daa309a58d3b996",
         "target_scope": "database",
         "scope_id": "fe309c90da5ab17593e4b35adb2610e44e9e702fee121fa9cfc19de66ff6a367",
@@ -3719,7 +3727,7 @@
                 }
               },
               "manifest_sha256": "104c1c9ce8f64810c66e4005b0503adc1adbcd9c4972c43359aa924e38aef04f",
-              "source_scope_id": "9a9fdb66e47c2733b48cdf3e9749ae77ded485deba06fea49e8f764a559a868f"
+              "source_scope_id": "4a8caa93de575ffe4542db2d9e8b1221d8775f172c58f62bc5b67ee2f613824a"
             },
             "reference": null,
             "availability": "Unverified imported reference; payload availability not checked."
@@ -3814,9 +3822,9 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "08651021a37fbb10146448c37bb364433902a74760edb03024aa8a9a1bc1f557",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "17826bc5b7b02e100c1605cb9e3ed0fa42a40d95d754cebfd0879e3d8eeb3de9",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -3829,7 +3837,7 @@
         "lifecycle": "active",
         "analysis": "pending",
         "title": "Long-running request observation · revision 1",
-        "phase": "Observed active in this revision. Analysis was pending.",
+        "phase": "Observed active in this revision. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -3877,7 +3885,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -3925,7 +3933,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -3940,9 +3948,9 @@
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "2b60b2043d58721477c088169d6f5f57a25a91fae3536f582b2087e7794790f7",
-        "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
+        "controller_version": 25,
+        "revision_id": "c83fe7a4082a1ac96d567d11cd212c31f87c3fc7e5a495c2f544870f8441ebe2",
+        "episode_id": "83499b66dce9f617a1772d2f97fce7bf0a78206aa09f9857636fdfafc09cc257",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
         "scope_id": "7aaaacbcbc486bb383b2a06e12fca07dd2b137c207543c5b20b8a0db34753610",
@@ -3955,7 +3963,7 @@
         "lifecycle": "uncertain",
         "analysis": "deferred",
         "title": "Long-running request observation · revision 2",
-        "phase": "Native continuity or recovery is uncertain. Analysis was deferred.",
+        "phase": "Native continuity or recovery is uncertain. Its follow-up question had no answer yet.",
         "first_seen_at": "2020-01-01T12:00:00.000100000Z",
         "last_seen_at": "2020-01-01T12:00:00.000100000Z",
         "recorded_at": "2020-01-01T12:00:01.000000000Z",
@@ -4003,7 +4011,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -4051,7 +4059,7 @@
               },
               "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
               "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
-              "payload_sha256": "908a9474ef44b8c7ef25ce3622fb44e8ee28ed273074c7fb1ab16f1f278ba6e4",
+              "payload_sha256": "de3b85e754fb30e9372847162f2b8eb011434aa3f670934ed0d21a93dcd5fa31",
               "representation_version": 8,
               "row_ordinal": 0
             },
@@ -4065,7 +4073,7 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       }

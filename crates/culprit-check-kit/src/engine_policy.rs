@@ -6,14 +6,17 @@ use crate::table_advice::NativeTableAdvice;
 use std::collections::BTreeMap;
 
 use culprit_model::finding::BriefRules;
+use culprit_model::i18n::CatalogKey;
 use culprit_model::plan::{PlanRuleId, PortablePlan};
 use culprit_model::{Engine, EngineId, GrammarProfile, PlanPolicy, RosterBuildError};
+use culprit_protocol::CountedSource;
 
 use crate::SharedCheck;
 use crate::connection_churn::ConnectionChurnRule;
 use crate::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use crate::plan_catalog::PlanCatalog;
 use crate::plan_rule_labels::{InsightRule, PORTABLE_RULES, RuleLabel};
+use crate::recorded_statement::RecordedStatements;
 use crate::statistics::{StatisticsAssessment, StatisticsCatalog};
 
 pub type ExplainForeignKeyIndex = fn(query_count: usize, query: &str, child: &str, index: &str) -> String;
@@ -61,8 +64,8 @@ pub struct PlanAnalysisPolicy {
     pub statistics_maintenance: fn(&str) -> Option<StatisticsMaintenance>,
     /// Add what the engine's catalog says about a plan and the plan leaves out.
     pub complete_plan: fn(&mut PortablePlan, PlanPolicy, &PlanCatalog<'_>),
-    /// Table kind attached to child chunks discovered from hypertable catalog metadata.
-    pub hypertable_chunk_table_kind: Option<&'static str>,
+    /// The kind of a part that the engine's own facts name for a table, see `OwnTable::parts` in the model.
+    pub part_table_kind: Option<&'static str>,
     /// Native table kinds retained when no current catalog record overrides the captured plan.
     pub preserved_table_kinds: &'static [&'static str],
 }
@@ -74,7 +77,7 @@ impl PlanAnalysisPolicy {
         synthetic_column_prefixes: &[],
         statistics_maintenance: |_| None,
         complete_plan: |_, _, _| {},
-        hypertable_chunk_table_kind: None,
+        part_table_kind: None,
         preserved_table_kinds: &[],
     };
 
@@ -115,10 +118,20 @@ pub struct EngineAnalysisPolicy {
     /// How the engine judges new connections, if it runs that check.
     pub connection_churn: Option<&'static ConnectionChurnRule>,
     pub statements: StatementPolicy,
+    /// How to tell which queries of a recorded interval are the same statement. `None` when Culprit reads no history from
+    /// the engine that says so.
+    pub recorded_statements: Option<&'static dyn RecordedStatements>,
     pub large_value_advice: Option<&'static NativeTableAdvice>,
+    /// How to keep values that must stay in less room, for the checks of large rows and of what statements write to the log.
+    pub large_value_storage: Option<CatalogKey<'static>>,
+    /// How to turn on security auditing with what this engine has for it.
+    pub audit_log: Option<CatalogKey<'static>>,
     pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
     pub foreign_key_words: ForeignKeyWords,
-    pub new_index_cost: Option<culprit_model::i18n::CatalogKey<'static>>,
+    /// What an index of such a kind of table costs beside its writes, and how its statements run.
+    pub new_index_cost: fn(Option<&str>) -> Option<CatalogKey<'static>>,
+    /// How to make the server write a checksum with each page.
+    pub turn_on_page_checksums: Option<CatalogKey<'static>>,
     pub modify_existing_index: fn(&ExistingIndexChange<'_>) -> ExistingIndexAdvice,
     pub plan: &'static PlanAnalysisPolicy,
     pub brief_rules: &'static BriefRules,
@@ -136,10 +149,14 @@ impl EngineAnalysisPolicy {
             opt_in_checks: &[],
             connection_churn: None,
             statements: StatementPolicy::EMPTY,
+            recorded_statements: None,
             large_value_advice: None,
+            large_value_storage: None,
+            audit_log: None,
             assess_statistics: |_| StatisticsAssessment::default(),
             foreign_key_words: ForeignKeyWords::NONE,
-            new_index_cost: None,
+            new_index_cost: |_| None,
+            turn_on_page_checksums: None,
             modify_existing_index: |change| change.unsupported(),
             plan: &PlanAnalysisPolicy::DEFAULT,
             brief_rules: &BriefRules::EMPTY,
@@ -193,8 +210,12 @@ impl AnalysisPolicies {
         self.entries.get(engine.id().as_str()).map_or(ForeignKeyWords::NONE, |policy| policy.foreign_key_words)
     }
 
-    pub fn new_index_cost(&self, server: culprit_model::ResolvedServer<'_>) -> Option<culprit_model::i18n::Message> {
-        let key = self.entries.get(server.engine().id().as_str())?.new_index_cost?;
+    pub fn new_index_cost(
+        &self,
+        server: culprit_model::ResolvedServer<'_>,
+        table_kind: Option<&str>,
+    ) -> Option<culprit_model::i18n::Message> {
+        let key = (self.entries.get(server.engine().id().as_str())?.new_index_cost)(table_kind)?;
         Some(culprit_model::i18n::Message::catalog(key, &[]))
     }
 
@@ -216,6 +237,14 @@ impl AnalysisPolicies {
 
     pub fn statements_for(&self, engine: Engine) -> StatementPolicy {
         self.entries.get(engine.id().as_str()).map_or(StatementPolicy::EMPTY, |entry| entry.statements)
+    }
+
+    pub fn recorded_statements(&self, engine: Engine) -> Option<&'static dyn RecordedStatements> {
+        self.entries.get(engine.id().as_str())?.recorded_statements
+    }
+
+    pub fn counted_source(&self, engine: &EngineId) -> Option<&'static CountedSource> {
+        self.entries.get(engine.as_str())?.recorded_statements?.counted_source()
     }
 
     pub fn large_value_advice(&self, engine: Engine) -> Option<&'static NativeTableAdvice> {
@@ -357,7 +386,7 @@ mod tests {
             sql.strip_prefix("REFRESH STATS ")
                 .map(|target| super::StatisticsMaintenance { operation: "Refresh Stats", target: target.to_owned() })
         },
-        hypertable_chunk_table_kind: Some("time_shard"),
+        part_table_kind: Some("time_shard"),
         preserved_table_kinds: &["time_shard"],
         ..PlanAnalysisPolicy::DEFAULT
     };
@@ -411,6 +440,7 @@ mod tests {
         let policies = AnalysisPolicies::new([&SEVENTH_POLICY]).unwrap();
         assert!(policies.statements_for(admitted).failures.is_none());
         assert!(policies.large_value_advice(admitted).is_none());
+        assert!(policies.recorded_statements(admitted).is_none());
         assert!(policies.large_value_advice(base_engine).is_none());
         assert!(!(policies.statements_for(admitted).read_versioning_disabled)(&[]));
         assert!(policies.statements_for(base_engine).failures.is_none());
@@ -430,9 +460,9 @@ mod tests {
             policies.plan_for_engine(base_engine).statement_handle_of("REFRESH STATS t", base_engine.grammar()),
             plan.statement_handle_of("REFRESH STATS t", admitted.grammar())
         );
-        assert_eq!(plan.hypertable_chunk_table_kind, Some("time_shard"));
+        assert_eq!(plan.part_table_kind, Some("time_shard"));
         assert_eq!(plan.preserved_table_kinds, &["time_shard"]);
-        assert_eq!(policies.plan_for_policy(admitted.plan_policy()).hypertable_chunk_table_kind, Some("time_shard"));
+        assert_eq!(policies.plan_for_policy(admitted.plan_policy()).part_table_kind, Some("time_shard"));
         assert_eq!(policies.plan_for_engine(admitted).synthetic_column_prefixes, &["computed_"]);
 
         let (owner_rules, all) = policies.brief_rules_with_owner(admitted);
@@ -446,7 +476,7 @@ mod tests {
         assert!(default_plan.synthetic_column_prefixes.is_empty());
         assert!(default_plan.insight(&hint).is_none());
         assert_eq!(default_plan.insight(&PortablePlanRule::ScanFilter.id()).unwrap().role, InsightRole::Covered);
-        assert!(default_plan.hypertable_chunk_table_kind.is_none());
+        assert!(default_plan.part_table_kind.is_none());
         assert!(default_plan.preserved_table_kinds.is_empty());
 
         assert!(matches!(

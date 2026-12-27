@@ -1,23 +1,43 @@
-//! Current foreground metadata only. No SQL text, transaction scan or lock-manager walk precedes baseline persistence.
+//! Current foreground metadata and who has a transaction open or waits for a row. No SQL text precedes baseline persistence.
+//! For whom somebody waits is the last question of a poll. It's only asked if somebody does, and never as all pairs of a queue.
 use super::*;
 use crate::reads::session::Value;
-use crate::{activity::ActivityRow, session_context::MysqlSessionContext};
+use crate::{
+    activity::{
+        ActivityRow, LEFT_OPEN_SESSIONS, LOCK_WAITING_SESSIONS, OWN_PAUSE_STATE, RUNNING_SESSIONS, SESSIONS,
+        WAITING_SESSIONS, can_have_worked_before, waits_for_metadata,
+    },
+    innodb_transactions::{
+        LOCK_WAIT, OpenTransaction,
+        gaps::{self, EarlierPolls, ListGap, UnlistedWaits},
+    },
+    session_context::MysqlSessionContext,
+};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, ClientName, Counter, Error, ErrorCode, NativeActivityIdentity,
-    StateSourceCoverage, UtcInstant,
+    ActivityKey, ActivityScopeBasis, ClientName, Counter, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
+    UtcInstant,
+    coverage::{HiddenRows, UnreadAnswer},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
-    activity::{ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait},
+    activity::{
+        ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait, ActivityWaitClass, CountedSessions,
+        MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest,
+    },
 };
+use row_waits::{RowWaits, TooMany, Waiter};
+use std::collections::BTreeMap;
+use table_waits::TableWaits;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod test_support;
 #[cfg(test)]
 mod tests;
 
 pub mod payload;
+pub mod row_waits;
+pub mod table_waits;
 pub use crate::activity::{
     MysqlActivityPoint, SOURCE, selected_participants_query, selected_request_query, waiting_on_lock,
 };
@@ -25,27 +45,71 @@ pub use crate::activity::{
 pub struct Frame {
     pub observations: Vec<MysqlActivityPoint>,
     pub native_rows: u32,
+    /// How many of them were of each kind. Empty if the server didn't show who has a transaction open, or if a release
+    /// that can't count them had more sessions than the read has.
+    pub counted: CountedSessions,
     pub at: String,
     pub coverage: StateSourceCoverage,
+    /// What the poll still has to ask.
+    pub open_questions: OpenQuestions,
+}
+
+/// For whom those wait who wait for a lock.
+pub struct OpenQuestions {
+    tables: TableWaits,
+    rows: RowWaits,
+}
+
+impl OpenQuestions {
+    /// Names them in the `rows` of the poll, which the server had so many `sessions` for. Says why for each question
+    /// without an answer.
+    ///
+    /// One query answers it for everybody who waits for a table, so that comes first.
+    pub async fn ask<R: QueryRead>(
+        self,
+        reader: &mut R,
+        meta: &metadata::Metadata,
+        earlier: &mut EarlierPolls,
+        rows: &mut [MysqlActivityPoint],
+        sessions: u32,
+    ) -> Vec<UnreadAnswer> {
+        let of_tables = self.tables.ask(reader, meta, rows).await;
+        let of_rows = self.rows.ask(reader, meta, earlier, rows, sessions).await;
+        of_tables.into_iter().chain(of_rows).collect()
+    }
 }
 pub async fn observe<R: QueryRead>(
     reader: &mut R,
     meta: &metadata::Metadata,
     budget: &CollectionBudget,
+    earlier: &mut EarlierPolls,
 ) -> Result<Frame> {
-    if !meta.connection.performance_schema {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
+    meta.connection.require_performance_schema()?;
     let instrumented = instrumentation_enabled(reader).await?;
     let limit = budget.max_snapshot_rows as usize;
-    let rows = sessions(reader, &meta.connection.database_name, limit + 1).await?;
+    let server = &meta.connection;
+    let (rows, hidden) = sessions(reader, meta, limit + 1).await?;
+    let sees_every_session = hidden.is_none();
     if rows.len() > limit + 1 {
         return Err(invalid());
     }
     let at =
         rows.first().map(|row| text(row, "observed_at")).transpose()?.unwrap_or_else(|| meta.connection.at.clone());
     let at = canonical_time(&at)?;
+    let can_ask_threads = gaps::can_ask_threads(server.flavor, &server.version);
+    let unlisted = if can_ask_threads {
+        unlisted_waiters(reader, rows.get(..limit).unwrap_or(&rows), &mut earlier.unlisted).await?
+    } else {
+        // Whoever is missing in the list seems to run. So this poll doesn't show that a wait is over.
+        let gap = rows.first().map(ListGap::of).transpose()?.flatten();
+        let stopped = gap.map(|gap| match gap {
+            ListGap::Cut { .. } => CollectionStop::RowLimit,
+            ListGap::LeftOut { .. } => CollectionStop::Pressure,
+        });
+        UnlistedWaiters { stopped, ..UnlistedWaiters::default() }
+    };
     let mut observations = Vec::new();
+    let (mut waiters, mut of_tables) = (Vec::new(), Vec::new());
     let mut fully_represented = true;
     for row in rows.iter().take(limit) {
         if row.native_text("db")?.as_deref() != Some(meta.connection.database_name.as_str())
@@ -56,7 +120,18 @@ pub async fn observe<R: QueryRead>(
         if canonical_time(&text(row, "observed_at")?)? != at {
             return Err(invalid());
         }
-        if let Some(observation) = decode(row, &meta.connection.database_name, instrumented)? {
+        if let Some(mut observation) = decode(row, &meta.connection.database_name, instrumented)? {
+            let unlisted = unlisted.threads.get(&integer(row, "thread_id")?);
+            if unlisted.is_some() {
+                wait_for_a_row(&mut observation);
+            }
+            let listed = OpenTransaction::from_native(row)?.filter(|transaction| transaction.waits_for_a_row);
+            if unlisted.is_some() || listed.is_some() {
+                let listed = listed.and_then(|transaction| transaction.id?.parse().ok());
+                waiters.push(Waiter { at: observations.len(), transaction: unlisted.copied().or(listed) });
+            } else if observation.waiting_on_lock == Some(true) && waits_for_metadata(&observation.state) {
+                of_tables.push(observations.len());
+            }
             validate_census_row(row, &observation, &meta.connection.database_name, &at)?;
             fully_represented &= observation.idle || observation.key.request.is_some();
             observations.push(observation);
@@ -65,18 +140,134 @@ pub async fn observe<R: QueryRead>(
         }
     }
     ActivityIndex::new(&observations)?;
-    let limited = rows.len() > limit;
-    let complete = meta.process_wide && instrumented && fully_represented && !limited;
-    let mut coverage = StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete);
-    if !meta.process_wide {
-        coverage.error_code = Some(ErrorCode::PermissionDenied);
+    let surplus = rows.first().map(gaps::surplus).transpose()?.flatten();
+    // MySQL 8 was asked about everybody whom its list can lack.
+    let lists_everybody = surplus.is_some_and(|surplus| surplus == 0 || can_ask_threads && !unlisted.missing);
+    if sees_every_session && instrumented && lists_everybody && unlisted.stopped.is_none() {
+        // Whoever waits in `GET_LOCK()` isn't called blocked here, but doesn't run on either.
+        let runs_on = |row: &&mut MysqlActivityPoint| {
+            row.waiting_on_lock != Some(true) && !crate::activity::waits_for_the_application(&row.state)
+        };
+        observations.iter_mut().filter(runs_on).for_each(|row| row.blocking_status = ActivityBlockingStatus::Known);
     }
+    let too_many = rows.first().map(ListGap::too_many).transpose()?.flatten();
+    // MySQL 8 always makes its list, so only a login that may not see it does without.
+    let too_many = too_many.filter(|_| !can_ask_threads || !sees_every_session);
+    let too_many = too_many.map(|waiting| TooMany { waiting, may_ask: sees_every_session });
+    let limited = rows.len() > limit;
+    let complete = sees_every_session && instrumented && fully_represented && !limited && unlisted.stopped.is_none();
+    let mut coverage =
+        StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete).without_hidden(hidden);
     if limited {
         coverage.stopped = Some(CollectionStop::RowLimit);
+    } else if unlisted.stopped.is_some() {
+        coverage.stopped = unlisted.stopped;
     } else if !complete {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
-    Ok(Frame { observations, native_rows: rows.len() as u32, at, coverage })
+    let native_rows = native_rows(&rows)?;
+    let of_a_kind = |column| -> Result<Option<u32>> { Ok(counted(&rows, column)?.map(|rows| rows.min(native_rows))) };
+    let mut counted = CountedSessions {
+        waiting_for_lock: of_a_kind(LOCK_WAITING_SESSIONS)?,
+        waiting: of_a_kind(WAITING_SESSIONS)?,
+        running: of_a_kind(RUNNING_SESSIONS)?,
+        idle_in_transaction: of_a_kind(LEFT_OPEN_SESSIONS)?,
+    };
+    // With every session here, its rows are as good as the server's own count.
+    let every_session = sees_every_session && !limited && observations.len() == rows.len();
+    if unlisted.missing || unlisted.stopped.is_some() {
+        // Who waits and who has a transaction open comes from the list, so the server's counts have the same gap.
+        counted = CountedSessions::default();
+    }
+    if counted.is_empty() && every_session && unlisted.stopped.is_none() {
+        counted = CountedSessions::of_all(&observations);
+    }
+    let open_questions = OpenQuestions { tables: TableWaits::new(of_tables), rows: RowWaits::new(waiters, too_many) };
+    Ok(Frame { observations, native_rows, counted, at, coverage, open_questions })
+}
+
+/// How many requests are asked at most whether they wait after all. That's 60 ms of CPU for the server.
+pub(crate) const ASKED_AGAIN: usize = 20;
+/// A shorter wait is no news, and on a busy server somebody nearly always waits for so long.
+const ASKED_AGAIN_AFTER_PS: u64 = 1_000_000_000_000;
+
+/// The threads that wait for a row although the list of InnoDB's transactions doesn't have them.
+#[derive(Default)]
+struct UnlistedWaiters {
+    /// Each with the transaction in which it waits.
+    threads: BTreeMap<u64, u64>,
+    /// The server counts more waits than it lists.
+    missing: bool,
+    /// Why somebody else of these sessions can wait unseen for longer than a second.
+    stopped: Option<CollectionStop>,
+}
+
+/// Asks the requests that have run longest and don't seem to wait, but only if the server counts more waits than it lists.
+///
+/// The counter is for the whole server, so whoever waits can be in another database. Only the answer says who it is.
+async fn unlisted_waiters<R: QueryRead>(
+    reader: &mut R,
+    rows: &[Rec],
+    earlier: &mut UnlistedWaits,
+) -> Result<UnlistedWaiters> {
+    if !rows.first().map(|row| earlier.has_to_ask(row)).transpose()?.unwrap_or(false) {
+        return Ok(UnlistedWaiters::default());
+    }
+    let mut asked = Vec::new();
+    for row in rows {
+        let runs = row.native_text("command")?.is_some_and(|command| command != "Sleep")
+            && row.unsigned("event_id")?.is_some()
+            && row.unsigned("end_event_id")?.is_none();
+        let transaction = OpenTransaction::from_native(row)?;
+        let waits = transaction.is_some_and(|transaction| transaction.waits_for_a_row)
+            || waiting_on_lock(row.native_text("state")?.as_deref(), false).is_some();
+        let elapsed = row.unsigned("elapsed_ps")?.filter(|elapsed| *elapsed >= ASKED_AGAIN_AFTER_PS);
+        if let (true, false, Some(elapsed), Some(thread)) = (runs, waits, elapsed, row.unsigned("thread_id")?) {
+            asked.push((elapsed, thread));
+        }
+    }
+    asked.sort_unstable_by_key(|(elapsed, thread)| (std::cmp::Reverse(*elapsed), *thread));
+    let stopped = (asked.len() > ASKED_AGAIN).then_some(CollectionStop::RowLimit);
+    asked.truncate(ASKED_AGAIN);
+    if asked.is_empty() {
+        return Ok(UnlistedWaiters { missing: true, ..UnlistedWaiters::default() });
+    }
+    let threads: Vec<_> = asked.iter().map(|(_, thread)| Value::UInt(*thread)).collect();
+    let sql = gaps::waiting_threads_query(threads.len());
+    let answers = reader.read(&sql, threads, asked.len()).await?;
+    let mut threads = BTreeMap::new();
+    for answer in &answers {
+        if let Some(transaction) = answer.unsigned("waits")? {
+            threads.insert(integer(answer, "thread_id")?, transaction);
+        }
+    }
+    earlier.asked(!threads.is_empty());
+    Ok(UnlistedWaiters { threads, missing: true, stopped })
+}
+
+/// Since when isn't known: only the list of the transactions has that.
+fn wait_for_a_row(observation: &mut MysqlActivityPoint) {
+    observation.waiting_on_lock = Some(true);
+    observation.wait = Some(ActivityWait {
+        native_type: Some(LOCK_WAIT.to_owned()),
+        elapsed_ms: None,
+        class: None,
+        identified_resources: vec![],
+        owners: vec![],
+        resources: None,
+    });
+}
+
+/// A count of the server over all its sessions. It's the same in every row.
+fn counted(rows: &[Rec], column: &str) -> Result<Option<u32>> {
+    let row = rows.first().filter(|row| row.has_column(column));
+    row.map(|row| Ok(u32::try_from(integer(row, column)?).unwrap_or(u32::MAX))).transpose()
+}
+
+/// How many sessions the server had. A release that can't count them has at least the ones that it sent.
+fn native_rows(rows: &[Rec]) -> Result<u32> {
+    let counted = counted(rows, SESSIONS)?.unwrap_or(0).min(MAX_ACTIVITY_NATIVE_ROWS);
+    Ok(counted.max(rows.len() as u32))
 }
 
 /// The census query has a database bind and thread generation. Selected participant reads use
@@ -118,11 +309,53 @@ pub fn target_query() -> String {
     selected_request_query("t.PROCESSLIST_INFO AS info", 1)
 }
 
-async fn sessions<R: QueryRead>(reader: &mut R, database: &str, limit: usize) -> Result<Vec<Rec>> {
+/// The sessions, and whether the server left out those of others. It refuses its list of transactions to a login without
+/// the right to see every session, so where nobody knows whether the login has it, that answer says it.
+async fn sessions<R: QueryRead>(
+    reader: &mut R,
+    meta: &metadata::Metadata,
+    limit: usize,
+) -> Result<(Vec<Rec>, Option<HiddenRows>)> {
     let limit_for_sql = u32::try_from(limit).map_err(|_| invalid())?;
-    let sql = crate::activity::instrumented_query(limit_for_sql);
-    reader.read(&sql, vec![Value::from(database)], limit).await
+    let server = &meta.connection;
+    let sql =
+        |transactions| crate::activity::instrumented_query(server.flavor, &server.version, limit_for_sql, transactions);
+    let database = || vec![Value::from(server.database_name.as_str())];
+    let mut hidden = meta.hidden_sessions();
+    if !matches!(hidden, Some(HiddenRows::Lacks(_))) {
+        match (reader.read(&sql(true), database(), limit).await, hidden) {
+            (Err(error), Some(HiddenRows::NotKnown(right))) if error.code == ErrorCode::PermissionDenied => {
+                hidden = Some(HiddenRows::Lacks(right));
+            }
+            (answer, _) => return Ok((answer?, None)),
+        }
+    }
+    Ok((reader.read(&sql(false), database(), limit).await?, hidden))
 }
+
+/// When a session that runs nothing began its last statement, and how long that took.
+struct LastStatement {
+    began_ms_ago: Counter,
+    took_ms: Counter,
+}
+
+impl LastStatement {
+    /// The server keeps the statement until the session sends the next one, and it counts the seconds of the state "Sleep"
+    /// from the start of what the session sent last. Checked on MySQL 8.4 and MariaDB 11.8.
+    fn from_native(row: &Rec) -> Result<Option<Self>> {
+        if row.unsigned("event_id")?.is_none() || row.unsigned("end_event_id")?.is_none() {
+            return Ok(None);
+        }
+        let Some((seconds, picoseconds)) = row.unsigned("seconds")?.zip(row.unsigned("elapsed_ps")?) else {
+            return Ok(None);
+        };
+        let (began_ms_ago, took_ms) = (seconds.saturating_mul(1_000), picoseconds / 1_000_000_000);
+        // A statement that took longer than that isn't what the session sent last. Seconds are rounded.
+        let is_the_last = took_ms <= began_ms_ago.saturating_add(1_000);
+        Ok(is_the_last.then_some(Self { began_ms_ago: Counter::new(began_ms_ago), took_ms: Counter::new(took_ms) }))
+    }
+}
+
 pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Result<Option<MysqlActivityPoint>> {
     let Some(command) = row.native_text("command")?.filter(|value| !value.is_empty()) else {
         return Ok(None);
@@ -140,11 +373,9 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
     let elapsed = row.unsigned("elapsed_ps")?;
     let event = row.unsigned("event_id")?;
     let started = row.unsigned("timer_start")?;
-    let request = if !idle
-        && instrumentation_enabled
-        && row.native_text("instrumented")?.as_deref() == Some("YES")
-        && row.unsigned("end_event_id")?.is_none()
-    {
+    let instrumented = instrumentation_enabled && row.native_text("instrumented")?.as_deref() == Some("YES");
+    let last = if idle && instrumented { LastStatement::from_native(row)? } else { None };
+    let request = if !idle && instrumented && row.unsigned("end_event_id")?.is_none() {
         event
             .zip(started)
             .map(|(id, generation)| NativeActivityIdentity { id: id.to_string(), generation: generation.to_string() })
@@ -155,25 +386,39 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
     let statement_identity =
         request.as_ref().and_then(|request| crate::activity::activity_statement_identity(&session, request));
     let state = row.native_text("state")?.filter(|value| !value.is_empty()).unwrap_or_else(|| command.clone());
-    let lock_wait = waiting_on_lock(Some(&state), false);
-    let wait_elapsed = if lock_wait.is_some() {
-        row.unsigned("seconds")?.and_then(|seconds| seconds.checked_mul(1000)).map(Counter::new)
-    } else {
-        None
+    let statement_event = row.native_text("statement_event")?.filter(|_| request.is_some());
+    let transaction = OpenTransaction::from_native(row)?;
+    let row_wait = transaction.as_ref().filter(|transaction| transaction.waits_for_a_row);
+    let lock_wait = waiting_on_lock(Some(&state), row_wait.is_some());
+    let (native_wait, wait_elapsed) = match row_wait {
+        Some(transaction) => (LOCK_WAIT.to_owned(), transaction.row_wait_ms),
+        None if lock_wait.is_some() => {
+            let seconds =
+                row.unsigned("seconds")?.filter(|_| !can_have_worked_before(&state, statement_event.as_deref()));
+            (state.clone(), seconds.and_then(|seconds| seconds.checked_mul(1000)).map(Counter::new))
+        }
+        None => (state.clone(), None),
     };
-    let native_context = MysqlSessionContext::from_native(row, request.is_some())?;
+    let pauses = lock_wait.is_none() && request.is_some() && state.eq_ignore_ascii_case(OWN_PAUSE_STATE);
+    let mut native_context = MysqlSessionContext::from_native(row, request.is_some())?;
+    native_context.last_statement_ms = last.as_ref().map(|last| last.took_ms);
     let request_db = native_context.request_schema.clone();
     let default_database = native_context.default_database.clone();
     let observation = MysqlActivityPoint {
         session_context: native_context,
         blocking_status: ActivityBlockingStatus::Unknown,
-        last_request_age_ms: None,
-        transaction_age_ms: None,
-        open_transactions: None,
+        last_request_age_ms: last.map(|last| last.began_ms_ago),
+        transaction_age_ms: transaction.as_ref().and_then(|transaction| transaction.age_ms),
+        open_transactions: transaction.as_ref().map(|_| 1),
         session_counters: ActivityCounters::default(),
         request_counters: request.as_ref().map(|_| ActivityCounters::default()),
         waiting_on_lock: request.as_ref().and(lock_wait),
-        key: ActivityKey { session, request: request.clone(), transaction: None },
+        // A session can begin another transaction between two polls. A request has an identity of its own.
+        key: ActivityKey {
+            session,
+            request: request.clone(),
+            transaction: transaction.filter(|_| idle).and_then(|transaction| transaction.id),
+        },
         idle,
         scope: if request.is_some() && request_db.as_deref() == Some(database) {
             ActivityScopeBasis::RequestDatabase
@@ -184,23 +429,27 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         database: if request.is_some() { request_db.or(default_database) } else { default_database },
         command: Some(command),
         elapsed_ms: if request.is_some() { elapsed.map(|value| Counter::new(value / 1_000_000_000)) } else { None },
-        wait: lock_wait.map(|_| ActivityWait {
-            native_type: Some(state),
+        wait: (lock_wait.is_some() || pauses).then(|| ActivityWait {
+            native_type: Some(native_wait),
             elapsed_ms: wait_elapsed,
-            class: None,
+            class: pauses.then_some(ActivityWaitClass::OwnPause),
             identified_resources: vec![],
             owners: vec![],
             resources: None,
         }),
         query_hash: row.native_text("query_hash")?,
         statement_identity,
+        code: None,
         client: Some(ActivityClient {
             application: None,
             user: row.native_text("user_name")?.map(ClientName::from),
             host: row.native_text("host")?.map(ClientName::from),
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        statement_maintenance: None,
+        previous: None,
+        statement_maintenance: statement_event
+            .and_then(|event| crate::activity::maintenance_event(&event))
+            .map(|kind| culprit_model::StatementMaintenance::Maintenance { kind }),
     };
     if !observation.is_valid() {
         return Err(invalid());

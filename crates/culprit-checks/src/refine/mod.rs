@@ -3,6 +3,7 @@
 //! Each rule fixes, once for every check and engine, what no single check can see on its own:
 //! two checks describing one cause, or a finding that rests on statements whose cost is behind them.
 
+mod before_index_change;
 pub mod coverage;
 pub mod indexes;
 pub mod lifecycle;
@@ -26,7 +27,7 @@ use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::recorded_waits::IntervalHistoryPolicy;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::statement_handle::{Handle, first_verb, statement_handle_of, write_destination};
-use culprit_model::catalog::{ColumnInfo, TableStat};
+use culprit_model::catalog::{ColumnInfo, IndexStat, TableStat};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
     Finding, FindingCause, FindingFacts, FindingRole, FixActionKind, SubjectKind, WorkloadDependency,
@@ -38,6 +39,7 @@ use culprit_model::waits::WaitStat;
 use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, Workload};
 use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
 use culprit_plans::insights::PlanInput;
+use culprit_protocol::derived_diagnosis::DerivedCase;
 
 use crate::regression::PlanVariantTiming;
 use culprit_check_kit::sql_lint::{
@@ -66,6 +68,9 @@ pub enum RefineLimitation {
 pub trait PortableFacts: culprit_model::finding::RecordedFindingMessages {
     fn portable(&self) -> &FindingFacts;
     fn portable_mut(&mut self) -> &mut FindingFacts;
+
+    /// Who or what is responsible, once a report says it. The case then has the statement that a check gave with the facts.
+    fn case(&self) -> Option<&DerivedCase>;
 }
 
 impl PortableFacts for FindingFacts {
@@ -75,6 +80,10 @@ impl PortableFacts for FindingFacts {
 
     fn portable_mut(&mut self) -> &mut FindingFacts {
         self
+    }
+
+    fn case(&self) -> Option<&DerivedCase> {
+        None
     }
 }
 
@@ -359,6 +368,8 @@ pub struct RefineSnapshot<
 > {
     server: &'a ServerInfo,
     tables: &'a [Tb],
+    /// Somebody may have begun to build one of these since.
+    invalid_indexes: Vec<&'a IndexStat>,
     columns: &'a [ColumnInfo],
     sizes_before: Option<&'a SizeBaseline>,
     taken_at: &'a str,
@@ -372,12 +383,13 @@ impl<'a> RefineSnapshot<'a> {
         Self::new(
             &fields.server,
             &fields.tables,
+            &fields.indexes,
             &fields.columns,
-            fields.sizes_before.as_ref(),
             fields.taken_at.as_str(),
             fields.workload.as_ref(),
             &fields.sources,
         )
+        .grown_since(fields.sizes_before.as_ref())
     }
 }
 
@@ -388,13 +400,27 @@ impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W,
     pub fn new(
         server: &'a ServerInfo,
         tables: &'a [Tb],
+        indexes: impl IntoIterator<Item = &'a IndexStat>,
         columns: &'a [ColumnInfo],
-        sizes_before: Option<&'a SizeBaseline>,
         taken_at: &'a str,
         workload: Option<&'a Workload<P, C, V, W>>,
         sources: &[culprit_model::SourceOutcome],
     ) -> Self {
-        Self { server, tables, columns, sizes_before, taken_at, statements: RecordedStatements::new(workload, sources) }
+        let invalid = indexes.into_iter().filter(|index| index.state == Some(culprit_model::IndexState::Invalid));
+        Self {
+            server,
+            tables,
+            invalid_indexes: invalid.collect(),
+            columns,
+            sizes_before: None,
+            taken_at,
+            statements: RecordedStatements::new(workload, sources),
+        }
+    }
+
+    /// The sizes of an earlier read. Without one, no rule can say that a table has grown.
+    pub fn grown_since(self, sizes_before: Option<&'a SizeBaseline>) -> Self {
+        Self { sizes_before, ..self }
     }
 
     fn complete_queries(&self, finding: &impl RefinableFinding) -> LinkedQueries<'a, QueryStat<P, C, V, W>> {
@@ -530,6 +556,7 @@ pub enum RefinePolicy {
     Writes(writes::Policy),
     Maintenance(maintenance::Policy),
     Lifecycle(lifecycle::Policy),
+    BeforeIndexChange,
     Presentation(presentation::Policy),
 }
 
@@ -546,6 +573,7 @@ pub const BUILTIN_POLICIES: &[RefinePolicy] = &[
     RefinePolicy::Coverage(coverage::Policy::Regression),
     RefinePolicy::Queries(queries::Policy::PlanStory),
     RefinePolicy::Queries(queries::Policy::ScanRegression),
+    RefinePolicy::Queries(queries::Policy::RunSpread),
     RefinePolicy::Writes(writes::Policy::DeadRows),
     RefinePolicy::Writes(writes::Policy::ColdUpdates),
     RefinePolicy::Writes(writes::Policy::LargeValues),
@@ -553,6 +581,7 @@ pub const BUILTIN_POLICIES: &[RefinePolicy] = &[
     RefinePolicy::Maintenance(maintenance::Policy::Statistics),
     RefinePolicy::Maintenance(maintenance::Policy::Slot),
     RefinePolicy::Coverage(coverage::Policy::Heavy),
+    RefinePolicy::Coverage(coverage::Policy::Statement),
     // Statements whose cost is behind them.
     RefinePolicy::Lifecycle(lifecycle::Policy::Stopped),
     RefinePolicy::Lifecycle(lifecycle::Policy::Creation),
@@ -560,6 +589,8 @@ pub const BUILTIN_POLICIES: &[RefinePolicy] = &[
     RefinePolicy::Lifecycle(lifecycle::Policy::Gone),
     RefinePolicy::Lifecycle(lifecycle::Policy::Verification),
     RefinePolicy::Lifecycle(lifecycle::Policy::IndexWork),
+    // After the last rule that takes a fix away.
+    RefinePolicy::BeforeIndexChange,
     RefinePolicy::Presentation(presentation::Policy::AbsoluteCost),
     // Wording.
     RefinePolicy::Presentation(presentation::Policy::Names),
@@ -575,6 +606,7 @@ impl RefinePolicy {
             Self::Writes(policy) => policy.label(),
             Self::Maintenance(policy) => policy.label(),
             Self::Lifecycle(policy) => policy.label(),
+            Self::BeforeIndexChange => "what to end or to look at before an index changes",
             Self::Presentation(policy) => policy.label(),
         }
     }
@@ -599,6 +631,7 @@ impl RefinePolicy {
             Self::Writes(policy) => writes::apply(policy, cx, findings),
             Self::Maintenance(policy) => maintenance::apply(policy, cx, findings),
             Self::Lifecycle(policy) => lifecycle::apply(policy, cx, findings),
+            Self::BeforeIndexChange => before_index_change::apply(cx, findings),
             Self::Presentation(policy) => presentation::apply(policy, cx, findings),
         }
     }

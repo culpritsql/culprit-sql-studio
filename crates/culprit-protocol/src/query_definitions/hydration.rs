@@ -11,7 +11,10 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod tests;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -233,6 +236,7 @@ pub struct MissingBody {
 pub struct HistoryDefinitions {
     index: Arc<dyn DefinitionLookup>,
     missing: Arc<Mutex<Vec<MissingBody>>>,
+    reasons: Arc<BTreeMap<String, PayloadUnavailable>>,
 }
 
 impl std::fmt::Debug for HistoryDefinitions {
@@ -243,7 +247,17 @@ impl std::fmt::Debug for HistoryDefinitions {
 
 impl HistoryDefinitions {
     pub fn new(index: Arc<dyn DefinitionLookup>) -> Self {
-        Self { index, missing: Arc::default() }
+        Self { index, missing: Arc::default(), reasons: Arc::default() }
+    }
+
+    /// Why the server didn't deliver some versions when it was asked for them, by their digest.
+    pub fn explained_by(self, reasons: BTreeMap<String, PayloadUnavailable>) -> Self {
+        Self { reasons: Arc::new(reasons), ..self }
+    }
+
+    /// Why a body is missing. Nobody has asked for it yet unless there is another reason.
+    pub fn why_missing(&self, version: &BodyVersion) -> PayloadUnavailable {
+        self.reasons.get(&version.digest).copied().unwrap_or(PayloadUnavailable::NotCollected)
     }
 
     pub async fn lookup(&self, keys: &[BodyVersion]) -> Result<Vec<Option<DefinitionBody>>> {

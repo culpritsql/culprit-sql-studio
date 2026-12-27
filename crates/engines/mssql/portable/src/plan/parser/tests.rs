@@ -373,6 +373,8 @@ fn actual_counts_are_totals_and_native_time_units_are_preserved() {
     assert_eq!(plan.props.get("MemoryGrantWaitMs").map(String::as_str), Some("2"));
     assert_eq!(plan.facts().memory_grant_wait_ms, Some(2.0));
     assert_eq!(plan.props.get("UdfElapsedMs").map(String::as_str), Some("450"));
+    let summary = actual_summary_for(&plan, Vec::new).unwrap();
+    assert_eq!((summary.cpu_ms, summary.udf_cpu_ms, summary.udf_elapsed_ms), (Some(900.0), Some(500.0), Some(450.0)));
     let gather = &plan.root.children[0];
     // An exchange spill isn't a sort or hash short of memory.
     assert!(!gather.warnings.contains(&PlanWarning::Spill));
@@ -399,6 +401,26 @@ fn actual_counts_are_totals_and_native_time_units_are_preserved() {
     let lookup = &estimated.root.children[1];
     assert_eq!(lookup.est_executions, 40.0);
     assert_eq!(estimated.root.children[0].rows_read, Some(1_800_000.0));
+}
+
+#[test]
+fn a_time_of_zero_in_a_kept_plan_was_not_recorded() {
+    let times = |plan: &PortablePlan| {
+        let facts = plan.facts();
+        [facts.elapsed_ms, facts.cpu_ms, facts.udf_elapsed_ms, facts.udf_cpu_ms]
+    };
+    let shown = ["ElapsedMs", "CpuMs", "UdfElapsedMs", "UdfCpuMs"];
+    for (ms, kept) in [("0", None), ("7", Some(7.0))] {
+        let mut plan = parse(ESTIMATED).unwrap().portable().clone();
+        let facts = &mut plan.facts;
+        for time in [&mut facts.elapsed_ms, &mut facts.cpu_ms, &mut facts.udf_elapsed_ms, &mut facts.udf_cpu_ms] {
+            *time = ms.parse().ok();
+        }
+        plan.props.extend(shown.map(|key| (key.into(), ms.into())));
+        clear_unrecorded_times(&mut plan);
+        assert_eq!(times(&plan), [kept; 4]);
+        assert!(shown.iter().all(|key| plan.props.contains_key(*key) == kept.is_some()), "{ms}");
+    }
 }
 
 #[test]

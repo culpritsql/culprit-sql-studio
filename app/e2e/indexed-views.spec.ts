@@ -6,12 +6,12 @@ test("Health folds indexed views separately from table indexes and resets a with
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath }) => {
-    const { getState, openView, setState, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, openView, setState, setOwn } = await import(storePath) as typeof import("./report-store");
     const { indexedViewsReport } = await import(fixturePath) as typeof import("../src/test/indexed-views");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
-    setNative(report, { kind: "indexed_views", body: [indexedViewsReport()] });
+    setOwn(report, { engine: "mssql", report: { kind: "indexed_views", body: [indexedViewsReport()] } });
     setState({ report: { ...current, report } });
     openView("dashboard");
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/indexed-views.ts" });
@@ -31,13 +31,13 @@ test("Health folds indexed views separately from table indexes and resets a with
   expect(await region.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath("indexed-view-original-narrow.png") });
   await page.evaluate(async ({ storePath, reason, summary }) => {
-    const { getState, setState, setScanId, sectionBody, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, setState, setScanId, ownReport, setOwn } = await import(storePath) as typeof import("./report-store");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
     await setScanId(report, `${report.snapshot.id}-withdrawn`);
-    const views = sectionBody(report, "native", "indexed_views")!;
-    setNative(report, { kind: "indexed_views", body: views.map((view) => ({ ...view, entries: [], context: null, native_index_rows: null, observed_index_rows: 0, observed_view_indexes: 0, source: { source: "indexes", state: "unavailable", reason: { text: reason } }, summary })) });
+    const views = ownReport(report, "mssql", "indexed_views")!;
+    setOwn(report, { engine: "mssql", report: { kind: "indexed_views", body: views.map((view) => ({ ...view, entries: [], context: null, native_index_rows: null, observed_index_rows: 0, observed_view_indexes: 0, source: { source: "indexes", state: "unavailable", reason: { text: reason } }, summary })) } });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", reason: english["view.indexed_views.invalid"], summary: english["view.indexed_views.unavailable"] });
   await expect(region.getByText("reporting.Revenue · ix_revenue", { exact: true })).toHaveCount(0);

@@ -14,7 +14,8 @@ use std::sync::Arc;
 
 async fn selected_window(source: CollectionDescription, rows: Vec<TelemetryRecord>) -> WarehouseWindowReport {
     let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
-    let mut fixture = Fixture::capture(source, rows).await;
+    let collected = ["2026-11-21T00:00:00Z", "2026-11-21T00:00:01Z"];
+    let mut fixture = Fixture::capture_collected(source, rows, collected).await;
     fixture.service.set_test_roster(Arc::new(roster));
     let budget = EvidenceReadBudget::default();
     let cancel = CancellationToken::new();

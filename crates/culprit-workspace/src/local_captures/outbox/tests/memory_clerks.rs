@@ -1,7 +1,6 @@
 use super::*;
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
-use culprit_core::source_id;
 use culprit_model::{
     SectionCell, SectionStatus,
     coverage::StateSourceCoverage,
@@ -18,20 +17,11 @@ async fn clerks(reader: &OutboxCaptureReader, id: &str) -> Result<LocalSnapshotA
             route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-                ),
-            ),
+            analysis: crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS,
             operation: guard.handle(),
         })
         .await?;
-    assert_eq!(
-        result.kind(),
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::MemoryClerks
-        ))
-    );
+    assert_eq!(result.kind(), crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS);
     let LocalCapturedAnalysis::Snapshot(result) = result else { panic!("requested clerk analysis") };
     Ok(result)
 }
@@ -49,6 +39,7 @@ fn reader(fixture: &LocalCaptureFixture) -> OutboxCaptureReader {
 async fn shared_originals_reach_the_same_view_with_exact_counts_positions_and_independent_clocks() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     let expected_context = source.snapshot_read_context().unwrap();
+    let expected = crate::capture_fixtures::own_reports::memory_clerks::explained(&source, &rows);
     let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
     let result = clerks(&reader(&fixture), &fixture.manifest.capture.observation_id).await.unwrap();
     assert_eq!(result.original().connection(), "local-evidence");
@@ -68,17 +59,7 @@ async fn shared_originals_reach_the_same_view_with_exact_counts_positions_and_in
     assert_eq!(report.value("source_rows").unwrap().shown(), "2");
     assert_eq!(report.header.observed_rows, Some(2));
     assert_eq!(report.header.status, SectionStatus::Collected);
-    assert_eq!(
-        serde_json::to_value(report).unwrap(),
-        serde_json::to_value(
-            culprit_core::analysis::labelled::explain_captured(
-                culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-                raw
-            )
-            .unwrap()
-        )
-        .unwrap()
-    );
+    assert_eq!(report, &expected);
     assert_eq!(report.value("observed_from").unwrap().shown(), expected_context.observed_from);
     assert_eq!(report.header.provenance, expected_context.section_origin().unwrap());
     assert!(!report.body.entries.is_empty());
@@ -102,16 +83,20 @@ async fn native_partial_and_denied_sources_do_not_become_healthy_empty_after_a_c
         };
         if denied {
             rows.retain(
-                |row| !matches!(row, TelemetryRecord::Operational(row) if row.source == source_id::MEMORY_CLERKS),
+                |row| !matches!(row, TelemetryRecord::Operational(row) if row.source == culprit_mssql::read_sources::resources::MEMORY_CLERKS.id),
             );
             header.records = rows.len() as u32;
             header.sources[0] = StateSourceCoverage::unavailable(
-                source_id::MEMORY_CLERKS.into(),
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
                 culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             );
         } else {
-            header.sources[0] = StateSourceCoverage::observed(source_id::MEMORY_CLERKS.into(), 2, false);
+            header.sources[0] = StateSourceCoverage::observed(
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
+                2,
+                false,
+            );
         }
         let fixture = LocalCaptureFixture::snapshot(source, rows).await;
         let result = clerks(&reader(&fixture), &fixture.manifest.capture.observation_id).await.unwrap();
@@ -148,7 +133,7 @@ async fn analysis_kind_and_declared_shared_source_cannot_be_inferred_from_a_coun
     header.sources[0].source = "different-native-source".into();
     for row in &mut rows {
         if let TelemetryRecord::Operational(row) = row
-            && row.source == source_id::MEMORY_CLERKS
+            && row.source == culprit_mssql::read_sources::resources::MEMORY_CLERKS.id
         {
             row.source = "different-native-source".into();
         }
@@ -183,11 +168,7 @@ async fn both_analysis_kinds_share_the_original_filesystem_lock_and_saved_connec
             route: Some(fixture_route("another-connection")),
             connection: "another-connection",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-                ),
-            ),
+            analysis: crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS,
             operation: guard.handle(),
         })
         .await
@@ -209,11 +190,7 @@ async fn one_semaphore_preserves_cancelled_and_expired_operations_without_poison
             route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-                ),
-            ),
+            analysis: crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS,
             operation: cancelled,
         })
         .await
@@ -226,11 +203,7 @@ async fn one_semaphore_preserves_cancelled_and_expired_operations_without_poison
             route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-                ),
-            ),
+            analysis: crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS,
             operation: guard.handle(),
         })
         .await

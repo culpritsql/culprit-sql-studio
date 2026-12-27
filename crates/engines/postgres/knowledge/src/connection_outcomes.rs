@@ -1,6 +1,6 @@
 //! One database's original PostgreSQL statistics row or the reason that row was unavailable.
 use culprit_model::{
-    StateSourceCoverage,
+    ResetMarker, StateSourceCoverage, UtcInstant,
     native_counters::NativeCounterSet,
     resources::{
         ConnectionOutcomeAvailability as Availability, ConnectionOutcomeMetricKind as Kind,
@@ -78,6 +78,22 @@ pub struct DatabaseOutcomes {
     pub observation: Option<ConnectionOutcomeObservation>,
 }
 impl DatabaseOutcomes {
+    /// The last statistics reset that the database names beside these counters.
+    pub fn reset(&self) -> Option<UtcInstant> {
+        let counters = &self.observation.as_ref()?.counters.counters;
+        counters.iter().find_map(|counter| UtcInstant::parse(counter.reset.at()?).ok())
+    }
+
+    /// Keeps the named reset only if these counters began then, so that nobody derives a rate from another one.
+    pub fn keep_reset_at(&mut self, start: Option<&UtcInstant>) {
+        if self.reset().as_ref() == start {
+            return;
+        }
+        for counter in self.observation.iter_mut().flat_map(|row| &mut row.counters.counters) {
+            counter.reset = ResetMarker::Unknown;
+        }
+    }
+
     pub fn originals(&self) -> ConnectionOutcomeRead<'_> {
         ConnectionOutcomeRead {
             target: &self.target,

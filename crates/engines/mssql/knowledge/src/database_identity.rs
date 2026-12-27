@@ -2,7 +2,7 @@
 pub mod acquisition;
 pub mod catalog;
 pub mod profile;
-use crate::activity::reads::IdentityDetail;
+use crate::activity::reads::{IdentityDetail, visibility::MISSING_RIGHT_ERRORS};
 use crate::resources::log_rates;
 use crate::row::{NativeRow, database_writable, integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
@@ -179,7 +179,7 @@ BEGIN TRY
  FROM (SELECT TOP(2) {AZURE_COLUMNS}{fields} FROM {AZURE_RELATION}) native OPTION(MAXDOP 1);
 END TRY
 BEGIN CATCH
- IF ERROR_NUMBER() NOT IN(229,297,300) THROW;
+ IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
  SET @culprit_identity_rows=0;
  SET @culprit_logical_database_guid=NULL;
  SET @culprit_physical_database_guid=NULL;

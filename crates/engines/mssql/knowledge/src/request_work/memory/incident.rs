@@ -1,12 +1,16 @@
 //! A reservation and the statement currently running on its request are independent claims.
 //! Only peers from the selected participant's qualified admission resource can contribute.
-use super::{participants::invalid, receipts::RecordedGrant, report::RequestMemoryEvidence};
-use crate::request_work::participant::RequestParticipant;
+use super::{
+    ExecutionGrantObservation, choice, participants::invalid, queue::memory_queue, receipts::RecordedGrant,
+    report::RequestMemoryEvidence,
+};
+use culprit_check_kit::query_memory::{Having, Reservation};
 use culprit_model::{
-    Result, StateSourceCoverage,
+    Counter, NativeIdentity, Result, StateSourceCoverage,
     coverage::read_outcome,
-    derived_diagnosis::DerivedCausalRoleKind,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     engine_access::EngineAccess,
+    i18n::ReportText,
     reports::memory_participants::{
         MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport,
     },
@@ -14,8 +18,11 @@ use culprit_model::{
 use culprit_mssql_portable::reports::memory::{OutputGrantRetentionReport, OutputGrantRetentionStatus};
 use culprit_protocol::{
     NativeReadContext,
-    activity::{ActivityLock, NativeSessionDetails, RequestPoint},
-    derived_diagnosis::{CachedStatementEvidence, DerivedIncidentQuery, explanation::IncidentExplanation},
+    activity::{ActivityLock, NativeSessionDetails, QueryMemory, RequestPoint},
+    derived_diagnosis::{
+        explanation::IncidentExplanation,
+        participants::{DerivedParticipant, DerivedWhen},
+    },
 };
 use std::collections::BTreeMap;
 
@@ -26,26 +33,36 @@ pub(crate) fn report<N: NativeSessionDetails, L: ActivityLock>(
     rows: &[RecordedGrant<'_, RequestPoint<N, L>>],
     engine: EngineAccess,
 ) -> Result<MemoryParticipantsReport> {
+    engine.require_owner(context.target.engine())?;
     let source = read_outcome(coverage, rows.len(), complete)?;
     let observations = rows.iter().map(|(_, grant)| *grant).collect::<Vec<_>>();
-    RequestMemoryEvidence { context, observations: &observations }.explain_capture(&source, engine)
+    let mut report = RequestMemoryEvidence { context, observations: &observations }.explain_capture(&source)?;
+    report.limitations.splice(..0, choice::left_out(coverage).map(ReportText::from));
+    Ok(report)
 }
 
-pub fn reservations<N: NativeSessionDetails + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
+pub fn reservations<N: NativeSessionDetails, L: ActivityLock>(
     affected: &str,
     context: &NativeReadContext,
     coverage: &StateSourceCoverage,
     complete: bool,
     rows: &[RecordedGrant<'_, RequestPoint<N, L>>],
     engine: EngineAccess,
-) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
+) -> Result<IncidentExplanation> {
     let report = report(context, coverage, complete, rows, engine)?;
     let selected = report.entries.iter().find(|entry| entry.observation_key == affected);
     let mut incident = selected
-        .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .map(|entry| {
+            IncidentExplanation::words(
+                DerivedClaimKind::Observed,
+                &entry.explanation,
+                &entry.investigation,
+                &entry.verify,
+            )
+        })
         .unwrap_or_default();
     if let Some(selected) = selected {
-        append_peers(&mut incident, &report, selected, rows, Symptom::MemoryAdmission)?;
+        append_peers(&mut incident, &report, selected, rows, Symptom::MemoryAdmission { coverage })?;
     }
     incident.add_limits(report.limitations);
     Ok(incident)
@@ -53,11 +70,12 @@ pub fn reservations<N: NativeSessionDetails + Clone, L: ActivityLock, Cached: Ca
 
 /// A concurrent reservation may be inspected, but is not a cause of the
 /// original request waiting for its client to consume results.
-pub(crate) fn output_wait<N: NativeSessionDetails + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
+pub(crate) fn output_wait<N: NativeSessionDetails, L: ActivityLock>(
     report: OutputGrantRetentionReport,
     rows: &[RecordedGrant<'_, RequestPoint<N, L>>],
-) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
-    let mut incident = IncidentExplanation::words(&report.summary, &report.investigation, &report.verify);
+) -> Result<IncidentExplanation> {
+    let mut incident =
+        IncidentExplanation::words(DerivedClaimKind::Observed, &report.summary, &report.investigation, &report.verify);
     incident.add_limits(report.limitations);
     if report.status == OutputGrantRetentionStatus::Observed {
         let key = report.subject_key.as_deref().ok_or_else(invalid)?;
@@ -67,17 +85,17 @@ pub(crate) fn output_wait<N: NativeSessionDetails + Clone, L: ActivityLock, Cach
     Ok(incident)
 }
 
-enum Symptom {
-    MemoryAdmission,
+enum Symptom<'a> {
+    MemoryAdmission { coverage: &'a StateSourceCoverage },
     ClientOutput,
 }
 
-fn append_peers<N: NativeSessionDetails + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
-    incident: &mut IncidentExplanation<DerivedIncidentQuery<N, Cached>>,
+fn append_peers<N: NativeSessionDetails, L: ActivityLock>(
+    incident: &mut IncidentExplanation,
     report: &MemoryParticipantsReport,
     affected: &MemoryParticipantExplanation,
     rows: &[RecordedGrant<'_, RequestPoint<N, L>>],
-    symptom: Symptom,
+    symptom: Symptom<'_>,
 ) -> Result<()> {
     let Some(resource) = affected.grant_admission.as_ref() else { return Ok(()) };
     let peers = report
@@ -88,6 +106,7 @@ fn append_peers<N: NativeSessionDetails + Clone, L: ActivityLock, Cached: Cached
         })
         .map(|entry| (&entry.observation_identity, entry))
         .collect::<BTreeMap<_, _>>();
+    let mut having = Vec::new();
     for &(receipt, grant) in rows {
         if !grant.has_positive_reservation() {
             continue;
@@ -104,20 +123,48 @@ fn append_peers<N: NativeSessionDetails + Clone, L: ActivityLock, Cached: Cached
             .as_ref()
             .filter(|request| peer.qualified_request.as_ref() == Some(&request.key))
             .ok_or_else(invalid)?;
-        if matches!(symptom, Symptom::MemoryAdmission)
-            && peer.mechanism == Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait)
-        {
-            incident.culprits.push(
-                RequestParticipant::Actor { request, role: DerivedCausalRoleKind::AdmissionReservationContributor }
-                    .bind(receipt)?,
-            );
-        }
-        if let Some(sql) = grant.observed_statement() {
-            incident.candidates.push(RequestParticipant::Statement { request, sql: sql.clone() }.bind(receipt)?);
-        }
+        let seen = |roles: &[Role]| {
+            let roles = roles.iter().copied();
+            DerivedParticipant::from_activity(request, roles, &grant.observed_at, None, receipt.clone())
+        };
+        incident.participants.add(match symptom {
+            // It has memory, and the original request waits for its client.
+            Symptom::ClientOutput => seen(&[Role::Context]),
+            Symptom::MemoryAdmission { .. } => {
+                let sends = peer.mechanism == Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait);
+                let had = reservation(grant, resource)
+                    .ok_or_else(invalid)?
+                    .waiting_for_client(sends)
+                    .of_shown_statement(grant.observed_statement().is_some());
+                let peer = had.show_on(seen(had.roles()));
+                having.push(had);
+                peer
+            }
+        })?;
     }
-    // Each admitted row can contribute once in each role, and carries its own receipt.
+    if let (Symptom::MemoryAdmission { coverage }, Some((_, first))) = (symptom, rows.first()) {
+        let having = Having {
+            when: DerivedWhen::look(&first.observed_at),
+            awaited: resource,
+            listed: having.iter().collect(),
+            left_out: Vec::new(),
+            gap: coverage.query_memory.as_ref(),
+        };
+        having.count_in(&mut incident.participants);
+    }
     Ok(())
+}
+
+/// What the server reserved for the request, of all the memory that its semaphore had given out or could still give.
+fn reservation<R>(grant: &ExecutionGrantObservation<R>, awaited: &NativeIdentity) -> Option<Reservation> {
+    let bytes = |kibibytes: u64| Counter::new(kibibytes.saturating_mul(1024));
+    let total = grant.resource_observation.as_ref().and_then(|whole| {
+        let free: i64 = whole.available_kibibytes.as_deref()?.parse().ok()?;
+        whole.granted_kibibytes?.get().checked_add_signed(free)
+    });
+    let queue = grant.resource.clone().map(memory_queue);
+    let query = QueryMemory { queue, reserved_bytes: bytes(grant.granted_kibibytes?.get()) };
+    Reservation::of(awaited, &[query], total.map(bytes))
 }
 
 #[cfg(test)]

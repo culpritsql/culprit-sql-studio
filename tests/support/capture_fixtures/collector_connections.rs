@@ -85,7 +85,7 @@ pub fn collector_connection_evidence(case: CollectorConnectionCase) -> (Collecti
     let row = CollectorConnectionObservation {
         original: DiagnosticAttemptReceipt {
             capture: capture.clone(),
-            manifest_sha256: (!interrupted).then(|| digest(b"exact-controlled-terminal-attempt-manifest")),
+            manifest_sha256: (!interrupted).then(|| digest(b"exact-controlled-terminal-attempt-manifest").into()),
         },
         purpose: AttemptPurpose::Baseline,
         original_status: match case {

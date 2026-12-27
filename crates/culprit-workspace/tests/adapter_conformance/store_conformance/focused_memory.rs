@@ -1,9 +1,6 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_model::{
-    error_detail::DeliveryProblem,
-    plan::{DefinitionPayload, PayloadUnavailable, digest},
-};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
@@ -27,7 +24,7 @@ pub async fn focused_grant_round_trip_keeps_exact_original_context_and_publicati
         let grants = decoded_grants(&capture);
         assert_eq!(grants.len(), peers + 1);
         assert!(result.matches_observations(grants.iter().copied()));
-        assert_eq!(result.peers.len(), peers);
+        assert_eq!(result.peers as usize, peers);
         assert_eq!(grants.iter().filter(|grant| result.is_subject(grant)).count(), 1);
         for grant in &grants {
             assert_eq!(grant.resource, result.resource);
@@ -76,25 +73,12 @@ pub async fn another_valid_focus_key_cannot_replace_the_original_grant_receipt_e
 >() {
     let (source, records) = crate::capture_fixtures::investigations::memory::focused_request_memory_evidence();
     let fixture = Fixture::new::<H>(source, records).await;
-    let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "FocusKey").unwrap();
     let mut rows = fixture.rows.clone();
     rows[0][column] = json!(digest(b"another structurally valid focused request"));
-    fixture.replies(vec![rows]);
-    let error = fixture
-        .reader()
-        .read_capture(
-            &fixture.range,
-            FAMILY,
-            EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
-            Some(fixture.recovery.as_ref()),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }
 
 fn decoded_grants(capture: &EvidenceCapture) -> Vec<&ExecutionGrantObservation> {
@@ -134,7 +118,7 @@ pub async fn an_omitted_original_or_peer_preserves_the_frozen_roster_and_explici
         let (snapshot, result) = capture.source().focused_request_memory_result().unwrap();
         assert_eq!(snapshot.records, 4);
         assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Collected);
-        assert_eq!(result.peers.len(), 3);
+        assert_eq!(result.peers, 3);
         let grants = decoded_grants(&capture);
         assert!(grants.iter().all(|row| result.accepts_observation(row)));
         assert!(!result.matches_observations(grants));
@@ -150,7 +134,6 @@ pub async fn peer_identity_resource_queue_and_request_proof_cannot_be_substitute
     let (source, records) =
         crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers(3);
     let fixture = Fixture::new::<H>(source, records).await;
-    let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -166,18 +149,6 @@ pub async fn peer_identity_resource_queue_and_request_proof_cannot_be_substitute
         let mut details: Value = serde_json::from_str(rows[1][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).expect("original peer field") = value;
         rows[1][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                FAMILY,
-                EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before, "{pointer}");
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }

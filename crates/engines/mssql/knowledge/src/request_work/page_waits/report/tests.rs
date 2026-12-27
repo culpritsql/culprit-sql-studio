@@ -298,9 +298,9 @@ fn undecoded_native_wait_address_preserves_the_original_participant_without_an_o
 #[test]
 fn shared_tempdb_system_catalog_latch_distinguishes_metadata_contention_from_leaf_and_bitmap_waits() {
     let mut row: NativePageWait = observation("61", WaitResourceKind::MemoryPage);
-    row.resource.native.id = "2:1:3".into();
+    row.resource.native.id = "2:1:122".into();
     row.request.wait.as_mut().unwrap().identified_resources = vec![row.resource.clone()];
-    row.observed_address = Some(PageWaitAddress { database_id: 2, file_id: 1, page_id: 3 });
+    row.observed_address = Some(PageWaitAddress { database_id: 2, file_id: 1, page_id: 122 });
     let resource = SharedResourceIdentity {
         engine: crate::ID,
         kind: SharedResourceKind::Instance,
@@ -328,7 +328,7 @@ fn shared_tempdb_system_catalog_latch_distinguishes_metadata_contention_from_lea
     target.file = file;
     target.header.database_id = 2;
     target.header.file_id = 1;
-    target.header.page_id = 3;
+    target.header.page_id = 122;
     target.header.object_id = Some("34".into());
     target.object = Some(PageWaitObject {
         native: NativeIdentity::new("34"),
@@ -340,7 +340,7 @@ fn shared_tempdb_system_catalog_latch_distinguishes_metadata_contention_from_lea
     let report = explain(&[&row], Some(&source(SourceState::Collected))).unwrap();
     assert_eq!(report.entries.len(), 1);
     assert!(report.entries[0].explanation.contains("sys.sysschobjs"));
-    assert!(report.entries[0].explanation.contains("object-metadata latch contention"));
-    assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.tempdb_catalog"));
-    assert_eq!(report.entries[0].verify, t!("view.page_waits.verify.tempdb_catalog"));
+    assert!(report.entries[0].explanation.contains("creates or removes a temporary table"));
+    assert_eq!(report.entries[0].investigation, t!("view.page_waits.page.advice.temporary_tables"));
+    assert_eq!(report.entries[0].verify, t!("view.page_waits.page.verify"));
 }

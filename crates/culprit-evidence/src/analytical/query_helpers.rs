@@ -1,9 +1,10 @@
 //! Configured query assets bind one actual archive namespace. They never authorize source reads or diagnose SQL.
-use crate::delivery::contract::Contract;
-use culprit_model::ComponentVersion;
+use crate::{analytical::ranked_answers::AnalysisRules, delivery::contract::Contract};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_model::{CheckId, ComponentVersion};
 use culprit_model::{Result, valid_digest};
+use culprit_protocol::DiagnosticLifecycle;
 use serde::{Deserialize, Serialize};
 pub mod operators;
 
@@ -15,8 +16,14 @@ pub struct QueryHelperPolicy {
     pub rules_version: String,
     /// Earliest retained publication admitted by these helpers, not a claim of complete native history.
     pub history_from: String,
+    /// The checks that the helpers for regressions select. The host takes them from its list of checks.
+    pub regression_checks: Vec<CheckId>,
 }
 impl QueryHelperPolicy {
+    /// Their analyses count first.
+    pub fn rules(&self) -> AnalysisRules {
+        AnalysisRules { analyzer: self.analyzer.clone(), version: self.rules_version.clone() }
+    }
     pub fn validate(&self) -> Result<()> {
         let name = self.name.as_bytes();
         if name.is_empty()
@@ -28,6 +35,7 @@ impl QueryHelperPolicy {
             || self.analyzer.revision.as_deref().is_some_and(|revision| !label(revision))
             || !label(&self.rules_version)
             || !utc(&self.history_from)
+            || self.regression_checks.is_empty()
         {
             return Err(locate_error!(invalid()));
         }
@@ -74,6 +82,33 @@ pub struct QueryHelperAssets {
 pub struct QueryExample {
     pub name: &'static str,
     pub query: String,
+}
+/// The IDs as the values of a store's `in (...)`. `quoted` writes one text as the store does.
+pub fn listed(checks: &[CheckId], quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+    Ok(checks.iter().map(|check| quoted(check.as_str())).collect::<Result<Vec<_>>>()?.join(","))
+}
+/// The states of an incident, as text.
+pub fn lifecycles(quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+    names(DiagnosticLifecycle::ALL.iter(), quoted)
+}
+/// Those in which it no longer goes on.
+pub fn ended_lifecycles(quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+    names(DiagnosticLifecycle::ALL.iter().filter(|lifecycle| lifecycle.has_ended()), quoted)
+}
+/// Those of something that has no length, only a time at which it happened.
+pub fn momentary_lifecycles(quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+    names(DiagnosticLifecycle::ALL.iter().filter(|lifecycle| lifecycle.is_moment()), quoted)
+}
+/// What the rows of the warehouse call these values.
+pub(super) fn names<T: Serialize>(
+    values: impl Iterator<Item = T>,
+    quoted: impl Fn(&str) -> Result<String>,
+) -> Result<String> {
+    let names = values.map(|value| {
+        let name = serde_json::to_value(value).map_err(|_| locate_error!(invalid()))?;
+        quoted(name.as_str().ok_or_else(|| locate_error!(invalid()))?)
+    });
+    Ok(names.collect::<Result<Vec<_>>>()?.join(","))
 }
 /// Substitute only markers in the original asset. Quoted policy text is never scanned for another marker.
 pub fn render_friendly_query(template: &str, values: &[(&str, String)]) -> Result<String> {

@@ -22,7 +22,7 @@ test("independent table captures are folded and paged with exact gauges and nati
 
 test("Health exposes historical selected-table memory without a current-table association or empty-state health", () => {
   const data = tableMemoryHealthReport([tableMemoryReport()]);
-  const html = renderToStaticMarkup(<HealthTab report={data} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={data} pressure={null} resources={[]} />);
   expect(html).toContain(t("view.table_memory.title")); expect(html).toContain("original-table-0"); expect(html).toContain("9007199254740993");
   expect(html).toContain(t("view.table_memory.saved_summary")); expect(html).not.toContain(t("ui.health.empty"));
 });
@@ -40,7 +40,7 @@ test("unavailable and withdrawn originals remain separate and never acquire anot
 });
 
 test("an empty selected-table collection does not suppress Health's unknown empty state", () => {
-  const html = renderToStaticMarkup(<HealthTab report={tableMemoryHealthReport([])} pressure={null} resources={[]} engineLabel="SQL Server" />);
+  const html = renderToStaticMarkup(<HealthTab report={tableMemoryHealthReport([])} pressure={null} resources={[]} />);
   expect(html).toContain(t("ui.health.empty")); expect(html).not.toContain(t("view.table_memory.title"));
 });
 

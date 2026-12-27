@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::ErrorCode;
 use test_support::*;
 #[tokio::test]
 async fn installed_columns_and_exact_native_facts_survive_one_bounded_owner_without_worker_attribution() {

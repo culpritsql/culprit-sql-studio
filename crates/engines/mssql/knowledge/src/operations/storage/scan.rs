@@ -6,7 +6,9 @@ use crate::{
     sources::{SEQUENCE_CAPACITY, SUSPECT_PAGES},
     suspect_pages::SuspectPagesRead,
 };
-use culprit_model::{Coverage, Result, StateSourceCoverage, coverage::UnreadCount, resources::SequenceCapacity};
+use culprit_model::{
+    Coverage, Result, SourceFailure, StateSourceCoverage, coverage::UnreadCount, resources::SequenceCapacity,
+};
 use culprit_protocol::CollectionStop;
 
 pub struct StorageScan {
@@ -69,7 +71,8 @@ fn storage_outcome<Row>(source: &str, rows: &Result<Vec<Row>>, unread: &[UnreadC
             StateSourceCoverage::collected(source.into(), rows.len() as u32).with_unread_counts(unread.to_vec())
         }
         Err(error) => {
-            StateSourceCoverage::unavailable(source.into(), error.code, Some(CollectionStop::from_error(error)))
+            let failure = SourceFailure::of(error, crate::rights::STATE);
+            StateSourceCoverage::unavailable(source.into(), failure, Some(CollectionStop::from_error(error)))
         }
     }
 }

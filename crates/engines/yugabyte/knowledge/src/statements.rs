@@ -3,7 +3,11 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    family::{QuotedRelation, statements as family},
+    family::{
+        QuotedRelation,
+        statement_selection::{Amount, Selection, Work},
+        statements as family,
+    },
     row::{Columns, invalid},
     statement_metrics::{Instruments, METRICS},
 };
@@ -247,17 +251,23 @@ pub(crate) fn known_columns() -> BTreeSet<String> {
 
 pub struct StatementLayout {
     pub columns: BTreeSet<String>,
+    /// How to ask since when the node counts. An older one doesn't say it.
+    pub epoch: Option<[String; 2]>,
     pub function: QuotedRelation,
     pub total: &'static str,
 }
 
 impl StatementLayout {
-    pub fn from_columns(function: QuotedRelation, columns: BTreeSet<String>) -> Result<Self> {
+    pub fn from_columns(
+        function: QuotedRelation,
+        columns: BTreeSet<String>,
+        epoch: Option<[String; 2]>,
+    ) -> Result<Self> {
         let total = if columns.contains("total_exec_time") { "total_exec_time" } else { "total_time" };
         if !["userid", "dbid", "queryid", "query", "calls", "rows", total].iter().all(|name| columns.contains(*name)) {
             return Err(invalid());
         }
-        Ok(Self { columns, function, total })
+        Ok(Self { columns, epoch, function, total })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -268,6 +278,7 @@ impl StatementLayout {
         statement_role: Option<u32>,
         instruments: Instruments,
         definitions: bool,
+        listed: Option<&str>,
         limit: usize,
         sql_bytes: usize,
         grammar: &GrammarProfile,
@@ -289,10 +300,65 @@ impl StatementLayout {
                 point_metrics(self, instruments).iter().map(|metric| format!("s.{0}::text AS {0}", metric.column)),
             );
             fields.push(projection(&self.columns, Projection::Point));
+            fields.extend(self.epoch.iter().flatten().cloned());
             (self.function.clone(), None, limit)
         };
         // This capture retains cumulative native counters from one node.
-        Ok(family::point_sql(&function, database_oid, user_oid, definitions, &fields, limit))
+        Ok(family::point_sql(
+            &function,
+            database_oid,
+            user_oid,
+            definitions.then_some(self.total),
+            &fields,
+            listed,
+            limit,
+        ))
+    }
+}
+
+impl StatementLayout {
+    /// The work by which a statement gets into a read. DocDB counts rows and requests where PostgreSQL counts blocks.
+    pub fn selected_work(&self) -> Work {
+        let present = |counters: Amount| -> Amount {
+            counters.into_iter().filter(|(column, _)| self.columns.contains(*column)).collect()
+        };
+        let native = |name: &str| {
+            let metrics = METRICS.iter().filter(|metric| metric.column == name);
+            present(metrics.map(|metric| (metric.column, metric.point_key())).collect())
+        };
+        let temporary = vec![
+            (READ_BLOCKS, RuntimeMetricKey::TemporaryBlocksRead),
+            (WRITTEN_BLOCKS, RuntimeMetricKey::TemporaryBlocksWritten),
+        ];
+        Work {
+            time: present(vec![(self.total, RuntimeMetricKey::Duration)]),
+            others: [
+                present(vec![("calls", RuntimeMetricKey::Executions)]),
+                native("docdb_rows_scanned"),
+                native("docdb_write_rpcs"),
+                present(temporary),
+            ],
+        }
+    }
+
+    /// The counters whose sums a read gives for all statements, if it lists only some of them.
+    fn sums(&self) -> [&str; 3] {
+        ["calls", "rows", self.total]
+    }
+
+    pub fn survey_sql(&self, database_oid: u32, listed: u32) -> String {
+        self.selected_work().survey_sql(&self.function, database_oid, listed, &self.sums())
+    }
+
+    pub fn declared_condition(&self) -> Result<String> {
+        self.selected_work().declared_condition()
+    }
+
+    /// None if the node has no more statements than the read may list.
+    pub fn selection(&self, survey: &impl NativeRow, listed: u32) -> Result<Option<Selection>> {
+        let mut metrics = point_metrics(self, Instruments::default());
+        metrics.retain(|metric| self.sums().contains(&metric.column));
+        self.selected_work().selection(survey, listed, totals(survey, metrics)?)
     }
 }
 
@@ -411,6 +477,18 @@ pub fn decode_temporary_counters(row: &impl NativeRow) -> Result<Vec<StatementCo
     Ok(counters)
 }
 
+fn totals(row: &impl NativeRow, metrics: Vec<PointMetric>) -> Result<Vec<StatementCounter>> {
+    let total = |spec: PointMetric| {
+        let total = if spec.integer {
+            MeasurementValue::Integer(family::integer(row, spec.column)?.ok_or_else(invalid)?)
+        } else {
+            MeasurementValue::Real(family::nonnegative(row, spec.column)?.ok_or_else(invalid)?)
+        };
+        Ok(StatementCounter { key: spec.key, unit: spec.unit, total })
+    };
+    metrics.into_iter().map(total).collect()
+}
+
 pub fn decode_statement_counters(
     row: &impl NativeRow,
     layout: &StatementLayout,
@@ -418,20 +496,7 @@ pub fn decode_statement_counters(
     database_oid: u32,
     instruments: Instruments,
 ) -> Result<StatementCounterSample> {
-    let mut totals = point_metrics(layout, instruments)
-        .into_iter()
-        .map(|spec| {
-            Ok(StatementCounter {
-                key: spec.key,
-                unit: spec.unit,
-                total: if spec.integer {
-                    MeasurementValue::Integer(family::integer(row, spec.column)?.ok_or_else(invalid)?)
-                } else {
-                    MeasurementValue::Real(family::nonnegative(row, spec.column)?.ok_or_else(invalid)?)
-                },
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let mut totals = totals(row, point_metrics(layout, instruments))?;
     totals.extend(decode_temporary_counters(row)?);
     let sample = StatementCounterSample {
         member: Some(node_member(node).ok_or_else(invalid)?),

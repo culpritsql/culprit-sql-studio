@@ -156,6 +156,12 @@ impl Dialect for Yugabyte {
         Some(b.build())
     }
 
+    /// Tried on 2026.1 while another transaction was open: if that has written to the table, the drop goes through, and
+    /// the transaction fails when it commits. If it has only read, it goes on.
+    fn drop_index_warning(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
+        Some(culprit_model::catalog_key!("core.engines.yugabyte.drop_index"))
+    }
+
     fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments::{self as frag, family as fam};
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};

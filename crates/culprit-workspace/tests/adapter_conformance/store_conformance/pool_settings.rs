@@ -28,7 +28,6 @@ pub async fn changed_pool_setting_projection_cannot_borrow_the_original_native_r
         crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,
     );
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let column = fixture
         .catalog
         .get(TelemetryStream::SettingObservations)
@@ -39,7 +38,5 @@ pub async fn changed_pool_setting_projection_cannot_borrow_the_original_native_r
         .unwrap();
     let mut rows = fixture.rows.clone();
     rows[0][column] = json!("1");
-    fixture.replies(vec![rows]);
-    assert!(fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.is_err());
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }

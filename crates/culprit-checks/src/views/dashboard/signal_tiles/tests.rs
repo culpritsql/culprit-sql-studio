@@ -221,6 +221,19 @@ fn labels(tile: &Tile) -> Vec<&str> {
     tile.items.iter().map(|item| item.label.as_str()).collect()
 }
 
+/// The average is the one that the check judges, so it covers the files that the scan doesn't list too.
+#[test]
+fn the_average_covers_the_files_that_are_not_listed() {
+    let mut report = report(Vec::new());
+    let mut files: Vec<_> = (0..24).map(|at| reads(&format!("slow-{at:02}"), 1_000.0, 2.0)).collect();
+    files.push(reads("quick", 24_000.0, 0.01));
+    report.scan = empty()
+        .with(|fields| fields.server.database = "shop".into())
+        .pressure(|pressure| pressure.keep_files(files))
+        .admit();
+    assert_eq!(storage(&report).metrics[0].value, Some(1.005));
+}
+
 /// An average needs a thousand operations, whatever number of files they come from.
 #[test]
 fn an_average_needs_enough_operations() {
@@ -489,7 +502,8 @@ fn replica(name: &str) -> Replica {
 
 fn replication_tile(scan: ScanFixture, findings: Vec<Finding<FindingFacts>>) -> Tile {
     let report = Report { scan: scan.admit(), findings };
-    replication(&report.readings(), &report.evidence(), TileStatus::Good, "view.dashboard.replication.in_sync")
+    let none = NoReplication { status: TileStatus::Good, words: "view.dashboard.replication.in_sync" };
+    replication(&report.readings(), &report.evidence(), &none)
 }
 
 /// A copy's delay is its time behind, then the log it still has to apply, then the engine's own word.

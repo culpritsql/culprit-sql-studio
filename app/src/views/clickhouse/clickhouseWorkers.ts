@@ -1,10 +1,10 @@
 import type { ClickHouseObservation } from "../../gen/ClickHouseObservation";
 import type { ClickHouseRequestIdentity } from "../../gen/ClickHouseRequestIdentity";
 import type { ClickHouseWorkerExecution } from "../../gen/ClickHouseWorkerExecution";
-import type { WindowClickHouseCapture } from "../../gen/WindowClickHouseCapture";
 import { CLICKHOUSE_OBSERVATION_SOURCES, QUERY_FAMILY_OBSERVATION } from "./observation-sources";
+import type { ClickHouseCapture } from "./recorded-captures";
 
-type MemberCapture = Pick<WindowClickHouseCapture, "observations" | "sources" | "read_complete">;
+type MemberCapture = Pick<ClickHouseCapture, "observations" | "sources" | "read_complete">;
 
 export function workerKey(row: ClickHouseRequestIdentity | ClickHouseWorkerExecution) {
   return JSON.stringify([row.database, row.node, row.query_id, String(row.started_us), String(row.ended_us)]);

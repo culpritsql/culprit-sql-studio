@@ -1,8 +1,12 @@
 //! The statements of each read, in the order of their first use. Bound values never enter their text.
 use super::{Flavor, Server};
 use crate::{
-    activity as sessions, galera as cluster, group_replication as group, instance, jobs as scheduler,
-    lock_capture::{self, SelectedLockFamily},
+    activity as sessions, galera as cluster,
+    grants::SHOW_GRANTS_SQL,
+    group_replication as group,
+    innodb_transactions::{gaps, lists::InnodbLists},
+    instance, jobs as scheduler,
+    lock_capture::{self, RowLockList, SelectedLockFamily},
     metadata_locks as tickets,
     native_failures::error_log as log,
     operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
@@ -19,7 +23,12 @@ type Statements = Result<Vec<String>>;
 
 impl Server<'_> {
     pub(crate) fn started(&self) -> String {
-        instance::process_started_sql(self.flavor).into()
+        instance::process_started_sql(self.flavor)
+    }
+
+    /// Which server it is, beside its start.
+    pub(crate) fn started_member(&self) -> String {
+        instance::started_member_sql(self.flavor, self.member())
     }
 
     pub(crate) fn member(&self) -> &'static str {
@@ -40,51 +49,70 @@ fn rows_and_sentinel(read: &ReadDeclaration) -> Result<u32> {
 fn instrumented_context(server: Server<'_>) -> Vec<String> {
     vec![
         instance::connection_context_sql(),
-        server.started(),
-        instance::visibility_sql(server.member(), false),
-        instance::visibility_sql("NULL", false),
+        server.started_member(),
+        SHOW_GRANTS_SQL.into(),
         sessions::consumers_query(false).into(),
     ]
 }
 
 pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     let mut statements = instrumented_context(server);
-    statements.push(sessions::instrumented_query(rows_and_sentinel(read)?));
-    Ok(statements)
-}
-
-pub(super) fn blocking(read: &ReadDeclaration, server: Server<'_>) -> Statements {
-    let (mut statements, participants) = lock_statements(read, server)?;
-    statements.push(sessions::selected_participants_query("NULL AS info", participants, participants + 1)?);
+    let rows = rows_and_sentinel(read)?;
+    // Without the right PROCESS the server refuses its list of transactions, and the poll goes on without it.
+    statements.extend(
+        [true, false]
+            .map(|transactions| sessions::instrumented_query(server.flavor, server.version, rows, transactions)),
+    );
+    if gaps::can_ask_threads(server.flavor, server.version) {
+        statements.push(gaps::waiting_threads_query(native::activity::ASKED_AGAIN));
+    }
+    statements.push(lock_capture::table_queues::sql(server.flavor, server.version));
+    let list = RowLockList::of(server.flavor, server.version);
+    statements.push(list.queues_sql(server.flavor, list.rounds()[0]));
+    if list == RowLockList::InnoDb {
+        statements.push(lock_capture::LATEST_INNODB_STATUS_SQL.into());
+    }
     Ok(statements)
 }
 
 pub(super) fn metadata_locks(read: &ReadDeclaration, server: Server<'_>) -> Statements {
-    let (mut statements, participants) = lock_statements(read, server)?;
+    let mut statements = who_blocks_whom(read, server)?;
     statements.push(tickets::ticket_query(locks::ticket_limit(&read.budget())));
-    let columns = native::activity::payload::current_participant_columns();
-    statements.push(sessions::selected_participants_query(&columns, participants, participants + 1)?);
     Ok(statements)
 }
 
-fn lock_statements(read: &ReadDeclaration, server: Server<'_>) -> Result<(Vec<String>, usize)> {
+pub(super) fn blocking(read: &ReadDeclaration, server: Server<'_>) -> Statements {
+    let mut statements = who_blocks_whom(read, server)?;
+    if RowLockList::of(server.flavor, server.version) == RowLockList::InnoDb {
+        statements.push(lock_capture::LATEST_INNODB_STATUS_SQL.into());
+    }
+    Ok(statements)
+}
+
+fn who_blocks_whom(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     let participants = read.budget().max_snapshot_rows;
     let edges = locks::edge_limit(participants) + 1;
     let mut statements = instrumented_context(server);
     statements.push(sessions::selected_request_query(native::activity::payload::COLUMNS, 2));
     statements.push(lock_capture::METADATA_INSTRUMENT_SQL.into());
-    for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata] {
+    for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata { waiters: participants as usize }] {
         statements.push(lock_capture::selected_lock_query(server.flavor, server.version, family, edges)?);
     }
-    Ok((statements, participants as usize))
+    let participants = participants as usize;
+    let lists = InnodbLists::of(server.flavor, server.version);
+    statements.push(sessions::selected_participants_query(participants, participants + 1, lists)?);
+    statements.push(native::activity::payload::texts_query(participants)?);
+    statements.push(native::locks::prepared::list_sql(server.flavor).into());
+    statements.push(crate::application_locks::in_front_query(participants)?);
+    Ok(statements)
 }
 
 pub(super) fn deadlocks(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     Ok(vec![
         instance::connection_context_sql(),
-        instance::visibility_sql("NULL", false),
+        SHOW_GRANTS_SQL.into(),
         history::LATEST_SQL.into(),
-        instance::SYSTEM_TIME_ZONE_SQL.into(),
+        lock_capture::printed_time_sql(),
     ])
 }
 
@@ -117,6 +145,7 @@ pub(super) fn jobs(_: &ReadDeclaration, server: Server<'_>) -> Statements {
     Ok(vec![
         instance::connection_context_sql(),
         scheduler::configuration_query(server.flavor),
+        SHOW_GRANTS_SQL.into(),
         server.started(),
         scheduler::layout_query(),
         scheduler::events_query(server.flavor),
@@ -124,12 +153,18 @@ pub(super) fn jobs(_: &ReadDeclaration, server: Server<'_>) -> Statements {
 }
 
 fn instance_context(configuration: &str, flavor: Flavor) -> Vec<String> {
-    vec![instance::PLATFORM_SQL.into(), configuration.into(), instance::process_started_sql(flavor).into()]
+    vec![instance::PLATFORM_SQL.into(), configuration.into(), instance::process_started_sql(flavor)]
 }
 
 pub(super) fn error_log(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     let mut statements = instance_context(log::CONTEXT_SQL, Flavor::Mysql);
     statements.push(log::query());
+    Ok(statements)
+}
+
+pub(super) fn member_log(_: &ReadDeclaration, _: Server<'_>) -> Statements {
+    let mut statements = instance_context(log::CONTEXT_SQL, Flavor::Mysql);
+    statements.push(crate::member_log::query());
     Ok(statements)
 }
 

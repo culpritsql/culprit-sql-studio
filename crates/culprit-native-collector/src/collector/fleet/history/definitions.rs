@@ -1,12 +1,11 @@
 //! Queue only after the counter capture has committed. Each batch owns a separate
 //! admission. A fresh capture must still prove every version before publication.
-use super::turn::Turn;
 use super::{
     AdmittedBackend, Checkpoint, FleetJournal, FleetWork, Job, NextBatch, Outcome, WorkResult, metadata_failure,
-    metadata_result, state_failed,
+    metadata_result, parse_time, reconciliations::Again, slow::Tried, state_failed, turn::Turn,
 };
 use chrono::{DateTime, Utc};
-use culprit_model::{Result, TelemetryInterval, locate_error};
+use culprit_model::{Result, TelemetryInterval, locate_error, plan::PayloadUnavailable};
 use culprit_protocol::{
     CollectionStop, NativeReadContext,
     query_definitions::hydration::{BodyRead, BodyRequest, BodyVersion, MissingBody},
@@ -14,17 +13,21 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 
-/// More than this many slow definitions in one pass say that the server is slow, not they.
-const MAX_SET_ASIDE: usize = 16;
+/// When more of them in a row don't arrive, although each is asked for alone, the server is slow and not they.
+const MAX_SLOW_IN_A_ROW: usize = 4;
+/// The most definitions that a read asks for after one that timed out.
+const MAX_SMALLER_READ: usize = 16;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum BatchPolicy {
     Normal,
-    /// Smaller reads for what one read asked for that timed out. It ended before `until`.
+    /// Smaller reads for what one read asked for that timed out. It ended before `until`. When a smaller one times out
+    /// as well, what it asked for is read one by one, before `alone_until`.
     Reduced {
         limit: NonZeroUsize,
         until: usize,
+        alone_until: usize,
     },
     Yield,
 }
@@ -33,6 +36,8 @@ enum BatchPolicy {
 pub(super) struct Queue {
     pub turn: Turn,
     pub alone: usize,
+    /// When the first of those may be asked for that rest and aren't in the queue.
+    pub rests_until: Option<DateTime<Utc>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,8 +51,11 @@ pub(super) struct Pending {
     batches: BatchPolicy,
     /// The last ones of the queue. Each is read alone, so that a slow one holds back no other.
     alone: usize,
-    /// Left out of this pass because they timed out.
-    slow: Vec<BodyVersion>,
+    slow_in_a_row: usize,
+    /// Something arrived, or something is missing for a reason that the last capture doesn't have yet.
+    has_news: bool,
+    /// When the first of the interval's resting definitions may be asked for again.
+    rests_until: Option<DateTime<Utc>>,
 }
 
 impl Pending {
@@ -55,15 +63,28 @@ impl Pending {
         if !owner.has_qualified_local_owner() || !culprit_model::valid_digest(route) || count == 0 {
             return Err(locate_error!(state_failed()));
         }
-        let Queue { turn, alone } = queue;
-        let batches = BatchPolicy::Normal;
-        Ok(Self { owner: owner.clone(), route: route.to_owned(), next: 0, count, turn, batches, alone, slow: vec![] })
+        let Queue { turn, alone, rests_until } = queue;
+        Ok(Self {
+            owner: owner.clone(),
+            route: route.to_owned(),
+            next: 0,
+            count,
+            turn,
+            batches: BatchPolicy::Normal,
+            alone,
+            slow_in_a_row: 0,
+            has_news: false,
+            rests_until,
+        })
     }
 
     pub fn ready(&self, now: DateTime<Utc>) -> bool {
-        self.next < self.turn.boundary(self.count)
-            && self.turn.within_deadline(now)
-            && !matches!(self.batches, BatchPolicy::Yield)
+        self.next < self.turn.boundary(self.count) && self.turn.within_deadline(now) && !self.server_is_slow()
+    }
+
+    /// The pass ended early, and what it didn't ask for is still missing.
+    pub fn server_is_slow(&self) -> bool {
+        self.batches == BatchPolicy::Yield
     }
 
     pub fn next_batch(&self) -> NextBatch {
@@ -72,53 +93,75 @@ impl Pending {
 
     /// The most definitions that the next read may ask for.
     fn batch_limit(&self) -> usize {
-        let together = self.count - self.alone;
-        let limit = if self.next < together { self.turn.boundary(together) - self.next } else { 1 };
+        let together = self.turn.boundary(self.count).min(self.count - self.alone);
+        let limit = if self.next < together { together - self.next } else { 1 };
         match self.batches {
+            BatchPolicy::Reduced { alone_until, .. } if self.next < alone_until => 1,
             BatchPolicy::Reduced { limit: reduced, .. } => limit.min(reduced.get()),
             _ => limit,
         }
     }
 
-    // A verified header decides what is still missing after a failed read.
-    // Slow bodies follow the others once, and the last pass leaves them out.
-    // The capture keeps their gap and reconciliation can retry them on the next turn.
-    pub fn requeue(&self, now: DateTime<Utc>, missing: &mut Vec<MissingBody>) -> Option<Queue> {
+    /// The next pass, if this one is over and its turn has another one. A plan can recompile after its body was read, and
+    /// only the new capture knows which versions are still missing. It leaves out what rests.
+    pub fn following(&self, now: DateTime<Utc>) -> Option<Turn> {
         let boundary = self.turn.boundary(self.count);
-        if !self.turn.within_deadline(now) || self.next != boundary {
+        if !self.turn.within_deadline(now) || self.next != boundary || self.server_is_slow() {
             return None;
         }
-        // A plan can recompile after its body read. Only the new capture
-        // knows which versions still need to be fetched.
-        let turn = self.turn.following(boundary < self.count || !self.slow.is_empty())?;
-        let is_slow = |entry: &MissingBody| self.slow.iter().any(|slow| entry.version.is_revision_of(slow));
-        if turn.is_last() {
-            missing.retain(|entry| !is_slow(entry));
-        }
-        missing.sort_by_key(is_slow);
-        let alone = missing.iter().filter(|entry| is_slow(entry)).count();
-        (!missing.is_empty()).then_some(Queue { turn, alone })
+        self.turn.following(boundary < self.count)
     }
 
-    // A confirmed timeout gets one smaller request. If that is too slow as well,
-    // its bodies are set aside and the others go on. Returns what was set aside.
-    fn limited(&mut self, request: &BodyRequest) -> Result<Vec<BodyRead>> {
+    /// When the last capture was taken and when to take the next one, if one now could only repeat what that one says:
+    /// everything was asked for or the server is slow, nothing arrived, and every reason was known.
+    pub fn without_news(&self) -> Result<Option<(DateTime<Utc>, Again)>> {
+        if self.has_news {
+            return Ok(None);
+        }
+        let captured = parse_time(&self.owner.observed_from)?;
+        let again = match self.rests_until {
+            _ if self.server_is_slow() => Some(Again::WhenTheServerAnswers),
+            Some(until) if self.complete() => Some(Again::In(until - captured)),
+            _ => None,
+        };
+        Ok(again.map(|again| (captured, again)))
+    }
+
+    fn still_missing(&mut self, tried: &Tried) {
+        self.has_news |= !tried.was_known;
+        self.rests_until = Some(self.rests_until.map_or(tried.rests_until, |until| until.min(tried.rests_until)));
+    }
+
+    /// A read that timed out is repeated in smaller ones, and a smaller one definition by definition. So a slow one takes
+    /// no other with it. Returns the one that didn't arrive although it was asked for alone.
+    fn limited(&mut self, request: &BodyRequest, reason: PayloadUnavailable) -> Result<Option<BodyVersion>> {
+        if let [version] = request.versions.as_slice() {
+            self.advance(1);
+            // One that is too large says nothing about the server.
+            self.slow_in_a_row += usize::from(reason == PayloadUnavailable::NotInTime);
+            if self.slow_in_a_row > MAX_SLOW_IN_A_ROW {
+                self.batches = BatchPolicy::Yield;
+            }
+            return Ok(Some(version.clone()));
+        }
         let first = request.statements().next().ok_or_else(|| locate_error!(state_failed()))?;
-        let count = request.versions.len();
-        if count > 1 && self.batches == BatchPolicy::Normal {
-            let limit = NonZeroUsize::new((first.len() / 2).min(MAX_SET_ASIDE)).unwrap_or(NonZeroUsize::MIN);
-            self.batches = BatchPolicy::Reduced { limit, until: self.next + count };
-            return Ok(Vec::new());
-        }
-        if self.slow.len() + count > MAX_SET_ASIDE {
-            self.batches = BatchPolicy::Yield;
-            return Ok(Vec::new());
-        }
-        self.batches = BatchPolicy::Normal;
+        let end = self.next + request.versions.len();
+        self.batches = match self.batches {
+            BatchPolicy::Reduced { limit, until, .. } => {
+                BatchPolicy::Reduced { limit, until: until.max(end), alone_until: end }
+            }
+            _ => {
+                let limit = NonZeroUsize::new((first.len() / 2).min(MAX_SMALLER_READ)).unwrap_or(NonZeroUsize::MIN);
+                BatchPolicy::Reduced { limit, until: end, alone_until: self.next }
+            }
+        };
+        Ok(None)
+    }
+
+    fn arrived(&mut self, count: usize) {
+        self.slow_in_a_row = 0;
+        self.has_news = true;
         self.advance(count);
-        self.slow.extend(request.versions.iter().cloned());
-        let unread = |requested: &BodyVersion| BodyRead { requested: requested.clone(), observed: None };
-        Ok(request.versions.iter().map(unread).collect())
     }
 
     fn advance(&mut self, count: usize) {
@@ -137,11 +180,10 @@ impl Pending {
         if self.next > boundary
             || boundary > self.count
             || self.count == 0
-            || matches!(self.batches, BatchPolicy::Reduced { limit, until }
-                if limit.get() > self.count / 2 || until <= self.next || until > boundary)
+            || matches!(self.batches, BatchPolicy::Reduced { limit, until, alone_until }
+                if limit.get() > self.count / 2 || until <= self.next || until > boundary || alone_until > until)
             || self.alone > self.count
-            || self.slow.len() > MAX_SET_ASIDE.min(self.next)
-            || !self.slow.iter().all(BodyVersion::is_valid)
+            || self.slow_in_a_row > self.next
             || !self.owner.has_qualified_local_owner()
             || !self.owner.target.same_resource(target)
             || !culprit_model::valid_digest(&self.route)
@@ -184,7 +226,7 @@ pub(super) async fn step(
         Err(error) => {
             // Validate settlement before mutating durable progress.
             let failure = metadata_failure(job, FleetWork::ReadDefinitions, error)?;
-            if matches!(failure.outcome, Outcome::NotStarted) {
+            if matches!(failure.outcome, Outcome::NotStarted | Outcome::AdmissionExpired) {
                 return Ok(failure);
             }
             match failure.event.status {
@@ -195,13 +237,23 @@ pub(super) async fn step(
                     journal.queue_definitions(&job.key, checkpoint, Vec::new()).await?;
                 }
                 culprit_protocol::CollectionStatus::Incomplete(
-                    CollectionStop::TimedOut | CollectionStop::ByteLimit,
+                    stop @ (CollectionStop::TimedOut | CollectionStop::ByteLimit),
                 ) => {
-                    let set_aside = pending.limited(&request)?;
-                    if set_aside.is_empty() {
-                        journal.save(&job.key, checkpoint).await?;
+                    let too_large = stop == CollectionStop::ByteLimit;
+                    let reason = if too_large { PayloadUnavailable::Oversized } else { PayloadUnavailable::NotInTime };
+                    let priority = pending.next_batch() == NextBatch::TopQueries;
+                    let alone = pending.limited(&request, reason)?;
+                    if pending.server_is_slow() {
+                        checkpoint.slow.server_is_slow(now);
+                    }
+                    if let Some(requested) = alone {
+                        let missing = MissingBody { version: requested, priority };
+                        pending.still_missing(&checkpoint.slow.failed(&missing, reason, now));
+                        let requested = missing.version;
+                        let unread = vec![BodyRead { requested, observed: None }];
+                        journal.settle_definitions(&job.key, &route, offset, checkpoint, unread).await?;
                     } else {
-                        journal.settle_definitions(&job.key, &route, offset, checkpoint, set_aside).await?;
+                        journal.save(&job.key, checkpoint).await?;
                     }
                 }
                 _ => {}
@@ -211,8 +263,9 @@ pub(super) async fn step(
     };
     let results = batch.reads;
     request.validate_results(&results)?;
-    pending.advance(results.len());
+    pending.arrived(results.len());
     let next = pending.next_batch();
+    request.versions.iter().for_each(|version| checkpoint.slow.was_read(version));
     journal.settle_definitions(&job.key, &route, offset, checkpoint, results).await?;
     let mut progress = metadata_result(job, FleetWork::ReadDefinitions, true);
     progress.outcome = Outcome::ContinueBatch(next);
@@ -230,6 +283,7 @@ mod tests {
     };
     use culprit_protocol::{CollectionBudget, SourcePartition, query_definitions::hydration::BodyKind};
 
+    use PayloadUnavailable::NotInTime;
     use chrono::TimeDelta;
 
     fn first(now: DateTime<Utc>) -> Turn {
@@ -242,7 +296,7 @@ mod tests {
     }
 
     fn whole(turn: Turn) -> Queue {
-        Queue { turn, alone: 0 }
+        Queue { turn, alone: 0, rests_until: None }
     }
 
     fn context(writable: bool) -> NativeReadContext {
@@ -323,79 +377,192 @@ mod tests {
         request.versions.iter().map(|version| MissingBody { version: version.clone(), priority: false }).collect()
     }
 
+    /// So many texts that fit into one statement.
+    fn texts(now: DateTime<Utc>, count: usize) -> BodyRequest {
+        let versions = (0..count).map(|id| BodyVersion {
+            kind: BodyKind::Query,
+            source_bytes: 1024,
+            ..plan_request(now, &id.to_string()).versions.remove(0)
+        });
+        BodyRequest { versions: versions.collect(), ..plan_request(now, "1") }
+    }
+
     #[test]
-    fn a_batch_that_timed_out_twice_is_set_aside_and_the_others_go_on() {
+    fn a_read_that_timed_out_is_repeated_in_parts_until_the_slow_one_is_alone() {
+        let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
+        let mut pending = Pending::new(&context(true), &digest(b"route"), 100, whole(first(now))).unwrap();
+        assert_eq!(pending.batch_limit(), 100);
+        assert_eq!(pending.limited(&texts(now, 40), NotInTime).unwrap(), None);
+        for (start, slow) in [(0, 3), (16, 31)] {
+            let mut pending = reopened(&pending);
+            pending.arrived(start);
+            assert_eq!((pending.next, pending.batch_limit()), (start, 16));
+            assert_eq!(pending.limited(&texts(now, 16), NotInTime).unwrap(), None);
+            for next in start..start + 16 {
+                pending = reopened(&pending);
+                assert_eq!((pending.next, pending.batch_limit()), (next, 1));
+                if next == slow {
+                    let request = texts(now, 1);
+                    assert_eq!(pending.limited(&request, NotInTime).unwrap().as_ref(), request.versions.first());
+                } else {
+                    pending.arrived(1);
+                }
+            }
+            assert_eq!((pending.next, pending.batch_limit()), (start + 16, 16), "the next part isn't smaller");
+            assert!(pending.ready(now) && !pending.ready(now + TimeDelta::minutes(12)));
+        }
+        // Only what the first read asked for is read in small parts.
+        pending.arrived(39);
+        assert_eq!(reopened(&pending).batch_limit(), 16);
+        pending.arrived(1);
+        assert_eq!(reopened(&pending).batch_limit(), 60);
+    }
+
+    #[test]
+    fn a_smaller_read_may_reach_further_than_the_one_that_timed_out() {
+        let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
+        let mut pending = Pending::new(&context(true), &digest(b"route"), 100, whole(first(now))).unwrap();
+        pending.limited(&texts(now, 40), NotInTime).unwrap();
+        pending.arrived(32);
+        pending.limited(&texts(now, 16), NotInTime).unwrap();
+        for _ in 32..48 {
+            pending = reopened(&pending);
+            assert_eq!(pending.batch_limit(), 1);
+            pending.arrived(1);
+        }
+        assert_eq!((pending.next, pending.batch_limit()), (48, 52));
+    }
+
+    #[test]
+    fn a_large_plan_has_a_statement_of_its_own_and_is_read_alone_after_one_timeout() {
         let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
         let mut pending = Pending::new(&context(true), &digest(b"route"), 10, whole(first(now))).unwrap();
-        assert_eq!(pending.batch_limit(), 10);
-        assert!(pending.limited(&plans(now, &["1", "2", "3"])).unwrap().is_empty());
-        let mut pending = reopened(&pending);
-        assert_eq!((pending.next, pending.batch_limit()), (0, 1), "each large plan has a statement of its own");
-        assert!(pending.ready(now) && !pending.ready(now + TimeDelta::minutes(12)));
-        let set_aside = pending.limited(&plans(now, &["1"])).unwrap();
-        assert!(matches!(set_aside.as_slice(), [read] if read.observed.is_none() && read.requested.native_id == "1"));
-        let pending = reopened(&pending);
-        assert_eq!((pending.next, pending.batch_limit()), (1, 9));
-
-        // Only the read that timed out is repeated in small parts.
-        let mut pending = reopened(&pending);
-        assert!(pending.limited(&plans(now, &["2", "3", "4"])).unwrap().is_empty());
-        for next in 2..=4 {
-            assert_eq!(pending.batch_limit(), 1);
-            pending.advance(1);
-            assert_eq!(pending.next, next);
+        assert_eq!(pending.limited(&plans(now, &["1", "2", "3"]), NotInTime).unwrap(), None);
+        for next in 0..3 {
+            pending = reopened(&pending);
+            assert_eq!((pending.next, pending.batch_limit()), (next, 1));
+            pending.limited(&plan_request(now, "1"), NotInTime).unwrap().unwrap();
         }
-        let pending = reopened(&pending);
-        assert_eq!(pending.batch_limit(), 6);
-        assert!(pending.ready(now) && !pending.complete());
+        assert_eq!((pending.next, pending.batch_limit()), (3, 7));
     }
 
     #[test]
-    fn a_server_that_is_too_slow_for_everything_ends_the_turn() {
+    fn a_server_that_delivers_nothing_ends_the_pass_and_four_slow_ones_do_not() {
         let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
         let mut pending = Pending::new(&context(true), &digest(b"route"), 40, whole(first(now))).unwrap();
-        for id in 0..MAX_SET_ASIDE {
-            assert!(pending.ready(now));
-            assert_eq!(pending.limited(&plan_request(now, &id.to_string())).unwrap().len(), 1);
+        for id in ["1", "2", "3", "4"] {
+            pending.limited(&plan_request(now, id), NotInTime).unwrap().unwrap();
+            pending = reopened(&pending);
+            assert!(pending.ready(now) && !pending.server_is_slow());
         }
-        assert!(pending.limited(&plan_request(now, "last")).unwrap().is_empty());
+        pending.arrived(1);
+        for id in ["6", "7", "8", "9", "10"] {
+            assert!(pending.ready(now));
+            pending.limited(&plan_request(now, id), NotInTime).unwrap().unwrap();
+        }
         let pending = reopened(&pending);
-        assert_eq!(pending.next, MAX_SET_ASIDE);
-        assert!(!pending.ready(now));
-        assert!(pending.requeue(now, &mut missing(&plans(now, &["last"]))).is_none());
+        assert!(!pending.ready(now) && pending.server_is_slow());
+        assert_eq!(pending.next, 10, "the last one has had its try too");
+        assert!(pending.following(now).is_none());
     }
 
     #[test]
-    fn a_slow_top_plan_follows_alone_after_the_rest_and_the_last_pass_leaves_it_out() {
+    fn a_pass_in_vain_waits_without_another_capture_and_anything_new_is_published() {
         let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
-        let mut queue = missing(&plans(now, &["7", "8", "9"]));
-        queue[0].priority = true;
-        queue[1].priority = true;
-        let turn = Turn::first(&plan_request(now, "7").interval, now, &queue).unwrap();
-        let mut top = Pending::new(&context(true), &digest(b"route"), 3, whole(turn)).unwrap();
-        assert_eq!((top.batch_limit(), top.next_batch()), (2, NextBatch::TopQueries));
-        assert_eq!(top.limited(&plan_request(now, "7")).unwrap().len(), 1);
-        assert_eq!((top.batch_limit(), top.next_batch()), (1, NextBatch::TopQueries));
-        assert!(top.requeue(now, &mut queue.clone()).is_none(), "the other top query is still unread");
-        top.advance(1);
-        assert!(!top.ready(now), "the top queries are published before anything else is read");
-
-        // The slow plan has a new revision by the time of the next capture.
-        queue.remove(1);
-        queue[0].version.digest = digest(b"another revision");
-        let rest = reopened(&top).requeue(now, &mut queue).unwrap();
-        assert_eq!(queue.iter().map(|entry| entry.version.native_id.as_str()).collect::<Vec<_>>(), ["9", "7"]);
-        assert_eq!((rest.alone, rest.turn.next_batch()), (1, NextBatch::Rest));
-        let mut rest = Pending::new(&context(true), &digest(b"route"), 2, rest).unwrap();
-        for id in ["9", "7"] {
-            assert_eq!(rest.batch_limit(), 1);
-            assert_eq!(rest.limited(&plan_request(now, id)).unwrap().len(), 1);
+        let captured = super::super::parse_time("2020-01-01T00:00:00Z").unwrap();
+        let known = |hours| Tried { rests_until: now + TimeDelta::hours(hours), was_known: true };
+        let of = |count, rests_until| {
+            let queue = Queue { turn: first(now), alone: count, rests_until };
+            Pending::new(&context(true), &digest(b"route"), count, queue).unwrap()
+        };
+        let vain = |pending: &mut Pending, tried: &Tried| {
+            pending.limited(&plan_request(now, "1"), NotInTime).unwrap().unwrap();
+            pending.still_missing(tried);
+            *pending = reopened(pending);
+        };
+        // The first rest that ends brings the interval back, also when that one wasn't asked for now.
+        for (left_out, hours) in [(None, 2), (Some(3), 2), (Some(1), 1)] {
+            let mut pending = of(2, left_out.map(|hours| now + TimeDelta::hours(hours)));
+            assert_eq!(pending.without_news().unwrap(), None, "nothing was asked for yet");
+            vain(&mut pending, &known(2));
+            assert_eq!(pending.without_news().unwrap(), None, "one is left");
+            vain(&mut pending, &known(4));
+            let again = Again::In(now + TimeDelta::hours(hours) - captured);
+            assert_eq!(pending.without_news().unwrap(), Some((captured, again)));
         }
-        assert!(reopened(&rest).complete());
-        assert!(rest.requeue(now, &mut queue).is_none(), "both are left for the next visit of this interval");
-        queue.extend(missing(&plan_request(now, "10")));
-        assert!(rest.requeue(now, &mut queue).unwrap().turn.is_last());
-        assert_eq!(queue.len(), 1);
+        // A reason that no capture has yet, and one that arrived.
+        let mut first_time = of(1, None);
+        vain(&mut first_time, &Tried { was_known: false, ..known(1) });
+        assert_eq!(first_time.without_news().unwrap(), None);
+        let mut one_arrived = of(2, None);
+        one_arrived.arrived(1);
+        vain(&mut one_arrived, &known(1));
+        assert_eq!(one_arrived.without_news().unwrap(), None);
+        // A slow server ends the pass, whatever is left of it.
+        let mut slow_server = of(9, None);
+        for _ in 0..5 {
+            assert_eq!(slow_server.without_news().unwrap(), None);
+            vain(&mut slow_server, &known(1));
+        }
+        assert_eq!(slow_server.without_news().unwrap(), Some((captured, Again::WhenTheServerAnswers)));
+    }
+
+    #[test]
+    fn bodies_that_are_too_large_do_not_make_the_server_slow() {
+        let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
+        let mut pending = Pending::new(&context(true), &digest(b"route"), 40, whole(first(now))).unwrap();
+        for id in 0..10 {
+            pending.limited(&plan_request(now, &id.to_string()), PayloadUnavailable::Oversized).unwrap().unwrap();
+        }
+        assert!(pending.ready(now) && !pending.server_is_slow());
+    }
+
+    #[test]
+    fn a_server_that_delivers_nothing_gets_no_second_pass() {
+        let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
+        let mut pending = Pending::new(&context(true), &digest(b"route"), 5, whole(first(now))).unwrap();
+        for id in ["1", "2", "3", "4"] {
+            pending.limited(&plan_request(now, id), NotInTime).unwrap().unwrap();
+        }
+        let mut one_arrives = reopened(&pending);
+        one_arrives.arrived(1);
+        assert!(one_arrives.complete() && one_arrives.following(now).is_some());
+        pending.limited(&plan_request(now, "5"), NotInTime).unwrap().unwrap();
+        assert!(pending.complete() && pending.following(now).is_none());
+    }
+
+    #[test]
+    fn what_was_slow_before_is_read_alone_after_the_others() {
+        let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
+        let queue = Queue { turn: first(now), alone: 2, rests_until: None };
+        let mut pending = Pending::new(&context(true), &digest(b"route"), 10, queue).unwrap();
+        assert_eq!(pending.batch_limit(), 8);
+        pending.arrived(8);
+        for next in [8, 9] {
+            assert_eq!((pending.next, pending.batch_limit()), (next, 1));
+            pending.arrived(1);
+        }
+        assert!(pending.complete());
+
+        // The same goes for the top queries.
+        let mut top = missing(&plans(now, &["7", "8", "9"]));
+        top.iter_mut().for_each(|entry| entry.priority = true);
+        let turn = Turn::first(&plan_request(now, "7").interval, now, &top).unwrap();
+        let queue = Queue { turn, alone: 1, rests_until: None };
+        let mut pending = Pending::new(&context(true), &digest(b"route"), 5, queue).unwrap();
+        assert_eq!((pending.batch_limit(), pending.next_batch()), (3, NextBatch::TopQueries));
+        let queue = Queue { turn, alone: 1, rests_until: None };
+        let mut alone = Pending::new(&context(true), &digest(b"route"), 3, queue).unwrap();
+        assert_eq!(alone.batch_limit(), 2);
+        alone.arrived(2);
+        assert_eq!(alone.batch_limit(), 1);
+        // They are published before anything else is read, and the others follow.
+        pending.arrived(2);
+        assert!(pending.ready(now) && pending.following(now).is_none());
+        pending.arrived(1);
+        assert!(!pending.ready(now));
+        assert_eq!(pending.following(now).unwrap().next_batch(), NextBatch::Rest);
+        assert!(pending.following(now + TimeDelta::minutes(12)).is_none());
     }
 
     #[test]
@@ -403,12 +570,10 @@ mod tests {
         let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
         let mut pending = Pending::new(&context(true), &digest(b"route"), 1, whole(first(now))).unwrap();
         pending.next = 1;
-        assert!(pending.requeue(now, &mut Vec::new()).is_none());
-        let mut missing = missing(&plan_request(now, "7"));
-        let refresh = pending.requeue(now + TimeDelta::minutes(1), &mut missing).unwrap();
-        let mut retry = Pending::new(&context(true), &digest(b"route"), 1, refresh).unwrap();
+        let refresh = pending.following(now + TimeDelta::minutes(1)).unwrap();
+        let mut retry = Pending::new(&context(true), &digest(b"route"), 1, whole(refresh)).unwrap();
         assert!(!retry.ready(now + TimeDelta::minutes(12)));
         retry.next = 1;
-        assert!(retry.requeue(now, &mut missing).is_none());
+        assert!(retry.following(now).is_none());
     }
 }

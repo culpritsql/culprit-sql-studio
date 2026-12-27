@@ -1,7 +1,7 @@
 //! A measured receipt is tied to both its original resource and settled client work.
 use super::{RecipeAccounting, RecipeDescriptor, RecipeSelection};
 use crate::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, RecipePurpose, valid_key};
-use culprit_model::{ComponentVersion, Result, error_detail::CollectionStop};
+use culprit_model::{ComponentVersion, OriginalDigest, Result, error_detail::CollectionStop};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -51,7 +51,15 @@ impl<S: RecipeSelection> RecipeCostReceipt<S, S::Scope, S::Work> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        crate::capture_digest(&("recipe-cost-receipt-v2", self))
+        crate::capture_id(&("recipe-cost-receipt-v2", self))
+    }
+
+    /// Covers the digests of the measurement too, so a receipt whose measurement was exchanged has another proof.
+    pub fn proof(&self) -> Result<OriginalDigest> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        crate::capture_digest(&("recipe-cost-receipt-v2", self)).map(Into::into)
     }
 
     pub fn matches_recipe(&self, recipe: &RecipeDescriptor<S, S::Scope, S::Work>) -> bool {

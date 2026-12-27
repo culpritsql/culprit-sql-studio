@@ -16,14 +16,20 @@ const ONLINE_DDL_RULE: &str = "mysql-online-ddl";
 pub static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
     auto_generated_column_keywords: &["AUTO_INCREMENT"],
     volatile_default_functions: &["UUID", "RAND"],
+    type_aliases: &[],
+    type_spec_aliases: &[],
     non_column_add_keywords: &["KEY", "FULLTEXT", "SPATIAL"],
     alter_add_index_modifiers: &["FULLTEXT", "SPATIAL"],
     alter_add_index_keywords: &["KEY"],
     column_type_terminators: &["COMMENT", "FIRST", "AFTER"],
+    transaction_begin_keywords: &[],
+    supports_bare_column_type_alter: false,
     supports_modify_change_column: true,
+    fk_trailing_keywords: &[],
+    forbids_online_index_in_transaction: false,
+    fix_refreshes_statistics: None,
     statement_rules: &[check_create_index, check_drop_index],
-    alter_table_post_rules: &[check_online_alter_table],
-    ..SqlLintContribution::EMPTY
+    alter_table_rules: &[check_online_alter_table],
 };
 
 fn check_create_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {

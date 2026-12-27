@@ -1,6 +1,5 @@
 use super::*;
 use crate::capture_fixtures::commit_pipeline::{CommitPipelineCase as Case, commit_pipeline_fixture};
-use culprit_model::error_detail::DeliveryProblem;
 
 fn family(source: &CollectionDescription) -> EvidenceFamily {
     if source.observation.collection() == TelemetryCollection::Activity {
@@ -72,13 +71,7 @@ pub async fn changed_transaction_byte_or_native_clock_cannot_reuse_original_cano
         let mut details: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = value;
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[family], EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_changes_cost_only_themselves(&fixture, &[family], &rows).await;
     }
 }
 pub async fn missing_file_row_preserves_original_census_count_instead_of_an_empty_or_complete_allocation_verdict<

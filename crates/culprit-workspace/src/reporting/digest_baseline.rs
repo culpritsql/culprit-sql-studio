@@ -10,6 +10,7 @@ use culprit_model::{
     identity::DatabaseIdentity,
     t,
     time::MeasurementContext,
+    workload::family::StatementId,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +18,7 @@ use std::path::Path;
 
 #[derive(Debug)]
 pub(super) enum PriorInput {
-    Scan(serde_json::Value),
+    Scan(reports::SavedDocument),
     Digest(Box<Digest>),
 }
 
@@ -45,6 +46,8 @@ struct PriorFinding {
     #[serde(default)]
     queries: Vec<String>,
     plan_baseline: Option<PlanBaseline>,
+    #[serde(default)]
+    recorded_work: Option<StatementId>,
     count: Option<f64>,
 }
 
@@ -58,6 +61,7 @@ impl PriorFinding {
             verification_basis: self.verification_basis,
             queries: self.queries,
             plan_baseline: self.plan_baseline,
+            recorded_work: self.recorded_work,
             count: self.count,
             title: String::new(),
             impact: String::new(),
@@ -102,11 +106,12 @@ impl PriorDigest {
 
 /// A report or snapshot follows the ordinary admitted file loader.
 pub(super) fn read_digest(path: &Path) -> Result<PriorInput> {
-    let value = reports::read_saved_document(path)?;
+    let document = reports::read_saved_document(path)?;
+    let value = &document.value;
     if value.get("snapshot").is_some() || value.get("counts").is_none() || value.get("findings").is_none() {
-        return Ok(PriorInput::Scan(value));
+        return Ok(PriorInput::Scan(document));
     }
-    let prior: PriorDigest = serde_json::from_value(value).map_err(|e| {
+    let prior: PriorDigest = serde_json::from_value(document.value).map_err(|e| {
         Error::invalid(t!(
             "engine.reporting.not_a_digest",
             file = path.display().to_string(),

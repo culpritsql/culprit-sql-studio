@@ -3,12 +3,14 @@
 mod connection_outcomes;
 mod file_identity;
 mod file_io;
+mod unlisted_files;
 pub use connection_outcomes::{
     ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeMetricSpec,
     ConnectionOutcomeObservation, ConnectionOutcomeProfile, ConnectionOutcomeProperties, native_connection_rate,
 };
 pub use file_identity::StorageIdentities;
 pub use file_io::FileIoCounters;
+pub use unlisted_files::UnlistedFiles;
 
 use crate::ClientName;
 use std::collections::BTreeMap;
@@ -16,7 +18,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Counter, FileKind, MeasurementContext, format, identity::ScanReference, t, waits::SignalScope};
+use crate::{
+    Counter, FileKind, MeasurementContext, cause::CauseSubject, format, identity::ScanReference, t, waits::SignalScope,
+};
 
 pub use crate::plan::deadlock::DeadlockReport;
 
@@ -364,6 +368,7 @@ pub mod signal_id {
         ROW_LOCK_AVG = "row-lock-avg";
         ROW_LOCK_WAITS = "row-lock-waits";
         ROW_LOCK_TIME = "row-lock-time";
+        METADATA_LOCK_TIME = "metadata-lock-time";
         CHECKPOINTS = "checkpoints";
         CHECKPOINTS_REQUESTED = "checkpoints-requested";
         COMPILES_PER_BATCH = "compiles-per-batch";
@@ -431,6 +436,16 @@ pub struct Signal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limit: Option<LimitUse>,
+    /// How many hours the server counted for this value, up to the scan. `None` where the source doesn't say it, for
+    /// example because somebody may have reset the counter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted_hours: Option<f64>,
+    /// The earliest moment from which the server can have counted this value, so that no rate over it is too high.
+    /// `counted_hours` is the time that is sure instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted_from: Option<crate::CountedFrom>,
     pub label_message: crate::i18n::Message,
 }
 
@@ -479,8 +494,26 @@ impl Signal {
             status: SignalStatus::Info,
             measurement_scope: None,
             limit: None,
+            counted_hours: None,
+            counted_from: None,
             label_message: message,
         }
+    }
+
+    /// A clock that ran backwards says nothing.
+    pub fn counted_for(self, hours: Option<f64>) -> Self {
+        Self { counted_hours: hours.filter(|hours| hours.is_finite() && *hours >= 0.0), ..self }
+    }
+
+    /// For a source that says exactly when its totals began: the longest time that they can have run is the sure one, too.
+    pub fn counted_since(self, from: Option<crate::CountedFrom>, taken_at: &str) -> Self {
+        let hours = from.as_ref().and_then(|from| from.hours_until(taken_at));
+        Self { counted_from: from, ..self }.counted_for(hours)
+    }
+
+    /// The hours that the server can have counted this value at the most.
+    pub fn hours_at_most(&self, taken_at: &str) -> Option<f64> {
+        self.counted_from.as_ref()?.hours_until(taken_at)
     }
 
     /// Record the source's explanation without grading the value during acquisition.
@@ -603,21 +636,48 @@ impl OpenTransaction {
 #[ts(rename = "PortablePressure")]
 #[engine_owners(api = crate)]
 pub struct Pressure {
-    /// How long the "since startup" signals cover.
-    pub uptime_hours: Option<f64>,
     pub signals: Vec<Signal>,
     pub oldest_transaction: Option<OpenTransaction>,
-    /// Read and write latency per database file (or kind of I/O), since startup.
+    /// Read and write latency per database file (or kind of I/O), since startup. Of many files, those that took longest.
     pub files: Vec<FileIo>,
+    /// The other files that were read, added up. An average over all files needs them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<UnlistedFiles>>", optional)]
+    pub unlisted_files: Vec<UnlistedFiles>,
     /// Replicas and replication slots, and how far behind they are.
     pub replicas: Vec<Replica>,
     /// Logical processors the server schedules work on (SQL Server `cpu_count`), when the engine says.
     pub cpus: Option<f64>,
     /// NUMA nodes those processors are split into (SQL Server), when the engine says.
     pub numa_nodes: Option<f64>,
+    /// How long each limit was reached lately, from every capture that measured it. `None` if nobody added them up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limits: Option<Vec<TimeAtLimit>>,
+}
+
+/// How long something was near its limit, of the seconds that somebody measured.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct TimeAtLimit {
+    pub limit: CauseSubject,
+    /// From the first measured second to the last one, with the gaps between them.
+    pub span_seconds: f64,
+    pub measured_seconds: f64,
+    /// Close to the limit, with the seconds that reached it.
+    pub near_seconds: f64,
+    pub reached_seconds: f64,
+    /// The highest share of the limit that one sample had, in percent.
+    pub highest_percent: f64,
 }
 
 impl Pressure {
+    /// The start that all totals since the server's start share. `None` if they differ or bring none.
+    pub fn counted_from(&self) -> Option<&crate::CountedFrom> {
+        let totals = self.signals.iter().filter(|signal| signal.scope == SignalScope::SinceStartup);
+        crate::CountedFrom::shared(totals.map(|signal| signal.counted_from.as_ref()))
+    }
+
     /// The order of duplicate observations cannot determine which value is authoritative.
     fn signal_index(&self, key: &crate::MetricKey) -> Option<usize> {
         let mut positions = self.signals.iter().enumerate().filter(|(_, s)| s.key == key.as_str());
@@ -753,6 +813,15 @@ impl FileSizeLimit {
 pub enum FileScope {
     Database,
     Server,
+}
+
+impl From<FileScope> for crate::MeasurementScope {
+    fn from(scope: FileScope) -> Self {
+        match scope {
+            FileScope::Database => Self::Database,
+            FileScope::Server => Self::Server,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1444,6 +1513,8 @@ pub enum CleanupHorizon {
     SharedCatalog,
 }
 
+/// So much log that a replica hasn't applied is worth attention.
+pub const REPLICA_BEHIND_BYTES: u64 = 1_024 * 1_024 * 1_024;
 /// Transaction distance warranting investigation of an observed cleanup retainer.
 pub const CLEANUP_SLOT_ATTENTION_XIDS: u64 = 1_000_000;
 /// Age warranting investigation of an observed cleanup retainer.
@@ -1647,6 +1718,7 @@ mod signal_tests {
             properties: BTreeMap::from([("name".into(), "public.orders_id".into())]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         };
         let key = catalog.key().unwrap();
         let mut point = NativeCatalogCounters {
@@ -1672,9 +1744,31 @@ mod signal_tests {
         };
         assert_eq!(super::capacity_steps(&key, &point, &few), Some(1));
         assert_eq!(super::capacity_steps("wrong-key", &point, &few), None);
+        // It is over only if the same row says so.
+        let enough = super::SequenceCapacity { maximum: "1000000".into(), ..few.clone() };
+        let cycles = super::SequenceCapacity { cycles: true, ..few.clone() };
+        let unreadable = super::SequenceCapacity { current: "?".into(), ..few.clone() };
+        for (sequence, is_fine) in [(&few, false), (&enough, true), (&cycles, true), (&unreadable, false)] {
+            assert_eq!(super::has_capacity(&key, &point, sequence), is_fine, "{sequence:?}");
+            assert!(!super::has_capacity("wrong-key", &point, sequence), "{sequence:?}");
+        }
         point.counters.scope = MeasurementScope::Server;
         assert_eq!(super::capacity_steps(&key, &point, &few), None);
     }
+}
+
+/// Whether this is the row of a sequence in the database that was read.
+fn is_its_own_row(row_key: &str, point: &crate::catalog::NativeCatalogCounters) -> bool {
+    point.is_valid()
+        && point.catalog.key().is_ok_and(|key| key == row_key)
+        && point.counters.scope == crate::MeasurementScope::Database
+}
+
+/// Whether the row shows that the sequence has enough numbers, or that it begins again after the last one.
+pub fn has_capacity(row_key: &str, point: &crate::catalog::NativeCatalogCounters, sequence: &SequenceCapacity) -> bool {
+    is_its_own_row(row_key, point)
+        && (sequence.cycles && sequence.is_valid_sample()
+            || sequence.remaining().is_some() && capacity_steps(row_key, point, sequence).is_none())
 }
 
 /// Exact capacity incidents share the scan policy and require a database-scoped, identity-bound native row.
@@ -1683,10 +1777,7 @@ pub fn capacity_steps(
     point: &crate::catalog::NativeCatalogCounters,
     sequence: &SequenceCapacity,
 ) -> Option<u16> {
-    if !point.is_valid()
-        || row_key != point.catalog.key().ok()?
-        || point.counters.scope != crate::MeasurementScope::Database
-    {
+    if !is_its_own_row(row_key, point) {
         return None;
     }
     match sequence.low_headroom()? {

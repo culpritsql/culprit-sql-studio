@@ -1,4 +1,4 @@
-use super::PostgresTransactionMetadata;
+use crate::telemetry::ActivityObservation;
 use culprit_model::Counter;
 use culprit_model::{
     MeasurementScope,
@@ -11,6 +11,7 @@ use culprit_postgres_knowledge::retention::RetentionObservation;
 use culprit_postgres_knowledge::retention::{
     CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionSnapshot, RetentionSourceCoverage,
 };
+use culprit_postgres_knowledge::transaction_metadata::PostgresTransactionMetadata;
 
 fn holder() -> RetentionObservation {
     RetentionObservation {
@@ -38,7 +39,7 @@ fn holder() -> RetentionObservation {
         code_ownership: PayloadUnavailable::NotCollected,
     }
 }
-fn point(holder: RetentionObservation) -> PostgresTransactionMetadata {
+fn point(holder: RetentionObservation) -> PostgresTransactionMetadata<ActivityObservation> {
     let cache = super::tests::cache(Some(0), Some(false));
     PostgresTransactionMetadata {
         observed_at: "2020-01-01T12:00:00Z".into(),

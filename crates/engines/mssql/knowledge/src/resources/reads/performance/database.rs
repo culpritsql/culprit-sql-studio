@@ -78,6 +78,7 @@ fn require_owner(owner: &Context) -> Result<()> {
             culprit_model::t!("collection.unsupported"),
         ));
     }
+    owner.require_server()?;
     if !owner.is_qualified()
         || owner.activity.writable != Some(true)
         || owner.connection_generation().is_none_or(|generation| generation == 0)

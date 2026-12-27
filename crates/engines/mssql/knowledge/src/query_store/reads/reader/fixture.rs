@@ -3,6 +3,7 @@ use crate::query_store::reads::reader::Reader;
 use crate::query_store::reads::replicas::fixture::row as replica;
 use crate::query_store::reads::window_sql::fixture::layout_row;
 use crate::query_store::reads::{catalog_sql, replicas, runtime};
+use crate::rights::HAS_DATABASE_PERFORMANCE_STATE;
 use crate::row::{NativeRow, Val, replace};
 use crate::row::{integer, invalid_data};
 use crate::session::ReadResult;
@@ -164,7 +165,7 @@ pub fn metadata_sql() -> String {
  DB_ID() AS profile_database_id,CONVERT(nvarchar(128),DB_NAME()) AS profile_database,
  o.desired_state AS profile_desired_state,o.actual_state AS profile_actual_state,
  o.readonly_reason AS profile_readonly_reason,
- HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE') AS profile_performance_permission
+ {HAS_DATABASE_PERFORMANCE_STATE} AS profile_performance_permission
 FROM ({}) l CROSS JOIN sys.database_query_store_options o"#,
         runtime::LAYOUT,
     )

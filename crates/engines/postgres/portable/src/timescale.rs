@@ -70,6 +70,10 @@ impl Dialect for Timescale {
         Some(b.build())
     }
 
+    fn drop_index_warning(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
+        Some(culprit_model::catalog_key!("core.engines.postgres.drop_index.hypertable"))
+    }
+
     fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
         Postgres.refresh_statistics_advice(target)
     }
@@ -121,6 +125,7 @@ mod tests {
             include: &[],
             filter: Some("device_id > 0"),
             online: Online::Unknown,
+            parts: &[],
         };
         let sql = create(Some("hypertable"), &index);
         assert!(!sql.contains("CONCURRENTLY"));

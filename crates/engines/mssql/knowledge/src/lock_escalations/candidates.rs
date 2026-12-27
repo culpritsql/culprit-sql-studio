@@ -46,7 +46,7 @@ impl IndexWorkload<'_> {
             .iter()
             .filter(|row| row.touches(&target))
             .filter(|row| culprit_model::sql::read_destination_for_grammar(&row.query.text, row.grammar).is_some())
-            .map(|row| (row.position, super::read_lock_evidence(&target, &row.query.text, row.plan.zip(row.facts))))
+            .map(|row| (row.position, super::read_lock_evidence(&target, &row.query.text, row.plan.zip(row.own))))
             .collect()
     }
 }

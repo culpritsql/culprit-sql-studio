@@ -8,15 +8,6 @@ use family_knowledge::maintenance_progress::{canonical_counter, oid};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub type MaintenanceProgressEntry = culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry<
-    MaintenanceCommand,
-    PostgresIndexBuildWait,
->;
-pub type MaintenanceProgressReport = culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressReport<
-    MaintenanceCommand,
-    PostgresIndexBuildWait,
->;
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -311,8 +302,13 @@ fn explain_work(work: &PostgresMaintenanceWork) -> (ReportText, Vec<Metric>) {
     }
 }
 
+use crate::facts::PostgresFact;
 use crate::family::maintenance_progress::{ProgressPoint, ProgressWait, QualifiedProgress};
-use culprit_model::{ActivityKey, NativeIdentity, Result};
+use culprit_model::{ActivityKey, Error, GrammarProfile, NativeIdentity, Result, locate_error, own_facts::ShareOwn};
+use culprit_protocol::{
+    maintenance_progress::{OwnProgress, ProgressSources},
+    reports::maintenance_progress_report::MaintenanceProgressEntry,
+};
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct PostgresMaintenanceProgressObservation {
@@ -364,14 +360,23 @@ impl PostgresMaintenanceProgressObservation {
         self.point().index_reference()
     }
 
-    pub fn entry(&self) -> Result<MaintenanceProgressEntry> {
+    pub fn entry<Command, Wait>(&self) -> Result<MaintenanceProgressEntry<Command, Wait>>
+    where
+        Command: From<MaintenanceCommand>,
+        Wait: From<PostgresIndexBuildWait>,
+    {
         let qualified = self.qualified()?;
         let wait = self.index_wait().map(|evidence| {
             let (explanation, investigation, verify) = explain_wait(evidence.phase);
-            ProgressWait { evidence, explanation, investigation, verify }
+            ProgressWait { evidence: evidence.into(), explanation, investigation, verify }
         });
         qualified.entry(explain_work(&self.work), wait)
     }
+}
+
+/// A phase and the number of a process.
+impl ShareOwn for PostgresIndexBuildWait {
+    fn share(&mut self, _: &GrammarProfile) {}
 }
 
 impl PostgresMaintenanceProgressObservation {
@@ -391,13 +396,34 @@ impl PostgresMaintenanceProgressObservation {
     }
 }
 
-pub const SOURCES: crate::family::maintenance_progress::ProgressSources =
-    crate::family::maintenance_progress::ProgressSources {
-        owner: crate::ID,
-        route: crate::request_work::acquisition::MAINTENANCE_SOURCE,
-        views: &[INDEX_PROGRESS_SOURCE, VACUUM_PROGRESS_SOURCE, ANALYZE_PROGRESS_SOURCE, CLUSTER_PROGRESS_SOURCE],
-        empty: crate::request_work::acquisition::MAINTENANCE_SOURCE,
-    };
+const SOURCES: &ProgressSources = &ProgressSources {
+    route: crate::request_work::acquisition::MAINTENANCE_SOURCE,
+    views: &[INDEX_PROGRESS_SOURCE, VACUUM_PROGRESS_SOURCE, ANALYZE_PROGRESS_SOURCE, CLUSTER_PROGRESS_SOURCE],
+    empty: crate::request_work::acquisition::MAINTENANCE_SOURCE,
+};
+
+impl<Row, Focus, Actor, Original, Conflicts, Replay, Command, Wait> OwnProgress<Command, Wait>
+    for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
+where
+    Command: From<MaintenanceCommand>,
+    Wait: From<PostgresIndexBuildWait>,
+{
+    const SOURCES: &'static ProgressSources = SOURCES;
+
+    fn progress_entry(&self, limitations: &mut Vec<String>) -> Result<MaintenanceProgressEntry<Command, Wait>> {
+        let row = self
+            .maintenance_point()
+            .ok_or_else(|| locate_error!(Error::invalid(culprit_model::t!("view.maintenance_progress.invalid"))))?;
+        let entry = row.entry()?;
+        Self::collect_maintenance_limitations([self], limitations);
+        Ok(entry)
+    }
+
+    fn entry_beside_blocking(&self) -> Option<Result<MaintenanceProgressEntry<Command, Wait>>> {
+        let Self::BlockingMaintenanceProgress(point) = self else { return None };
+        Some(point.entry())
+    }
+}
 
 pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";
 pub const VACUUM_PROGRESS_SOURCE: &str = "pg_stat_progress_vacuum";

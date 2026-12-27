@@ -10,7 +10,10 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
-use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream, activity::BlockingClosureStatus};
+use culprit_postgres_knowledge::maintenance_progress::PostgresIndexBuildWait;
+use culprit_protocol::{
+    ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream, activity::BlockingClosureStatus, own_rows::Lends,
+};
 use culprit_workspace::collected_resources;
 
 const PROGRESS: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -76,7 +79,8 @@ async fn two_authenticated_reads_reuse_both_standalone_reports_and_keep_each_ori
             assert_eq!(composed.report.blocking.binding, FocusedRequestBinding::UnverifiedOriginalScope);
         }
         if case == MaintenanceBlockingCase::LaterDifferentOwner {
-            let historical = &composed.report.maintenance.entries[0].wait.as_ref().unwrap();
+            let wait = composed.report.maintenance.entries[0].wait.as_ref().unwrap();
+            let historical: &PostgresIndexBuildWait = wait.lend().unwrap();
             assert_eq!(historical.unresolved_locker_pid.as_deref(), Some("43"));
             assert_eq!(composed.report.blocking.blocking.as_ref().unwrap().chains[0].tree.session, "44");
         }

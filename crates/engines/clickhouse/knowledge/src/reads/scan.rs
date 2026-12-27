@@ -1,6 +1,9 @@
 //! One database-scoped observation bounded by the identity of the held session.
-use super::{DeclaredRead, Identity, LogTimeline, Session, Window, WorkloadLog, instant, scan_health_reads};
-use crate::evidence::{ClickHouseAcquisition, ClickHouseNodePressure};
+use super::{
+    ActivityMinutes, DISK_TIMINGS, DeclaredRead, Effort, Identity, LogTimeline, Session, Window, WorkloadLog, instant,
+    scan_health_reads, shown,
+};
+use crate::evidence::{ClickHouseAcquisition, ClickHouseActivityMinute, ClickHouseNodePressure, ClickHouseObservation};
 use culprit_model::{
     Coverage, Result, UtcInstant, message,
     snapshot::{SnapshotBase, SnapshotBaseFields},
@@ -22,24 +25,19 @@ pub async fn acquire(
     let taken = owner.clock()?;
     let window = Window::ending(taken, options.window_in_minutes())?;
     let mut coverage = Coverage::default();
+    let mut effort = Effort::of(u32::MAX);
     let (tables, columns) = super::catalog::read(client, &owner, &mut coverage).await;
     culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
     let workload_read = WorkloadLog::READ;
     let mut workload = coverage.read(
         &workload_read.source,
-        WorkloadLog::capture(
-            client,
-            &owner,
-            &window,
-            options.top_queries,
-            options.window_in_minutes(),
-            client.endpoint_labels(),
-        )
-        .await,
+        WorkloadLog::capture(client, &owner, &window, options.top_queries, &mut effort).await,
     );
-    if let Some(data) = &mut workload {
-        coverage
-            .read(&LogTimeline::READ.source, LogTimeline::attach(client, &owner, &window, &mut data.workload).await);
+    if let Some((data, read)) = &mut workload {
+        coverage.read(&LogTimeline::READ.source, LogTimeline::attach(client, &owner, read, &mut data.workload).await);
+        if let Some(unread) = read.unread_of(&window) {
+            coverage.partial(&workload_read.source, unread.message(workload_read.source.name));
+        }
         for &capability in workload_read.source.delivers {
             coverage.delivered(capability);
         }
@@ -48,17 +46,25 @@ pub async fn acquire(
     let mut points = Vec::new();
     for read in scan_health_reads() {
         let source = &read.source;
-        if let Some(capture) = coverage.read(source, read.capture_health(client, &owner, &window, read.row_limit).await)
-        {
+        let captured = read.capture_health(client, &owner, &window, read.row_limit, &mut effort).await;
+        if let Some(capture) = coverage.read(source, captured) {
             coverage.completed(source, capture.rows.len());
-            if !capture.complete {
+            if let Some(missing) = capture.coverage(read).missing_rows_message() {
+                coverage.partial(source, missing);
+            } else if !capture.complete {
                 coverage.partial(source, message!("provider.clickhouse.truncated"));
             }
             points.extend(capture.rows);
         }
         culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
     }
+    coverage.known_as(&ActivityMinutes::READ.source, &DISK_TIMINGS);
+    let pressure = ClickHouseActivityMinute::disk_reads(points.iter().filter_map(ClickHouseObservation::activity))?;
     points.extend(ClickHouseNodePressure::latest(&points, taken.timestamp(), owner.uptime_s));
+    let sees_tables = shown::held(client, &owner, shown::SHOW_TABLES).await;
+    let sees_columns = shown::held(client, &owner, shown::SHOW_COLUMNS).await;
+    culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
+    let coverage = coverage.seen_with(|right| if right == shown::SHOW_COLUMNS { sees_columns } else { sees_tables });
     let target = owner.target(host, port);
     if Identity::read(client).await?.target(host, port) != target {
         return Err(culprit_protocol::CollectionStop::SourceChanged.error());
@@ -89,14 +95,15 @@ pub async fn acquire(
             settings: vec![],
             waits: vec![],
             resources: vec![],
-            pressure: None,
+            pressure,
             deadlocks: None,
             evictions_before: None,
             sizes_before: None,
             notes: vec![],
             sources: vec![],
+            closed: vec![],
         },
         coverage,
     )?;
-    ClickHouseAcquisition::new(base, workload, points)
+    ClickHouseAcquisition::new(base, workload.map(|(workload, _)| workload), points)
 }

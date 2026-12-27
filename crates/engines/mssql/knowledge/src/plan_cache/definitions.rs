@@ -2,7 +2,7 @@
 
 use crate::{plan_cache::runtime::CachedStatementContext, request_work::original::redact_showplan_payload};
 use culprit_model::{
-    Counter, Result,
+    Counter, OriginalDigest, Result,
     plan::{DefinitionPayload, PayloadUnavailable},
     valid_digest,
 };
@@ -15,6 +15,7 @@ mod module_parameters;
 mod parameter_context;
 mod relational_input;
 pub mod scope;
+mod statement_plan;
 mod type_schema;
 pub use module_parameters::MssqlModuleParameters;
 pub use parameter_context::{MAX_MSSQL_PARAMETER_CONTEXT_BYTES, MssqlParameterContextProof};
@@ -22,6 +23,7 @@ pub use relational_input::{
     MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES, MssqlRelationalInputBinding,
     MssqlRelationalInputProof,
 };
+pub use statement_plan::{FinishedRuns, LastRun, MssqlStatementPlan};
 pub use type_schema::*;
 
 const MAX_CACHED_TEXT_BYTES: usize = 4 * 1024 * 1024;
@@ -36,12 +38,12 @@ pub struct MssqlCachedPayload {
     /// SQL Server DATALENGTH before redaction, in UTF-16 bytes. No value is inferred for a missing native body.
     pub source_utf16_bytes: Option<Counter>,
     /// SHA-256 of the original decoded UTF-8 text, independent of redaction and transport representation.
-    pub native_sha256: Option<String>,
+    pub native_sha256: Option<OriginalDigest>,
     pub payload: DefinitionPayload,
 }
 impl MssqlCachedPayload {
     pub fn is_valid(&self) -> bool {
-        self.native_sha256.as_deref().is_none_or(valid_digest)
+        self.native_sha256.as_ref().is_none_or(OriginalDigest::can_be_opened)
             && self.payload.is_valid()
             && (!self.payload.is_available() || self.source_utf16_bytes.is_some() && self.native_sha256.is_some())
             && match &self.payload {
@@ -219,6 +221,7 @@ mod tests {
     fn cached_context(plan_handle: &str) -> CachedStatementContext {
         CachedStatementContext {
             identity: crate::plan_cache::runtime::CachedStatementIdentity {
+                twin: 0,
                 plan_handle: plan_handle.into(),
                 sql_handle: "0xaabb".into(),
                 statement_start_bytes: 0,
@@ -239,7 +242,7 @@ mod tests {
         let available = payload.is_available();
         MssqlCachedPayload {
             source_utf16_bytes: available.then(|| Counter::new(16)),
-            native_sha256: available.then(|| "a".repeat(64)),
+            native_sha256: available.then(|| "a".repeat(64).into()),
             payload,
         }
     }
@@ -252,6 +255,7 @@ mod tests {
             sha256: culprit_model::Digest::parse(&"b".repeat(64)).unwrap(),
             redaction_version: culprit_model::plan::REDACTION_VERSION,
             recompile_on_execution: None,
+            is_cut: false,
         };
         let not_collected = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
         let oversized = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };

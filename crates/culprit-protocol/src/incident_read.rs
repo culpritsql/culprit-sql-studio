@@ -1,16 +1,23 @@
 //! Bounded incident reads over exact original locators and caller-owned native reports.
 use crate::{
-    CollectedEvidenceMetrics, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, IncidentDatabaseSelector,
+    CollectedEvidenceMetrics, DamagedRows, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap,
+    IncidentDatabaseSelector,
 };
 use serde::Serialize;
 use ts_rs::TS;
+
+mod interpretation;
+pub use interpretation::{IncidentInterpretation, OtherInterpretation};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum IncidentEvidenceAvailability {
+    /// This read opened the original, or the archive has all of it.
     Authenticated,
+    /// The archive's digest proves what it shows of the row. The rest is only in the private original, which nobody opened.
+    Published,
     /// No row is invented from a public key or a neighboring capture. These are archive read gaps only.
     Unavailable {
         gaps: Vec<EvidenceGap>,
@@ -28,20 +35,70 @@ pub struct IncidentEvidenceRelationship<Role, Catalog> {
     pub catalog: Option<Catalog>,
     pub availability: IncidentEvidenceAvailability,
 }
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum IncidentReadGap {
     CandidateLimit,
-    CandidateClockBoundary { range_id: String, batch_id: String, row_ordinal: u32 },
+    CandidateClockBoundary {
+        range_id: String,
+        batch_id: String,
+        row_ordinal: u32,
+    },
     EpisodeLimit,
     CaptureLimit,
-    CandidateUnavailable { range_id: String, batch_id: String, row_ordinal: u32, gaps: Vec<EvidenceGap> },
-    CaptureUnavailable { capture: DiagnosticCaptureRef, gaps: Vec<EvidenceGap> },
-    OriginalUnavailable { reference: Box<DiagnosticEvidenceRef>, gaps: Vec<EvidenceGap> },
-    PredecessorNotSelected { episode_id: String, controller_version: u32, revision: crate::EpisodeRevision },
+    CandidateUnavailable {
+        range_id: String,
+        batch_id: String,
+        row_ordinal: u32,
+        gaps: Vec<EvidenceGap>,
+    },
+    CaptureUnavailable {
+        capture: DiagnosticCaptureRef,
+        gaps: Vec<EvidenceGap>,
+    },
+    OriginalUnavailable {
+        reference: Box<DiagnosticEvidenceRef>,
+        gaps: Vec<EvidenceGap>,
+    },
+    /// The private original of this revision says something else than what the archive shows of it.
+    OriginalDiffers {
+        episode_id: String,
+        revision: crate::EpisodeRevision,
+        reference: Box<DiagnosticEvidenceRef>,
+    },
+    PredecessorNotSelected {
+        episode_id: String,
+        controller_version: u32,
+        revision: crate::EpisodeRevision,
+    },
+    /// The answer leaves out so many damaged rows of the archive.
+    DamagedRows {
+        damaged: DamagedRows,
+    },
 }
+impl IncidentReadGap {
+    /// What a person has to know of it, whatever else the read had.
+    pub fn explanation(&self) -> Option<String> {
+        match self {
+            Self::DamagedRows { damaged } => Some(damaged.explanation()),
+            Self::OriginalDiffers { episode_id, revision, .. } => {
+                let revision = culprit_model::format::digits(revision.to_string());
+                Some(culprit_model::t!("window.reader.original_differs", id = episode_id, revision = revision))
+            }
+            Self::CandidateLimit
+            | Self::CandidateClockBoundary { .. }
+            | Self::EpisodeLimit
+            | Self::CaptureLimit
+            | Self::CandidateUnavailable { .. }
+            | Self::CaptureUnavailable { .. }
+            | Self::OriginalUnavailable { .. }
+            | Self::PredecessorNotSelected { .. } => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct IncidentAnalysisContext<Description> {
@@ -60,8 +117,11 @@ pub struct IncidentReadReport<Incident, Description, History, Role, Catalog> {
     pub recorded_before: String,
     /// Completion of this bounded Gold/ancestry read; never complete native history or population coverage.
     pub discovery_complete: bool,
-    /// The same canonical derived contract used by synthesis, CLI, MCP and desktop.
+    /// The same canonical derived contract used by synthesis, CLI, MCP and desktop. Each recorded revision is here
+    /// once, however many versions of the rules analyzed it.
     pub incidents: Vec<Incident>,
+    /// Where the analysis of a revision comes from. A revision that only the current rules analyzed has no entry.
+    pub interpretations: Vec<IncidentInterpretation>,
     /// Original synthesis metadata preserves independent input completeness, clocks and rules per capture.
     pub analyses: Vec<IncidentAnalysisContext<Description>>,
     pub history: History,
@@ -72,6 +132,13 @@ pub struct IncidentReadReport<Incident, Description, History, Role, Catalog> {
     /// this is not a complete measurement of remote CPU/I/O or native source cost.
     pub archive_work: CollectedEvidenceMetrics,
     pub candidate_rows: u32,
+}
+
+impl<Incident, Description, History, Role, Catalog> IncidentReadReport<Incident, Description, History, Role, Catalog> {
+    /// What there is to say about where the shown analysis of a revision comes from.
+    pub fn interpretation(&self, analysis_id: &str, revision_id: &str) -> Option<&IncidentInterpretation> {
+        self.interpretations.iter().find(|shown| shown.analysis_id == analysis_id && shown.revision_id == revision_id)
+    }
 }
 
 pub const MAX_DIAGNOSTIC_ANCESTRY_LINKS: usize = 1024;
@@ -102,6 +169,16 @@ pub enum DiagnosticAncestryTarget<'a> {
     Record(&'a DiagnosticEvidenceRef),
     Capture(&'a DiagnosticCaptureRef),
 }
+
+impl DiagnosticAncestryTarget<'_> {
+    pub fn capture_ref(self) -> DiagnosticCaptureRef {
+        match self {
+            Self::Record(row) => row.capture_ref(),
+            Self::Capture(capture) => capture.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct DiagnosticAncestryReference<'a> {
     pub role: DiagnosticAncestryRole,

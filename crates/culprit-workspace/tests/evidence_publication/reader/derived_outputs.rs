@@ -24,7 +24,7 @@ async fn every_gold_dto_reuses_the_same_typed_decoder_original_receipt_and_indep
         assert_eq!(header.recorded_at, "2020-01-01T12:01:00Z");
         assert_eq!(header.observed_from, "2020-01-01T12:00:00Z");
         assert_eq!(header.observed_until, "2020-01-01T12:00:01Z");
-        assert_eq!(capture.derived_findings().next().unwrap().cause, None);
+        assert!(capture.derived_findings().next().unwrap().case.claims.is_empty());
     }
 }
 #[tokio::test]

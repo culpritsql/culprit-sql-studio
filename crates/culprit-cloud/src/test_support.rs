@@ -1,7 +1,7 @@
 use crate::*;
 use culprit_model::Secret;
 use culprit_model::error::Result;
-struct NoIo;
+pub(crate) struct NoIo;
 #[async_trait]
 impl culprit_auth::CommandRunner for NoIo {
     async fn output(&self, _: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
@@ -35,15 +35,11 @@ pub fn azure() -> AzureCloud {
 
 pub fn connection(name: &str, engine: culprit_model::EngineId, host: &str, database: Option<&str>) -> CloudConnection {
     let engine = culprit_portable_roster::builtin_roster().resolve(&engine).unwrap();
-    let profile = engine.spec();
     CloudConnection {
         name: name.into(),
         engine_tag: culprit_model::wire_name(&engine.id()),
         cache_engine_label: engine.label(),
-        host_policy: CloudHostPolicy {
-            entra_suffixes: profile.entra_allowed_host_suffixes(),
-            azure_resource_type: profile.azure_discovery().map(|azure| azure.resource_type),
-        },
+        host_policy: CloudHostPolicy::new(engine.spec()),
         host: host.into(),
         database: database.map(str::to_string),
     }

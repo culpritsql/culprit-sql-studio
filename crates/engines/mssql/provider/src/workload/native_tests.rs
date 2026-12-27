@@ -55,6 +55,9 @@ struct ResetBeforeDefinitions {
 
 #[async_trait::async_trait]
 impl SqlServerSession for ResetBeforeDefinitions {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }

@@ -1,10 +1,12 @@
 use super::*;
 use crate::capture_fixtures::transaction_metadata::TransactionMetadataCase as Case;
+use crate::capture_fixtures::transaction_metadata::seen_by_the_poll_before;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_answer;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
+use crate::capture_fixtures::transaction_metadata::transaction_metadata_original_of;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_result;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::PostgresDiagnosticSignal;
+use culprit_core::telemetry::EngineSignal;
 use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},
     derived_diagnosis::DerivedAttributionStatus,
@@ -12,9 +14,10 @@ use culprit_model::{
     plan::{ActivityClient, PayloadUnavailable},
     t,
 };
+use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::{
     retention::{CleanupHorizon, RetentionHorizon, RetentionObservation, RetentionTransactionContext},
-    transaction_metadata::TransactionMetadataWait,
+    transaction_metadata::{PostgresAnswer, PostgresTransactionMetadata, TransactionMetadataWait, report},
 };
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{ActivityBlockingStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
@@ -35,6 +38,22 @@ async fn scenario_with_slru(
 ) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode, Option<EvidenceCapture>) {
     scenario_point(case, sequence, slru.map_or(InitialPoint::Ordinary, InitialPoint::Retained)).await
 }
+/// What the poll leaves that began the incident. It is the second in a row that shows the wait.
+fn begun(basis: &EvidenceCapture) -> DiagnosticCheckpoint {
+    let original = basis.verified_original().unwrap();
+    let reference = original.reference(0).unwrap();
+    let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
+    observe_diagnostic_activity(
+        basis.source(),
+        original.original(),
+        &[DiagnosticActivityRow { reference: &reference, observation: actor }],
+        Some(&seen_by_the_poll_before(basis.source(), actor)),
+        &ActivityPolicy::default(),
+        "2020-01-01T12:00:01Z",
+    )
+    .unwrap()
+    .checkpoint
+}
 async fn scenario_point(
     case: Case,
     sequence: u64,
@@ -45,33 +64,20 @@ async fn scenario_point(
     } else {
         TransactionMetadataWait::Subtransaction
     };
-    let input = transaction_metadata_original(mechanism);
+    let input = transaction_metadata_original_of(case);
     let basis = retained(input.source, vec![input.original.record], sequence).await;
-    let original = basis.verified_original().unwrap();
-    let reference = original.reference(0).unwrap();
-    let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
-    let episode = DiagnosticEpisode::start(
-        basis.source().diagnostic_scope().unwrap(),
-        DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
-            key: actor.key.clone(),
-            statement_identity: actor.statement_identity.clone(),
-            mechanism,
-        }),
-        culprit_model::UtcInstant::parse(&basis.source().observation.activity().unwrap().at).unwrap(),
-        reference,
-    )
-    .unwrap();
+    let [episode] = <[_; 1]>::try_from(begun(&basis).episodes).unwrap();
+    assert!(matches!(
+        &episode.signal,
+        DiagnosticSignal::Engine(EngineSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { mechanism: seen, .. }))
+            if *seen == mechanism
+    ));
     let focus = episode
         .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
         .unwrap()
         .unwrap();
-    let mut execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
-            .unwrap();
-    if case == Case::Standby {
-        let SourceReadExecutionScope::Local(scope) = &mut execution else { panic!() };
-        scope.database_writable = false;
-    }
+    let execution =
+        SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap()).unwrap();
     let (source, rows, context) = match selection {
         InitialPoint::Retained(case) => {
             let [before, (source, rows)] =
@@ -120,7 +126,7 @@ async fn scenario_point(
     (basis, result, episode, context)
 }
 #[tokio::test]
-async fn direct_cache_and_multixact_context_keeps_affected_candidate_callers_and_exact_xmin_source_without_any_culprit()
+async fn direct_cache_and_multixact_context_keeps_everybodys_client_and_exact_xmin_source_without_blaming_a_statement()
 {
     for (case, sequence) in [
         (Case::Overflow, 910_000),
@@ -132,28 +138,25 @@ async fn direct_cache_and_multixact_context_keeps_affected_candidate_callers_and
         let revisions = history(episode, sequence + 2).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(incident.caller.is_some());
-        assert!(incident.culprit_queries.is_empty());
+        let affected = incident.only(Role::Affected);
+        assert!(affected.client.is_some() && !affected.is(Role::Contributor));
+        assert!(incident.blames_no_statement());
+        let overflowed = incident.with(Role::Contributor);
+        assert_eq!(overflowed.is_empty(), case == Case::Standby, "{case:?}");
         assert_eq!(
-            incident.attribution_status,
+            incident.case.status,
             if case == Case::Standby {
                 DerivedAttributionStatus::Unestablished
             } else {
-                DerivedAttributionStatus::CandidatesOnly
+                DerivedAttributionStatus::ActorOnly
             }
         );
-        for candidate in &incident.candidate_queries {
-            assert!(candidate.causal_role.is_none());
-            assert!(candidate.caller.is_some());
-            assert!(candidate.sql.is_available());
-            assert_ne!(
-                candidate.identity, incident.affected_queries[0].identity,
-                "a distinct overflowing backend remains a candidate, never a victim relabeled as culprit"
-            );
-            assert!(!serde_json::to_string(candidate).unwrap().contains("transaction-private-canary"));
+        for backend in overflowed {
+            assert!(backend.client.is_some());
+            assert!(backend.sql().is_some());
+            assert!(!serde_json::to_string(backend).unwrap().contains("transaction-private-canary"));
         }
-        assert!(incident.mechanism.as_ref().is_some_and(|words| !words.is_empty()));
+        assert!(!incident.claimed().is_empty());
         assert!(!incident.developer_action.is_empty());
         assert!(!incident.verification.is_empty());
         assert!(
@@ -165,6 +168,71 @@ async fn direct_cache_and_multixact_context_keeps_affected_candidate_callers_and
             "the exact observed xmin source is retained without a global pin claim"
         );
         assert!(output.findings.is_empty(), "point context is not an integrity or exclusive-cause finding");
+    }
+}
+/// The poll shows only what the request waited for, so the incident says what is missing and where a person can look. The
+/// answer replaces that.
+#[tokio::test]
+async fn a_wait_without_an_answer_says_that_its_cause_is_unknown_and_where_to_look() {
+    for (case, sequence, look_for) in
+        [(Case::Overflow, 910_100, "savepoints"), (Case::MultiXact, 910_110, "lock the same rows")]
+    {
+        let (basis, result, answered) = scenario(case, sequence).await;
+        let [waiting] = <[_; 1]>::try_from(begun(&basis).episodes).unwrap();
+        let unknown = t!("view.case.unexplained.wait", end = "open");
+        let waiting = history(waiting, sequence + 2).await;
+        let answered = history(answered, sequence + 3).await;
+        for (captures, has_answer) in [(vec![&waiting, &basis], false), (vec![&answered, &basis, &result], true)] {
+            let output = project(&captures, vec![]).unwrap();
+            let [incident] = output.incidents.as_slice() else { panic!("{case:?}") };
+            let said = incident.entry.reasons.iter().filter(|reason| reason.contains(unknown.as_str())).count();
+            assert_eq!(said, usize::from(!has_answer), "{case:?}: {:?}", incident.entry.reasons);
+            let action = incident.developer_action.as_str();
+            assert_eq!(action.contains(look_for) && action.contains("pg_stat_activity"), !has_answer, "{action}");
+        }
+    }
+}
+/// The words around the row of a poll are the same for every engine. What PostgreSQL knows better is only where to look.
+#[tokio::test]
+async fn an_unanswered_request_of_postgresql_says_who_it_was_what_it_did_and_where_to_look() {
+    let input = transaction_metadata_original(TransactionMetadataWait::Subtransaction);
+    let basis = retained(input.source, vec![input.original.record], 910_120).await;
+    let original = basis.verified_original().unwrap();
+    let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
+    let started = |signal| {
+        let opened = culprit_model::UtcInstant::parse(&basis.source().observation.activity().unwrap().at).unwrap();
+        let scope = basis.source().diagnostic_scope().unwrap();
+        DiagnosticEpisode::start(scope, signal, opened, original.reference(0).unwrap()).unwrap()
+    };
+    let long = started(DiagnosticSignal::Activity {
+        key: actor.key.clone(),
+        condition: culprit_protocol::ActivityCondition::LongRunning,
+        policy: ActivityPolicy::default(),
+    });
+    let own =
+        started(DiagnosticSignal::Engine(EngineSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
+            key: actor.key.clone(),
+            statement_identity: actor.statement_identity.clone(),
+            mechanism: TransactionMetadataWait::Subtransaction,
+        })));
+    let originals = [&original];
+    let explanations = IncidentExplanations::new(&originals);
+    for (episode, waited, look_for) in [
+        (long, "had been running the same request", "pg_stat_statements"),
+        (own, "to find out to which transaction a subtransaction belongs", "savepoints"),
+    ] {
+        let judged = explanations.for_episode_in(&episode, crate::fixture_admission::fixture_roster()).unwrap();
+        let said = judged.explanation;
+        let victim = said.victim_summary.unwrap().render();
+        assert!(victim.starts_with(&format!("Session {} ", actor.key.session.id)), "{victim}");
+        assert!(victim.contains(waited), "{victim}");
+        assert!(
+            said.limitations
+                .iter()
+                .any(|limit| limit.render().contains("not known yet") || limit.render().contains("isn't known yet"))
+        );
+        let action = said.action.unwrap().render();
+        assert!(action.contains(look_for), "{action}");
     }
 }
 /// Partial native coverage is distinct from a missing archived body. The
@@ -181,7 +249,9 @@ async fn reopened_partial_transaction_metadata_never_becomes_an_empty_answer_whe
         assert!(answer.is_valid());
     });
     let receipt = result.verified_original().unwrap().reference(0).unwrap();
-    assert!(authentic.context_evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&receipt)));
+    assert!(
+        authentic.explanation.context_evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&receipt))
+    );
 }
 
 #[tokio::test]
@@ -195,13 +265,13 @@ async fn native_false_null_partial_changed_and_empty_context_are_never_a_healthy
         let revisions = history(episode, 911_002 + index as u64 * 10).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let incident = &output.incidents[0];
-        assert!(incident.culprit_queries.is_empty());
+        assert!(incident.blames_no_statement());
         assert!(!incident.entry.reasons.is_empty());
         if matches!(case, Case::Clear | Case::UnknownCache | Case::Empty | Case::Unavailable) {
-            assert!(incident.candidate_queries.is_empty());
-            assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+            assert!(incident.others().is_empty());
+            assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         }
-        assert!(incident.mechanism.is_some());
+        assert!(!incident.claimed().is_empty());
         if matches!(case, Case::Empty | Case::Unavailable) {
             assert_eq!(result.records().len(), 0, "no dummy row represents an empty source capture");
         }
@@ -214,40 +284,31 @@ async fn native_false_null_partial_changed_and_empty_context_are_never_a_healthy
 fn shared_pure_view_preserves_independent_slru_reset_and_observation_clocks_and_refuses_edited_authority() {
     let (answer, point) = transaction_metadata_answer(Case::Overflow);
     let point = point.unwrap();
-    let report = culprit_core::analysis::transaction_metadata::explain(&answer, Some(&point), &[]).unwrap();
+    let report = report::explain(&answer, Some(&point), &[]).unwrap();
     assert_eq!(report.observed_overflows.len(), 1);
     assert_eq!(report.observed_xmin_sources.len(), 1);
     let mut later = point.clone();
     later.slrus[0].observed_at = "2020-01-01T12:00:03.500000Z".into();
     later.slrus[0].stats_reset = Some("2020-01-01T12:00:03.600000Z".into());
-    let report = culprit_core::analysis::transaction_metadata::explain(&answer, Some(&later), &[]).unwrap();
-    assert!(
-        report.limitations.len()
-            > culprit_core::analysis::transaction_metadata::explain(&answer, Some(&point), &[])
-                .unwrap()
-                .limitations
-                .len()
-    );
+    let report = report::explain(&answer, Some(&later), &[]).unwrap();
+    assert!(report.limitations.len() > report::explain(&answer, Some(&point), &[]).unwrap().limitations.len());
     let mut outside = point.clone();
     outside.slrus[0].observed_at = "2020-01-01T12:00:05Z".into();
-    assert!(culprit_core::analysis::transaction_metadata::explain(&answer, Some(&outside), &[]).is_err());
+    assert!(report::explain(&answer, Some(&outside), &[]).is_err());
     let mut edited = answer.clone();
     edited.overflowed_backends.clear();
-    assert!(culprit_core::analysis::transaction_metadata::explain(&edited, Some(&point), &[]).is_err());
+    assert!(report::explain(&edited, Some(&point), &[]).is_err());
     let mut edited = point.clone();
     edited.database = "foreign".into();
-    assert!(culprit_core::analysis::transaction_metadata::explain(&answer, Some(&edited), &[]).is_err());
+    assert!(report::explain(&answer, Some(&edited), &[]).is_err());
     let mut edited = point.clone();
     edited.caches[1].actor.key.session = edited.caches[0].actor.key.session.clone();
-    assert!(culprit_core::analysis::transaction_metadata::explain(&answer, Some(&edited), &[]).is_err());
+    assert!(report::explain(&answer, Some(&edited), &[]).is_err());
     let mut edited = point.clone();
     edited.slrus[0].blocks_hit = Some(Counter::new(u64::MAX));
-    assert!(culprit_core::analysis::transaction_metadata::explain(&answer, Some(&edited), &[]).is_err());
+    assert!(report::explain(&answer, Some(&edited), &[]).is_err());
     assert!(
-        culprit_core::analysis::transaction_metadata::explain(&answer, None, &[])
-            .unwrap()
-            .observed_overflows
-            .is_empty(),
+        report::explain::<ActivityObservation>(&answer, None, &[]).unwrap().observed_overflows.is_empty(),
         "missing authenticated context cannot reuse compact counts as query evidence"
     );
 }
@@ -257,18 +318,22 @@ fn required_nullable_cache_and_slru_fields_roundtrip_null_without_a_compatibilit
     let point = point.unwrap();
     let mut json = serde_json::to_value(&point).unwrap();
     assert!(json["caches"][0]["overflowed"].is_null());
-    assert!(serde_json::from_value::<PostgresTransactionMetadata>(json.clone()).unwrap().is_valid());
+    assert!(
+        serde_json::from_value::<PostgresTransactionMetadata<ActivityObservation>>(json.clone()).unwrap().is_valid()
+    );
     json["caches"][0].as_object_mut().unwrap().remove("overflowed");
-    assert!(serde_json::from_value::<PostgresTransactionMetadata>(json).is_err());
+    assert!(serde_json::from_value::<PostgresTransactionMetadata<ActivityObservation>>(json).is_err());
     let mut json = serde_json::to_value(&point).unwrap();
     json["slrus"][0]["stats_reset"] = serde_json::Value::Null;
-    assert!(serde_json::from_value::<PostgresTransactionMetadata>(json.clone()).unwrap().is_valid());
+    assert!(
+        serde_json::from_value::<PostgresTransactionMetadata<ActivityObservation>>(json.clone()).unwrap().is_valid()
+    );
     json["slrus"][0].as_object_mut().unwrap().remove("stats_reset");
-    assert!(serde_json::from_value::<PostgresTransactionMetadata>(json).is_err());
+    assert!(serde_json::from_value::<PostgresTransactionMetadata<ActivityObservation>>(json).is_err());
 }
 
 #[tokio::test]
-async fn retained_slru_endpoints_reach_gold_with_exact_refs_without_importing_other_actors_xmin_or_culprits() {
+async fn retained_slru_endpoints_reach_gold_with_exact_refs_without_importing_other_actors_or_xmin() {
     use crate::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase as Slru;
     for (index, case) in [Slru::Continued, Slru::LatePoint, Slru::Partial, Slru::Zero].into_iter().enumerate() {
         let sequence = 913_000 + index as u64 * 10;
@@ -279,9 +344,9 @@ async fn retained_slru_endpoints_reach_gold_with_exact_refs_without_importing_ot
         let revisions = history(episode, sequence + 3).await;
         let output = project(&[&revisions, &basis, &result, &context], vec![]).unwrap();
         let incident = &output.incidents[0];
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        assert!(incident.blames_no_statement());
+        assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
         assert!(incident.entry.evidence.iter().any(|row| row.reference.as_ref() == Some(&old)));
         assert!(incident.entry.evidence.iter().any(|row| row.reference.as_ref() == Some(&current)));
         assert!(incident.entry.reasons.iter().any(|words| words.contains("1234")));
@@ -289,9 +354,7 @@ async fn retained_slru_endpoints_reach_gold_with_exact_refs_without_importing_ot
             !incident.entry.reasons.iter().any(|words| words.contains("9999")),
             "another capture's xmin is not this answer's retention evidence"
         );
-        assert!(incident.candidate_queries.iter().all(
-            |query| !matches!(&query.identity,Some(DerivedQueryIdentity::Activity{actor,..}) if actor.session.id=="49")
-        ));
+        assert!(incident.others().iter().all(|other| other.session_id().as_deref() != Some("49")));
         assert!(output.description.inputs.iter().any(|input| input.capture == old.capture_ref()));
         assert!(output.findings.is_empty());
     }
@@ -319,19 +382,17 @@ async fn missing_fields_foreign_reset_or_unordered_context_never_becomes_request
         let revisions = history(episode, sequence + 3).await;
         let output = project(&[&revisions, &basis, &result, &context], vec![]).unwrap();
         let incident = &output.incidents[0];
-        assert!(incident.culprit_queries.is_empty());
+        assert!(incident.blames_no_statement());
         assert!(!incident.entry.reasons.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-        assert!(incident.candidate_queries.iter().all(
-            |query| !matches!(&query.identity,Some(DerivedQueryIdentity::Activity{actor,..}) if actor.session.id=="49")
-        ));
+        assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
+        assert!(incident.others().iter().all(|other| other.session_id().as_deref() != Some("49")));
     }
 }
 
 mod continuation;
 
 #[tokio::test]
-async fn exact_native_xmin_sessions_reach_gold_as_session_only_candidates_with_conditional_lifetime_advice() {
+async fn exact_native_xmin_sessions_reach_gold_as_sessions_without_a_statement_with_conditional_lifetime_advice() {
     use crate::capture_fixtures::transaction_metadata_xmin::TransactionMetadataXminCase as Xmin;
     for (index, case) in [Xmin::Session, Xmin::PreviousStatement, Xmin::Partial].into_iter().enumerate() {
         let (basis, result, episode, _) =
@@ -341,25 +402,16 @@ async fn exact_native_xmin_sessions_reach_gold_as_session_only_candidates_with_c
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         output.validate().unwrap();
         let incident = &output.incidents[0];
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-        let candidate = incident.candidate_queries.iter().find(|candidate| {
-            matches!(&candidate.identity,
-            Some(DerivedQueryIdentity::Activity {actor,..}) if actor.session.id=="77")
-        });
-        let candidate = candidate.expect("qualified native xmin session is not lost after overflow-only projection");
-        let Some(DerivedQueryIdentity::Activity { actor, statement }) = &candidate.identity else { panic!() };
-        assert_eq!(actor.session.id, "77");
-        assert!(actor.request.is_none() && actor.transaction.is_none() && statement.is_none());
-        assert!(!candidate.sql.is_available(), "previous/current SQL and acquiring request are not invented");
-        assert!(candidate.causal_role.is_none());
-        let caller = candidate.caller.as_ref().unwrap();
-        assert_eq!(caller.client.as_ref().unwrap().application.as_deref(), Some("native-retainer-application"));
-        assert!(caller.session_context.is_none());
-        let original = result.verified_original().unwrap();
-        assert_eq!(candidate.evidence, vec![original.reference(0).unwrap()]);
-        assert!(candidate.evidence.contains(&caller.evidence));
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
+        let retainer = incident.session("77");
+        assert!(retainer.is(Role::Contributor));
+        let Some(DerivedActor::Activity(actor)) = &retainer.actor else { panic!("the observed session") };
+        assert!(actor.request.is_none() && actor.transaction.is_none());
+        assert!(retainer.statements.is_empty(), "previous/current SQL and acquiring request are not invented");
+        assert_eq!(retainer.client.as_ref().unwrap().application.as_deref(), Some("native-retainer-application"));
+        let point = result.verified_original().unwrap().reference(0).unwrap();
+        assert_eq!(retainer.receipts().collect::<Vec<_>>(), [&point]);
         assert!(incident.developer_action.contains(&t!("view.transaction_metadata.xmin_session.action")));
         assert!(incident.verification.contains(&t!("view.transaction_metadata.xmin_session.verify")));
         assert!(output.findings.is_empty());
@@ -386,9 +438,8 @@ async fn unresolved_future_foreign_prepared_and_unqualified_retention_sources_re
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         output.validate().unwrap();
         let incident = &output.incidents[0];
-        assert!(incident.candidate_queries.is_empty());
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+        assert!(incident.others().is_empty());
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         assert!(!incident.developer_action.contains(&t!("view.transaction_metadata.xmin_session.action")));
         assert!(
             incident.entry.reasons.iter().any(|reason| reason.contains("backend_xmin")),
@@ -398,7 +449,7 @@ async fn unresolved_future_foreign_prepared_and_unqualified_retention_sources_re
 }
 
 #[tokio::test]
-async fn a_reused_retainer_pid_keeps_its_own_backend_generation_and_never_borrows_the_old_cache_sql_or_caller() {
+async fn a_reused_retainer_pid_keeps_its_own_backend_generation_and_never_borrows_the_old_cache_sql_or_client() {
     let (basis, result, episode, _) = scenario_point(
         Case::Clear,
         945_200,
@@ -409,27 +460,15 @@ async fn a_reused_retainer_pid_keeps_its_own_backend_generation_and_never_borrow
     let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
     output.validate().unwrap();
     let incident = &output.incidents[0];
-    let candidates = incident
-        .candidate_queries
-        .iter()
-        .filter(|query| {
-            matches!(&query.identity,
-        Some(DerivedQueryIdentity::Activity {actor,..}) if actor.session.id=="43")
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(candidates.len(), 2);
-    let retainer = candidates
-        .iter()
-        .find(|query| {
-            matches!(&query.identity,
-        Some(DerivedQueryIdentity::Activity {actor,..}) if actor.request.is_none())
-        })
-        .unwrap();
-    let Some(DerivedQueryIdentity::Activity { actor, .. }) = &retainer.identity else { panic!() };
+    let mut same_pid = incident.with(Role::Contributor);
+    same_pid.retain(|entry| entry.session_id().as_deref() == Some("43"));
+    same_pid.sort_by_key(|entry| entry.sql().is_some());
+    let [retainer, overflowed] = same_pid[..] else { panic!("{same_pid:?}") };
+    let Some(DerivedActor::Activity(actor)) = &retainer.actor else { panic!("the observed session") };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
             )),
         ..
     }) = &result.records()[0].row().record
@@ -438,13 +477,10 @@ async fn a_reused_retainer_pid_keeps_its_own_backend_generation_and_never_borrow
     };
     let native_session = point.retention.holders.iter().find_map(|holder| holder.session.as_ref()).unwrap();
     assert_eq!(actor.session, *native_session);
-    assert!(!retainer.sql.is_available());
-    assert_eq!(
-        retainer.caller.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(),
-        Some("native-retainer-application")
-    );
-    assert!(candidates.iter().any(|query| query.sql.is_available()));
-    assert!(incident.culprit_queries.is_empty());
+    assert!(retainer.statements.is_empty());
+    assert_eq!(retainer.client.as_ref().unwrap().application.as_deref(), Some("native-retainer-application"));
+    assert!(overflowed.sql().is_some());
+    assert!(incident.blames_no_statement());
 }
 
 #[tokio::test]
@@ -479,7 +515,7 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
             basis.source(),
             orig.original(),
             &[DiagnosticActivityRow { reference: &first_ref, observation: obs }],
-            None,
+            Some(&seen_by_the_poll_before(basis.source(), obs)),
             &ActivityPolicy::default(),
             "2020-01-01T12:00:02Z",
         )
@@ -491,20 +527,22 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
             .find(|ep| {
                 matches!(
                     ep.signal,
-                    DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+                    DiagnosticSignal::Engine(EngineSignal::Postgres(
+                        PostgresDiagnosticSignal::TransactionMetadataWait { .. }
+                    ))
                 )
             })
             .expect("metadata LWLock wait starts a TransactionMetadataWait episode");
         assert!(matches!(
             episode.signal,
-            DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { mechanism: actual, .. }) if actual == mechanism
+            DiagnosticSignal::Engine(EngineSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { mechanism: actual, .. })) if actual == mechanism
         ));
         let focus = episode
             .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
             .unwrap()
             .unwrap();
         let execution =
-            SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
+            SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap())
                 .unwrap();
         let case = if mechanism == TransactionMetadataWait::MultiXact { Case::MultiXact } else { Case::Overflow };
         let (res_src, res_rows) = transaction_metadata_result(&focus, &execution, case);
@@ -527,9 +565,9 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         output.validate().unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert!(incident.mechanism.as_deref().unwrap().contains(&expected_mech));
+        assert!(incident.claimed().contains(&expected_mech));
         assert!(incident.developer_action.contains(&expected_action));
-        assert!(incident.culprit_queries.is_empty());
+        assert!(incident.blames_no_statement());
     }
 
     // Competing ordinary transactionid / tuple / ProcArray waits never start a TransactionMetadataWait episode.
@@ -566,7 +604,9 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
         assert!(
             !update.checkpoint.episodes.iter().any(|ep| matches!(
                 ep.signal,
-                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+                DiagnosticSignal::Engine(EngineSignal::Postgres(
+                    PostgresDiagnosticSignal::TransactionMetadataWait { .. }
+                ))
             )),
             "competing {native_wait} must never start a TransactionMetadataWait episode"
         );
@@ -589,11 +629,11 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
         let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
         let episode = DiagnosticEpisode::start(
             basis.source().diagnostic_scope().unwrap(),
-            DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
+            DiagnosticSignal::Engine(EngineSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
                 mechanism: TransactionMetadataWait::Subtransaction,
-            }),
+            })),
             culprit_model::UtcInstant::parse(&basis.source().observation.activity().unwrap().at).unwrap(),
             first_ref,
         )
@@ -603,7 +643,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
             .unwrap()
             .unwrap();
         let execution =
-            SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
+            SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap())
                 .unwrap();
         let (res_src, mut res_rows) =
             crate::capture_fixtures::transaction_metadata_xmin::transaction_metadata_xmin_result(
@@ -613,7 +653,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
             );
         let TelemetryRecord::Operational(op_row) = &mut res_rows[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+            culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
         )) = &mut op_row.body
         else {
             panic!()
@@ -682,7 +722,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
         }
         point.retainer_rows = point.retention.holders.len() as u32;
         op_row.key = point.key().unwrap();
-        assert!(culprit_core::telemetry::transaction_metadata_fits_source(point, &res_src));
+        assert!(point.answers(&res_src));
 
         let result = retained(res_src, res_rows, seq + 1).await;
         let cur = result.verified_original().unwrap();
@@ -708,26 +748,23 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         output.validate().unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert!(incident.culprit_queries.is_empty());
+        assert!(incident.blames_no_statement());
 
         if arm == "prepared-oldest" {
-            assert!(
-                incident.candidate_queries.is_empty(),
-                "newer session 77 must not be blamed when prepared xact is older"
-            );
-            assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+            assert!(incident.others().is_empty(), "newer session 77 must not be blamed when prepared xact is older");
+            assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
             assert!(!incident.developer_action.contains(&t!("view.transaction_metadata.xmin_session.action")));
             assert!(incident.entry.reasons.iter().any(|r| r.contains("pg_prepared_xacts") && r.contains("1000")));
         } else {
-            assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-            assert_eq!(incident.candidate_queries.len(), 1);
+            assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
+            assert_eq!(incident.others().len(), 1);
             assert!(matches!(
-                &incident.candidate_queries[0].identity,
-                Some(DerivedQueryIdentity::Activity { actor, .. }) if actor.session.id == "77" && actor.request.is_none()
+                &incident.only(Role::Contributor).actor,
+                Some(DerivedActor::Activity(actor)) if actor.session.id == "77" && actor.request.is_none()
             ));
             assert!(incident.developer_action.contains(&t!("view.transaction_metadata.xmin_session.action")));
 
-            // Verify recovery preserves the session-only candidate and conditional lifetime action in Gold.
+            // Verify recovery preserves the session and conditional lifetime action in Gold.
             let mut empty_src = basis.source().clone();
             let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut empty_src.observation
             else {
@@ -744,6 +781,9 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 target: answered.scope.target.clone(),
                 input: answered.latest.capture_ref(),
+                watch: None,
+                ended: vec![],
+                recorded: vec![],
                 episodes: vec![answered],
             };
             let rec_update = observe_diagnostic_activity(
@@ -763,8 +803,8 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                     .unwrap();
             resolved_out.validate().unwrap();
             assert_eq!(resolved_out.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
-            assert_eq!(resolved_out.incidents[0].candidate_queries.len(), 1);
-            assert!(resolved_out.incidents[0].culprit_queries.is_empty());
+            assert_eq!(resolved_out.incidents[0].with(Role::Contributor).len(), 1);
+            assert!(resolved_out.incidents[0].blames_no_statement());
         }
     }
 }

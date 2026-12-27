@@ -63,14 +63,14 @@ mod tests {
         analytical::{
             evidence::{
                 FleetResourceQuery, IncidentCandidateSelection, IncidentDiscoveryRequest, PublishedResourceClock,
-                PublishedResourceContent, PublishedResourceQuery,
+                PublishedResourceContent, PublishedResourceQuery, WindowPartsQuery,
             },
             read_store::{AnalyticalReadStore, MAX_READ_RESPONSE_BYTES},
             write_store::{AnalyticalStore, Submission, declared_columns},
         },
         delivery::contract::Contract,
     };
-    use culprit_model::Result;
+    use culprit_model::{Result, UtcInstant};
     use culprit_protocol::{IncidentDatabaseSelector, PublishedResourceRequest, WarehouseFleetRequest};
     use std::sync::{
         Arc,
@@ -123,6 +123,7 @@ mod tests {
             database: None,
             clock: PublishedResourceClock::Acquisition,
             content: PublishedResourceContent::All,
+            rules: culprit_evidence::analytical::test_support::reader_rules(),
         };
         let resources = store.resource_candidates(&contract, &resource_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(resources.rows.is_empty());
@@ -132,8 +133,16 @@ mod tests {
             from: "2026-11-22T11:00:00Z".into(),
             until: "2026-11-22T12:00:00Z".into(),
         });
-        let unanalyzed = store.unanalyzed_intervals(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
-        assert!(unanalyzed.rows.is_empty());
+        let analyses = store.window_analyses(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
+        assert!(analyses.rows.is_empty());
+        let arrival = store.window_arrival(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
+        assert!(arrival.rows.is_empty());
+        let named = WindowPartsQuery {
+            window: in_window,
+            catalogs_as_of: vec![UtcInstant::parse("2026-11-22T11:30:00Z").unwrap()],
+        };
+        let parts = store.window_parts(&contract, &named, MAX_READ_RESPONSE_BYTES).await.unwrap();
+        assert!(parts.rows.is_empty());
 
         let incident_query = IncidentDiscoveryRequest {
             selection: IncidentCandidateSelection::Around {
@@ -148,12 +157,16 @@ mod tests {
         let incidents = store.incident_candidates(&contract, &incident_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(incidents.rows.is_empty());
 
-        let fleet_query =
-            FleetResourceQuery { selection: WarehouseFleetRequest::default(), recovery_store_id: "b".repeat(64) };
+        let fleet_query = FleetResourceQuery {
+            selection: WarehouseFleetRequest::default(),
+            recovery_store_id: "b".repeat(64),
+            name: None,
+            rules: culprit_evidence::analytical::test_support::reader_rules(),
+        };
         let fleet = store.fleet_candidates(&contract, &fleet_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(fleet.rows.is_empty());
 
-        assert_eq!(query.0.load(Ordering::SeqCst), 4);
+        assert_eq!(query.0.load(Ordering::SeqCst), 6);
     }
 
     /// Answers with these rows, whatever the question.

@@ -1,7 +1,10 @@
 //! Finite worker-resource questions use the held Activity reader and its source/participant/SQL owners.
-//! All native errors stop this source; a missing request never means ended/recovered under filtered visibility.
-use super::participants::{Check, RequestState};
-use super::{ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows};
+//! An error in one of its questions stops this source, except in the one for the texts, which only add to the answer.
+//! A missing request never means ended/recovered under filtered visibility.
+use super::participants::{Check, RequestState, checks_in_a_batch};
+use super::{
+    ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows, visibility::refused,
+};
 use crate::request_work::execution_profile::MssqlSelectedWorkerPoint;
 use crate::request_work::task_space::{TaskRequestCheck, TaskRequestContext, TaskRequestState};
 use crate::request_work::workers::{
@@ -9,12 +12,11 @@ use crate::request_work::workers::{
     NativeWorkerStarvationPoint, WorkerReadScope,
 };
 use crate::row::NativeRow;
-use crate::row::{boolean, integer, invalid_data};
-use crate::session::{ReadError, SqlServerSession};
+use crate::row::{boolean, decode_row, integer, invalid_data};
+use crate::session::{self, ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, t};
-use culprit_protocol::activity::ActivityDetailStatus;
+use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, t};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::{BTreeMap, BTreeSet};
 pub mod decode;
@@ -22,10 +24,6 @@ pub mod decode;
 pub mod fixture;
 pub mod sql;
 
-pub struct Capture {
-    pub owner: crate::local_source::Context,
-    pub point: NativeWorkerStarvationPoint,
-}
 struct Population {
     at: String,
     tasks: Vec<MssqlWorkerTask>,
@@ -33,14 +31,34 @@ struct Population {
     frame: ActivityFrame,
     tasks_limited: bool,
     waits_limited: bool,
+    partly_visible: bool,
+}
+/// The inventory and its participant checks, with the verified source at completion.
+struct Answer {
+    population: Population,
+    before: BTreeMap<usize, Check>,
+    after: BTreeMap<usize, Check>,
+    /// The server and its database at the end of the batch.
+    owner: crate::local_source::Context,
+}
+/// One row more of each kind than the read keeps tells it that there were more.
+fn population_parameters(cap: usize) -> Vec<SqlParameter> {
+    [population_rows(cap), cap + 1, cap + 1].map(|limit| SqlParameter::Integer(limit as i64)).to_vec()
+}
+fn population_rows(cap: usize) -> usize {
+    2 * (cap + 1) + 1
 }
 impl<R: SqlServerSession> ActivityReader<R> {
-    pub async fn capture_worker_starvation(&mut self, expected: &WorkerReadScope) -> Result<Capture> {
+    pub async fn capture_worker_starvation(
+        &mut self,
+        expected: &WorkerReadScope,
+    ) -> Result<NativeWorkerStarvationPoint> {
         if self.observed || !expected.is_valid() {
             return Err(invalid_data());
         }
         self.observed = true;
         let owner = super::database_context::initial(self).await?;
+        owner.require_server()?;
         if !owner.is_qualified() || owner.connection_generation().is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
@@ -51,38 +69,31 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !expected.matches_context(&initial) {
             return Err(CollectionStop::SourceChanged.error());
         }
+        self.admit_investigation(&owner).await?;
         self.options.identity = super::IdentityDetail::for_native_edition(owner.activity.edition);
-        let mut population = self.worker_population(&owner).await?;
-        let indices = (0..population.frame.records.len()).collect::<Vec<_>>();
-        let before = self.request_participants(&population.frame, &indices).await?;
-        let selected = before
-            .iter()
-            .filter(|(index, check)| {
-                check.request_state(&population.frame.records[**index]) == RequestState::SameStatement
-            })
-            .map(|(index, _)| population.frame.records[*index].facts.key.clone())
-            .collect::<BTreeSet<_>>();
-        let detail = self
-            .enrich_using_policy(
-                &mut population.frame,
-                &selected,
-                false,
-                self.options.budget.max_sql_bytes,
-                super::sql::QueryPolicy::SerialMetadata,
-            )
-            .await?;
-        // The shared enrichment owner can preserve optional SQL failure for interactive callers. This source
-        // must not dispatch checks after a native error or silently reacquire a replacement session/SET.
-        if let ActivityDetailStatus::Unavailable { code } = detail {
-            let mut error = CollectionStop::SourceUnavailable.error();
-            error.code = code;
-            return Err(error);
-        }
-        let after = self.request_participants(&population.frame, &indices).await?;
-        let requests = checked_requests(population.frame, &before, &after);
-        let final_owner = super::database_context::recheck(self, &owner).await?;
+        let Answer { mut population, before, after, owner: final_owner } = self.worker_answer(&owner).await?;
         let context = execution_context(&owner, &final_owner, expected)?;
-        let worker_scope = owner.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+        let selected = population
+            .frame
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(index, record)| {
+                let ran_it = |check: &Check| check.request_state(record) == RequestState::SameStatement;
+                [&before, &after].into_iter().all(|checks| checks.get(index).is_some_and(ran_it))
+            })
+            .map(|(_, record)| record.facts.key.clone())
+            .collect::<BTreeSet<_>>();
+        // The source and requests have been checked. If the optional text cannot be read,
+        // retain the workers and say why each statement is unavailable.
+        let targets = self.wanted_texts(&population.frame, &selected, false, self.options.budget.max_sql_bytes)?;
+        let read = crate::statement_texts::participant_texts(&mut self.io, &targets.wanted).await?;
+        targets.attach(&mut population.frame, read);
+        let requests = checked_requests(population.frame, &before, &after);
+        let worker_scope = match &context.target {
+            CollectionTarget::Shared(shared) => shared.clone(),
+            _ => owner.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?,
+        };
         let point = NativeWorkerStarvationPoint {
             context,
             worker_scope,
@@ -92,74 +103,81 @@ impl<R: SqlServerSession> ActivityReader<R> {
             requests,
             tasks_limited: population.tasks_limited,
             waits_limited: population.waits_limited,
+            partly_visible: population.partly_visible,
         };
         if !point.is_valid() {
             return Err(invalid_data());
         }
-        Ok(Capture { owner, point })
+        Ok(point)
     }
-    async fn worker_population(&mut self, owner: &crate::local_source::Context) -> Result<Population> {
-        self.worker_population_for(owner, None).await
+    async fn worker_answer(&mut self, owner: &crate::local_source::Context) -> Result<Answer> {
+        let cap = self.worker_cap(2)?;
+        let sql = sql::answer(self.options.identity, owner.activity.request_page_server_read_capability);
+        let (chosen, rows) = (2 * (cap + 1), population_rows(cap));
+        let [before, tasks, after] =
+            session::results(&mut self.io, &sql, population_parameters(cap), [chosen, rows, chosen])
+                .await
+                .map_err(ReadError::into_error)
+                .map_err(refused)?;
+        let population = self.worker_population(owner, cap, &tasks)?;
+        let before = checks_in_a_batch(&population.frame, &before)?;
+        let after = checks_in_a_batch(&population.frame, &after)?;
+        let owner = super::database_context::final_proof(self, owner, crate::local_source::Detail::Activity).await?;
+        Ok(Answer { population, before, after, owner })
     }
     pub async fn selected_worker_point(
         &mut self,
         owner: &crate::local_source::Context,
         key: &ActivityKey,
     ) -> Result<MssqlSelectedWorkerPoint> {
-        let population = self.worker_population_for(owner, Some(key)).await?;
+        let cap = self.worker_cap(4)?;
+        let request = key.request.as_ref().ok_or_else(invalid_data)?;
+        let mut parameters = population_parameters(cap);
+        parameters.push(SqlParameter::Integer(key.session.id.parse().map_err(|_| invalid_data())?));
+        parameters.push(SqlParameter::Integer(request.id.parse().map_err(|_| invalid_data())?));
+        let sql = sql::of_request(self.options.identity, owner.activity.request_page_server_read_capability);
+        let native = self
+            .io
+            .query(&sql, parameters, population_rows(cap))
+            .await
+            .map_err(ReadError::into_error)
+            .map_err(refused)?;
+        let population = self.worker_population(owner, cap, &native)?;
         Ok(MssqlSelectedWorkerPoint {
             observed_at: population.at,
             tasks: population.tasks,
             limited: population.tasks_limited,
         })
     }
-    async fn worker_population_for(
+    /// How many tasks, and how many waits for a worker, the read keeps.
+    fn worker_cap(&self, divisor: usize) -> Result<usize> {
+        let rows = self.options.budget.max_snapshot_rows as usize / divisor;
+        match rows.min(MAX_WORKER_TASKS).min(MAX_WORKER_WAITERS) {
+            0 => Err(CollectionStop::RowLimit.error()),
+            cap => Ok(cap),
+        }
+    }
+    fn worker_population(
         &mut self,
         owner: &crate::local_source::Context,
-        key: Option<&ActivityKey>,
+        cap: usize,
+        native: &[NativeRow],
     ) -> Result<Population> {
-        let divisor = if key.is_some() { 4 } else { 2 };
-        let cap =
-            (self.options.budget.max_snapshot_rows as usize / divisor).min(MAX_WORKER_TASKS).min(MAX_WORKER_WAITERS);
-        if cap == 0 {
-            return Err(CollectionStop::RowLimit.error());
-        }
-        let maximum = 2 * (cap + 1) + 1;
-        let mut parameters = vec![
-            SqlParameter::Integer(maximum as i64),
-            SqlParameter::Integer((cap + 1) as i64),
-            SqlParameter::Integer((cap + 1) as i64),
-        ];
-        let sql = if let Some(key) = key {
-            let request = key.request.as_ref().ok_or_else(invalid_data)?;
-            parameters.push(SqlParameter::Integer(key.session.id.parse().map_err(|_| invalid_data())?));
-            parameters.push(SqlParameter::Integer(request.id.parse().map_err(|_| invalid_data())?));
-            sql::observation_for(
-                self.options.identity,
-                owner.activity.request_page_server_read_capability,
-                sql::WorkerSelection::Request,
-            )
-        } else {
-            sql::observation(self.options.identity, owner.activity.request_page_server_read_capability)
-        };
-        let native = self.io.query(&sql, parameters, maximum).await.map_err(ReadError::into_error).map_err(refused)?;
         let first = native.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, &self.host, self.port, self.options.identity)?;
         if !owner.matches_frame(&context) || ObservationBounds::new(&owner.activity.at, &context.at).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        if !boolean(first, "worker_visibility")? {
-            return Err(refused(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.workers.visibility"))));
-        }
+        let documented = boolean(first, "worker_visibility")?;
         let mut tasks = Vec::new();
         let mut waits = Vec::new();
         let mut seen_wait_tasks = BTreeSet::new();
         let mut requests = BTreeMap::<ActivityKey, ActivityRecord>::new();
         let mut task_rows = 0;
         let mut wait_rows = 0;
-        for row in &native {
+        for row in native {
             if context != ActivityContext::decode(row, &self.host, self.port, self.options.identity)?
-                || !boolean(row, "worker_visibility")?
+                || boolean(row, "worker_visibility")? != documented
             {
                 return Err(CollectionStop::SourceChanged.error());
             }
@@ -181,10 +199,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
             if !retain {
                 continue;
             }
-            let row = decode::row(row, kind)?;
+            let (row, unread) = decode_row(row, |row| decode::row(row, kind))?;
+            self.unread.extend(unread);
             if let Some(request) = row.request {
                 if let Some(previous) = requests.get(&request.facts.key) {
-                    if previous.facts.statement_identity != request.facts.statement_identity {
+                    if previous.facts.work() != request.facts.work() {
                         return Err(CollectionStop::SourceChanged.error());
                     }
                 } else {
@@ -198,6 +217,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 waits.push(wait);
             }
         }
+        // Without the documented right SQL Server may answer with a part. An empty part can't mean that nothing ran.
+        if !documented && task_rows + wait_rows == 0 {
+            return Err(refused(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.workers.visibility"))));
+        }
         let frame = ActivityFrame { context: context.clone(), records: requests.into_values().collect() };
         frame.validate()?;
         Ok(Population {
@@ -207,24 +230,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             frame,
             tasks_limited: task_rows > cap,
             waits_limited: wait_rows > cap,
+            partly_visible: !documented,
         })
-    }
-    pub async fn verify_worker_starvation(
-        &mut self,
-        owner: &crate::local_source::Context,
-        until: &str,
-    ) -> Result<bool> {
-        let after = super::database_context::recheck(self, owner).await?;
-        Ok(owner.same_source(&after) && ObservationBounds::new(until, &after.activity.at).is_some())
-    }
-}
-/// The workers belong to the whole server. Rights on one database are often not enough to see them, so a refusal names
-/// the right that is missing.
-fn refused(error: Error) -> Error {
-    if error.code == ErrorCode::PermissionDenied {
-        error.with_hint(t!("provider.mssql.workers.permissions"))
-    } else {
-        error
     }
 }
 fn execution_context(
@@ -233,7 +240,13 @@ fn execution_context(
     expected: &WorkerReadScope,
 ) -> Result<NativeReadContext> {
     let mut context = before.completed(after)?;
-    if matches!(expected, WorkerReadScope::Shared(_)) {
+    if let WorkerReadScope::Shared(scope) = expected
+        && scope.target.kind == SharedResourceKind::Pool
+    {
+        context.partition = before.partition_of_pool(&scope.target)?;
+        context.target = CollectionTarget::Shared(scope.target.clone());
+        context.database_writable = None;
+    } else if matches!(expected, WorkerReadScope::Shared(_)) {
         let owner = before.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         let partition = if let Some(instance) = &before.instance {
             if after.instance.as_ref() != Some(instance) {

@@ -1,9 +1,9 @@
 //! What each signal check says, word for word, in every shape of finding it makes (the demo goldens reach only a few):
 //! its words come from locales/en.json, and these pin them, so a change to a message or to the code that says it shows.
 
-use culprit_check_kit::SharedCheck;
+use culprit_check_kit::{SharedCheck, test_support::counted_for};
 use culprit_core::{Finding, SnapshotDraft as Snapshot};
-use culprit_model::{FileKind, resources::FileScope};
+use culprit_model::{CounterStart, FileKind, catalog::TableStorage, resources::FileScope};
 
 fn fixture(name: &str) -> Snapshot {
     let path = format!("{}/../../fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
@@ -113,8 +113,8 @@ sequence-capacity: Identity and sequence allocation limits
 Non-cycling identities, sequences and auto-increment columns approaching their numeric bounds; cache allocation is not a forecast of remaining requests.
 operational-errors: Archive, replication and redo failures
 WAL archive failures, logical subscription errors, standby recovery cancellations, InnoDB redo buffer waits, connection handshake failures, and storage page checksum or I/O corruption errors. Counter history is kept separate from newly observed errors.
-cluster-health: Galera node readiness and flow control
-The current readiness, connectivity and primary-component verdict reported by a Galera node; its historical flow-control fraction is context, not database-specific pressure.
+cluster-health: Health of a Galera node or a replication group
+Whether a Galera node says that it can serve, how much flow control pauses its cluster, and whether every member of a MySQL replication group is online.
 sqlite-wal: SQLite WAL file size and growth
 Read-only WAL sidecar metadata and changes between scans; retained allocation is not inferred to be a checkpoint backlog or a blocked reader.
 failing-query: Queries that fail or time out
@@ -367,7 +367,7 @@ verify: Compare two scans over a stated interval: new errors or waits should sto
 
 id: operational-errors:redo-waits:server
 title: Redo buffer waits (whole server): 100 newly counted between scans
-summary: server: InnoDB waited for redo buffer space to become available. This counter does not measure wait duration or prove that this database's requests were delayed. Its statistics period is unknown. The comparison covers 2026-10-11T10:54:21Z to 2026-10-11T11:54:21Z. It is context for the whole server and is not graded as a problem in this database.
+summary: server: the storage engine waited for redo buffer space to become available. This counter does not measure wait duration or prove that this database's requests were delayed. Its statistics period is unknown. The comparison covers 2026-10-11T10:54:21Z to 2026-10-11T11:54:21Z. It is context for the whole server and is not graded as a problem in this database.
 impact: 100 between scans
 metric: Source total
 metric: New events between scans
@@ -399,7 +399,7 @@ verify: Compare two scans over a stated interval: new errors or waits should sto
 fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
     use culprit_mysql_knowledge::galera::ClusterHealth;
     let mut s = fixture("mysql-demo");
-    culprit_core::facts::mysql::set_cluster_health(
+    culprit_mysql_knowledge::facts::scan::set_cluster_health(
         &mut s,
         Some(ClusterHealth {
             ready: Some(false),
@@ -407,11 +407,12 @@ fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
             primary_component: None,
             local_state: Some("Donor/Desynced".into()),
             flow_control_paused: Some(0.2),
+            ..Default::default()
         }),
     )
     .unwrap();
     let mut findings = run("cluster-health", &s);
-    culprit_core::facts::mysql::set_cluster_health(
+    culprit_mysql_knowledge::facts::scan::set_cluster_health(
         &mut s,
         Some(ClusterHealth {
             ready: Some(true),
@@ -419,6 +420,7 @@ fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
             primary_component: Some(true),
             local_state: None,
             flow_control_paused: Some(0.3),
+            ..Default::default()
         }),
     )
     .unwrap();
@@ -718,9 +720,9 @@ fn latched(
         ))
     });
     s.indexes[0].native = Some(c.into());
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = uptime_hours;
-    if uptime_hours.is_none() {
-        s.server.started_at = None;
+    match uptime_hours {
+        Some(hours) => culprit_core::dated_counters::counted_for(&mut s, hours),
+        None => s.server.started_at = None,
     }
     run("last-page-insert", &s)
 }
@@ -993,25 +995,27 @@ fn updates_that_are_not_hot() {
     fk.name = "fk_events_products".into();
     fk.table = "events".into();
     s.foreign_keys.push(fk);
-    let plant = |s: &mut Snapshot, table: &str, updates: f64, storage: culprit_model::catalog::TableStorage| {
+    let plant = |s: &mut Snapshot, table: &str, updates: f64, hours: Option<f64>, storage: TableStorage| {
         let t = s.tables.iter_mut().find(|t| t.name == table).expect("a table");
         t.updates = Some(updates);
         t.storage = Some(storage);
+        t.counted_from = hours.and_then(|hours| counted_for(hours, &s.taken_at, CounterStart::StatisticsReset));
     };
     plant(
         &mut s,
         "events",
         10_000.0,
+        None,
         culprit_model::catalog::TableStorage { hot_updates: Some(0.0), ..Default::default() },
     );
     plant(
         &mut s,
         "order_items",
         10_000.0,
+        Some(48.0),
         culprit_model::catalog::TableStorage {
             hot_updates: Some(3_000.0),
             new_page_updates: Some(6_000.0),
-            counter_hours: Some(48.0),
             ..Default::default()
         },
     );
@@ -1019,11 +1023,11 @@ fn updates_that_are_not_hot() {
         &mut s,
         "orders",
         10_000_000.0,
+        Some(24.0),
         culprit_model::catalog::TableStorage {
             hot_updates: Some(2_000_000.0),
             new_page_updates: Some(1_000_000.0),
             fillfactor: Some(90.0),
-            counter_hours: Some(24.0),
             ..Default::default()
         },
     );
@@ -1031,10 +1035,10 @@ fn updates_that_are_not_hot() {
         &mut s,
         "products",
         20_000.0,
+        Some(2.0),
         culprit_model::catalog::TableStorage {
             hot_updates: Some(5_000.0),
             new_page_updates: Some(7_500.0),
-            counter_hours: Some(2.0),
             ..Default::default()
         },
     );
@@ -1076,7 +1080,7 @@ metric: Fillfactor
 fix: Leave room on each page so updated rows fit next to the old version: a fillfactor of 85–90 is typical for tables updated often. It applies to pages written from now on; existing pages get the room as rows move (pg_repack rewrites the table online if you want it at once). If an index covers a column that changes on every update (updated_at, status, counters), dropping it makes those updates HOT too.
 sql: ALTER TABLE public.order_items SET (fillfactor = 85);
 verify: Re-scan a few days later: the HOT share counts since the last statistics reset, so compare how n_tup_hot_upd grows against n_tup_upd.
-caveat: The counts cover the 2 days since the statistics were last reset: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
+caveat: The counts cover the 2 days since its statistics were last reset: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
 
 id: hot-updates:public.events
 title: No update to events is HOT: each one rewrites every index
@@ -1106,11 +1110,11 @@ fn churn_snapshot(name: &str, signals: &[(&str, f64)], settings: &[(&str, &str)]
     };
     let mut s = fixture(name);
     let p = s.pressure.get_or_insert_with(Default::default);
-    p.uptime_hours = Some(72.0);
     p.signals = signals
         .iter()
         .map(|(key, value)| Signal::new(key, *key, *value, SignalUnit::PerSecond, SignalScope::SinceStartup))
         .collect();
+    culprit_core::dated_counters::counted_for(&mut s, 72.0);
     for (name, value) in settings {
         set(&mut s, name, value);
     }
@@ -1125,21 +1129,21 @@ fn connection_churn_on_postgres() {
         &findings,
         r#"id: connection-churn:server
 title: This database recorded 12 new connections a second on average
-summary: Since PostgreSQL started or its statistics were reset, 3.0 days ago the server accepted 12 new connections a second on average to this database. Each new PostgreSQL connection starts a server process and pays for TLS and authentication: milliseconds of CPU and a few MB of memory before the first query. Sessions here last 500 ms on average. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 12 new connections a second on average to this database in the 3 days since its statistics were last reset. Each new PostgreSQL connection starts a server process and pays for TLS and authentication: milliseconds of CPU and a few MB of memory before the first query. Sessions here last 500 ms on average. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 12/s new connections
 metric: New connections per second
 fix: Pool connections in the application (every mainstream driver has a pool), or put PgBouncer in front in transaction mode so thousands of clients share a few dozen server connections.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period.
+caveat: This is an average, so one busy reconnect storm counts for the whole time.
 
 id: connection-churn:server
 title: This database recorded 3 new connections a second on average
-summary: Since PostgreSQL started or its statistics were reset, 3.0 days ago the server accepted 3 new connections a second on average to this database. Each new PostgreSQL connection starts a server process and pays for TLS and authentication: milliseconds of CPU and a few MB of memory before the first query. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 3 new connections a second on average to this database in the 3 days since its statistics were last reset. Each new PostgreSQL connection starts a server process and pays for TLS and authentication: milliseconds of CPU and a few MB of memory before the first query. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 3/s new connections
 metric: New connections per second
 fix: Pool connections in the application (every mainstream driver has a pool), or put PgBouncer in front in transaction mode so thousands of clients share a few dozen server connections.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
+caveat: This is an average, so one busy reconnect storm counts for the whole time."#,
     );
 }
 
@@ -1151,23 +1155,23 @@ fn connection_churn_on_sql_server() {
         &findings,
         r#"id: connection-churn:server
 title: The whole server recorded 20 new connections a second on average
-summary: Since SQL Server started or its statistics were reset, 3.0 days ago the server accepted 20 new connections a second on average, counting every database on the instance. SQL Server recorded 40% resets compared with resets plus new logins; pools can also reuse connections without a reset, so this does not identify all pool use. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 20 new connections a second on average in the 3 days since the server last restarted, counting every database on the instance. SQL Server recorded 40% resets compared with resets plus new logins; pools can also reuse connections without a reset, so this does not identify all pool use. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 20/s new connections
 metric: New connections per second
 fix: Keep connection pooling on (it is by default in ADO.NET and Microsoft.Data.SqlClient; JDBC needs a pool such as HikariCP) and close or dispose connections promptly so they go back to the pool. Every distinct connection string gets its own pool.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: SQL Server counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period.
+caveat: This is an average, so one busy reconnect storm counts for the whole time.
 
 id: connection-churn:server
 title: The whole server recorded 20 new connections a second on average
-summary: Since SQL Server started or its statistics were reset, 3.0 days ago the server accepted 20 new connections a second on average, counting every database on the instance. Every login pays for TLS, authentication and session setup. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 20 new connections a second on average in the 3 days since the server last restarted, counting every database on the instance. Every login pays for TLS, authentication and session setup. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 20/s new connections
 metric: New connections per second
 fix: Keep connection pooling on (it is by default in ADO.NET and Microsoft.Data.SqlClient; JDBC needs a pool such as HikariCP) and close or dispose connections promptly so they go back to the pool. Every distinct connection string gets its own pool.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: SQL Server counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
+caveat: This is an average, so one busy reconnect storm counts for the whole time."#,
     );
 }
 
@@ -1179,24 +1183,24 @@ fn connection_churn_on_mysql() {
         &findings,
         r#"id: connection-churn:server
 title: The whole server recorded 15 new connections a second on average
-summary: Since MySQL started or its statistics were reset, 3.0 days ago the server accepted 15 new connections a second on average, counting every schema and application on it (failed attempts left out). 30% of them needed a new thread because the thread cache was empty. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 15 new connections a second on average in the 3 days since the server last restarted, counting every schema and application on it (failed attempts left out). 30% of them needed a new thread because the thread cache was empty. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 15/s new connections
 metric: New connections per second
 fix: Pool connections in the application. Until then, a larger thread cache lets new connections reuse threads: Set thread_cache_size to 64; SET PERSIST keeps it across restarts.
 sql: SET PERSIST thread_cache_size = 64;
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: MySQL counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period.
+caveat: This is an average, so one busy reconnect storm counts for the whole time.
 
 id: connection-churn:server
 title: The whole server recorded 15 new connections a second on average
-summary: Since MySQL started or its statistics were reset, 3.0 days ago the server accepted 15 new connections a second on average, counting every schema and application on it (failed attempts left out). Every connection pays for TLS, authentication and a thread. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 15 new connections a second on average in the 3 days since the server last restarted, counting every schema and application on it (failed attempts left out). Every connection pays for TLS, authentication and a thread. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 15/s new connections
 metric: New connections per second
 fix: Pool connections in the application: the thread cache already keeps 100 threads, so each connection still pays for TLS and authentication.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: MySQL counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
+caveat: This is an average, so one busy reconnect storm counts for the whole time."#,
     );
 }
 
@@ -2095,9 +2099,11 @@ fn file(
 
 fn slow(name: &str, uptime_hours: Option<f64>, files: Vec<culprit_model::resources::FileIo>) -> Snapshot {
     let mut s = fixture(name);
-    let p = s.pressure.get_or_insert_with(Default::default);
-    p.uptime_hours = uptime_hours;
-    p.files = files;
+    s.pressure.get_or_insert_with(Default::default).files = files;
+    match uptime_hours {
+        Some(hours) => culprit_core::dated_counters::counted_for(&mut s, hours),
+        None => culprit_core::dated_counters::undated(&mut s),
+    }
     s
 }
 
@@ -2171,7 +2177,7 @@ fn slow_storage_on_sql_server() {
     findings.extend(slow_storage_findings(&s));
     says(
         &findings,
-        r#"id: slow-storage:6817c050a7d3951c908203245f9475f6565d092982e50692c483d095d65c10a0
+        r#"id: slow-storage:93e0453122cfd169881df1fb7f0dfd816a504348b6946b3191943c4f6e102034
 title: Recorded reads from culprit_demo's data file shop_data averaged 40 ms
 summary: Reads from culprit_demo's data file shop_data took 40 ms on average across 50K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 40 ms per read
@@ -2184,7 +2190,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:3ed8635cc33df80ff687a375f51b0e98b9c7dec535422a907997a015a570cc4a
+id: slow-storage:bd0518bd39b0e13db78ec285837e2de11b4f039daa5c90ae3ee458fed166ad38
 title: Recorded reads from reports's data files averaged 30 ms and 500 KB per operation
 summary: Reads from reports's data files took 30 ms on average across 10K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay. These requests average 500 KB each. Large requests can take longer than smaller requests; this counter does not identify a backup, scan or issuing query.
 impact: 30 ms per read
@@ -2197,7 +2203,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:29df8d6154b1e25c648638d588a4a74a9280e779856f6f9b5c462b050034b08e
+id: slow-storage:a91a87a4b574d10ad6b88606616f32666067efaef0517ca6d9a252c2605a1056
 title: Recorded reads from tempdb averaged 30 ms
 summary: Reads from tempdb took 30 ms on average across 5.0K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2210,7 +2216,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:6da3fed4b95948087b29d3b5cf52dd76b9d858586c8e11a635b1376c789a6823
+id: slow-storage:e85b7d43805b1ee4ae4ce4883a8a895fa267cf04ccc61776583bef00a49c879a
 title: Recorded log writes to culprit_demo's log averaged 20 ms
 summary: Writes to culprit_demo's log took 20 ms on average across 20K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 20 ms per write
@@ -2222,7 +2228,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:d349ac632071cf96dfa9c7f5feb82b3f34c252d577aec10b338828f207de2924
+id: slow-storage:a85b16a3c0614e4c04f7de3d7019eeb527ccba156ed887d899c2ad5c68cf0367
 title: Recorded log flushes to culprit_demo's log averaged 20 ms
 summary: Flushes to culprit_demo's log took 20 ms on average across 20K flushes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 20 ms per flush
@@ -2234,7 +2240,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:d349ac632071cf96dfa9c7f5feb82b3f34c252d577aec10b338828f207de2924
+id: slow-storage:a85b16a3c0614e4c04f7de3d7019eeb527ccba156ed887d899c2ad5c68cf0367
 title: Recorded log flushes to culprit_demo's log averaged 20 ms
 summary: Flushes to culprit_demo's log took 20 ms on average across 20K flushes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 20 ms per flush
@@ -2291,7 +2297,7 @@ fn slow_storage_on_postgres_and_mysql() {
     findings.extend(slow_storage_findings(&s));
     says(
         &findings,
-        r#"id: slow-storage:bcc9cd4e9ec273c4c234d6c62b597f8449daf49b15da046c64f83870e31e3028
+        r#"id: slow-storage:0dc54a9ea43b0b8f126cc7ccaf433f8c023b0fa6f701246e7ec70532e7058c7b
 title: Recorded reads from table and index files averaged 30 ms
 summary: Reads from table and index files took 30 ms on average across 5.0K reads (this database, since Oct 1). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2303,7 +2309,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional read time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 
-id: slow-storage:6616205167519df730d3b9dea72eb416648ff460074a03a05649ad2605bffdd1
+id: slow-storage:01b1aefc647bf3c512f06f381649faef1ac114706ba714693b66860af584f6cf
 title: Recorded reads from temporary tables averaged 30 ms
 summary: Reads from temporary tables took 30 ms on average across 5.0K reads (whole server, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2316,7 +2322,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:8167f31d7acfc73263f0c842cb46940e2ebff8e17d8180bc6266f22d9bef1b92
+id: slow-storage:5789ce3737d0465827ed421b391560a424257fce0c68d0fecb09900a70625f0d
 title: Recorded log writes to WAL averaged 30 ms
 summary: Writes to WAL took 30 ms on average across 5.0K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per write
@@ -2328,7 +2334,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:539c83dd5c925fa5d7aee2c631f299784abbe4a60bd87edce6a131449ee74739
+id: slow-storage:987e89e910794048179b43ae2b8fc3889120aed956704b45e65e82c0c6180400
 title: Recorded reads from ./shop/orders.ibd averaged 30 ms
 summary: Reads from ./shop/orders.ibd took 30 ms on average across 5.0K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2341,7 +2347,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:46f2d55c80c09de0d201d06d7662f19b31956b251db0eceeac32465895e4da8b
+id: slow-storage:011283cbbe0d9bd4bf0687aa72ad0474b37db95431287537569b20da74b18c3c
 title: Recorded reads from temporary files averaged 30 ms
 summary: Reads from temporary files took 30 ms on average across 10K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2354,7 +2360,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:d9d6888357a3beb437df252d98f2851af01332d41457e4dfdcf946aad21cfcac
+id: slow-storage:55bc5889696e3972fdd136ede34e0f6071119bc2bdd300176050138d203a452d
 title: Recorded log writes to the log files averaged 30 ms
 summary: Writes to the log files took 30 ms on average across 10K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per write
@@ -2393,7 +2399,7 @@ fn slow_storage_of_several_files_on_mysql() {
     );
     says(
         &slow_storage_findings(&s),
-        r#"id: slow-storage:8229c3c8a1c4541f18b0f51db295ac1ea691f410197d4e171ef21e6da263457d
+        r#"id: slow-storage:987e89e910794048179b43ae2b8fc3889120aed956704b45e65e82c0c6180400
 title: Recorded reads from data files averaged 30 ms
 summary: Reads from data files took 30 ms on average across 10K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2406,7 +2412,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:996434b87bf0d265f294a471b894198f5b977158881493e84c1da8e0a206ee2d
+id: slow-storage:cc7ae4f7e879e496f7d3fbd2add422c4d7549bbe09e935d0ed2ab7bbdd3b9098
 title: Recorded log flushes to ./binlog.000001 averaged 30 ms
 summary: Flushes to ./binlog.000001 took 30 ms on average across 5.0K flushes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per flush
@@ -2418,7 +2424,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:f60309136fd17db2bac68b5fcb06c9827bd63ff5fee59a8a22478acb7df2621e
+id: slow-storage:55bc5889696e3972fdd136ede34e0f6071119bc2bdd300176050138d203a452d
 title: Recorded log writes to ./undo_001 averaged 30 ms
 summary: Writes to ./undo_001 took 30 ms on average across 5.0K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per write
@@ -3041,7 +3047,7 @@ fn events_writer() -> Snapshot {
         ..Default::default()
     };
     let mut s = logging("postgres-demo", "UPDATE events SET note = $1 WHERE id = $2", None, costs);
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     let mut idle = s.indexes.iter().find(|i| i.table == "events").expect("an index on events").clone();
     idle.name = "events_idle_idx".into();
     idle.columns = vec!["kind".into()];
@@ -3597,9 +3603,7 @@ fn escalated(table: &str, escalations: f64, lock_wait_ms: f64, started: Option<&
         .into(),
     );
     s.server.started_at = started.map(str::to_string);
-    if let Some(p) = s.pressure.as_mut() {
-        p.uptime_hours = None;
-    }
+    culprit_core::dated_counters::undated(&mut s);
     let q = only(&mut s, "SELECT 1");
     (q.first_seen, q.last_seen) = (None, None);
     s

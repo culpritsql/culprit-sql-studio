@@ -2,7 +2,7 @@ use crate::read::ReadResult;
 use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::native_failures::reads::fixture::{
-    azure_database, database_ring, database_session, error_xml, sys_health_config, xel_row,
+    azure_database, database_ring, database_session, error_xml, newest_events, sys_health_config, xel_row,
 };
 
 /// An instance whose own session kept one failed statement.
@@ -15,6 +15,7 @@ pub(crate) fn instance_replies() -> Vec<ReadResult<Vec<Rec>>> {
         server("2026-10-11T12:00:01Z"),
         Ok(vec![epoch(100)]),
         Ok(vec![sys_health_config()]),
+        Ok(vec![newest_events(1)]),
         Ok(vec![event]),
         Ok(vec![sys_health_config()]),
         server("2026-10-11T12:00:02Z"),

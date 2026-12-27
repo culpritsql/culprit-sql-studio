@@ -3,8 +3,8 @@
 
 use crate::{
     ActivityCaptureHeader, ActivitySnapshotDescription, CollectedFile, DatasetFields, DiagnosticCaptureDescription,
-    DiagnosticScopeKey, EventHistoryDescription, FileFeedRange, FocusedSnapshotHeader, NativeDatasetRules,
-    NativeReadContext, PagedCaptureHeader, PagedSnapshotDescription, QueryHistoryDescription, SampleHistoryDescription,
+    DiagnosticScopeKey, EventHistoryDescription, FileFeedRange, NativeDatasetRules, NativeReadContext,
+    PagedCaptureHeader, PagedSnapshotDescription, QueryHistoryDescription, SampleHistoryDescription,
     SampleHistoryHeader, SnapshotCaptureHeader, SourceReadHeader, StateSnapshotDescription, TelemetryCollection,
     TelemetryRange, TelemetryStream, connection_control::CollectorConnectionDescription,
     derived_diagnosis::DerivedDiagnosisDescription, subject::same_time,
@@ -32,7 +32,7 @@ mod window;
 pub use binding::*;
 pub use failures::FailureAcquisition;
 pub use identity::RecordKey;
-pub use publication::PublishedReadKeys;
+pub use publication::{PublishedReadKeys, PublishedScope, ScopedRead, published};
 pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -40,14 +40,15 @@ pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 #[serde(bound(
-    deserialize = "Dataset: Deserialize<'de>, Settings: Deserialize<'de>, Profile: Deserialize<'de>, Request: Deserialize<'de>, Blocking: Deserialize<'de>, Scope: Deserialize<'de>, Fact: Deserialize<'de>"
+    deserialize = "Dataset: Deserialize<'de>, Settings: Deserialize<'de>, Request: Deserialize<'de>, Blocking: Deserialize<'de>, Scope: Deserialize<'de>, Fact: Deserialize<'de>"
 ))]
-pub enum SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact> {
+#[expect(clippy::large_enum_variant, reason = "a capture has one")]
+pub enum SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact> {
     Snapshot {
         snapshot: StateSnapshotDescription<Dataset>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        header: Option<SnapshotCaptureHeader<Settings, Profile, Request>>,
+        header: Option<SnapshotCaptureHeader<Settings, Request>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         scope: Option<Fact>,
@@ -103,8 +104,36 @@ pub enum SourceObservationEnvelope<'a, Dataset, Scope> {
     QueryHistory(&'a QueryHistoryDescription),
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+/// The read of a state, finished or with pages to come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StateRead<'a, Dataset> {
+    pub dataset: &'a Dataset,
+    pub observed_from: &'a str,
+    /// `None` while pages are still to come.
+    pub observed_until: Option<&'a str>,
+    pub says: ReadSays<'a>,
+}
+
+/// What a read recorded about itself besides what it read and when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReadSays<'a> {
+    Nothing,
+    /// Only whether its database was writable.
+    DatabaseRole,
+    /// It answered a question, and ran there.
+    Question(&'a NativeReadContext),
+    /// Anything else.
+    More,
+}
+
+impl<Dataset> StateRead<'_, Dataset> {
+    pub fn is_plain(&self) -> bool {
+        matches!(self.says, ReadSays::Nothing | ReadSays::DatabaseRole)
+    }
+}
+
+impl<Dataset, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     pub fn file_feed_range(&self) -> Option<&FileFeedRange> {
         match self {
@@ -171,28 +200,14 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         }
     }
 
-    pub fn maintenance_progress_result(&self) -> Option<(&StateSnapshotDescription<Dataset>, &Request)> {
+    /// What a read of one request recorded, whichever question it answers.
+    pub fn request_result(&self) -> Option<(&StateSnapshotDescription<Dataset>, &Request)> {
         match self {
             Self::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                 scope: None,
             } => Some((snapshot, result)),
-            _ => None,
-        }
-    }
-
-    pub fn current_request_work_result(&self) -> Option<(Profile, &StateSnapshotDescription<Dataset>, &Request)>
-    where
-        Profile: Copy,
-    {
-        match self {
-            Self::Snapshot {
-                snapshot,
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(profile), result })),
-                scope: None,
-            } => Some((*profile, snapshot, result)),
             _ => None,
         }
     }
@@ -206,6 +221,44 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
             } => Some((snapshot, *database_writable)),
             _ => None,
         }
+    }
+
+    /// The header of every history of samples, also of one whose source gives only a part.
+    pub fn samples(&self) -> Option<&SampleHistoryHeader> {
+        match self.envelope() {
+            SourceObservationEnvelope::SampleHistory(header) => Some(header),
+            _ => None,
+        }
+    }
+
+    /// `None` if the capture isn't the state of something at one time.
+    pub fn state_read(&self) -> Option<StateRead<'_, Dataset>> {
+        let (dataset, observed_from, observed_until, says) = match self {
+            Self::Snapshot { snapshot, header, scope } => {
+                let says = match (header, scope) {
+                    (None, None) => ReadSays::Nothing,
+                    (Some(SnapshotCaptureHeader::LocalResource { .. }), None) => ReadSays::DatabaseRole,
+                    (Some(SnapshotCaptureHeader::SourceRead(read)), Some(_)) => ReadSays::Question(&read.execution),
+                    _ => ReadSays::More,
+                };
+                (&snapshot.dataset, &snapshot.observed_from, Some(snapshot.observed_until.as_str()), says)
+            }
+            Self::PagedSnapshot { snapshot, header, scope } => {
+                let says = match (header, scope) {
+                    (None, None) => ReadSays::Nothing,
+                    (Some(PagedCaptureHeader::SourceRead(read)), Some(_)) => ReadSays::Question(&read.execution),
+                    _ => ReadSays::More,
+                };
+                (&snapshot.dataset, &snapshot.observed_from, None, says)
+            }
+            _ => return None,
+        };
+        Some(StateRead { dataset, observed_from, observed_until, says })
+    }
+
+    /// Whether the capture of a state says nothing more about its reading, or only whether its database was writable.
+    pub fn is_plain_state(&self) -> bool {
+        self.state_read().is_some_and(|read| read.is_plain())
     }
 
     /// The same retained-window semantics serve ordinary and explicitly scoped readable-member histories.
@@ -303,3 +356,6 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         }
     }
 }
+
+#[cfg(test)]
+mod state_read_tests;

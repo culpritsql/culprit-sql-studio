@@ -51,7 +51,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_graph_identity_survives_aliasing_without_collapsing_simultaneous_events() {
+    fn a_saved_deadlock_keeps_its_id_also_when_its_source_has_it_twice() {
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let graph = who_ran_what("SELECT 1", "SELECT 2");
@@ -69,13 +69,14 @@ mod tests {
             event.graph("system_health", culprit_model::MeasurementScope::Unknown, owner)
         };
         let first = project(&event).unwrap();
+        assert_eq!(first.id, event.position);
         event.redact_in(owner.spec());
         let again = project(&event).unwrap();
         assert_eq!(again.id, first.id);
         assert_eq!(again.processes, first.processes);
         assert_eq!(again.resources, first.resources);
         event.graph_ordinal += 1;
-        assert_ne!(project(&event).unwrap().id, first.id);
+        assert_eq!(project(&event).unwrap().id, first.id);
         event.position = "PRIVATE_malformed".into();
         assert!(project(&event).is_err());
     }

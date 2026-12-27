@@ -15,17 +15,18 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 #[cfg(test)]
 mod tests {
     use super::portable::ScanHeavyCheck;
-    use culprit_model::CheckEngines;
+    use culprit_check_kit::test_support::counted_for;
+    use culprit_model::{CheckEngines, CounterStart};
     use culprit_model::{engine_access::EngineAccess, plan::NodeKind};
 
     fn frequent_table_scans() -> super::Snapshot {
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
-        snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
         snapshot.tables.retain(|table| table.name == "orders");
         let table = &mut snapshot.tables[0];
-        table.seq_scans = Some(1_000.0);
+        table.seq_scans = Some(20_000.0);
         table.rows = Some(100_000.0);
-        table.seq_rows_read = Some(100_000_000.0);
+        table.seq_rows_read = Some(2_000_000_000.0);
+        table.counted_from = counted_for(240.0, &snapshot.taken_at, CounterStart::StatisticsReset);
         snapshot
     }
 

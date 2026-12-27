@@ -5,12 +5,20 @@ pub type CatalogKey<'a> = &'a str;
 #[cfg(not(culprit_browser_catalog))]
 pub type StoredCatalogKey = String;
 
+/// The browser has no catalog to look a key up in. Each key brings its English message, so the linker keeps a message
+/// only for a function that is in the module.
 #[cfg(culprit_browser_catalog)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(transparent)]
-#[derive(crate::EngineOwners)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate, generic_id)]
-pub struct BrowserCatalogKey<'a>(pub(super) &'a str);
+pub struct BrowserCatalogKey<'a>(
+    #[engine_owners(ignore = "a key and its message name no engine")] pub(super) &'a EnglishMessage,
+);
+#[cfg(culprit_browser_catalog)]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct EnglishMessage {
+    pub(super) key: &'static str,
+    pub(super) text: &'static str,
+}
 #[cfg(culprit_browser_catalog)]
 pub type CatalogKey<'a> = BrowserCatalogKey<'a>;
 #[cfg(culprit_browser_catalog)]
@@ -20,14 +28,25 @@ pub type StoredCatalogKey = CatalogKey<'static>;
 impl<'a> BrowserCatalogKey<'a> {
     /// The catalog name for display or serialization outside a lookup.
     pub const fn as_str(&self) -> &'a str {
-        self.0
+        self.0.key
+    }
+
+    pub(super) const fn english(self) -> &'a str {
+        self.0.text
+    }
+}
+
+#[cfg(culprit_browser_catalog)]
+impl serde::Serialize for BrowserCatalogKey<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
     }
 }
 
 #[cfg(culprit_browser_catalog)]
 impl std::fmt::Display for BrowserCatalogKey<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.0)
+        formatter.write_str(self.as_str())
     }
 }
 
@@ -129,7 +148,6 @@ const fn compare_text(left: &str, right: &str) -> std::cmp::Ordering {
 /// Name an owner's English message. The key must belong to that owner's fragment at compile time.
 ///
 /// The result is a normal lookup key and can be passed to a renderer or recorded in a message.
-/// In the browser it also has to be in the browser catalog manifest.
 ///
 /// ```compile_fail
 /// let _ = culprit_model::owner_catalog_key!("feature.plans", "common.duration.ms");

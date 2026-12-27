@@ -6,7 +6,9 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     plan::digest,
 };
-use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+use culprit_mssql::resources::session_read::{
+    NativeReadSettlement, NativeReadWorkIssue, qualification::accounting::RecordedSessionWork,
+};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection_control::{
     CollectorCaptureOutcome, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
@@ -23,6 +25,7 @@ use std::sync::{
 use tokio_util::sync::CancellationToken;
 
 mod failed_reads;
+mod withdrawn;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Case {
@@ -170,7 +173,7 @@ impl CaptureSource<BuiltinCaptureFiles> for AttemptSource {
             || matches!(&self.case, Case::Probe { statements, .. } if statements.iter().any(|sql| sql == culprit_mssql::instance::AUTHORITY_CHECKS[0]))
         {
             metrics.native_session_work =
-                Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+                Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
                     qualification_work: None,
                     settlement: NativeReadSettlement::Quiescent,
                     issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),
@@ -187,6 +190,9 @@ impl CaptureSource<BuiltinCaptureFiles> for AttemptSource {
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
         panic!("partial original must not claim source completion")
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
     }
     async fn close(&mut self) -> SourceShutdown {
         self.calls.closes.fetch_add(1, Ordering::SeqCst);
@@ -732,7 +738,6 @@ async fn check_probe_receipt(statements: &[&str], code: culprit_model::ErrorCode
     let mut recorded = attempts::RecordedManifest {
         manifest: serde_json::from_slice(&bytes).unwrap(),
         sha256: digest(&bytes),
-        intent_key: None,
         sealed: true,
     };
     let proof = |recorded: &attempts::RecordedManifest| {
@@ -792,7 +797,7 @@ async fn check_probe_receipt(statements: &[&str], code: culprit_model::ErrorCode
     }
     reject("unexpected native session", |manifest| {
         metrics(manifest).native_session_work =
-            Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+            Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
                 qualification_work: None,
                 settlement: NativeReadSettlement::Quiescent,
                 issue: Some(if manifest.source_queries == 1 {

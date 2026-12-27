@@ -1,21 +1,22 @@
-use super::{
-    DiagnosticEpisode, DiagnosticSignal, Engine, EngineFact, Explanation, Result, RetainedAccess, Roster, invalid,
-    operational_point,
-};
-use crate::retained_synthesis::{operational_reports::SingleSource, remap_integrity};
-use crate::telemetry::{ActivityObservation, NativeDataset, NativeDiagnosticReport, TaskSpaceObservation};
+use super::{Engine, EngineFact, Explanation, Result, RetainedAccess, Roster, invalid, operational_point};
+use crate::retained_synthesis::{operational_reports, remap_integrity};
+use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, TaskSpaceObservation};
 use crate::{PageWaitActivityEvidence, evidence::NativeProjection};
+use culprit_check_kit::sections::failures::RecordedFailure;
+use culprit_checks::views::retained_failures;
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope};
-use culprit_model::{engine_access::EngineAccess, locate_error};
-use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
+use culprit_model::{derived_diagnosis::DerivedClaimKind, engine_access::EngineAccess, locate_error};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
+use culprit_mssql::operations::compiler_receipts::CompilerInput;
+use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql::request_work::memory::receipts::RecordedGrant;
 use culprit_mssql::request_work::page_waits::focus::PageFollowup;
-use culprit_mssql::request_work::participant::RequestParticipant;
 use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident};
-use culprit_mssql::synthesis::agent_steps::FailedSteps;
-use culprit_protocol::NativeReadContext;
-use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
-use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
+use culprit_mssql::{
+    dataset::{DatasetRules, IncidentFamily},
+    request_work::page_waits::focus,
+};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, StatementPayload};
 
 pub fn request_memory(
     original: &NativeProjection<'_>,
@@ -27,9 +28,9 @@ pub fn request_memory(
     let (_, coverage) = description.sole_source()?;
     let entries = CapturedRows::<crate::Observation>::verified_receipts(original)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let access = SingleSource::admit_original(original, owner, roster)?;
-    let context = crate::telemetry::request_memory_acquisition_context(description)
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let access = operational_reports::SingleSource::admit_original(original, owner, roster)?;
+    let context =
+        memory::recorded_context(description).map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let point = operational_point(original, position)?;
     memory::incident::reservations(
         &point.key,
@@ -52,29 +53,27 @@ pub(super) fn grant_rows<'a>(
         .collect()
 }
 
-fn bind_participants(
-    incident: IncidentExplanation<RequestParticipant<'_, ActivityObservation>>,
-    original: &NativeProjection<'_>,
-    position: usize,
-) -> Result<Explanation> {
-    let reference = original.reference(position)?;
-    let mut resolved: Explanation = incident.try_map_queries(|participant| participant.bind(&reference))?;
-    deduplicate(&mut resolved.candidates)?;
-    deduplicate(&mut resolved.culprits)?;
-    Ok(resolved)
-}
-
 pub fn compilation(original: &NativeProjection<'_>, position: usize) -> Result<Explanation> {
     let point = operational_point(original, position)?;
     let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
     let context = original.source().snapshot_read_context()?;
     let report =
         compiler::from_observations(point.source.as_str(), Some(&context), observations.into_iter(), Some(&outcome))?;
-    Ok(compiler::incident(report, &point.key))
+    let waiter = match point.compiler_sample() {
+        Some(CompilerInput::Waiter(waiter)) => Some(waiter),
+        Some(CompilerInput::Gateway(_)) | None => None,
+    };
+    let mut explanation = compiler::incident(report, &point.key, waiter, &original.reference(position)?)?;
+    if let Some(waiter) = waiter.filter(|waiter| waiter.request.recorded_text().1.is_available())
+        && let Some(code) = &waiter.request.code
+    {
+        explanation.claim(DerivedClaimKind::Observed, culprit_checks::blocking::code_note(code));
+    }
+    Ok(explanation)
 }
 
 fn page(selected: &super::SelectedReport<'_, '_>, owner: Engine) -> Result<Explanation> {
-    let &super::SelectedReport { original, position, poll, .. } = selected;
+    let &super::SelectedReport { original, position, .. } = selected;
     let point = operational_point(original, position)?;
     let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
     let rows = observations
@@ -82,11 +81,11 @@ fn page(selected: &super::SelectedReport<'_, '_>, owner: Engine) -> Result<Expla
         .map(|row| row.body.page_wait().ok_or_else(|| locate_error!(invalid())))
         .collect::<Result<Vec<_>>>()?;
     let source = original.source();
-    let activity = poll.map(super::activity::recorded).transpose()?;
+    let activity = selected.poll()?.map(super::activity::recorded).transpose()?;
     let frame = activity.as_ref().map(|activity| activity.frame()).transpose()?;
-    let poll = frame.as_ref().map(|frame| PageWaitActivityEvidence::from_frame(source, frame));
-    let report = crate::analysis::page_waits::explain(&rows, Some(&outcome), poll, EngineAccess::admitted(owner))?;
-    Ok(incident::waiter(report, &point.key))
+    let evidence = frame.as_ref().map(|frame| PageWaitActivityEvidence::from_frame(source, frame));
+    let report = crate::analysis::page_waits::explain(&rows, Some(&outcome), evidence, EngineAccess::admitted(owner))?;
+    Ok(incident::waiter(report, &rows, &point.key, frame.as_ref()))
 }
 
 /// A focused answer can only be the single authenticated row in the selected original.
@@ -97,8 +96,8 @@ fn page_followup<'a>(
     let source = original.source();
     let input = CapturedRows::<crate::Observation>::from_single_original(original)?;
     let point = input.focused_point(position)?;
-    let (context, result) =
-        source.page_followup(Some(point)).map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let (context, result) = focus::recorded_followup(source, Some(point))
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok((context, result, input.outcome()?))
 }
 
@@ -108,8 +107,7 @@ pub fn writers(original: &NativeProjection<'_>, position: usize, owner: Engine) 
     else {
         return Err(locate_error!(invalid()));
     };
-    let explanation = incident::writers(focus, &context, point, &outcome, owner)?;
-    bind_participants(explanation, original, position)
+    incident::writers(focus, &context, point, &outcome, owner, &original.reference(position)?)
 }
 
 pub fn holders(original: &NativeProjection<'_>, position: usize) -> Result<Explanation> {
@@ -118,8 +116,7 @@ pub fn holders(original: &NativeProjection<'_>, position: usize) -> Result<Expla
     else {
         return Err(locate_error!(invalid()));
     };
-    let explanation = incident::holders(focus, &context, point, &outcome)?;
-    bind_participants(explanation, original, position)
+    incident::holders(focus, &context, point, &outcome, &original.reference(position)?)
 }
 
 /// The source owner selects a family. Bind only the locator carried by that family's native row.
@@ -127,24 +124,6 @@ pub(crate) enum IncidentSample<'a> {
     TaskSpace(&'a TaskSpaceObservation),
     MemoryFailure(u32),
     NoExplanation,
-}
-
-impl<'a> crate::RetainedJobContext<'a> for FailedSteps<'a> {
-    fn annotate(&self, original: &'a NativeProjection<'a>, position: usize, answer: &mut Explanation) -> Result<()> {
-        self.annotate(position, answer, |index| original.reference(index))
-    }
-}
-
-pub(crate) fn retained_job_context<'a>(
-    original: &'a NativeProjection<'a>,
-) -> Option<Box<dyn crate::RetainedJobContext<'a> + 'a>> {
-    let rows = original
-        .records()
-        .iter()
-        .enumerate()
-        .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
-    let steps = original.source().agent_original()?.failed_steps(original.is_read_complete(), rows)?;
-    Some(Box::new(steps))
 }
 
 pub(crate) fn incident_sample(
@@ -155,18 +134,16 @@ pub(crate) fn incident_sample(
     let Some(family) = dataset.mssql().and_then(DatasetRules::incident_family) else {
         return Ok(IncidentSample::NoExplanation);
     };
-    let point = point.ok_or_else(|| locate_error!(invalid()))?;
-    let Some(EngineFact::Mssql(fact)) = point.body.engine_fact() else {
-        return Err(locate_error!(invalid()));
+    let sample = match (family, point.and_then(|point| point.body.engine_fact())) {
+        (IncidentFamily::TaskSpace, Some(EngineFact::Mssql(MssqlFact::TaskSpace(task)))) => {
+            Some(IncidentSample::TaskSpace(task))
+        }
+        (IncidentFamily::MemoryFailures, Some(EngineFact::Mssql(fact))) => {
+            fact.memory_failure_point().map(|failure| IncidentSample::MemoryFailure(failure.position))
+        }
+        _ => None,
     };
-    match (family, fact) {
-        (IncidentFamily::TaskSpace, MssqlFact::TaskSpace(task)) => Ok(IncidentSample::TaskSpace(task)),
-        (IncidentFamily::MemoryFailures, _) => fact
-            .memory_failure_point()
-            .map(|failure| IncidentSample::MemoryFailure(failure.position))
-            .ok_or_else(|| locate_error!(invalid())),
-        _ => Err(locate_error!(invalid())),
-    }
+    sample.ok_or_else(|| locate_error!(invalid()))
 }
 
 impl IncidentSample<'_> {
@@ -178,51 +155,32 @@ impl IncidentSample<'_> {
     ) -> Result<Explanation> {
         match self {
             Self::TaskSpace(task) => {
-                let report = SingleSource::original(original, access.owner(), access.roster())?.task_space()?;
-                let incident = task.retained_incident(report)?;
-                bind_participants(incident, original, position)
+                let report = operational_reports::task_space(original, access)?;
+                task.retained_incident(report, &original.reference(position)?)
             }
             Self::MemoryFailure(failure) => {
-                let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;
-                let point = culprit_checks::views::retained_failures::FailurePoint::without_context(failure);
-                Ok(point.incident(report, original.reference(position)?))
+                let report = operational_reports::memory_failures(original, access)?;
+                let failed = RecordedFailure { position: failure, ..RecordedFailure::default() };
+                retained_failures::incident(&failed, report, access.owner(), &original.reference(position)?)
             }
             Self::NoExplanation => Ok(Explanation::default()),
         }
     }
 }
 
-impl super::IncidentExplanations<'_> {
-    /// What the activity poll itself recorded about a wait that no follow-up has explained.
-    pub(super) fn recorded_wait(
-        first: &NativeProjection<'_>,
-        waiter: &ActivityObservation,
-        episode: &DiagnosticEpisode,
-    ) -> Result<Explanation> {
-        let DiagnosticSignal::Mssql(signal) = &episode.signal else { return Ok(Explanation::default()) };
-        let activity = super::activity::recorded(first)?;
-        incident::unexplained(&activity.frame()?, waiter, signal, episode.lifecycle, episode.issue.as_ref())
-    }
-}
-
 impl super::SelectedReport<'_, '_> {
     /// The ancestry check has already bound the report, focus and observation together
     /// through the native report owner. Select only the required report reader here.
-    pub(super) fn explain_native(
-        &self,
-        report: &NativeDiagnosticReport,
-        engine: RetainedAccess<'_>,
-    ) -> Result<Explanation> {
-        let original = self.original;
-        let position = self.position;
+    pub(super) fn explain_native(&self, report: &EngineDiagnosis, engine: RetainedAccess<'_>) -> Result<Explanation> {
+        let EngineDiagnosis::Mssql(report) = report;
         match report {
-            NativeDiagnosticReport::RequestMemory { .. } => {
-                request_memory(original, position, engine.owner(), engine.roster())
+            MssqlDiagnosticReport::RequestMemory { .. } => {
+                request_memory(self.original, self.position, engine.owner(), engine.roster())
             }
-            NativeDiagnosticReport::CompilationAdmission { .. } => compilation(original, position),
-            NativeDiagnosticReport::PageWait { .. } => page(self, engine.owner()),
-            NativeDiagnosticReport::PageWaitWriters { .. } => writers(original, position, engine.owner()),
-            NativeDiagnosticReport::PageTaskHolders { .. } => holders(original, position),
+            MssqlDiagnosticReport::CompilationAdmission { .. } => compilation(self.original, self.position),
+            MssqlDiagnosticReport::PageWait { .. } => page(self, engine.owner()),
+            MssqlDiagnosticReport::PageWaitWriters { .. } => writers(self.original, self.position, engine.owner()),
+            MssqlDiagnosticReport::PageTaskHolders { .. } => holders(self.original, self.position),
         }
     }
 }

@@ -13,12 +13,25 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     time::ResetMarker,
 };
-use culprit_mssql::resources::instance::report::SchedulerReport;
+use culprit_mssql::resources::instance::{
+    INSTANCE_RESOURCES_SOURCE,
+    report::{SchedulerReport, snapshot::InstanceSnapshot},
+};
 use culprit_mssql::resources::{
     MSSQL_SCHEDULER_OBJECT, native_fields::MssqlNativeFieldKind, schedulers::MSSQL_SCHEDULER_FIELDS,
 };
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, own_scan::ScanMeasures};
 use std::collections::BTreeMap;
+
+fn schedulers(snapshot: &Snapshot) -> Result<Option<SchedulerReport>> {
+    InstanceSnapshot {
+        engine: &snapshot.server.engine,
+        sources: &snapshot.sources,
+        aggregate: None,
+        counters: ScanMeasures::counters(snapshot),
+    }
+    .schedulers()
+}
 
 fn sample(id: u32) -> NativeCounterSet {
     let mut sample = NativeCounterSet {
@@ -79,24 +92,31 @@ fn source(rows: u32) -> CollectionDescription {
             observed_from: "2020-01-01T00:00:00Z".into(),
             observed_until: "2020-01-01T00:00:01Z".into(),
             records: rows,
-            sources: vec![StateSourceCoverage::collected(crate::source_id::SCHEDULERS.into(), rows)],
+            sources: vec![
+                StateSourceCoverage::collected(culprit_mssql::read_sources::resources::SCHEDULERS.id.into(), rows),
+                // Such a read asks for the server too. This one learned nothing about it.
+                StateSourceCoverage::unavailable(
+                    INSTANCE_RESOURCES_SOURCE.into(),
+                    culprit_model::ErrorCode::PermissionDenied,
+                    None,
+                ),
+            ],
         }),
     }
 }
 
 fn observation(sample: NativeCounterSet) -> crate::Observation {
-    crate::Observation::from_counters(crate::source_id::SCHEDULERS, sample).unwrap()
+    crate::Observation::from_counters(culprit_mssql::read_sources::resources::SCHEDULERS.id, sample).unwrap()
 }
 
 fn explain(source: &CollectionDescription, rows: &[crate::Observation], complete: bool) -> Result<SchedulerReport> {
-    let population = culprit_protocol::captured_snapshot::VerifiedPopulation::bind(source, rows, complete)?;
-    crate::telemetry::instance_operations(population)?
-        .schedulers()?
-        .ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
+    let report = crate::test_support::instance_report(source, rows, complete)?;
+    Ok(*report.schedulers.expect("the read asked for the schedulers"))
 }
 
 #[test]
 fn foreign_engine_scope_source_and_unordered_bounds_refuse_measured_scheduler_context() {
+    explain(&source(1), &[observation(sample(0))], true).expect("nothing is wrong with the original");
     for mutation in ["engine", "scope", "source", "clock"] {
         let mut source = source(1);
         match mutation {
@@ -146,16 +166,17 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_a_shared_sca
         native: crate::waits::PressureNative { resource_counters: Some(vec![sample(0)]), ..Default::default() },
         ..Default::default()
     });
-    snapshot.sources.retain(|source| source.source != crate::source_id::SCHEDULERS);
+    snapshot.sources.retain(|source| source.source != culprit_mssql::read_sources::resources::SCHEDULERS.id);
     snapshot.sources.push(SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::SCHEDULERS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::resources::SCHEDULERS.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
-    let report = super::super::snapshot_resources(&snapshot).schedulers().unwrap().unwrap();
+    let report = schedulers(&snapshot).unwrap().unwrap();
     assert!(report.context.is_none() && report.read_complete.is_none() && report.native_rows.is_none());
     let shared = crate::test_support::shared(&snapshot);
-    let kept = super::super::snapshot_resources(&shared).schedulers().unwrap().unwrap();
+    let kept = schedulers(&shared).unwrap().unwrap();
     assert!(serde_json::to_string(&shared).unwrap().contains("HIDDEN ONLINE"));
     assert_eq!(serde_json::to_value(kept).unwrap(), serde_json::to_value(report).unwrap());
 }

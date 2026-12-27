@@ -2,28 +2,20 @@
 
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
-use culprit_model::{coverage::SourceOutcome, locate_error};
 mod incident_history;
 mod mssql;
-mod mysql;
 pub use incident_history::{incident_history, incident_history_in};
 mod source_overhead;
 pub use source_overhead::{source_overhead, source_overhead_in};
 mod state;
 use super::activity;
 use state::CapturedState;
+pub(crate) use state::KeyedRow;
 mod blocking;
-pub use crate::local_capture_analysis::mssql::{
-    backup_history, backup_history_in, cdc, cdc_in, change_feed, change_feed_in, columnstore_rowgroups,
-    columnstore_rowgroups_in, database_properties_in, full_text_populations, full_text_populations_in,
-    index_configuration, index_configuration_in, indexed_views, indexed_views_in, performance_counters_in,
-    table_full_text, table_full_text_in, table_memory, table_memory_in, table_temporal, table_temporal_in,
-};
-pub use crate::local_capture_analysis::mysql::{galera, galera_in, group_replication, group_replication_in};
 pub use blocking::blocking_in;
 mod cached_plans;
 pub use cached_plans::cached_plans_in;
@@ -34,13 +26,8 @@ pub mod cleanup;
 pub use cleanup::{cleanup, cleanup_in};
 pub use mssql::compilation::compilation_in;
 pub use mssql::completed_spills::{completed_spills, completed_spills_in};
-pub use mssql::instance_resources::{instance_resources, instance_resources_in, process_cpu_interval};
-pub use mssql::labelled_sections::labelled_section_in;
-pub use mssql::tuning::{tuning, tuning_in};
-mod counter_ratios;
-pub use counter_ratios::{counter_ratios, counter_ratios_in};
-pub use mssql::compiler_admission::{compiler_admission, compiler_admission_in};
-pub use mssql::wait_counters::{wait_counters, wait_counters_in};
+mod engine_report;
+pub use engine_report::engine_report_in;
 mod focused_requests;
 pub use focused_requests::{
     current_request_work, current_request_work_in, maintenance_progress, maintenance_progress_in,
@@ -56,19 +43,18 @@ mod counters;
 pub use counters::{connection_outcomes, connection_outcomes_in, statement_work_in};
 mod maintenance;
 pub use maintenance::maintenance;
+pub use mssql::page_server_reads;
+pub use mssql::page_server_reads::{page_server_reads, page_server_reads_in};
 pub use mssql::page_waits::page_waits_in;
-pub use mssql::request_memory::request_memory_in;
-pub use mysql::session_memory::{session_memory, session_memory_in};
-pub mod page_server_reads;
-pub use page_server_reads::{page_server_reads, page_server_reads_in};
+pub(in crate::retained_synthesis) use mssql::retained_plan_incident;
 pub mod query_wait_fragments;
 pub use query_wait_fragments::{query_wait_fragments, query_wait_fragments_in};
 mod query_runtime_fragments;
 pub use mssql::page_followup::{page_task_holders, page_task_holders_in, page_wait_writers};
 pub use mssql::statement_grants::{statement_grants, statement_grants_in};
-pub use mssql::task_space::task_space_in;
-pub use mysql::runtime_distributions::{runtime_distributions, runtime_distributions_in};
 pub use query_runtime_fragments::{query_runtime_fragments, query_runtime_fragments_in};
+mod wait_counters;
+pub use wait_counters::{wait_counters, wait_counters_in};
 
 /// Catalog details from the same verified original used for historical analysis.
 pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<culprit_model::GenericSection> {
@@ -79,7 +65,7 @@ pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let original = capture.verified_original()?;
-    super::collected_evidence::native_operations::catalog_section_in(
+    super::collected_evidence::catalogs::catalog_section_in(
         source,
         original.records().iter().map(|record| record.row()),
         original.is_read_complete(),
@@ -90,10 +76,7 @@ pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<
 }
 
 mod failures;
-pub use failures::{
-    memory_failures, memory_failures_from_original, memory_failures_in, native_failures, native_failures_from_original,
-    native_failures_in,
-};
+pub use failures::{native_failures, native_failures_from_original, native_failures_in};
 
 fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
@@ -104,16 +87,6 @@ fn admit_selected(capture: &EvidenceCapture, roster: &culprit_model::Roster) -> 
 }
 
 use culprit_evidence::original_projection::admit_captures_in;
-
-/// A typed archive API can request the original's own declared report. The registration
-/// selects and checks both its native dataset and its report kind.
-fn selected_report(capture: &EvidenceCapture) -> Result<crate::LocalSnapshotReport> {
-    let snapshot = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let read = CapturedState::reconstruct_selected(capture, snapshot.dataset)?;
-    super::collected_evidence::native_operations::project_selected_report(read.as_read(), None)
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?
-        .ok_or_else(|| locate_error!(invalid()))
-}
 
 /// Project the selected operational original with the same declared meaning used by retained analysis.
 #[cfg(any(test, feature = "test-support"))]
@@ -130,8 +103,4 @@ pub fn explain_operational_in(
 }
 
 mod session_census;
-mod storage;
 pub use session_census::{session_census, session_census_in};
-pub use storage::{storage, storage_in};
-
-pub use mssql::managed_instance_resources::{managed_instance_resources, managed_instance_resources_in};

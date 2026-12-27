@@ -2,12 +2,26 @@
 
 use culprit_model::{error_detail::OutboxProblem, plan::digest};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
+
+/// The change breaks a rule, and what is saved is whole. The place where this stands names the rule.
+macro_rules! rule_broken {
+    () => {
+        rule_broken!(integrity())
+    };
+    ($error:expr) => {
+        Rejected::Rule(locate_error!($error))
+    };
+}
+pub(crate) use rule_broken;
+
 mod focus_pins;
 mod input;
+pub(super) use input::QuarantinedInput;
 pub(crate) mod journal;
 mod original_history;
-mod page_selection;
 pub(crate) mod retirement;
+mod returning;
+mod room;
 mod runtime;
 mod source_read;
 #[cfg(test)]
@@ -27,7 +41,7 @@ pub(crate) use culprit_core::telemetry::diagnostic_custody::{
     eligible_manifest, evidence_cache_source, source_read_result_focus, source_read_retains_rows,
     takes_back_incident_rows_only,
 };
-use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent, shared_owner_source};
+use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent};
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
@@ -55,7 +69,122 @@ impl<T> HistoryStep<T> {
     }
 }
 
-/// The committed revision ids already authenticate their complete evidence lists.
+/// Why a change of the history isn't saved, or why an answer isn't analyzed. Nothing is written before it is known.
+#[derive(Clone, Debug)]
+pub(crate) enum Rejected {
+    /// The change or the answer itself breaks a rule. What is saved is whole.
+    Rule(Error),
+    /// Something else failed while the change was checked, for example a saved file that doesn't fit its checksum.
+    Failed(Error),
+}
+pub(crate) type Judged<T> = std::result::Result<T, Rejected>;
+
+/// Why the history doesn't have a change. Only whoever saves something can find no room for it.
+#[derive(Clone, Debug)]
+pub(crate) enum Unsaved {
+    Rejected(Rejected),
+    /// It would have to give way. That says nothing against it, and a later try can find more room.
+    NoRoom,
+}
+
+/// What the history doesn't take of a diagnosis, because it breaks a rule or is over a fixed limit. What is saved is
+/// whole.
+#[derive(Debug)]
+pub(crate) enum Unfit {
+    /// Nothing of it can be saved.
+    Diagnosis(Error),
+    /// Only the steps of these incidents can't. Each of them has one in the diagnosis.
+    Incidents(BTreeMap<String, StepRefused>),
+}
+
+/// Why the history doesn't take the step of one incident.
+#[derive(Clone, Debug)]
+pub(crate) enum StepRefused {
+    /// It does so at every try.
+    Rule(Error),
+    /// What is saved and the other steps take too much. A later sample can find more room.
+    NoRoom,
+}
+
+/// These steps break a rule. None if there is no such step.
+fn unfit_steps<'a>(
+    refused: impl Iterator<Item = &'a DiagnosticRevision>,
+    because: impl Fn() -> Error,
+) -> Option<Unfit> {
+    let refused = refused.map(|revision| (revision.episode.id.clone(), StepRefused::Rule(because())));
+    let refused = refused.collect::<BTreeMap<_, _>>();
+    (!refused.is_empty()).then_some(Unfit::Incidents(refused))
+}
+
+/// Whether the history refuses this step in a test.
+#[cfg(test)]
+pub(crate) type Plant = Box<dyn Fn(&DiagnosticRevision) -> bool + Send>;
+
+/// Whoever doesn't say that a rule is broken means a failure, so damage is never taken for a refused change.
+impl From<Error> for Rejected {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}
+impl From<Unfit> for Error {
+    fn from(unfit: Unfit) -> Self {
+        match unfit {
+            Unfit::Diagnosis(error) => error,
+            Unfit::Incidents(refused) => {
+                refused.into_values().next().map_or_else(|| locate_error!(integrity()), Self::from)
+            }
+        }
+    }
+}
+impl From<StepRefused> for Error {
+    fn from(refused: StepRefused) -> Self {
+        match refused {
+            StepRefused::Rule(error) => error,
+            StepRefused::NoRoom => room::no_room(),
+        }
+    }
+}
+impl From<Unfit> for Unsaved {
+    fn from(unfit: Unfit) -> Self {
+        match unfit {
+            Unfit::Incidents(refused) if refused.values().any(|why| matches!(why, StepRefused::NoRoom)) => Self::NoRoom,
+            unfit => Self::Rejected(Rejected::Rule(unfit.into())),
+        }
+    }
+}
+impl From<Rejected> for Unsaved {
+    fn from(rejected: Rejected) -> Self {
+        Self::Rejected(rejected)
+    }
+}
+impl From<Error> for Unsaved {
+    fn from(error: Error) -> Self {
+        Self::Rejected(error.into())
+    }
+}
+/// For whoever does the same with both.
+impl From<Unsaved> for Rejected {
+    fn from(unsaved: Unsaved) -> Self {
+        match unsaved {
+            Unsaved::Rejected(rejected) => rejected,
+            Unsaved::NoRoom => Self::Rule(room::no_room()),
+        }
+    }
+}
+impl From<Unsaved> for Error {
+    fn from(unsaved: Unsaved) -> Self {
+        Rejected::from(unsaved).into()
+    }
+}
+impl From<Rejected> for Error {
+    fn from(rejected: Rejected) -> Self {
+        match rejected {
+            Rejected::Rule(error) | Rejected::Failed(error) => error,
+        }
+    }
+}
+
+/// It covers the revisions with every digest in them. Their IDs only name them.
 fn replay_digest(update: &DiagnosticUpdate) -> Result<String> {
     if !culprit_model::valid_digest(&update.step_id)
         || !update.checkpoint.is_valid()
@@ -63,8 +192,8 @@ fn replay_digest(update: &DiagnosticUpdate) -> Result<String> {
     {
         return Err(locate_error!(integrity()));
     }
-    let revision_ids = update.revisions.iter().map(|revision| &revision.id).collect::<Vec<_>>();
-    culprit_protocol::capture_digest(&(&update.step_id, &update.checkpoint, &update.historical_episodes, revision_ids))
+    let DiagnosticUpdate { step_id, checkpoint, historical_episodes, revisions, analyzed_at: _ } = update;
+    culprit_protocol::capture_digest(&(step_id, checkpoint, historical_episodes, revisions))
         .map_err(|_| locate_error!(integrity()))
 }
 
@@ -111,6 +240,9 @@ fn controller_key(parent: &DiagnosticCaptureRef, target: &CollectionTarget, vers
         controller_version: version,
         target: target.clone(),
         input: parent.clone(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     }
     .key()

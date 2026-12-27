@@ -470,6 +470,7 @@ mod tests {
             connection_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
+            measured_loads: Default::default(),
             templates: vec![culprit_protocol::ReadQueryMetrics {
                 template_id: digest(b"statement"),
                 statement: DefinitionPayload::from_redacted_text("private-phase-canary".into()),

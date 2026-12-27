@@ -179,11 +179,19 @@ async fn current_validation_function_survives_authenticated_readback_without_att
         let analysis = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.context.records.len(), original.len());
-        let current =
-            analysis.report.entries.iter().find(|entry| entry.kind == culprit_core::JobEntryKind::State).unwrap();
+        let current = analysis
+            .report
+            .entries
+            .iter()
+            .find(|entry| entry.kind == culprit_model::reports::jobs::JobEntryKind::State)
+            .unwrap();
         assert!(current.row.metrics.iter().any(|metric| metric.is("view.jobs.metric.configuration_check")
             && metric.text.as_deref() == Some("current_schema.current_configuration_check")));
-        for run in analysis.report.entries.iter().filter(|entry| entry.kind == culprit_core::JobEntryKind::RetainedRun)
+        for run in analysis
+            .report
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == culprit_model::reports::jobs::JobEntryKind::RetainedRun)
         {
             assert!(run.row.metrics.iter().all(|metric| !metric.is("view.jobs.metric.configuration_check")));
             assert!(
@@ -202,7 +210,7 @@ async fn current_validation_function_survives_authenticated_readback_without_att
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::TimescaleJobState(point),
+                            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(point),
                         )),
                     ..
                 }) => Some(point),
@@ -245,7 +253,7 @@ async fn scheduled_events_preserve_original_unknown_results_and_body_gaps_and_a_
         })
         .collect::<Vec<_>>();
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MysqlScheduledEvent(point),
+        culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(point),
     )) = &mut rows[0].body
     else {
         unreachable!()

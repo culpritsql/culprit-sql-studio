@@ -7,6 +7,7 @@
       "provider.mssql.connect.redirect_invalid_target": "910a6254330787d17e46afc6e483dbc5dbc20a1e7690f66758c437cd4bf5b85a",
       "provider.mssql.connect.redirect_refused": "d2ed793b3b563771b30def94de4035edc85a6d70e043eaa57f77ed1de51d45dc",
       "provider.mssql.connect.redirect_requires_readonly": "f2299928921940667b11e6f06aef5a0be89fc1c0e3976030fd1e922851e68eea",
+      "provider.mssql.deadlocks.configured_file_unavailable": "b7722386d203f3d542c41fd2207d21b4b8320ea5949f23f03a0ba9cb2d031220",
       "provider.mssql.error.object_reference.hint": "7e0a0ed7f744d836fa53b9895784bf55a635aea1ffeaa3cb17e30f6658aa3db8",
       "provider.mssql.error.redirected_twice": "e43627ab10ca4e56cbb031d98dddfccaed552138d112b33ffe412430addd4986",
       "provider.mssql.error.timeout": "5f9554907e0dc2637ec26c22cca0beaf3758cde769969d8751e4e9138e96d367",
@@ -18,9 +19,11 @@
       "provider.mssql.source.configured_log_rates": "af55865d9977648f34dc297610756d970a42866d123431247bb0519ca80230d5",
       "provider.mssql.source.full_text_populations": "a71d44e1207deec661a1b5cad2386393a26519d108a89376b94bb17c5ddc454a",
       "provider.mssql.source.geo_replication_links": "1e3590fd110a873107f9e9cf42b37694df0733616128b195b4ee31348d70ae19",
+      "provider.mssql.source.index_usage": "edd7cd43331825f1dc935f7af9e734c0bd70e6eb18fa44919db9c3713a2e3ba3",
       "provider.mssql.source.managed_instance_resources": "d06b39d8e1ff633ea1f1fcaf93ca0a9fd2b8c9fa882145d9f6dd191b52b84b8a",
       "provider.mssql.source.memory_clerks": "013a9eabd51c305806db0703bbc1b85a9305461c7ff6ae96ecd6e8c6cfb7aa35",
       "provider.mssql.source.pool_governance_settings": "1dc2a4c184694fff9f906c95f41d8dee4894eb672520eb6607eed1949aec8cc4",
+      "provider.mssql.source.sessions": "c33687aafb2b1b9f63ccd3bc7d991529776f726f731196340dcb5449c9d156a5",
       "provider.mssql.source.table_memory": "92c677de8582fc0c1e5780c02136b06a17e837cf167b2d0f0e31ea601bb21ccd",
       "provider.mssql.source.tempdb_metadata_memory": "2e8c6ddd1308258d40f4bc456c5795b42369b54da1537ef80e6affc960242934"
     }
@@ -31,6 +34,7 @@
   "provider.mssql.connect.redirect_invalid_target": "잘못된 대상 호스트로의 SQL Server 리디렉션을 거부했습니다",
   "provider.mssql.connect.redirect_refused": "Azure SQL 게이트웨이의 외부 호스트 리디렉션을 거부했습니다",
   "provider.mssql.connect.redirect_requires_readonly": "이 연결이 읽기 전용 의도를 요청하지 않았으므로 SQL Server 리디렉션을 거부했습니다",
+  "provider.mssql.deadlocks.configured_file_unavailable": "SQL Server의 system_health 세션 이벤트 파일을 읽지 못했습니다. 세션에 파일 이름만 또는 전체 경로로 지정된 파일이 하나 있어야 합니다.",
   "provider.mssql.error.object_reference.hint": "참조한 개체의 이름과 데이터베이스를 확인하세요.",
   "provider.mssql.error.redirected_twice": "SQL Server에서 두 번 리디렉션했습니다",
   "provider.mssql.error.timeout": "SQL Server가 제시간에 응답하지 않았습니다",
@@ -42,9 +46,11 @@
   "provider.mssql.source.configured_log_rates": "sys.dm_user_db_resource_governance의 구성된 트랜잭션 로그 속도 한도입니다.",
   "provider.mssql.source.full_text_populations": "선택한 네이티브 전체 텍스트 채우기(population) 메타데이터입니다.",
   "provider.mssql.source.geo_replication_links": "지역 복제 링크",
+  "provider.mssql.source.index_usage": "인덱스 사용량 카운터",
   "provider.mssql.source.managed_instance_resources": "네이티브 Azure SQL Managed Instance 리소스 이력입니다.",
   "provider.mssql.source.memory_clerks": "구성 요소별 데이터베이스 엔진 메모리 할당량",
   "provider.mssql.source.pool_governance_settings": "검증된 멤버를 통해 확인한 현재 네이티브 사용자 리소스 풀 설정",
+  "provider.mssql.source.sessions": "연결된 세션과 실행 중인 작업",
   "provider.mssql.source.table_memory": "선택한 메모리 최적화 테이블 하나와 그 인덱스의 현재 할당 및 사용 메모리입니다.",
   "provider.mssql.source.tempdb_metadata_memory": "tempdb 메타데이터 메모리 기능 및 소비자"
 }

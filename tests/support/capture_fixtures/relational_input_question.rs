@@ -1,8 +1,8 @@
 //! Controlled originals reuse the existing TVP native corpus; only ordinary canonical writers create proof handles.
 use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, ExportedRecord,
-    FocusedSnapshotHeader, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, ExportedRecord, ObjectDefinitionFact,
+    ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus,
+    SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
@@ -11,12 +11,11 @@ use crate::capture_fixtures::{
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
-    identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
 use culprit_mssql::plan_cache::definitions::scope::bind_retained_relational_inputs;
-use culprit_mssql::request_work::{mssql_request_statement_identity, original::MssqlCurrentRequestPlan};
+use culprit_mssql::request_work::original::MssqlCurrentRequestPlan;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus,
@@ -73,7 +72,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     let (mut work_source, mut work_records) = mssql_current_work_evidence(MssqlWorkCase::Observed);
     let SourceObservation::Snapshot {
         snapshot,
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
+        header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
         scope: None,
     } = &mut work_source.observation
     else {
@@ -84,14 +83,9 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     focus.partition = native_source.partition.clone();
     focus.epoch = native_source.partition.native_epoch().unwrap().into();
     focus.original.database = Some(focus.target.database().unwrap().database.clone());
-    focus.original.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+    focus.original.elapsed_ms = Some(culprit_model::Counter::new(420_000));
     focus.original.statement = retained.statement.payload.clone();
-    focus.statement_identity = mssql_request_statement_identity(
-        retained.context.identity.sql_handle.strip_prefix("0x").unwrap(),
-        retained.context.identity.statement_start_bytes,
-        retained.context.identity.statement_end_bytes,
-        retained.context.database_id,
-    );
+    focus.statement_identity = retained.context.native_statement();
     focus.original.statement_identity = focus.statement_identity.clone();
     focus.database_writable = Some(writable);
     result.database_writable = Some(writable);
@@ -110,6 +104,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(focus.source.clone(), 1),
         }),
@@ -142,10 +137,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     point.statement = baseline.original.statement.clone();
     let native = &mut point.work;
     native.native_database_id = retained.context.database_id;
-    native.request_plan = Some(
-        NativeIdentity::new(retained.context.identity.plan_handle.strip_prefix("0x").unwrap())
-            .qualified("native_object", "sys.dm_exec_requests.plan_handle"),
-    );
+    native.request_plan = Some(retained.context.identity.plan_handle.identity("sys.dm_exec_requests.plan_handle"));
     // This metadata point carries no compiled or actual plan body. It does not attest the later retained run.
     native.current_plan = MssqlCurrentRequestPlan::Observed {
         observed_from: "2020-01-01T12:00:01.2Z".into(),

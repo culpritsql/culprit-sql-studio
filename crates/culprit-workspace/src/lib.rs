@@ -60,7 +60,7 @@ pub use local_captures::{
     OutboxLocalCaptureReader,
 };
 #[cfg(feature = "collector")]
-pub use scan::captured::{ScanAttachment, mssql::SectionOption};
+pub use scan::captured::{AttachmentOption, ScanAttachment};
 pub mod marks;
 pub mod native_logs;
 pub use native_logs::{ImportedNativeEvents, NativeLogAnalysis, NativeLogArtifact, NativeLogFormat};
@@ -71,7 +71,6 @@ pub mod presentation;
 mod private_fs;
 mod program;
 mod progress_presentation;
-pub mod provider;
 mod provider_observation;
 mod provider_registration;
 mod query_log;
@@ -118,7 +117,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::connection::ConnectionSpec;
-pub use provider::{
+pub use culprit_provider_contract::{
     Provider, ProviderReads, ServerStatement, SourceProfileAdmission, TelemetryProvider, TelemetryRequest,
 };
 pub use provider_observation::{
@@ -130,6 +129,8 @@ pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, Audit
 pub use connection::{ConnectionEdit, ConnectionRemoval};
 pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, source_overhead};
 pub use culprit_protocol::connection::SshConfig;
+/// A caller who no longer wants a read asks it to stop, and a provider hears of that.
+pub use culprit_read::{Unanswered, stoppable};
 
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
 pub use import::{ImportCandidate, ImportScan, ImportSelection, ImportSkipReason, ImportSource, SkippedImport};
@@ -232,6 +233,9 @@ pub struct Workspace {
     run_approvals: execution::approval::Approvals,
     dashboard_bindings: execution::dashboard_binding::DashboardBindings,
     source_gates: source_operation::SourceGates,
+    lock_lists: execution::lock_lists::LockLists,
+    #[cfg(feature = "collector")]
+    seen_logins: source_operation::SeenLogins,
     #[cfg(feature = "collector")]
     qualification_bindings: Arc<qualification_bindings::QualificationBindings>,
 }
@@ -318,6 +322,9 @@ impl Workspace {
             run_approvals: Default::default(),
             dashboard_bindings: Default::default(),
             source_gates: Default::default(),
+            lock_lists: Default::default(),
+            #[cfg(feature = "collector")]
+            seen_logins: Default::default(),
             #[cfg(feature = "collector")]
             qualification_bindings: Default::default(),
         }
@@ -345,6 +352,9 @@ impl Workspace {
             provider_pool: &self.provider_pool,
             ssh: &self.ssh,
             source_gates: &self.source_gates,
+            lock_lists: &self.lock_lists,
+            #[cfg(feature = "collector")]
+            seen_logins: &self.seen_logins,
             pending_imports: &self.pending_imports,
             pending_discoveries: &self.pending_discoveries,
             #[cfg(feature = "collector")]
@@ -424,12 +434,20 @@ impl Workspace {
         connection: &str,
         provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
     ) -> Result<Workspace> {
+        self.bind_connection_tokens(connection, provider)?;
+        Ok(self)
+    }
+    fn bind_connection_tokens(
+        &mut self,
+        connection: &str,
+        provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
+    ) -> Result<()> {
         if self.connection_tokens.contains_key(connection) {
             return Err(Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")));
         }
         let registered = RegisteredTokenProvider::new(provider)?;
         self.connection_tokens.insert(connection.into(), registered);
-        Ok(self)
+        Ok(())
     }
     #[cfg(feature = "collector")]
     fn tokens_for(&self, connection: &str) -> Option<&RegisteredTokenProvider> {
@@ -525,7 +543,7 @@ impl Workspace {
         let route = connection.route()?;
         let directory = self.paths.reports_dir(&route.stored.id);
         connections.require_current_route(&route)?;
-        let Some(summary) = self::reports::latest_summary(&directory, None) else {
+        let Some(summary) = self::reports::latest_summary(&directory, None)? else {
             connections.require_current_route(&route)?;
             return Ok(None);
         };
@@ -680,13 +698,14 @@ impl Workspace {
             }
             operation.native_started();
             let result = async {
-                let acquisition =
-                    connections.forget_rejected(route, provider.acquire_populations(name, options).await)?;
+                let acquisition = operation::while_wanted(provider.acquire_populations(name, options)).await;
+                let acquisition = connections.forget_rejected(route, acquisition)?;
                 ensure_source_quiet(provider.as_ref())?;
                 let log = query_log.map(|path| scan::QueryLog { path, discovered: found.is_some() });
                 let authorize = || connections.require_current_route(route);
                 authorize()?;
-                scan.collect_inputs(provider.as_ref(), acquisition, name, options, log, &authorize).await
+                let inputs = scan.collect_inputs(provider.as_ref(), acquisition, name, options, log, &authorize);
+                operation::while_wanted(inputs).await
             }
             .await;
             let call = operation.finish_call(result, provider.source_shutdown()).await;
@@ -789,7 +808,7 @@ fn ensure_source_quiet(provider: &dyn ProviderReads) -> culprit_model::error::Re
     Ok(())
 }
 
-pub use local_captures::LocalManagedInstanceResources;
+pub use local_captures::LocalOwnHistory;
 
 pub use local_captures::LocalIncidentHistory;
 mod provider_reads;

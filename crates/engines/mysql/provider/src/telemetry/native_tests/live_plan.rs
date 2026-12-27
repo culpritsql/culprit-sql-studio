@@ -1,0 +1,178 @@
+//! The live progress of a running statement, with its plan. If the server shows none, the progress keeps everything else
+//! and says why.
+use super::*;
+use culprit_mysql_knowledge::request_work::MysqlProgress;
+use mysql_async::prelude::Queryable;
+
+const READER: &str = "culprit_plan_reader";
+/// It runs for at least 8 seconds, but never sleeps for long: MariaDB lets the session write its plan itself, and it does
+/// so only between two sleeps.
+const LONG_SELECT: &str = "SELECT SLEEP(0.1) FROM smoke_rows a, smoke_rows b, smoke_rows c, smoke_rows d";
+
+/// MariaDB can show the plan of another session's statement as JSON from 10.9 on.
+fn shows_plans(version: &str) -> bool {
+    !version.contains("MariaDB") || culprit_model::version_at_least(version, [10, 9, 0])
+}
+
+/// What the app shows of the session once it runs a statement with these words and the rest is as expected. A statement
+/// that has just begun doesn't wait yet and has no plan yet.
+async fn seen(
+    provider: &crate::MysqlProvider,
+    session: u32,
+    words: &str,
+    expected: impl Fn(&MysqlProgress) -> bool,
+) -> MysqlProgress {
+    let mut last = None;
+    for _ in 0..50 {
+        let progress = provider.query_progress(&session.to_string(), true).await.unwrap();
+        let runs =
+            progress.running == Some(true) && progress.statement.as_deref().is_some_and(|sql| sql.contains(words));
+        if runs && expected(&progress) {
+            return progress;
+        }
+        last = Some((progress.running, progress.statement, progress.state, progress.note));
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("no look saw {words} as expected, the last one saw {last:?}")
+}
+
+async fn end(provider: &crate::MysqlProvider, session: u32) {
+    LockScene::connect(provider).await.query_drop(format!("KILL {session}")).await.unwrap();
+}
+
+fn names_the_table(progress: &MysqlProgress) -> bool {
+    progress.plan.as_ref().is_some_and(|plan| serde_json::to_string(plan).unwrap().contains("smoke_rows"))
+}
+
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_running_statement_is_shown_with_its_plan() {
+    let provider = fixture();
+    let mut session = LockScene::connect(&provider).await;
+    let version: String = session.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let id = session.id();
+    let working = tokio::spawn(async move { session.query_drop(LONG_SELECT).await });
+    if shows_plans(&version) {
+        let progress = seen(&provider, id, "SLEEP", names_the_table).await;
+        assert!(progress.elapsed_ms.is_some(), "{version}");
+        // MariaDB counts its operators. MySQL doesn't, and the note says it.
+        assert_eq!(progress.note.is_none(), version.contains("MariaDB"), "{version}: {:?}", progress.note);
+    } else {
+        let why = culprit_model::t!("provider.mysql.progress.no_show_analyze");
+        let progress = seen(&provider, id, "SLEEP", |progress| progress.elapsed_ms.is_some()).await;
+        assert!(progress.plan.is_none() && progress.note.as_deref() == Some(why.as_str()), "{:?}", progress.note);
+    }
+    end(&provider, id).await;
+    let _ = working.await.unwrap();
+}
+
+/// That's the statement that an incident is about.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_statement_that_waits_for_a_row_is_shown_with_its_plan_or_with_the_reason_why_there_is_none() {
+    const UPDATE: &str = "UPDATE culprit_plan_rows SET value=2 WHERE id=1";
+    let provider = fixture();
+    let mut holder = LockScene::connect(&provider).await;
+    let version: String = holder.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    for sql in [
+        "DROP TABLE IF EXISTS culprit_plan_rows",
+        "CREATE TABLE culprit_plan_rows(id INT PRIMARY KEY, value INT)",
+        "INSERT INTO culprit_plan_rows VALUES (1, 1)",
+        "BEGIN",
+        "SELECT * FROM culprit_plan_rows WHERE id=1 FOR UPDATE",
+    ] {
+        holder.query_drop(sql).await.unwrap();
+    }
+    let mut session = LockScene::connect(&provider).await;
+    let id = session.id();
+    let waiting = tokio::spawn(async move { session.query_drop(UPDATE).await.unwrap() });
+    let mysql = !version.contains("MariaDB");
+    let why = if shows_plans(&version) {
+        culprit_model::t!("provider.mysql.progress.waits_for_a_lock")
+    } else {
+        culprit_model::t!("provider.mysql.progress.no_show_analyze")
+    };
+    let is_told = |progress: &MysqlProgress| match &progress.plan {
+        Some(plan) => mysql && serde_json::to_string(plan).unwrap().contains("culprit_plan_rows"),
+        None => !mysql && progress.note.as_deref() == Some(why.as_str()),
+    };
+    let progress = seen(&provider, id, "UPDATE", is_told).await;
+    assert!(progress.elapsed_ms.is_some(), "{version}");
+    holder.query_drop("ROLLBACK").await.unwrap();
+    waiting.await.unwrap();
+    holder.query_drop("DROP TABLE culprit_plan_rows").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_statement_without_a_plan_keeps_the_rest_of_its_progress() {
+    let provider = fixture();
+    let mut admin = LockScene::connect(&provider).await;
+    let version: String = admin.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    for sql in ["DROP TABLE IF EXISTS culprit_live_plan", "CREATE TABLE culprit_live_plan(id INT PRIMARY KEY)"] {
+        admin.query_drop(sql).await.unwrap();
+    }
+    let mut holder = LockScene::connect(&provider).await;
+    for sql in ["BEGIN", "SELECT * FROM culprit_live_plan"] {
+        holder.query_drop(sql).await.unwrap();
+    }
+    let why = if shows_plans(&version) {
+        culprit_model::t!("provider.mysql.progress.no_plan")
+    } else {
+        culprit_model::t!("provider.mysql.progress.no_show_analyze")
+    };
+    let mut waiting = Vec::new();
+    for (sql, words) in [
+        ("ALTER TABLE culprit_live_plan ADD COLUMN value INT", "ALTER TABLE"),
+        ("SELECT * FROM culprit_live_plan", "SELECT"),
+    ] {
+        let mut session = LockScene::connect(&provider).await;
+        let id = session.id();
+        waiting.push(tokio::spawn(async move { session.query_drop(sql).await.unwrap() }));
+        let progress = seen(&provider, id, words, |progress| progress.wait.is_some()).await;
+        assert!(progress.plan.is_none() && progress.elapsed_ms.is_some(), "{sql}");
+        assert!(progress.note.as_deref().unwrap().ends_with(&why), "{sql}: {:?}", progress.note);
+    }
+    holder.query_drop("ROLLBACK").await.unwrap();
+    for session in waiting {
+        session.await.unwrap();
+    }
+    admin.query_drop("DROP TABLE culprit_live_plan").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn mysql_shows_no_plan_of_another_logins_statement_and_the_answer_says_nothing_about_a_password() {
+    let provider = fixture();
+    let mut admin = LockScene::connect(&provider).await;
+    let version: String = admin.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    if !shows_plans(&version) {
+        return;
+    }
+    for sql in [
+        format!("DROP USER IF EXISTS '{READER}'@'%'"),
+        format!("CREATE USER '{READER}'@'%' IDENTIFIED BY '{READER}'"),
+        format!("GRANT PROCESS ON *.* TO '{READER}'@'%'"),
+        format!("GRANT SELECT ON performance_schema.* TO '{READER}'@'%'"),
+        format!("GRANT SELECT ON culprit_smoke.* TO '{READER}'@'%'"),
+    ] {
+        admin.query_drop(sql).await.unwrap();
+    }
+    let spec = ConnectionSpec { user: Some(READER.into()), password: Some(READER.to_owned().into()), ..fixture_spec() };
+    let reader = crate::MysqlProvider::new(&spec).unwrap();
+    let mut session = LockScene::connect(&provider).await;
+    let id = session.id();
+    let working = tokio::spawn(async move { session.query_drop(LONG_SELECT).await });
+    if version.contains("MariaDB") {
+        let progress = seen(&reader, id, "SLEEP", names_the_table).await;
+        assert!(progress.note.is_none() && !progress.nodes.is_empty(), "PROCESS is enough: {:?}", progress.note);
+    } else {
+        let why = culprit_model::t!("provider.mysql.progress.plan_of_another_login");
+        let says_why = |progress: &MysqlProgress| progress.note.as_deref().is_some_and(|note| note.ends_with(&why));
+        let progress = seen(&reader, id, "SLEEP", says_why).await;
+        assert!(progress.plan.is_none() && progress.elapsed_ms.is_some());
+    }
+    end(&provider, id).await;
+    let _ = working.await.unwrap();
+    admin.query_drop(format!("DROP USER '{READER}'@'%'")).await.unwrap();
+}

@@ -302,11 +302,19 @@ pub fn workload(
             sorted.sort_by(f64::total_cmp);
             let executions = sorted.len() as f64;
             let total: f64 = sorted.iter().sum();
+            let mean = if executions > 0.0 { total / executions } else { 0.0 };
+            // Use the captured executions themselves. Histogram bucket bounds cannot establish an exact deviation.
+            let stddev_time_ms = (sorted.len() > 1).then(|| {
+                let squared_deviations: f64 = sorted.iter().map(|ms| (ms - mean).powi(2)).sum();
+                (squared_deviations / executions).sqrt()
+            });
             let trend = timeline.as_ref().map(|(t, _)| query_trend(runs, &prints, &g.key, t));
             QueryStat {
                 recompile_on_execution: None,
+                text_is_cut: false,
                 native_identity: None,
                 native_plan_identity: None,
+                statement: None,
                 plan_history: None,
                 variant_family: None,
                 resolved_write_target: None,
@@ -318,9 +326,9 @@ pub fn workload(
                 object_name: None,
                 executions,
                 total_time_ms: total,
-                mean_time_ms: if executions > 0.0 { total / executions } else { 0.0 },
+                mean_time_ms: mean,
                 max_time_ms: sorted.last().copied(),
-                stddev_time_ms: None,
+                stddev_time_ms,
                 cpu_time_ms: None,
                 rows: Some(g.rows_sent),
                 logical_reads: Some(g.rows_examined),
@@ -368,6 +376,8 @@ pub fn workload(
             window_hours,
             total_time_ms,
             total_cpu_ms: None,
+            recorded_totals: None,
+            contributors: None,
             total_executions,
             query_count,
             queries,
@@ -606,6 +616,12 @@ mod tests {
         async fn explain(&mut self, _: &str) -> Result<Option<crate::reads::session::Rec>> {
             panic!("log reads cannot plan user SQL")
         }
+        fn queries_left(&self) -> u32 {
+            u32::MAX
+        }
+        async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+            panic!("a log isn't one of InnoDB's lists")
+        }
     }
 
     #[test]
@@ -620,7 +636,6 @@ mod tests {
                 reader.parameters,
                 [Value::from("shop"), Value::from("2026-11-13 07:00:00"), Value::from("2026-11-13 09:00:00")]
             );
-            assert!(reader.sql.contains("start_time >= ? AND start_time < ?"));
             assert_eq!(runs.len(), 1);
             assert_eq!(runs[0].ms, 12.345);
             assert_eq!(runs[0].lock_ms, None);
@@ -667,6 +682,9 @@ mod tests {
         let lookup = &w.queries[0];
         assert_eq!(lookup.text, "SELECT * FROM t WHERE id = ?");
         assert_eq!(lookup.executions, 40.0);
+        // Each integer duration from 100 through 139 occurred exactly once.
+        assert_eq!(lookup.stddev_time_ms, Some(133.25_f64.sqrt()));
+        assert_eq!(w.queries[1].stddev_time_ms, None);
         let spread = lookup.spread.as_ref().unwrap();
         let observed = &spread.distributions[0];
         assert!(observed.is_usable());

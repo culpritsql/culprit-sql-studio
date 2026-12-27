@@ -77,6 +77,14 @@ impl WriteRows {
     }
 }
 
+/// How the runs of one measurement ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunEnd {
+    Normal,
+    /// They were cancelled, or they ended with an error.
+    Failed,
+}
+
 /// Counter semantics shared with the app. Optional facts describe support; a particular scan may still lack data. Its
 /// words are message keys, said with [`i18n::t`]; a note's `{engine}` is the server's display name, including product
 /// variants such as MariaDB.

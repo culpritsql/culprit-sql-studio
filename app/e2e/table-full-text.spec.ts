@@ -4,7 +4,7 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setCatalog(page: Page, enabled: boolean | null) {
   await page.evaluate(async ({ path, enabled, words }) => {
-    const { getState, openSchema, setState, setNative } = await import(path) as typeof import("./report-store");
+    const { getState, openSchema, setState, setOwn } = await import(path) as typeof import("./report-store");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
@@ -17,7 +17,7 @@ async function setCatalog(page: Page, enabled: boolean | null) {
         },
       },
     } };
-    setNative(report, { kind: "table_full_text", body: {
+    setOwn(report, { engine: "mssql", report: { kind: "table_full_text", body: {
       title: words["view.table_full_text.title"], summary: "One owned catalog entry",
       source_state: "collected", source_reason: null,
       observed_from: null, observed_until: null, native_rows: null, observed_rows: 1,
@@ -31,7 +31,7 @@ async function setCatalog(page: Page, enabled: boolean | null) {
           value: 0, unit: "text", text: words[enabled ? "view.storage.yes" : "view.storage.no"],
         }],
       }],
-    } });
+    } } });
     setState({ report: { ...current, report } });
     openSchema({ kind: "table", key: `${table.schema}.${table.name}` });
   }, { path: "/e2e/report-store.ts", enabled, words: english });

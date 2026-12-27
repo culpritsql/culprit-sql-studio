@@ -41,10 +41,6 @@ impl<'a> RetainedAccess<'a> {
         move |owner, text| plans.read_retained(text, &owner.id(), |_, _| {})
     }
 
-    pub(crate) fn run(self, builder: &dyn ReportPartsBuilder, snapshot: Snapshot) -> Result<Report> {
-        self.run_with_contributions(builder, snapshot, &Contributions::default())
-    }
-
     pub(crate) fn run_with_contributions(
         self,
         builder: &dyn ReportPartsBuilder,
@@ -65,35 +61,40 @@ mod tests {
         Contributions, DeliveryProblem, Report, ReportInput, ReportPartsBuilder, Result, RetainedAccess, Roster,
         Snapshot,
     };
+    use crate::Finding;
 
     #[test]
-    fn retained_report_builder_consumes_bound_injected_query_store_cases() {
+    fn a_retained_report_judges_the_saved_settings_and_refuses_a_section_of_another_scan() {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-        snapshot
-            .settings
-            .retain(|setting| !setting.name.eq_ignore_ascii_case(culprit_mssql::query_store::settings::ACTUAL_STATE));
-        let origin = culprit_model::SectionProvenance {
+        let state = culprit_mssql::query_store::settings::ACTUAL_STATE;
+        snapshot.settings.retain(|setting| !setting.name.eq_ignore_ascii_case(state));
+        let access = RetainedAccess::resolve(&roster, snapshot.server.engine.clone()).unwrap();
+        let pipeline = crate::analysis::Pipeline::builtin();
+        let stores_off = |snapshot: &Snapshot| {
+            let supplied = Contributions::default();
+            let report = access.run_with_contributions(&pipeline, snapshot.clone(), &supplied).unwrap();
+            assert_eq!(report.evidence.unwrap().input.id, snapshot.id);
+            report.findings.iter().filter(|finding| finding.id == "config:query-store").count()
+        };
+        assert_eq!(stores_off(&snapshot), 0, "nobody knows the state");
+        snapshot.settings.push(culprit_model::catalog::Setting {
+            name: state.into(),
+            value: "OFF".into(),
+            default_value: None,
+            scope: "database".into(),
+        });
+        assert_eq!(stores_off(&snapshot), 1);
+
+        let elsewhere = culprit_model::SectionProvenance {
             engine: snapshot.server.engine.clone(),
-            scan_id: Some(snapshot.id.clone()),
+            scan_id: Some("different-scan".into()),
             database: snapshot.identity.clone(),
             taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at).unwrap(),
         };
-        let contribution = |origin| Contributions {
-            config_cases: Some(culprit_check_kit::Contributed::new(
-                origin,
-                vec![culprit_check_kit::ConfigCase::WorkloadCaptureOff],
-            )),
-            ..Default::default()
-        };
-        let access = RetainedAccess::resolve(&roster, snapshot.server.engine.clone()).unwrap();
-        let pipeline = crate::analysis::Pipeline::builtin();
-        let report = access.run_with_contributions(&pipeline, snapshot.clone(), &contribution(origin.clone())).unwrap();
-        assert_eq!(report.findings.iter().filter(|finding| finding.id == "config:query-store").count(), 1);
-        assert_eq!(report.evidence.unwrap().input.id, snapshot.id);
-
-        let stale = culprit_model::SectionProvenance { scan_id: Some("different-scan".into()), ..origin };
-        let error = access.run_with_contributions(&pipeline, snapshot, &contribution(stale)).unwrap_err();
+        let signals = culprit_check_kit::Contributed::new(elsewhere, Vec::new());
+        let stale = Contributions { dashboard: Some(signals), ..Default::default() };
+        let error = access.run_with_contributions(&pipeline, snapshot, &stale).unwrap_err();
         assert_eq!(
             error.message,
             culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource).message
@@ -121,8 +122,17 @@ mod tests {
         };
 
         let live = config(crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap());
-        let retained = config(replay.run(&pipeline, snapshot.clone()).unwrap());
-        assert_eq!(serde_json::to_value(&retained).unwrap(), serde_json::to_value(&live).unwrap());
+        let retained =
+            config(replay.run_with_contributions(&pipeline, snapshot.clone(), &Contributions::default()).unwrap());
+        let without_case = |findings: &[Finding]| {
+            let mut findings = findings.to_vec();
+            findings.iter_mut().for_each(|finding| finding.facts.case = None);
+            serde_json::to_value(findings).unwrap()
+        };
+        assert_eq!(without_case(&retained), without_case(&live));
+        assert!(live.iter().all(|finding| finding.facts.case.is_some()));
+        // Whoever replays it has the rows for the case.
+        assert!(retained.iter().all(|finding| finding.facts.case.is_none()));
         let disabled = live.iter().find(|finding| finding.id == "config:performance_schema").unwrap();
         assert_eq!(disabled.severity, culprit_model::Severity::High);
         assert_eq!(disabled.facts.cause, Some(culprit_model::finding::FindingCause::StatisticsCapture));
@@ -141,15 +151,29 @@ mod tests {
         settings.state = culprit_model::coverage::SourceState::Unavailable;
         snapshot.settings.clear();
         assert!(config(crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap()).is_empty());
-        assert!(config(replay.run(&pipeline, snapshot).unwrap()).is_empty());
+        assert!(
+            config(replay.run_with_contributions(&pipeline, snapshot, &Contributions::default()).unwrap()).is_empty()
+        );
     }
 
     #[test]
     fn a_host_report_builder_cannot_substitute_a_different_observation() {
         struct ReplaceId(culprit_core::analysis::Pipeline);
         impl ReportPartsBuilder for ReplaceId {
+            fn recorded_statements(
+                &self,
+                owner: culprit_model::Engine,
+            ) -> Option<&'static dyn culprit_check_kit::recorded_statement::RecordedStatements> {
+                self.0.recorded_statements(owner)
+            }
             fn required_capabilities(&self, roster: &Roster) -> std::collections::BTreeSet<culprit_model::Capability> {
                 self.0.required_capabilities(roster)
+            }
+            fn responsible(
+                &self,
+                check: &culprit_model::CheckId,
+            ) -> Result<culprit_protocol::derived_diagnosis::responsibility::Responsibility> {
+                self.0.responsible(check)
             }
             fn build(&self, input: ReportInput<'_>) -> Result<Report> {
                 let mut report = self.0.build(input)?;
@@ -160,7 +184,13 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
         let access = RetainedAccess::resolve(&roster, snapshot.server.engine.clone()).unwrap();
-        let error = access.run(&ReplaceId(culprit_core::analysis::Pipeline::builtin()), snapshot).unwrap_err();
+        let error = access
+            .run_with_contributions(
+                &ReplaceId(culprit_core::analysis::Pipeline::builtin()),
+                snapshot,
+                &Contributions::default(),
+            )
+            .unwrap_err();
         assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 

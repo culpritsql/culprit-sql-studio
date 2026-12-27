@@ -17,4 +17,4 @@ CULPRIT_PG_URL='postgres://postgres:culprit@localhost:55432/demo?sslmode=disable
   cargo run -p culprit-workspace --example postgres_snapshot > fixtures/postgres-demo.json
 ```
 
-`culprit_app` (password `culprit`) is a login without `pg_monitor`, to see how Culprit degrades. Remove everything with `docker rm -f culprit-pg-demo`.
+`culprit_app` (password `culprit`) is a login without `pg_monitor`, to see how Culprit degrades. Remove everything with `docker rm --force --volumes culprit-pg-demo`.

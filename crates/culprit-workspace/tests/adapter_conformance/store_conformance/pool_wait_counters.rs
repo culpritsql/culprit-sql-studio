@@ -1,4 +1,5 @@
 use super::*;
+use culprit_mssql::resources::pool;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::WaitCounterSamples];
@@ -18,10 +19,7 @@ pub async fn pool_wait_current_authority_exact_integer_reset_and_partial_coverag
         assert_eq!(capture.source(), &source);
         assert!(capture.is_read_complete());
         assert_eq!(capture.records().iter().map(|row| row.row().record.clone()).collect::<Vec<_>>(), records);
-        assert_eq!(
-            mssql_pool_current_authority(capture.source()).unwrap(),
-            mssql_pool_current_authority(&source).unwrap()
-        );
+        assert_eq!(pool::recorded_authority(capture.source()).unwrap(), pool::recorded_authority(&source).unwrap());
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }
@@ -41,6 +39,5 @@ pub async fn edited_pool_wait_total_cannot_borrow_the_original_native_row_receip
         .unwrap();
     let mut rows = fixture.rows.clone();
     rows[0][column] = json!("9007199254740994");
-    fixture.replies(vec![rows]);
-    assert!(fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.is_err());
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }

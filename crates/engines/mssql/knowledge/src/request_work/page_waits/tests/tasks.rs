@@ -137,6 +137,7 @@ fn a_look_at_one_waiter_takes_neither_its_parallel_tasks_nor_another_waiter() {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::SameStatement,
         wait: PageWaitRelation::OriginalObserved,
+        waiters: None,
     };
     assert!(page.is_valid() && !result.accepts_observation(&page), "a parallel task of the same request");
     page.task_wait = None;

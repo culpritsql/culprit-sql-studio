@@ -2,9 +2,9 @@
 use super::{
     CollectionDescription, InstanceResourceCase, SourceObservation, TelemetryRecord, instance_resource_evidence,
 };
-use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::ProcessCpuIntervalCase;
 use culprit_core::telemetry::{CapturedOperationalRead, SnapshotDataset};
+use culprit_core::{Observation, telemetry::NativeDataset};
 use culprit_model::NativeIdentity;
 use culprit_model::native_counters::CounterNature;
 use culprit_model::{
@@ -13,12 +13,15 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::resources::instance::report::{
+    ProcessCpuIntervalReport, process_cpu::interval::compare_cpu_originals,
+};
 use culprit_mssql::resources::processor::{
     MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND,
     MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MssqlCpuHistoryPoint,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, DatasetFields, SourcePartition, saved_report::LendsRead};
 
 pub fn process_cpu_interval_evidence(
     case: ProcessCpuIntervalCase,
@@ -56,11 +59,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
     }
     let topology =
         culprit_mssql::resources::processor::Topology::new(capacity.parse().unwrap(), 1, 1, Some(totals)).unwrap();
-    let mut rows = culprit_core::facts::mssql::bind_processor_topology(&topology)
-        .unwrap()
-        .into_iter()
-        .map(TelemetryRecord::Operational)
-        .collect::<Vec<_>>();
+    let mut rows = super::topology_rows(&topology);
     let pool_count = if case == ProcessCpuIntervalCase::ManyPools { 12 } else { 2 };
     for pool in 1..=pool_count {
         let native_id = if later && case == ProcessCpuIntervalCase::Roster && pool == 2 { 3 } else { pool };
@@ -130,7 +129,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
     header.records = rows.len() as u32;
     header.sources = vec![
         StateSourceCoverage::collected(
-            culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
+            culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE.into(),
             u32::try_from(topology.record_count()).unwrap(),
         ),
         StateSourceCoverage::observed(
@@ -154,10 +153,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
     ];
     assert!(source.partition_is_consistent());
     for row in &rows {
-        let TelemetryRecord::Operational(row) = row else { panic!() };
-        assert!(
-            source.accepts_processor_row(culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu, row)
-        );
+        crate::capture_fixtures::assert_saves(&source, row);
     }
     (source, rows)
 }
@@ -192,6 +188,15 @@ pub fn process_cpu_interval_originals(case: ProcessCpuIntervalCase) -> [Captured
         .collect::<Vec<_>>()
         .try_into()
         .unwrap()
+}
+
+/// What SQL Server says about the time between two saved reads of its processors.
+pub fn process_cpu_interval(
+    first: &CapturedOperationalRead,
+    second: &CapturedOperationalRead,
+) -> culprit_model::Result<ProcessCpuIntervalReport> {
+    let processors = DatasetFields::Native(MssqlDataset::ProcessCpu);
+    compare_cpu_originals::<Observation>(&first.lend_read(processors)?, &second.lend_read(processors)?)
 }
 
 /// Run after original export/receipt validation in SDK and both warehouse replay paths.

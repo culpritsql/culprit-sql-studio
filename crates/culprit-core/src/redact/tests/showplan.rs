@@ -112,12 +112,12 @@ fn showplan_masks_element_bodies_and_routes_statement_attributes_through_the_sta
     let raw = r#"<ShowPlanXML><StmtSimple StatementText="CREATE LOGIN private_login WITH DEFAULT_DATABASE = private_db" ParameterizedText="SELECT &#x27;private_token&#x27; FROM private_db.dbo.orders"/><RelOp>SELECT private_user FROM private_host</RelOp><Detail><![CDATA[SELECT private_secret]]></Detail></ShowPlanXML>"#;
     let once = crate::telemetry::plan_in(raw, policy);
     let public = available(&once);
-    assert_eq!(attribute(public, "StmtSimple", "StatementText"), "CREATE LOGIN …");
+    assert_eq!(attribute(public, "StmtSimple", "StatementText"), "CREATE LOGIN private_login …");
     assert_eq!(attribute(public, "StmtSimple", "ParameterizedText"), "SELECT '?' FROM private_db.dbo.orders");
     for tag in ["RelOp", "Detail"] {
         assert_eq!(culprit_mssql_portable::plan::showplan::test_xml_element_text(public, tag).unwrap(), "…");
     }
-    for private in ["private_login", "private_token", "private_user", "private_host", "private_secret"] {
+    for private in ["private_token", "private_user", "private_host", "private_secret"] {
         assert!(!public.contains(private), "{private}: {public}");
     }
     assert_eq!(once, crate::telemetry::plan_in(public, policy));

@@ -81,7 +81,7 @@ mod tests {
         };
         assert!(explain_read(&source, vec![], false).is_ok());
         let error = explain_read(&source, vec![], true).unwrap_err();
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("view.replication.read"));
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("view.replication.read"));
         assert_eq!(
             serde_json::to_string(&error).unwrap(),
             serde_json::to_string(&DeliveryProblem::Integrity.error()).unwrap(),

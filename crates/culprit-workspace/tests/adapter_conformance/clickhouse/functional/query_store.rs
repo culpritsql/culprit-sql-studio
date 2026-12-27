@@ -7,7 +7,10 @@ use crate::{
         interval_reads::{IntervalCase, IntervalRead, cases, requested, unidentified},
     },
 };
-use culprit_evidence::analytical::query_helpers::{QueryHelperAssets, QueryHelperBinding, QueryHelperPolicy};
+use culprit_evidence::analytical::{
+    query_helpers::{QueryHelperAssets, QueryHelperBinding, QueryHelperPolicy},
+    read_store::AnalyticalReadStore,
+};
 use culprit_protocol::{PublishedResourceWindow, TelemetryStream};
 
 async fn deliver(server: &Server, catalog: &SchemaCatalog, read: IntervalRead) -> CommittedRange {
@@ -38,6 +41,7 @@ async fn install(server: &Server, catalog: &SchemaCatalog, read: &IntervalRead, 
         analyzer: output.description.analyzer.clone(),
         rules_version: output.description.rules_version.clone(),
         history_from: "2019-01-01T00:00:00Z".into(),
+        regression_checks: culprit_core::analysis::regression_checks(),
     };
     let records = output.into_records().collect();
     let recovery = Recovery::capture_as(server.client.destination(), catalog.digest(), source, records, capture);
@@ -155,6 +159,9 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
     let recovery = Recovery::capture_as(server.client.destination(), catalog.digest(), source, records, capture);
     let diagnosis = Scenario::new(&server, recovery).await;
     diagnosis.complete().await;
+    for read in polls_and_catalogs(&cases[0].reads[0].source.target) {
+        deliver(&server, &catalog, read).await;
+    }
     for read in cases.into_iter().flat_map(|case| case.reads) {
         deliver(&server, &catalog, read).await;
     }
@@ -175,11 +182,12 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
         database: Some(database),
         clock: PublishedResourceClock::NativeWindowCandidates,
         content: PublishedResourceContent::QueryHistory,
+        rules: culprit_evidence::analytical::test_support::reader_rules(),
     };
     let contract = &range.manifest().contract;
     let count = async || {
-        let (count, _) = reader.unanalyzed_intervals(contract, &request, EvidenceReadBudget::default()).await.unwrap();
-        count
+        let (arrival, _) = reader.window_arrival(contract, &request, EvidenceReadBudget::default()).await.unwrap();
+        arrival.unanalyzed_intervals
     };
     assert_eq!(count().await, 9, "every interval with a published read, whatever its reads disagree on");
     // Without the table's name, WHERE reads the replaced RangeId and finds no row to copy.
@@ -188,6 +196,72 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
         range.manifest().range_id
     ));
     assert_eq!(count().await, 8, "an analysis of one read covers the interval");
+    answers_like_the_double(&server, &catalog, contract, &request).await;
+}
+
+/// The same poll with and without rows and twice at one time, and catalogs of two kinds.
+fn polls_and_catalogs(target: &culprit_protocol::CollectionTarget) -> Vec<IntervalRead> {
+    use crate::capture_fixtures::window_parts::{look, no_tables, settings};
+    let polls = [true, false, true].map(|saw| look(target.clone(), "running-statements", "2020-01-01T10:00:00Z", saw));
+    let read = ["2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z"];
+    let captures = polls.into_iter().chain([settings(target.clone(), read), no_tables(target.clone(), read)]);
+    let read = |(number, (source, records)): (usize, (CollectionDescription, Vec<_>))| {
+        let revision = culprit_model::CaptureRevision {
+            outbox_id: "polls".into(),
+            owner_epoch: "1".into(),
+            sequence: (number + 1).to_string(),
+        };
+        let observation_id = format!("read-of-its-own-{number}");
+        let capture = culprit_model::CaptureIdentity { observation_id, revision: Some(revision) };
+        IntervalRead { source, records, capture, published: true, loses_a_row: false }
+    };
+    captures.enumerate().map(read).collect()
+}
+
+/// The other tests of the read ask a warehouse in memory, so that one has to answer like this one.
+async fn answers_like_the_double(
+    server: &Server,
+    catalog: &SchemaCatalog,
+    contract: &culprit_evidence::delivery::contract::Contract,
+    request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
+) {
+    use culprit_evidence::analytical::evidence::WindowPartsQuery;
+    let schema = catalog.publication();
+    let columns = schema.verification_columns();
+    let columns: Vec<_> = columns.iter().map(|column| (column.name.as_str(), column.kind.as_str())).collect();
+    let published = format!(
+        "SELECT {} FROM CulpritPublishedRangesV1 WHERE DatabaseSelector={{database:String}}",
+        schema.verification_projection()
+    );
+    let database = request.database.as_ref().unwrap().key().to_owned();
+    let rows = server.values(published, BTreeMap::from([("database".into(), database)]), &columns).await;
+    let published: Vec<_> = rows.iter().map(|row| schema.logical_values(row).unwrap()).collect();
+    let store = culprit_store_clickhouse::evidence::ClickHouseReadStore::new(server.client.clone()).unwrap();
+    let ask = async || store.window_arrival(contract, request, 1024 * 1024).await.unwrap();
+    let history = |answer: &culprit_evidence::analytical::read_store::AnalyticalReadPage| {
+        serde_json::from_str::<Vec<String>>(answer.rows[0][3].as_str().unwrap()).unwrap()
+    };
+    let this_year = chrono::Utc::now().format(",\"%Y-").to_string();
+    let arrived = history(&ask().await);
+    assert!(!arrived.is_empty() && arrived.iter().all(|interval| interval.contains(&this_year)), "{arrived:?}");
+    // As the guide leaves rows that were there before the column: for them the time of collection counts.
+    server.execute("ALTER TABLE CulpritPublishedRangesV1 UPDATE ArrivedAt=toDateTime64(0,9,'UTC') WHERE 1 SETTINGS mutations_sync=2");
+    let answer = ask().await;
+    assert!(!published.is_empty() && answer.rows[0][1].as_u64().is_some_and(|captures| captures > 0));
+    let double = culprit_evidence::analytical::test_support::window_arrival(&published, request);
+    assert_eq!(answer.rows, double.rows);
+    let instant = |at: &str| culprit_model::UtcInstant::parse(at).unwrap();
+    // Before anything was collected, between two reads of the archive, and long after all of them.
+    for (moments, catalogs) in
+        [(vec!["2020-01-01T11:00:00Z"], 0), (vec!["2020-01-01T11:00:00Z", "2029-01-01T00:00:00Z"], 1)]
+    {
+        let catalogs_as_of = moments.iter().map(|at| instant(at)).collect();
+        let asked = WindowPartsQuery { window: request.clone(), catalogs_as_of };
+        let named = store.window_parts(contract, &asked, 1024 * 1024).await.unwrap();
+        assert!(named.rows.len() >= 3 + catalogs, "polls and catalogs: {:?}", named.rows);
+        let double = culprit_evidence::analytical::test_support::window_parts(&published, &asked);
+        assert_eq!(named.rows, double.rows, "{moments:?}");
+    }
 }
 
 /// Five databases, each with 320 runtime and 320 wait rows an hour and six reads of every interval, for 14 days.
@@ -264,30 +338,40 @@ async fn a_long_window_counts_one_read_per_interval_and_prints_its_cost() {
         ];
         let answer = server.send(&format!("{} FORMAT TSV", example(&assets, "query-store-executions")), &settings, 300);
         assert_eq!(answer.trim(), format!("{}\t{hours}\t0\t0\t0\t0", hours * ROWS * per_row), "{name}");
-        let logged = format!(
-            "SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage),ProfileEvents['SelectQueriesWithSubqueries'] FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' FORMAT TSV"
-        );
-        // The server answers first and writes its log afterwards.
-        let mut cost = String::new();
-        for _ in 0..40 {
-            server.execute("SYSTEM FLUSH LOGS");
-            cost = server.send(&logged, &[], 30);
-            if !cost.is_empty() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        }
-        let cost = cost.trim().split('\t').collect::<Vec<_>>();
-        let [duration, rows, bytes, memory, subqueries] = cost.as_slice() else {
-            panic!("the query log lacks {query_id}")
-        };
-        println!("Query Store executions of {name}: {duration} ms, {rows} rows and {bytes} read, {memory} of memory");
-        // Every use of a view or a named subquery is planned again. With 17,000 of them, planning alone took 30 seconds
-        // on a small server. The number is the same on any machine.
-        let subqueries = subqueries.parse::<u64>().unwrap();
-        assert!(
-            (1..=1_500).contains(&subqueries),
-            "{name}: {subqueries} subqueries, so a view asks for another too often"
-        );
+        assert_planned_at_most(&server, &query_id, 1_500).await;
     }
+    // Somebody looks at these two all the time. The server counted 563 and 727 when these limits were set, and 2,203 and
+    // 1,919 while the status still planned everything twice. That is its own counter, which is several times higher than
+    // the number of selects in the text of the views.
+    for (name, limit) in [("status", 580), ("fleet-summary", 750)] {
+        let query_id = format!("cost-of-{name}");
+        server.send(&format!("{} FORMAT TSV", example(&assets, name)), &[("query_id", query_id.as_str())], 300);
+        assert_planned_at_most(&server, &query_id, limit).await;
+    }
+}
+
+/// Every use of a view or a named subquery is planned again. With 17,000 of them, planning alone took 30 seconds on a
+/// small server. The number is the same on any machine.
+async fn assert_planned_at_most(server: &Server, query_id: &str, limit: u64) {
+    let logged = format!(
+        "SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage),ProfileEvents['SelectQueriesWithSubqueries'] FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' ORDER BY event_time_microseconds DESC LIMIT 1 FORMAT TSV"
+    );
+    // The server answers first and writes its log afterwards.
+    let mut cost = String::new();
+    for _ in 0..40 {
+        server.execute("SYSTEM FLUSH LOGS");
+        cost = server.send(&logged, &[], 30);
+        if !cost.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    let cost = cost.trim().split('\t').collect::<Vec<_>>();
+    let [duration, rows, bytes, memory, subqueries] = cost.as_slice() else { panic!("the query log lacks {query_id}") };
+    println!("{query_id}: {duration} ms, {rows} rows and {bytes} read, {memory} of memory, {subqueries} subqueries");
+    let subqueries = subqueries.parse::<u64>().unwrap();
+    assert!(
+        (1..=limit).contains(&subqueries),
+        "{query_id}: {subqueries} subqueries, so a view asks for another too often"
+    );
 }

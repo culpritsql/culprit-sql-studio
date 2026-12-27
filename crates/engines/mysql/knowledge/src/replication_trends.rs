@@ -1,9 +1,15 @@
 //! Native replication gauges and their original measurement bindings.
 use crate::{capture_dataset::MysqlCaptureDataset, resource_discovery::InstanceRead};
+use culprit_check_kit::{
+    incident_limit::IncidentLimit,
+    replication::{ChannelMeasurement, OwnGauge},
+};
 use culprit_model::Counter;
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
 use culprit_protocol::DatasetFields;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::replication_pressure::{ReplicationGaugeSample, ReplicationMeasurement};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
     StateSnapshotDescription,
@@ -12,10 +18,12 @@ use culprit_protocol::{
 use crate::{
     galera::{MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{
-        MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
+        GroupMemberName, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
+        MysqlGroupStatistics,
     },
     incidents::{self, GaleraFailure, GroupMemberFailure},
     member_history::{self, ReplicationMemberReading},
+    member_loss::ListedMember,
 };
 
 pub const CHANNEL_CAPTURE: &str = "mysql-replication-channels";
@@ -48,36 +56,33 @@ pub enum MysqlReplicationGauge {
     GaleraSendQueue,
 }
 
-impl MysqlReplicationGauge {
-    pub fn incident_family(self) -> incidents::MysqlIncidentFamily {
-        match self {
-            Self::ChannelLag => incidents::MysqlIncidentFamily::Channels,
-            Self::CertificationQueue | Self::ApplierQueue => incidents::MysqlIncidentFamily::Group,
-            Self::GaleraReceiveQueue | Self::GaleraSendQueue => incidents::MysqlIncidentFamily::Galera,
+impl ReplicationMeasurement for MysqlReplicationGauge {
+    fn accepts_identity(self, key: &NativeRecordIdentity) -> bool {
+        match (self, key) {
+            (Self::ChannelLag, NativeRecordIdentity::Replication { source, .. }) => source == CHANNEL_SOURCE,
+            (Self::CertificationQueue | Self::ApplierQueue, NativeRecordIdentity::Operational { source, .. }) => {
+                source == MYSQL_GROUP_STATISTICS_SOURCE
+            }
+            (Self::GaleraReceiveQueue | Self::GaleraSendQueue, NativeRecordIdentity::Operational { source, .. }) => {
+                source == MARIADB_GALERA_SOURCE
+            }
+            _ => false,
         }
     }
 
     /// The default channel has an explicitly empty name.
-    pub fn accepts_empty_subject(self) -> bool {
+    fn accepts_empty_subject(self) -> bool {
         self == Self::ChannelLag
     }
 
-    pub fn minimum_growth(self) -> u64 {
+    fn minimum_growth(self) -> u64 {
         match self {
             Self::ChannelLag => 30,
             Self::CertificationQueue | Self::ApplierQueue | Self::GaleraReceiveQueue | Self::GaleraSendQueue => 100,
         }
     }
 
-    pub fn verification(self) -> Message {
-        match self {
-            Self::ChannelLag => culprit_model::message!("incident.trend.channel.verify"),
-            Self::CertificationQueue | Self::ApplierQueue => culprit_model::message!("incident.trend.group.verify"),
-            Self::GaleraReceiveQueue | Self::GaleraSendQueue => culprit_model::message!("incident.trend.galera.verify"),
-        }
-    }
-
-    pub fn change(self, subject: &str, before: u64, after: u64) -> Message {
+    fn change(self, subject: &str, before: u64, after: u64) -> Message {
         let before = self.typed_value(before);
         let after = self.typed_value(after);
         match self {
@@ -104,7 +109,48 @@ impl MysqlReplicationGauge {
         }
     }
 
-    pub fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
+    fn verification(self) -> Message {
+        match self {
+            Self::ChannelLag => culprit_model::message!("incident.trend.channel.verify"),
+            Self::CertificationQueue | Self::ApplierQueue => culprit_model::message!("incident.trend.group.verify"),
+            Self::GaleraReceiveQueue | Self::GaleraSendQueue => culprit_model::message!("incident.trend.galera.verify"),
+        }
+    }
+
+    /// Who or what can hold up the replica, and what shows that.
+    fn responsible(self) -> Responsibility {
+        match self {
+            Self::ChannelLag
+            | Self::CertificationQueue
+            | Self::ApplierQueue
+            | Self::GaleraReceiveQueue
+            | Self::GaleraSendQueue => culprit_check_kit::who::REPLICA,
+        }
+    }
+}
+
+impl OwnGauge for MysqlReplicationGauge {
+    type Family = incidents::MysqlIncidentFamily;
+
+    fn incident_family(self) -> incidents::MysqlIncidentFamily {
+        match self {
+            Self::ChannelLag => incidents::MysqlIncidentFamily::Channels,
+            Self::CertificationQueue | Self::ApplierQueue => incidents::MysqlIncidentFamily::Group,
+            Self::GaleraReceiveQueue | Self::GaleraSendQueue => incidents::MysqlIncidentFamily::Galera,
+        }
+    }
+
+    fn incident_limit(self) -> IncidentLimit {
+        match self {
+            Self::ChannelLag
+            | Self::CertificationQueue
+            | Self::ApplierQueue
+            | Self::GaleraReceiveQueue
+            | Self::GaleraSendQueue => IncidentLimit::Decided("it grew in three reads in a row"),
+        }
+    }
+
+    fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
         match self {
             Self::ChannelLag => culprit_model::i18n::MessageValue::Duration(value as f64 * 1000.),
             Self::CertificationQueue | Self::ApplierQueue | Self::GaleraReceiveQueue | Self::GaleraSendQueue => {
@@ -113,31 +159,18 @@ impl MysqlReplicationGauge {
         }
     }
 
-    pub fn accepts_identity(self, key: &NativeRecordIdentity) -> bool {
-        match (self, key) {
-            (Self::ChannelLag, NativeRecordIdentity::Replication { source, .. }) => source == CHANNEL_SOURCE,
-            (Self::CertificationQueue | Self::ApplierQueue, NativeRecordIdentity::Operational { source, .. }) => {
-                source == MYSQL_GROUP_STATISTICS_SOURCE
-            }
-            (Self::GaleraReceiveQueue | Self::GaleraSendQueue, NativeRecordIdentity::Operational { source, .. }) => {
-                source == MARIADB_GALERA_SOURCE
-            }
-            _ => false,
+    fn of_channel(measurement: &ChannelMeasurement) -> Option<(Self, u64)> {
+        match *measurement {
+            ChannelMeasurement::LagSeconds(seconds) => Some((Self::ChannelLag, seconds)),
+            ChannelMeasurement::RetainedWalBytes(_) | ChannelMeasurement::SenderReplayBytes(_) => None,
         }
     }
 }
 
-pub struct GaugeSample {
-    pub binding: NativeIdentity,
-    pub gauge: MysqlReplicationGauge,
-    pub subject: String,
-    pub value: u64,
-}
+pub type GaugeSample = ReplicationGaugeSample<MysqlReplicationGauge>;
 
-impl GaugeSample {
-    fn new(gauge: MysqlReplicationGauge, binding: &NativeIdentity, subject: &str, value: u64) -> Self {
-        Self { gauge, binding: binding.clone(), subject: subject.into(), value }
-    }
+fn sample(gauge: MysqlReplicationGauge, binding: &NativeIdentity, subject: &str, value: u64) -> GaugeSample {
+    GaugeSample { gauge, binding: binding.clone(), subject: subject.into(), value }
 }
 
 fn group_gauges(stats: &MysqlGroupStatistics) -> Vec<GaugeSample> {
@@ -174,10 +207,7 @@ fn gauges(
     subject: &str,
     counters: [(MysqlReplicationGauge, Option<Counter>); 2],
 ) -> Vec<GaugeSample> {
-    counters
-        .into_iter()
-        .filter_map(|(gauge, value)| Some(GaugeSample::new(gauge, binding, subject, value?.get())))
-        .collect()
+    counters.into_iter().filter_map(|(gauge, value)| Some(sample(gauge, binding, subject, value?.get()))).collect()
 }
 
 pub(crate) fn galera_member(point: &MariadbGaleraPoint) -> Option<(&str, &str)> {
@@ -202,12 +232,22 @@ pub struct RecordedReplicationMember<'a> {
 }
 
 enum ReplicationMemberPoint<'a> {
-    Group { point: &'a MysqlGroupReplicationPoint, local_statistics: bool },
+    /// `is_own` says that it's the server that the capture was read on.
+    Group {
+        point: &'a MysqlGroupReplicationPoint,
+        is_own: bool,
+        members: Option<u32>,
+    },
     Galera(&'a MariadbGaleraPoint),
 }
 
-pub enum ReplicationMemberFailure<'a> {
-    Group { member: &'a str, failure: GroupMemberFailure },
+pub enum ReplicationMemberFailure {
+    /// `members` is how many the whole list has, with this one. `None` if the read doesn't have all of it.
+    Group {
+        member: GroupMemberName,
+        failure: GroupMemberFailure,
+        members: Option<u32>,
+    },
     Galera(GaleraFailure),
 }
 
@@ -264,6 +304,14 @@ impl ReplicationCaptureScope<'_> {
             && point.fits_capture(metadata, &context.observed_from, &context.observed_until)
     }
 
+    /// How many members the group has, whatever their state is. A server that left its group only lists itself, and
+    /// that says nothing about the group.
+    fn listed_members(&self) -> Option<u32> {
+        let Self::Group(_, coverage) = self else { return None };
+        let list = coverage.iter().find(|read| read.source == crate::group_replication::MYSQL_GROUP_MEMBERS_SOURCE)?;
+        (list.fully_observed() && list.records > 1).then_some(list.records)
+    }
+
     pub fn accepts_galera_point(&self, context: &NativeReadContext, point: &MariadbGaleraPoint) -> bool {
         let Self::Galera(metadata, coverage) = self else { return false };
         point.matches_capture(context, metadata, coverage)
@@ -279,10 +327,10 @@ impl ReplicationCaptureScope<'_> {
         (point.source() == source && self.accepts_group_point(context, point)).then(|| RecordedReplicationMember {
             point: ReplicationMemberPoint::Group {
                 point,
-                local_statistics: matches!((&context.target, point),
-                        (CollectionTarget::Shared(observer), MysqlGroupReplicationPoint::Statistics(stats))
-                            if observer.native.id == stats.member_id
-                                && observer.namespace.qualifiers.get("server_uuid") == Some(&stats.member_id)),
+                is_own: matches!(&context.target, CollectionTarget::Shared(observer)
+                    if observer.native.id == point.member_id()
+                        && observer.namespace.qualifiers.get("server_uuid") == Some(&observer.native.id)),
+                members: self.listed_members(),
             },
             canonical_key: point.key().as_deref().is_ok_and(|expected| key == expected),
         })
@@ -323,22 +371,35 @@ impl<'a> RecordedReplicationMember<'a> {
         match self.point {
             ReplicationMemberPoint::Group {
                 point: MysqlGroupReplicationPoint::Statistics(stats),
-                local_statistics: true,
+                is_own: true,
+                ..
             } => member_history::group_reading(stats, reference),
             ReplicationMemberPoint::Galera(point) => member_history::galera_reading(point, reference),
             ReplicationMemberPoint::Group { .. } => None,
         }
     }
 
-    pub fn failure(&self) -> Option<ReplicationMemberFailure<'a>> {
+    /// The member in the list of its group.
+    pub fn listed(&self, reference: &DiagnosticEvidenceRef) -> Option<ListedMember> {
+        let ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), is_own, members } =
+            self.point
+        else {
+            return None;
+        };
+        let row = || ListedMember { reference: reference.clone(), member: (**member).clone(), is_own, members };
+        self.canonical_key.then(row)
+    }
+
+    pub fn failure(&self) -> Option<ReplicationMemberFailure> {
         if !self.canonical_key {
             return None;
         }
         match self.point {
-            ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), .. } => {
+            ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), members, .. } => {
                 Some(ReplicationMemberFailure::Group {
-                    member: &member.member_id,
+                    member: member.name(),
                     failure: incidents::group_failure(member)?,
+                    members,
                 })
             }
             ReplicationMemberPoint::Galera(point) => {
@@ -448,9 +509,11 @@ pub fn channel_lag(data: &impl ChannelMeasurements) -> Option<GaugeSample> {
         binding = binding.qualified("uuid", uuid);
     }
     let lag = data.gauge("lag-seconds", ChannelUnit::Seconds, &["seconds_behind_source", "seconds_behind_master"])?;
-    Some(GaugeSample::new(MysqlReplicationGauge::ChannelLag, &binding, channel, lag))
+    Some(sample(MysqlReplicationGauge::ChannelLag, &binding, channel, lag))
 }
 
+#[cfg(test)]
+pub(crate) mod capture_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

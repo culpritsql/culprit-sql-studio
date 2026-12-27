@@ -1,6 +1,6 @@
 //! Desktop polling uses the same live projection as the CLI, without reading another window's report.
 use async_trait::async_trait;
-use culprit_core::{LiveState, Report, SnapshotDraft as Snapshot};
+use culprit_core::{ListedLocks, LiveState, Report, SnapshotDraft as Snapshot};
 use culprit_model::reports::dashboard::{Dashboard, TileKey, TileStatus};
 use culprit_model::{
     AuthKind, EngineId, ServerInfo,
@@ -23,7 +23,8 @@ const REPLAY_DATABASE: &str = "demo";
 struct Reader {
     reads: Arc<AtomicUsize>,
     response: Result<LiveState>,
-    locks: Vec<culprit_core::LockWait>,
+    locks: Result<ListedLocks>,
+    lists: Arc<AtomicUsize>,
 }
 
 #[async_trait]
@@ -40,8 +41,9 @@ impl ProviderReads for Reader {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("a live refresh must not scan"))
     }
-    async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
-        Ok(self.locks.clone())
+    async fn lock_waits(&self) -> Result<ListedLocks> {
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        self.locks.clone()
     }
 }
 
@@ -101,6 +103,8 @@ struct Fixture {
     home: std::path::PathBuf,
     reads: Arc<AtomicUsize>,
     factories: Arc<AtomicUsize>,
+    /// How often somebody asked for the list of locks.
+    lists: Arc<AtomicUsize>,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -109,19 +113,20 @@ impl Drop for Fixture {
 }
 
 fn fixture(tag: &str, response: Result<LiveState>) -> Fixture {
-    fixture_in(tag, response, Vec::new(), culprit_portable_roster::builtin_roster())
+    fixture_in(tag, response, Ok(ListedLocks::without_cost(Vec::new())), culprit_portable_roster::builtin_roster())
 }
 
 fn fixture_in(
     tag: &str,
     response: Result<LiveState>,
-    locks: Vec<culprit_core::LockWait>,
+    locks: Result<ListedLocks>,
     roster: culprit_model::Roster,
 ) -> Fixture {
     let home = std::env::temp_dir().join(format!("culprit-dashboard-{tag}-{}", std::process::id()));
     let reads = Arc::new(AtomicUsize::new(0));
     let factories = Arc::new(AtomicUsize::new(0));
-    let reader = Reader { reads: reads.clone(), response, locks };
+    let lists = Arc::new(AtomicUsize::new(0));
+    let reader = Reader { reads: reads.clone(), response, locks, lists: lists.clone() };
     let ws = Workspace::open_in(&home, Arc::new(roster))
         .with_provider(
             engine_ids::POSTGRES,
@@ -152,7 +157,7 @@ fn fixture_in(
     report.snapshot.id = CHOSEN_REPORT.into();
     report.snapshot.connection = "replayed".into();
     culprit_workspace::reports::save(&ws.reports().directory("replayed").unwrap(), &report).unwrap();
-    Fixture { ws, home, reads, factories }
+    Fixture { ws, home, reads, factories, lists }
 }
 
 #[tokio::test]
@@ -221,7 +226,12 @@ async fn a_foreign_nested_blocking_target_refuses_the_live_slot_under_both_roste
         ("full", culprit_portable_roster::builtin_roster()),
         ("narrow", culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
     ] {
-        let f = fixture_in(tag, Ok(with_nested_target(engine_ids::MSSQL)), Vec::new(), roster);
+        let f = fixture_in(
+            tag,
+            Ok(with_nested_target(engine_ids::MSSQL)),
+            Ok(ListedLocks::without_cost(Vec::new())),
+            roster,
+        );
         let (before, binding) =
             f.ws.execution()
                 .select_dashboard("replayed", culprit_workspace::ReportTarget::Exact(CHOSEN_REPORT))
@@ -239,22 +249,78 @@ async fn a_foreign_nested_blocking_target_refuses_the_live_slot_under_both_roste
 }
 
 #[tokio::test]
+async fn a_view_keeps_its_sessions_and_who_blocks_whom_if_nobody_can_name_the_locks() {
+    let late = "Culprit's question about the locks of these sessions ran out of time.";
+    let refused = "Lock details were unavailable: Permission denied";
+    for (tag, error, says) in [
+        ("late-locks", culprit_protocol::CollectionStop::TimedOut.error(), late),
+        ("refused-locks", Error::new(ErrorCode::PermissionDenied, "the server's own words"), refused),
+    ] {
+        let mut live = recorded();
+        (live.blocking, live.notes) = (None, Vec::new());
+        let sessions = live.sessions.len();
+        let f = fixture_in(tag, Ok(live), Err(error), culprit_portable_roster::builtin_roster());
+        let seen = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap().into_live();
+        assert_eq!(seen.sessions.len(), sessions);
+        assert!(!seen.blocking.as_ref().unwrap().chains.is_empty());
+        assert_eq!(seen.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>(), [says]);
+    }
+}
+
+#[tokio::test]
+async fn an_expensive_list_of_locks_stays_in_view_with_its_time_and_a_cheap_one_is_read_again() {
+    for (tag, cpu_ms, lists) in [("expensive-locks", 400, 1), ("cheap-locks", 0, 2)] {
+        let mut live = recorded();
+        (live.blocking, live.notes) = (None, Vec::new());
+        for session in live.sessions.iter_mut().filter(|session| session.blocked_by.is_some()) {
+            session.wait_ms = Some(60_000.0);
+        }
+        let waiting = live.sessions.iter().find(|session| session.blocked_by.is_some()).unwrap();
+        let object = Some("shop.orders".to_owned());
+        let lock = culprit_core::LockWait { session: waiting.id.clone(), object, ..Default::default() };
+        let cost = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(cpu_ms), ..Default::default() };
+        let locks = Ok(ListedLocks { waits: vec![lock], cost });
+        let f = fixture_in(tag, Ok(live), locks, culprit_portable_roster::builtin_roster());
+        let connections = f.ws.connections();
+        let connection = connections.select("replayed").unwrap();
+        let first = f.ws.execution().live(&connection).await.unwrap().into_live();
+        let second = f.ws.execution().live(&connection).await.unwrap().into_live();
+        assert_eq!(f.lists.load(Ordering::SeqCst), lists, "{tag}");
+        assert!(first.notes.is_empty() && first.blocking.is_some());
+        let (now, before) = (second.blocking.as_ref().unwrap(), first.blocking.as_ref().unwrap());
+        assert_eq!(now.chains, before.chains, "the same waits, with the same lock");
+        assert_eq!(second.finished.blocking_incomplete, first.finished.blocking_incomplete, "nobody is missing");
+        assert_eq!(second.all_notes().count(), 2 - lists);
+        assert!(second.all_notes().all(|note| {
+            note.as_str().contains("the list of locks is expensive for this server. Culprit reads the next one in ")
+        }));
+        let asked = f.ws.execution().live_now(&connection).await.unwrap().into_live();
+        assert_eq!(f.lists.load(Ordering::SeqCst), lists + 1, "somebody asked for it");
+        assert_eq!(asked.all_notes().count(), 0);
+    }
+}
+
+#[tokio::test]
 async fn a_foreign_native_lock_is_refused_before_fallback_blocking_analysis() {
     let mut live = recorded();
     live.blocking = None;
     let waiting = live.sessions.iter().find(|session| session.blocked_by.is_some()).unwrap();
     let lock = culprit_core::LockWait {
         session: waiting.id.clone(),
-        native: Some(Box::new(culprit_core::blocking::NativeLockEvidence::MssqlBlockingSession(Box::new(
-            culprit_mssql::activity::locks::MssqlBlockingSessionPoint {
-                observed_at: "2020-01-01T12:00:00Z".into(),
-                waiter: actor(&waiting.id),
-                owners: Vec::new(),
-            },
-        )))),
+        native: Some(Box::new(
+            culprit_mssql::activity::locks::MssqlActivityLock::BlockingSession(Box::new(
+                culprit_mssql::activity::locks::MssqlBlockingSessionPoint {
+                    observed_at: "2020-01-01T12:00:00Z".into(),
+                    waiter: actor(&waiting.id),
+                    owners: Vec::new(),
+                },
+            ))
+            .into(),
+        )),
         ..Default::default()
     };
-    let f = fixture_in("fallback-lock", Ok(live), vec![lock], culprit_portable_roster::builtin_roster());
+    let locks = ListedLocks::without_cost(vec![lock]);
+    let f = fixture_in("fallback-lock", Ok(live), Ok(locks), culprit_portable_roster::builtin_roster());
     let error = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
@@ -266,6 +332,8 @@ async fn a_production_blocking_subtree_preserves_context_and_clears_its_action_t
     let f = fixture("production-blocking", Ok(live.clone()));
     f.ws.connections().set_environment("replayed", culprit_model::Environment::Production).unwrap();
     nested_session(&mut live).action_target = None;
+    live.finish_read(crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).spec());
+    assert!(live.blocking.as_ref().unwrap().chains.iter().all(|chain| chain.case.is_some()));
     let reply = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap().into_live();
     assert_eq!(reply.blocking, live.blocking);
 }

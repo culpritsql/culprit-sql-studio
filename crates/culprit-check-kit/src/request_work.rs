@@ -1,7 +1,18 @@
 //! Presentation supplied by a native owner after qualifying request-work evidence.
 
 use culprit_model::i18n::{Message, ReportText};
-use culprit_model::{Metric, format};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, format};
+
+/// How an engine follows a running request. Each engine that can do it does it in one way, so the engine of a capture
+/// says which way that was.
+pub trait OwnRequestWork: Sized {
+    /// The source that its reads name. An empty or partial read has no row that could say whose it is.
+    fn request_source() -> &'static str;
+    /// Whether this is the statement that the engine would read for this request, found in this way.
+    fn identifies_request(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool;
+    /// How to read what was found. It says what an empty read means, too.
+    fn request_guidance(rows: &[&Self]) -> RequestWorkGuidance;
+}
 
 /// Native details belong to the same point that supplied the request and its measurement clock.
 pub trait ExplainRequestWork {

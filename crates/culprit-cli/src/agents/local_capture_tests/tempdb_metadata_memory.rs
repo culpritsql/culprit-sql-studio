@@ -1,6 +1,5 @@
 use super::*;
 use culprit_model::coverage::StateSourceCoverage;
-use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::TempdbMetadataMemoryCase;
 use culprit_workspace::fixture_admission::recorded::tempdb_metadata_memory_evidence;
 
@@ -22,14 +21,9 @@ async fn metadata_local_action_preserves_disabled_unknown_and_partial_native_evi
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
-            )),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::TempdbMetadataMemory))
+                .await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["analysis"], "tempdb_metadata_memory");
         assert_eq!(value["historical_context"], true);
@@ -80,15 +74,9 @@ async fn metadata_local_action_preserves_disabled_unknown_and_partial_native_evi
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert_eq!(
-            analyze(
-                &server,
-                &fixture.manifest.capture.observation_id,
-                LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory
-                ))
-            )
-            .await
-            .1,
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::TempdbMetadataMemory))
+                .await
+                .1,
             value
         );
     }
@@ -111,19 +99,17 @@ async fn metadata_local_action_caps_five_consumers_without_changing_native_count
     rows.push(records[2].clone());
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = rows.len() as u32;
-    header.sources[0] = StateSourceCoverage::observed(culprit_core::source_id::TEMPDB_METADATA_MEMORY.into(), 8, true);
+    header.sources[0] = StateSourceCoverage::observed(
+        culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id.into(),
+        8,
+        true,
+    );
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
     drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
-    let (error, value) = analyze(
-        &server,
-        &fixture.manifest.capture.observation_id,
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
-        )),
-    )
-    .await;
+    let (error, value) =
+        analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::TempdbMetadataMemory)).await;
     assert!(!error, "{value}");
     let report = &value["tempdb_metadata_memory"];
     assert_eq!(value["native_rows"], 9, "the full original also retains its independent native counter");

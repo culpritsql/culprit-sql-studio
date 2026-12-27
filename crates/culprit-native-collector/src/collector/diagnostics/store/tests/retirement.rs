@@ -117,7 +117,7 @@ impl Fixture {
     fn expect_analysis(&mut self) {
         let analyzer = ComponentVersion { component: "checks".into(), version: Some("1".into()), revision: None };
         let registration = SynthesisRegistration::new(analyzer, "rules", None).unwrap();
-        self.files.register_synthesis(&registration).unwrap();
+        self.files.register_synthesis(&registration, |_| Ok(())).unwrap();
     }
     fn analysis_ended(&mut self, committed: &CommittedRange) {
         let id = committed.manifest().capture.observation_id.clone();
@@ -125,7 +125,7 @@ impl Fixture {
             .journal
             .with_accounted_tx(|tx| {
                 let expected = queue::registration(tx)?.unwrap();
-                let job = queue::next::<()>(tx, &expected, |_| Ok(()))?.unwrap();
+                let job = queue::next::<()>(tx, &expected, &[], |_| Ok(()))?.unwrap();
                 assert_eq!(job.primary.capture.observation_id, id, "the oldest analysis runs first");
                 queue::failed(tx, &job, culprit_model::ErrorCode::Internal)
             })
@@ -160,12 +160,12 @@ async fn the_original_of_an_incident_stays_until_its_last_revision_is_analyzed()
     let mut fixture = fixture.restarted().await;
     fixture.expect_analysis();
     let (input, cleared) = fixture.native(vec![], 1).await;
-    episode.revision = episode.revision.checked_next().unwrap();
+    let open = episode.clone();
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.parent.clone() });
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
-    let ending = update(&input, vec![episode], "ended");
+    let ending = update(&input, vec![after(&open, episode)], "ended");
     assert!(ending.checkpoint.episodes.is_empty());
     let ended = fixture.derive(input, ending, true).await;
     fixture.analysis_ended(&cleared);
@@ -202,7 +202,7 @@ async fn limits_below_what_open_incidents_hold_are_refused_and_let_go_of_it() {
     let held = outbox.status(1, None).await.unwrap().captures;
     let lower = OutboxLimits { max_captures: held - 1, ..OutboxLimits::default() };
     let refused = outbox.set_limits(&lower).await.unwrap_err();
-    assert_eq!(refused.diagnostic().unwrap().locator(), Some("outbox.limits.finish_the_queue"));
+    assert_eq!(refused.diagnostic().unwrap().locator_in_test(), Some("outbox.limits.finish_the_queue"));
     drop(outbox);
     let files = Files::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
     let mut fixture = Fixture { root, files, store, owner, contract, head }.restarted().await;
@@ -505,9 +505,10 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     fixture.needs_room();
     assert!(fixture.files.evict(&native).unwrap());
     let (empty, empty_native) = fixture.native(vec![], 10).await;
+    let open = episode.clone();
     episode.lifecycle = DiagnosticLifecycle::Resolved;
-    episode.revision = "2".parse().unwrap();
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: empty.parent.clone() });
+    let mut episode = after(&open, episode);
     fixture.derive(empty.clone(), update(&empty, vec![episode.clone()], "recovered-deferred"), true).await;
     fixture.needs_room();
     assert!(fixture.files.evict(&empty_native).unwrap());
@@ -536,8 +537,9 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     assert!(current_charge > 0);
     let current =
         fixture.files.diagnostic_input(&empty.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+    let over = episode.clone();
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
-    episode.revision = "3".parse().unwrap();
+    let episode = after(&over, episode);
     let terminal = fixture.derive(current.clone(), update(&current, vec![episode], "terminal"), false).await;
     assert!(
         fixture.files.diagnostic_input(&input.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).is_ok(),
@@ -673,7 +675,7 @@ async fn caching_an_archived_body_preserves_the_charge_for_reconciled_original_h
     let id = &capture.observation_id;
     let archived = fixture.archive(&capture, true).await;
     let input = fixture.files.diagnostic_input(id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
-    let keys = super::super::original_history::original_keys(&input.source, &input.parent, &input.rows).unwrap();
+    let keys = input.original_evidence().unwrap().group_keys().unwrap();
     let witness = fixture.files.original_history_witness().unwrap();
     let references = fixture.files.original_group_references(&keys).unwrap();
     let before = fixture.metadata_charge(id).unwrap();

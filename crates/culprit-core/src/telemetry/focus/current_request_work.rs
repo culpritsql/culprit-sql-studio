@@ -3,8 +3,8 @@ use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticEvidenceRef,
     DiagnosticFocus, DiagnosticFocusPlan, Result,
 };
-use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::{CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticSignal};
+use crate::facts::RequestWorkRules;
+use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal, RequestFocusPolicy};
 use culprit_model::ActivityScopeBasis;
 use culprit_protocol::{ActivityCondition, collector_fleet::MissingIdentity};
 
@@ -23,7 +23,7 @@ impl DiagnosticEpisode {
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
         if !self.owes_primary_analysis()
-            || !CurrentRequestWorkProfile::ALL.into_iter().any(|profile| profile.engine() == self.scope.target.engine())
+            || RequestWorkRules::of(&self.scope.target.engine()).is_none()
             || !matches!(self.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
         {
             return Ok(DiagnosticFocusPlan::NotRequired);

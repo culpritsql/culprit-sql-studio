@@ -6,7 +6,9 @@ use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, Result,
     plan::DefinitionPayload,
     time::{ObservationBounds, canonical_time},
+    workload::StatementOrigin,
 };
+use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::request_work::NativeRequestOrigin;
 use culprit_protocol::{
@@ -17,6 +19,14 @@ use culprit_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// The column that names the plan of a request.
+pub(crate) const REQUEST_PLAN: &str = "sys.dm_exec_requests.plan_handle";
+
+/// The handle of the plan that a request ran with, if this identity is one.
+pub(crate) fn request_plan(plan: &NativeIdentity) -> Option<Handle> {
+    Handle::of(plan, REQUEST_PLAN)
+}
 
 pub(crate) fn redact_showplan_payload(text: &str) -> DefinitionPayload {
     redact_showplan_payload_in(text, culprit_mssql_portable::PROFILE.grammar())
@@ -43,44 +53,63 @@ pub enum MssqlCurrentRequestPlan {
         context: Box<CachedStatementContext>,
         plan: DefinitionPayload,
     },
+    /// The request itself names this plan. SQL Server counts a run only when it ends, and it has counted none yet.
+    NoFinishedRun {
+        observed_from: String,
+        observed_until: String,
+        origin: StatementOrigin,
+        plan: DefinitionPayload,
+    },
     Unavailable {
         reason: MssqlCurrentPlanUnavailable,
     },
 }
 impl MssqlCurrentRequestPlan {
     pub fn is_valid(&self) -> bool {
+        self.shown().is_none_or(|shown| {
+            ObservationBounds::new(shown.observed_from, shown.observed_until).is_some()
+                && shown.plan.is_valid()
+                && match shown.plan {
+                    DefinitionPayload::Available { text, .. } => text.len() <= MAX_CURRENT_REQUEST_WORK_PLAN_BYTES,
+                    DefinitionPayload::Unavailable { .. } => true,
+                }
+        }) && self.context().is_none_or(|context| {
+            context.is_valid() && context.identity.has_plan_handle() && context.identity.has_sql_handle()
+        })
+    }
+    /// The plan of the running statement, with or without a finished run to compare it with.
+    pub fn shown(&self) -> Option<ShownPlan<'_>> {
         match self {
-            Self::Observed { observed_from, observed_until, context, plan } => {
-                ObservationBounds::new(observed_from, observed_until).is_some()
-                    && context.is_valid()
-                    && context.identity.has_plan_handle()
-                    && context.identity.has_sql_handle()
-                    && plan.is_valid()
-                    && match plan {
-                        DefinitionPayload::Available { text, .. } => text.len() <= MAX_CURRENT_REQUEST_WORK_PLAN_BYTES,
-                        DefinitionPayload::Unavailable { .. } => true,
-                    }
+            Self::Observed { observed_from, observed_until, plan, .. }
+            | Self::NoFinishedRun { observed_from, observed_until, plan, .. } => {
+                Some(ShownPlan { observed_from, observed_until, plan })
             }
-            Self::Unavailable { .. } => true,
+            Self::Unavailable { .. } => None,
+        }
+    }
+    pub fn context(&self) -> Option<&CachedStatementContext> {
+        if let Self::Observed { context, .. } = self { Some(context) } else { None }
+    }
+    pub(super) fn redact(&mut self) {
+        if let Self::Observed { plan, .. } | Self::NoFinishedRun { plan, .. } = self
+            && let DefinitionPayload::Available { text, .. } = plan
+        {
+            *plan = redact_showplan_payload(text);
         }
     }
     pub fn matches_statement(&self, statement: &NativeIdentity) -> bool {
-        if decode_statement_identity(statement).is_none() {
-            return false;
-        }
         match self {
-            Self::Unavailable { .. } => true,
-            Self::Observed { context, .. } => {
-                let identity = &context.identity;
-                identity.sql_handle.strip_prefix("0x").is_some_and(|handle| handle.eq_ignore_ascii_case(&statement.id))
-                    && statement.qualifiers.get("statement_start_offset")
-                        == Some(&identity.statement_start_bytes.to_string())
-                    && statement.qualifiers.get("statement_end_offset")
-                        == Some(&identity.statement_end_bytes.to_string())
-                    && statement.qualifiers.get("database_id") == Some(&context.database_id.to_string())
-            }
+            // The cache was asked for the plan of exactly this statement.
+            Self::NoFinishedRun { .. } | Self::Unavailable { .. } => decode_statement_identity(statement).is_some(),
+            Self::Observed { context, .. } => context.is_statement(statement),
         }
     }
+}
+
+pub struct ShownPlan<'a> {
+    pub observed_from: &'a str,
+    pub observed_until: &'a str,
+    pub plan: &'a DefinitionPayload,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -109,26 +138,15 @@ impl MssqlCurrentRequestWork {
             && [self.reads, self.writes, self.logical_reads, self.rows_returned]
                 .into_iter()
                 .all(crate::row::fits_bigint)
-            && self.request_plan.as_ref().is_none_or(|plan| {
-                plan.is_valid()
-                    && plan.qualifiers.get("native_object").map(String::as_str)
-                        == Some("sys.dm_exec_requests.plan_handle")
-                    && !plan.id.is_empty()
-                    && plan.id.len() <= 128
-                    && plan.id.len().is_multiple_of(2)
-                    && plan.id.bytes().all(|v| v.is_ascii_hexdigit())
-                    && !plan.id.bytes().all(|v| v == b'0')
-            })
+            && self.request_plan.as_ref().is_none_or(|plan| plan.is_valid() && request_plan(plan).is_some())
             && self.current_plan.is_valid()
             && match &self.current_plan {
-                MssqlCurrentRequestPlan::Observed { context, .. } => self.request_plan.as_ref().is_some_and(|plan| {
-                    context
-                        .identity
-                        .plan_handle
-                        .strip_prefix("0x")
-                        .is_some_and(|handle| handle.eq_ignore_ascii_case(&plan.id))
-                }),
-                _ => true,
+                MssqlCurrentRequestPlan::Observed { context, .. } => {
+                    let plan = self.request_plan.as_ref().and_then(request_plan);
+                    plan.is_some_and(|plan| context.identity.plan_handle.is_same(&plan))
+                }
+                MssqlCurrentRequestPlan::NoFinishedRun { .. } => self.request_plan.is_some(),
+                MssqlCurrentRequestPlan::Unavailable { .. } => true,
             }
     }
     pub fn fits_context(&self, context: &NativeReadContext) -> bool {
@@ -136,21 +154,14 @@ impl MssqlCurrentRequestWork {
             return false;
         };
         bounds.contains(&self.checked_until)
-            && match &self.current_plan {
-                MssqlCurrentRequestPlan::Observed { observed_from, observed_until, .. } => {
-                    bounds.contains(observed_from)
-                        && bounds.contains(observed_until)
-                        && ObservationBounds::new(observed_until, &self.checked_until).is_some()
-                }
-                _ => true,
-            }
+            && self.current_plan.shown().is_none_or(|shown| {
+                bounds.contains(shown.observed_from)
+                    && bounds.contains(shown.observed_until)
+                    && ObservationBounds::new(shown.observed_until, &self.checked_until).is_some()
+            })
     }
     pub fn redact(&mut self) {
-        if let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut self.current_plan
-            && let DefinitionPayload::Available { text, .. } = plan
-        {
-            *plan = redact_showplan_payload(text);
-        }
+        self.current_plan.redact();
     }
 }
 
@@ -192,12 +203,11 @@ impl MssqlCurrentRequestWorkObservation {
             && ObservationBounds::new(&self.observed_at, &self.work.checked_until).is_some()
             && self.statement_identity.qualifiers.get("database_id") == Some(&self.work.native_database_id.to_string())
             && self.work.current_plan.matches_statement(&self.statement_identity)
-            && match &self.work.current_plan {
-                MssqlCurrentRequestPlan::Observed { observed_from, .. } => {
-                    ObservationBounds::new(&self.observed_at, observed_from).is_some()
-                }
-                MssqlCurrentRequestPlan::Unavailable { .. } => true,
-            }
+            && self
+                .work
+                .current_plan
+                .shown()
+                .is_none_or(|shown| ObservationBounds::new(&self.observed_at, shown.observed_from).is_some())
     }
 
     pub fn key(&self) -> Result<String> {

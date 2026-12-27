@@ -8,4 +8,6 @@ fn export_engine_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     crate::evidence::SqliteFact::export(&config).unwrap();
     crate::file::SqliteFileHealth::export(&config).unwrap();
+    crate::foreign_keys::BrokenForeignKeys::export(&config).unwrap();
+    crate::foreign_keys::BrokenForeignKey::export(&config).unwrap();
 }

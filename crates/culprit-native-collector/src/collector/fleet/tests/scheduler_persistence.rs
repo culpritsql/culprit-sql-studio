@@ -1,5 +1,5 @@
 use super::*;
-use crate::collector::fleet::scheduler::{ADMISSION_START_WINDOW, Outcome};
+use crate::collector::fleet::scheduler::{ADMISSION_START_WINDOW, LoadCheck, Outcome};
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionBudget, CollectionSubject, FleetWork};
 use tokio_util::sync::CancellationToken;
@@ -121,7 +121,7 @@ async fn restarting_preserves_pressure_backoff_and_serves_an_independent_resourc
     assert_eq!(periodic_job(again.take(Duration::from_secs(110)).unwrap().unwrap()).target, "fixture");
 }
 
-/// The wait belongs to the assignment it was saved with. Another set of groups never takes it over.
+/// The wait belongs to its own group. The groups that stay never take it over.
 #[tokio::test]
 async fn a_removed_group_takes_its_wait_with_it() {
     let root = tempfile::tempdir().unwrap();
@@ -139,10 +139,10 @@ async fn a_removed_group_takes_its_wait_with_it() {
     drop(journal);
 
     inventory.targets.remove(0);
-    let error = FleetJournal::open(&directory, &inventory, "one").await.err().unwrap();
-    assert_eq!(error.message, culprit_model::t!("fleet.assignment_changed"));
-    let mut remaining = Scheduler::new(&inventory, "one").unwrap();
-    assert!(remaining.restore(saved, Duration::ZERO, clock(1)).is_err());
+    let unchanged = Scheduler::new(&inventory, "one").unwrap().restore(saved, Duration::ZERO, clock(1));
+    assert!(unchanged.is_err(), "a schedule with the rows of another inventory is damaged");
+    let journal = FleetJournal::open(&directory, &inventory, "one").await.unwrap();
+    let mut remaining = restore(&journal, &inventory, 1).await;
     assert_eq!(periodic_job(remaining.take(Duration::ZERO).unwrap().unwrap()).target, "other");
 }
 
@@ -179,7 +179,7 @@ async fn a_read_that_failed_by_itself_still_waits_alone_after_a_restart() {
     assert_eq!(what(failed), is("fixture", "test"));
     // It used so much CPU that the other reads of the pool wait for a minute.
     let cost = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(1_200), ..Default::default() };
-    scheduler.finish_with_cost(Duration::from_secs(5), Outcome::ReadFailed, cost).unwrap();
+    scheduler.settle(Duration::from_secs(5), Outcome::ReadFailed, cost, &LoadCheck::default()).unwrap();
     let state = scheduler.completion_checkpoint(Duration::from_secs(5), clock(5)).unwrap();
     scheduler.persisted(journal.update_scheduler(state).await.unwrap()).unwrap();
     drop(journal);
@@ -302,7 +302,7 @@ async fn skipped_committed_work_restores_its_original_native_resource_admission(
         saved_resource["delay"], before_resource["delay"],
         "committed metadata does not impose a native resource delay"
     );
-    assert_eq!(saved_resource["pressure_failures"], before_resource["pressure_failures"]);
+    assert_eq!(saved_resource["rests"], before_resource["rests"]);
     assert_eq!(
         saved_resource["attempts"].as_u64(),
         Some(before_resource["attempts"].as_u64().unwrap() + 1),
@@ -464,6 +464,6 @@ async fn a_turn_admits_only_one_native_call_and_slow_durability_cannot_authorize
     let expired = admission::AdmittedBackend::new(&backend, tokio::time::Instant::now());
     tokio::time::advance(ADMISSION_START_WINDOW).await;
     let error = expired.capture("fixture", request, &mut outbox, &CancellationToken::new()).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
     assert_eq!(backend.requests.lock().unwrap().len(), 1);
 }

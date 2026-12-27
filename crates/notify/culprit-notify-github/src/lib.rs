@@ -133,9 +133,10 @@ impl GitHubIssueSink {
         if let Some(env) = &event.environment {
             lines.push(format!("- **{}:** {}", t!("notify.event.field_environment"), code_span(env)));
         }
-        if let Some(sql) = &event.culprit_query {
+        if let Some(statement) = &event.statement {
+            let sql = statement.sql();
             lines.push(String::new());
-            lines.push(format!("**{}:**", t!("notify.event.field_redacted_sql")));
+            lines.push(format!("**{}:**", statement.label()));
             let fence = backtick_delimiter(sql, 3);
             lines.push(format!("{fence}sql\n{sql}\n{fence}"));
         }
@@ -229,7 +230,8 @@ mod tests {
     use super::{GitHubIssueSink, code_span, markdown_paragraph};
     use culprit_notify::{
         AlertCategory, AlertSeverity, AlertTransition, HttpMethod, NotificationSink, OutboundHttpResponse,
-        RecordedTransport, RedactedAlertEvent, SanitizedAlertEvent, test_support::StaticSecretCredentials,
+        RecordedTransport, RedactedAlertEvent, SanitizedAlertEvent,
+        test_support::{StaticSecretCredentials, responsible},
     };
     use serde_json::{Value, json};
     use tokio_util::sync::CancellationToken;
@@ -263,7 +265,7 @@ mod tests {
             environment: Some("production".into()),
             headline: "Missing index on `orders`".into(),
             summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
-            culprit_query: Some("SELECT * FROM orders WHERE customer_id = ?".into()),
+            statement: Some(responsible("SELECT * FROM orders WHERE customer_id = ?")),
             victim_summary: None,
             developer_action: Some("CREATE INDEX CONCURRENTLY ...".into()),
             verification: None,
@@ -289,7 +291,7 @@ mod tests {
         let event: RedactedAlertEvent = serde_json::from_value(json!({
             "dedup_key": "shop", "category": "incident", "transition": "resolved", "severity": "high",
             "engine": "postgres", "resource_alias": NAME, "database_name": NAME, "environment": null,
-            "headline": "", "summary": "", "culprit_query": null, "victim_summary": null, "developer_action": null,
+            "headline": "", "summary": "", "statement": null, "victim_summary": null, "developer_action": null,
             "verification": null, "observed_at": "2026-11-25T12:00:00Z", "deep_link": null,
         }))
         .unwrap();

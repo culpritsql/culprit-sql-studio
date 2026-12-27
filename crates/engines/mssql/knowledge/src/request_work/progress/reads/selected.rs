@@ -31,6 +31,7 @@ pub async fn read<R: SqlServerSession>(
     plan: &NativeIdentity,
     limit: usize,
 ) -> Result<SelectedProfiles> {
+    owner.require_server()?;
     if limit == 0 || limit > MAX_EXECUTION_PROFILE_ROWS || !owner.is_qualified() {
         return Err(invalid_data());
     }
@@ -126,8 +127,7 @@ pub fn decode(owner: &Context, original: &Check, limit: usize, rows: Vec<NativeR
 }
 fn decode_profile(row: &NativeRow) -> Result<MssqlOperatorThreadProfile> {
     let native = |name| optional_signed_integer(row, name).map(|value| value.map(|value| value.to_string()));
-    let id = |name| crate::row::narrow::<u32>(integer(row, name)?);
-    let signed = |name| optional_signed_integer(row, name);
+    let id = |name| crate::row::code::<u32>(row, name);
     let profile = MssqlOperatorThreadProfile {
         node_id: id("node_id")?,
         thread_id: id("thread_id")?,
@@ -150,9 +150,9 @@ fn decode_profile(row: &NativeRow) -> Result<MssqlOperatorThreadProfile> {
         },
         open_ticks: native("open_time")?,
         close_ticks: native("close_time")?,
-        database_id: signed("database_id")?.map(crate::row::narrow::<i16>).transpose()?,
-        object_id: signed("object_id")?.map(crate::row::narrow::<i32>).transpose()?,
-        index_id: signed("index_id")?.map(crate::row::narrow::<i32>).transpose()?,
+        database_id: crate::row::optional_code(row, "database_id")?,
+        object_id: crate::row::optional_code(row, "object_id")?,
+        index_id: crate::row::optional_code(row, "index_id")?,
     };
     if !profile.is_valid() {
         return Err(invalid_data());

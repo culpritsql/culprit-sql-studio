@@ -1,12 +1,15 @@
 //! Optional same-row catalog fields. Layout/permissions are evaluated once per batch, not per application table.
 use crate::catalog::tables::MssqlTableTemporalConfiguration;
-use crate::row::{NativeRow, invalid_data, optional_integer, optional_signed_integer, optional_text};
+use crate::rights::HAS_DEFINITION;
+use crate::row::{NativeRow, invalid_data, optional_text};
 use culprit_model::Result;
 
 pub(super) struct QueryParts {
     pub before_temporal: String,
     pub after_temporal: String,
     pub companion_expression: String,
+    /// What the statement has to read before its rows, as an expression for its text.
+    pub companion_rows: String,
 }
 #[derive(Clone, Copy)]
 struct Column {
@@ -60,30 +63,29 @@ impl Column {
     }
 }
 pub(super) fn declarations() -> String {
-    format!("DECLARE /* culprit */ @culprit_temporal_metadata int=HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'VIEW DEFINITION'),
+    format!(
+        "DECLARE /* culprit */ @culprit_temporal_metadata int={HAS_DEFINITION},
  @culprit_temporal_select int=HAS_PERMS_BY_NAME(N'sys.tables',N'OBJECT',N'SELECT'),
  @culprit_temporal_major int=TRY_CONVERT(int,SERVERPROPERTY(N'ProductMajorVersion')),
  @culprit_temporal_edition int=TRY_CONVERT(int,SERVERPROPERTY(N'EngineEdition'));
-{}", COLUMNS.into_iter().map(Column::capability).collect::<Vec<_>>().join("
-"))
+{}",
+        COLUMNS.into_iter().map(Column::capability).collect::<Vec<_>>().join(
+            "
+"
+        )
+    )
 }
 pub(super) fn expression(parts: QueryParts) -> String {
-    // The final statement is dynamically composed: retain monitoring provenance without claiming that a prefix
-    // hash is the identity of its fully evaluated native statement.
-    let before = format!(
-        "{} {}
-{}",
-        crate::statement_origin::OWN_QUERY_MARKER,
-        crate::statement_origin::MONITORING_QUERY_MARKER,
-        parts.before_temporal
-    );
+    let before = crate::statement_origin::nested_beginning(&parts.before_temporal);
     let companion = parts.companion_expression;
     let fields = COLUMNS.into_iter().map(Column::expression).collect::<Vec<_>>().join("+N','+");
     // Promote before concatenation: the catalog-only query exceeds nvarchar(4000), even when the assignment
     // target is nvarchar(max). Otherwise SQL Server truncates the intermediate statement before execution.
     format!(
-        "CAST({} AS nvarchar(max))+{fields}+N','+{companion}+{}",
+        "{}+CAST({} AS nvarchar(max))+{fields}+N','+{companion}+N','+{}+{}",
+        parts.companion_rows,
         crate::sql_parameter::nested_sql(&before),
+        super::index_operations::expression(),
         crate::sql_parameter::nested_sql(&parts.after_temporal)
     )
 }
@@ -103,19 +105,15 @@ pub fn decode(row: &NativeRow) -> Result<MssqlTableTemporalConfiguration> {
     let availability = |name: &str| crate::catalog::visibility::availability(row, &format!("{name}_availability"));
     let value = MssqlTableTemporalConfiguration {
         temporal_type_availability: availability("temporal_type")?,
-        temporal_type: optional_integer(row, "temporal_type")?.map(crate::row::narrow::<u8>).transpose()?,
+        temporal_type: crate::row::optional_code::<u8>(row, "temporal_type")?,
         temporal_type_desc_availability: availability("temporal_type_desc")?,
         temporal_type_desc: optional_text(row, "temporal_type_desc")?,
         history_table_id_availability: availability("history_table_id")?,
-        history_table_id: optional_integer(row, "history_table_id")?.map(crate::row::narrow::<u32>).transpose()?,
+        history_table_id: crate::row::optional_code::<u32>(row, "history_table_id")?,
         history_retention_period_availability: availability("history_retention_period")?,
-        history_retention_period: optional_signed_integer(row, "history_retention_period")?
-            .map(crate::row::narrow::<i32>)
-            .transpose()?,
+        history_retention_period: crate::row::optional_code::<i32>(row, "history_retention_period")?,
         history_retention_period_unit_availability: availability("history_retention_period_unit")?,
-        history_retention_period_unit: optional_signed_integer(row, "history_retention_period_unit")?
-            .map(crate::row::narrow::<i32>)
-            .transpose()?,
+        history_retention_period_unit: crate::row::optional_code::<i32>(row, "history_retention_period_unit")?,
         history_retention_period_unit_desc_availability: availability("history_retention_period_unit_desc")?,
         history_retention_period_unit_desc: optional_text(row, "history_retention_period_unit_desc")?,
     };
@@ -129,7 +127,7 @@ mod tests {
     #[test]
     fn optional_native_names_compile_only_inside_one_bounded_table_statement_after_independent_layout_checks() {
         let query = tables::select_sql(&Layout::new(true));
-        assert_eq!(query.matches("EXEC /* culprit */ sys.sp_executesql").count(), 1);
+        assert_eq!(query.matches("EXEC /* culprit */ sys.sp_executesql @culprit_table_sql").count(), 1);
         assert!(query.contains("TOP (@P1) DB_ID() AS database_id"));
         assert!(query.contains("@P1=@P1"));
         assert!(query.contains("IF @culprit_full_text_availability=0"));

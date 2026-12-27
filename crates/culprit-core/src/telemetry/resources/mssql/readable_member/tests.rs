@@ -1,6 +1,7 @@
-use super::{SourceObservation, readable_resource_observation};
-use crate::telemetry::CollectionDescription;
-use crate::telemetry::{ExportedRecord, NativeResourceReplicaRole, ResourceMeasurement, TelemetryRecord};
+use crate::telemetry::{
+    CollectionDescription, ExportedRecord, NativeResourceReplicaRole, ResourceMeasurement, SourceObservation,
+    TelemetryRecord,
+};
 use culprit_model::resources::{
     DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit,
 };
@@ -13,6 +14,11 @@ use culprit_protocol::TelemetryStream;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, NativeReadContext, SampleHistoryDescription, SourcePartition,
 };
+fn observation(history: MssqlReadableResourceHistory) -> SourceObservation {
+    let scope = crate::facts::MssqlFact::MssqlReadableResources(Box::new(history.clone()));
+    SourceObservation::engine_retained_samples(history.history, scope)
+}
+
 fn source() -> CollectionDescription {
     let mut database = culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::MSSQL,
@@ -47,7 +53,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::Target,
         source: MSSQL_READABLE_RESOURCE_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: readable_resource_observation(history),
+        observation: observation(history),
     }
 }
 fn sample() -> ResourceMeasurement {
@@ -173,7 +179,7 @@ fn native_window_bounds_do_not_invent_sample_continuity_or_erase_retention_and_f
     assert!(history.history.covers_request());
     history.history.available_from = Some("2020-01-01T06:00:15Z".into());
     assert_eq!(history.history.coverage_stop(), Some(CollectionStop::RetentionGap));
-    let observation = readable_resource_observation((*history).clone());
+    let observation = observation((*history).clone());
     assert!(!observation.can_advance_history_window());
     history.history.available_from = None;
     history.history.available_until = None;
@@ -217,7 +223,7 @@ fn capture_observation_identity_never_aliases_same_clock_members_or_claims_disti
         .partition
         .scoped_id("readable-resource-observation-v1", &source.target, &source.source, &(&first, readable.at()))
         .unwrap();
-    assert_eq!(a.record_id, Some(expected));
+    assert_eq!(a.record_id.as_deref(), Some(expected.as_str()));
     assert_eq!(a.record_id, repeated.record_id);
     assert_ne!(a.record_id, b.record_id);
     assert_eq!(a.record.native_identity(), b.record.native_identity());
@@ -274,7 +280,7 @@ fn original_primary_resource_sample_identity_remains_independent_of_capture_repl
         .partition
         .scoped_id("resource-sample-v1", &source.target, &source.source, &(primary.at(), primary.replica_id()))
         .unwrap();
-    assert_eq!(a.record_id, Some(expected));
+    assert_eq!(a.record_id.as_deref(), Some(expected.as_str()));
     assert_eq!(a.record_id, b.record_id);
 }
 

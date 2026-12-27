@@ -12,6 +12,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 mod admission_window;
 mod investigation_owner;
+mod refused_answer;
 
 #[derive(Default)]
 struct Lifecycle {
@@ -66,6 +67,9 @@ impl CaptureSource<BuiltinCaptureFiles> for Source {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         panic!("cancelled storage must not verify the source")
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.0.closed.notify_one();
         SourceShutdown::Quiescent
@@ -107,9 +111,10 @@ async fn cancellation_closes_native_work_before_waiting_for_stalled_artifact_io(
     let factory = Factory(state.clone());
     let cancellation = CancellationToken::new();
     let stop = cancellation.clone();
-    let capture = tokio::spawn(async move {
-        collect_prepared(&SourceGate::default(), &factory, request, files, &stop, None, None).await
-    });
+    let capture =
+        tokio::spawn(
+            async move { collect_prepared(&SourceGate::default(), &factory, request, files, &stop, None).await },
+        );
     state.entered.notified().await;
     cancellation.cancel();
     tokio::time::timeout(Duration::from_millis(500), state.closed.notified())

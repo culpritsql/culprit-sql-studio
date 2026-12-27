@@ -12,6 +12,7 @@
   "node-minute": "system.asynchronous_metric_log",
   "node-pressure": "system.asynchronous_metric_log",
   "part-event": "system.part_log",
+  "part-limit": "system.parts.limits",
   "part-retention": "system.parts.removal",
   "parts": "system.parts",
   "parts-minute": "system.part_log.minutes",

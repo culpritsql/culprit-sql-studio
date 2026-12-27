@@ -2,5 +2,6 @@
 import type { CachedStatementContext } from "./CachedStatementContext";
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { MssqlCurrentPlanUnavailable } from "./MssqlCurrentPlanUnavailable";
+import type { StatementOrigin } from "./StatementOrigin";
 
-export type MssqlCurrentRequestPlan = { "kind": "observed", observed_from: string, observed_until: string, context: CachedStatementContext, plan: DefinitionPayload, } | { "kind": "unavailable", reason: MssqlCurrentPlanUnavailable, };
+export type MssqlCurrentRequestPlan = { "kind": "observed", observed_from: string, observed_until: string, context: CachedStatementContext, plan: DefinitionPayload, } | { "kind": "no-finished-run", observed_from: string, observed_until: string, origin: StatementOrigin, plan: DefinitionPayload, } | { "kind": "unavailable", reason: MssqlCurrentPlanUnavailable, };

@@ -1,5 +1,6 @@
 //! The one bounded endpoint decoder. Actor identity still uses the ordinary Activity participant decoder.
 use super::*;
+use crate::activity::locks::list::LockList;
 use crate::activity::reads::held::participants::Check;
 use crate::row::NativeRow;
 use crate::row::{boolean, optional_count, optional_counter, optional_text, signed_integer, text};
@@ -66,11 +67,8 @@ impl Actor {
             && match (row.facts.key.request.as_ref(), self.requests.map(Counter::get)) {
                 (None, Some(0)) => true,
                 (Some(_), Some(1)) => {
-                    self.check.verified_state(
-                        &row.facts.key,
-                        row.facts.statement_identity.as_ref(),
-                        row.facts.query_hash.as_deref(),
-                    ) == RequestState::SameStatement
+                    self.check.verified_state(&row.facts.key, row.facts.work(), row.facts.query_hash.as_deref())
+                        == RequestState::SameStatement
                 }
                 _ => false,
             }
@@ -114,6 +112,7 @@ impl Actor {
 pub struct Snapshot {
     pub at: String,
     pub visible: bool,
+    pub list: LockList,
     pub limit: u32,
     pub entries: Vec<NativeEntry>,
     pub actors: BTreeMap<usize, Actor>,
@@ -149,10 +148,21 @@ impl Snapshot {
         {
             return Err(invalid());
         }
-        Ok(Self { at, visible, limit, entries, actors })
+        Ok(Self { at, visible, list: LockList::read(guard)?, limit, entries, actors })
+    }
+    /// What this look says about the locks as a whole.
+    pub fn availability(&self) -> MssqlObjectLockAvailability {
+        match self.list {
+            _ if !self.visible => MssqlObjectLockAvailability::PermissionDenied,
+            LockList::Refused => MssqlObjectLockAvailability::PermissionDenied,
+            LockList::TooLong { .. } => MssqlObjectLockAvailability::TooManyLocks,
+            LockList::Unknown => MssqlObjectLockAvailability::Unavailable,
+            LockList::Read if self.entries.len() > self.limit as usize => MssqlObjectLockAvailability::Limited,
+            LockList::Read => MssqlObjectLockAvailability::Observed,
+        }
     }
     pub fn complete(&self) -> bool {
-        self.visible && self.entries.len() <= self.limit as usize
+        self.availability() == MssqlObjectLockAvailability::Observed
     }
     pub fn locks(&self) -> impl Iterator<Item = &NativeLock> {
         self.entries

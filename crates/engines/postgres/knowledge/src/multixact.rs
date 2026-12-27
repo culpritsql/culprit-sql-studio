@@ -1,13 +1,14 @@
 //! Age of the oldest recorded MultiXact and the risk of refusing row-locking writes.
 
-use crate::PostgresCheck;
+use crate::{PostgresCheck, maintenance::FreezeAge};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Verdict, Wording,
-    Words, evidence::requirements::Requirement,
+    Words, evidence::requirements::Requirement, outlook::SoonFull,
 };
 use culprit_model::{
     MetricKey, Result, Unit,
-    finding::{DashboardSignalSlot, Subject, SubjectKind},
+    finding::{DashboardSignalSlot, FindingFacts, Subject, SubjectKind},
+    outlook::LimitReading,
 };
 use std::sync::LazyLock;
 
@@ -25,19 +26,49 @@ pub struct AgeReading<'s> {
     pub freeze_max_age: Option<f64>,
 }
 
-/// The oldest MultiXact age past the point where vacuum should have advanced it, and how close it is to the limit.
-pub struct MultixactAge<'s> {
-    pub oldest: AgeReading<'s>,
-    severity: Severity,
+impl<'s> From<&'s FreezeAge> for AgeReading<'s> {
+    fn from(read: &'s FreezeAge) -> Self {
+        Self { subject: &read.subject, age: read.age, freeze_max_age: read.freeze_max_age }
+    }
 }
 
-pub fn assess<'s>(ages: impl IntoIterator<Item = AgeReading<'s>>) -> Option<MultixactAge<'s>> {
-    ages.into_iter()
-        .filter_map(|oldest| {
-            let risk = crate::checks::multixact_age(oldest.age, oldest.freeze_max_age)?;
-            Some(MultixactAge { oldest, severity: risk.severity })
-        })
-        .max_by(|a, b| a.oldest.age.total_cmp(&b.oldest.age))
+/// An age below the default limit may still be past the server's own, so an unread limit proves nothing.
+pub fn every_limit_is_known<'s>(ages: impl IntoIterator<Item = &'s FreezeAge>) -> bool {
+    let mut ages = ages.into_iter().peekable();
+    ages.peek().is_some() && ages.all(|age| age.freeze_max_age.is_some())
+}
+
+/// The oldest MultiXact age past the point where vacuum should have advanced it, and how close it is to the limit. Or an
+/// age that grows so fast that the IDs run out within weeks.
+pub struct MultixactAge<'s> {
+    oldest: AgeReading<'s>,
+    severity: Severity,
+    soon: Option<SoonFull>,
+}
+
+fn assess<'s>(ages: &[AgeReading<'s>], soon: Option<SoonFull>) -> Option<MultixactAge<'s>> {
+    let past = ages.iter().filter_map(|&oldest| {
+        let risk = crate::checks::multixact_age(oldest.age, oldest.freeze_max_age)?;
+        Some((oldest, risk.severity))
+    });
+    let past = past.max_by(|(a, _), (b, _)| a.age.total_cmp(&b.age));
+    match (past, soon) {
+        (Some((oldest, severity)), soon) => {
+            let severity = soon.as_ref().map_or(severity, |soon| soon.severity.max(severity));
+            Some(MultixactAge { oldest, severity, soon })
+        }
+        (None, Some(soon)) => Some(MultixactAge { oldest: *oldest(ages)?, severity: soon.severity, soon: Some(soon) }),
+        (None, None) => None,
+    }
+}
+
+/// The database is as old as its oldest table, and both can be among them.
+fn oldest<'a, 's>(ages: &'a [AgeReading<'s>]) -> Option<&'a AgeReading<'s>> {
+    ages.iter().max_by(|a, b| a.age.total_cmp(&b.age))
+}
+
+fn limit_of(age: &AgeReading<'_>) -> LimitReading {
+    crate::xid_age::ids_used("multixact-ids", age.age)
 }
 
 pub fn verdict(case: &MultixactAge<'_>) -> Verdict {
@@ -51,9 +82,19 @@ pub fn verdict(case: &MultixactAge<'_>) -> Verdict {
 
 pub fn words(case: &MultixactAge<'_>) -> Words {
     let age = case.oldest;
+    let (title, summary) = match &case.soon {
+        Some(soon) => (
+            t!("check.multixact_age.title.course", days = soon.days()),
+            format!("{} {}", t!("check.multixact_age.summary.course", subject = age.subject), soon.sentence()),
+        ),
+        None => (
+            t!("check.multixact_age.title", age = format::count(age.age), subject = age.subject),
+            t!("check.multixact_age.summary"),
+        ),
+    };
     Words {
-        title: t!("check.multixact_age.title", age = format::count(age.age), subject = age.subject),
-        summary: t!("check.multixact_age.summary"),
+        title,
+        summary,
         impact_label: t!("check.multixact_age.impact", age = format::count(age.age)),
         metric_labels: vec![t!("check.multixact_age.metric.age"), t!("check.multixact_age.metric.oldest")],
         fix: Some(Fix {
@@ -70,6 +111,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         PostgresCheck::MultixactAge,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Additional(&[crate::scan_sources::MULTIXACTS.name])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.multixact_age.info.title"),
@@ -98,12 +140,19 @@ impl<'a> Diagnosis for MultixactAgeDiagnosis<'a> {
         &DECLARATION
     }
 
+    fn limits(&self, scan: &Scan<'_>) -> Result<Vec<LimitReading>> {
+        Ok(oldest(scan.contribution(&self.ages)?).map(limit_of).into_iter().collect())
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let Some(case) = assess(scan.contribution(&self.ages)?.iter().copied()) else {
+        let ages = scan.contribution(&self.ages)?;
+        let soon = oldest(ages).and_then(|age| scan.soon_full(&limit_of(age)));
+        let Some(case) = assess(ages, soon) else {
             return Ok(Vec::new());
         };
         let database = &scan.server().database;
         let age = case.oldest;
+        let outlook = case.soon.as_ref().map(|soon| soon.outlook.clone());
         let metric = |key, value| MetricEvidence { key: Some(MetricKey::parse(key).expect("metric key")), value };
         Ok(vec![Decision {
             case,
@@ -116,7 +165,7 @@ impl<'a> Diagnosis for MultixactAgeDiagnosis<'a> {
                 ],
                 ..Default::default()
             },
-            facts: Default::default(),
+            facts: FindingFacts { outlook, ..Default::default() },
             rate_basis: Default::default(),
             tense: culprit_check_kit::Tense::Current,
         }])
@@ -132,3 +181,18 @@ impl<'a> Diagnosis for MultixactAgeDiagnosis<'a> {
 }
 
 culprit_check_kit::diagnose!(MultixactAgeDiagnosis<'_>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_database_must_supply_a_limit_before_a_safe_age_can_be_established() {
+        let first = FreezeAge { subject: "shop".into(), age: 2_000.0, freeze_max_age: Some(400_000_000.0) };
+        let second = FreezeAge { subject: "analytics".into(), age: 1_000.0, freeze_max_age: None };
+        assert!(!every_limit_is_known([]));
+        assert!(every_limit_is_known([&first]));
+        assert!(!every_limit_is_known([&first, &second]));
+        assert!(!every_limit_is_known([&second]));
+    }
+}

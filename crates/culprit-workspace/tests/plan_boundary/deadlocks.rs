@@ -42,7 +42,7 @@ fn each_native_text_format_uses_the_same_leaf_parser_without_a_database_provider
     for (input, mut expected) in [
         (xml, culprit_mssql_portable::plan::deadlocks::parse_deadlock_xml(xml, "pasted").unwrap()),
         (POSTGRES, culprit_postgres_portable::plan::deadlocks::parse_deadlock_log(POSTGRES)),
-        (INNODB, culprit_mysql_portable::plan::deadlocks::parse_innodb_status(INNODB, false)),
+        (INNODB, culprit_mysql_portable::plan::deadlocks::parse_at(INNODB, None)),
     ] {
         assert_eq!(expected.len(), 1);
         for graph in &mut expected {

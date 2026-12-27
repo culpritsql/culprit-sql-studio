@@ -1,12 +1,22 @@
 //! Same normal enrollment/controller/Gold path, supplied by nonce-owned native MySQL/MariaDB actors.
 
-use super::native_support::{archive, default_period, history, synthesis};
+use super::native_support::{
+    archive, configured_workspace, default_period, history,
+    idle_holder::{IdleHolder, KnownOfHolder},
+    synthesis, told,
+};
 use super::*;
-use crate::{NewConnection, secrets::Memory};
-use culprit_model::{AuthKind, Environment};
 use culprit_model::{
-    NativeActivityIdentity,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    plan::DefinitionPayload,
+};
+use culprit_mysql_knowledge::{
+    blocking_capture::MAX_NATIVE_DEPTH,
+    reads::{
+        capture::recipes::DECLARED,
+        native::metadata::{CLOSING_IDENTITY_QUERIES, IDENTITY_QUERIES},
+        session::{QUERIES_WITH_VALUES, SESSION_SETUP_QUERIES},
+    },
 };
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use culprit_native_collector::collector::{
@@ -15,49 +25,107 @@ use culprit_native_collector::collector::{
 };
 use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, FleetCollectionEvent, OutboxLimits, collector_fleet::MonitoringPolicy,
+    DiagnosticLifecycle, FleetCollectionEvent, OutboxLimits, activity::PreviousRequest,
 };
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, path::Path, time::Duration};
 
 const CONNECTION: &str = "owned-builtin-mysql";
+mod row_owners;
 mod settings;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Completion {
     Focused,
+    /// The victim waits for a row that an idle session changed, and not for the definition of a table.
+    RowLock,
     DefaultCadenceRecovery,
 }
-/// Activity, deadlock history, settings and the question about the lock.
-const FIRST_CAPTURES: usize = 4;
+const FIRST_CAPTURES: usize = BASELINES.len() + 1;
 impl Completion {
+    /// InnoDB dates a row wait. ALTER TABLE may work before waiting, so it takes a second sighting.
+    fn trigger_poll(self) -> usize {
+        match self {
+            Self::RowLock => 1,
+            Self::Focused | Self::DefaultCadenceRecovery => 2,
+        }
+    }
+
     /// Activity and deadlock history are both due again after a minute, in either order.
     fn most_captures(self) -> usize {
-        match self {
-            Self::Focused => FIRST_CAPTURES,
-            Self::DefaultCadenceRecovery => FIRST_CAPTURES + 2,
-        }
+        let recovery = usize::from(self == Self::DefaultCadenceRecovery);
+        FIRST_CAPTURES + 2 * (self.trigger_poll() - 1 + recovery)
+    }
+}
+const BASELINES: [&str; 5] =
+    ["mysql.activity", "mysql.deadlock-history", "mysql.indexes", "mysql.settings", "mysql.tables"];
+/// Only the other urgent poll may run between the triggering sample and its one question.
+fn assert_prompt_question<'a>(schedules: impl Iterator<Item = &'a str>) {
+    let read = schedules.collect::<Vec<_>>();
+    assert!(
+        matches!(
+            read.as_slice(),
+            ["mysql.activity", "mysql.blocking", ..]
+                | ["mysql.activity", "mysql.deadlock-history", "mysql.blocking", ..]
+        ),
+        "{read:?}"
+    );
+    assert_eq!(read.iter().filter(|&&id| id == "mysql.blocking").count(), 1, "{read:?}");
+}
+/// Every background source gets one turn. Only the two one-minute polls may repeat.
+fn assert_baselines<'a>(schedules: impl Iterator<Item = &'a str>, completion: Completion) {
+    let mut baselines = schedules.filter(|id| *id != "mysql.blocking");
+    let mut initial: Vec<_> = baselines.by_ref().take(BASELINES.len()).collect();
+    initial.sort_unstable();
+    assert_eq!(initial, BASELINES);
+    let mut repeated: Vec<_> = baselines.collect();
+    repeated.sort_unstable();
+    if completion == Completion::RowLock {
+        assert!(repeated.is_empty(), "{repeated:?}");
+    } else {
+        assert!(
+            matches!(repeated.as_slice(), ["mysql.activity"] | ["mysql.activity", "mysql.deadlock-history"]),
+            "{repeated:?}"
+        );
     }
 }
 /// The most queries a scheduled read may send, with its setup.
 fn query_limit(schedule: &str) -> u32 {
-    match schedule {
-        "mysql.activity" => 20,
-        "mysql.deadlock-history" => 25,
-        "mysql.settings" => 18,
-        "mysql.blocking" => 33,
-        _ => panic!("unselected native schedule"),
-    }
+    let read = DECLARED.iter().find(|read| read.id == schedule).expect("a declared read");
+    read.bounded(&CollectionBudget::default()).max_queries
 }
-/// Every read uses its whole limit, except that a server without a deadlock is not asked for its time zone.
+/// What each of these reads asks beside its own questions: the setup of the session, and which server answers at both ends.
+const CONTEXT: u32 = SESSION_SETUP_QUERIES + IDENTITY_QUERIES + CLOSING_IDENTITY_QUERIES;
+/// The question checks two instruments, identifies the request, then reads row locks, metadata locks and
+/// the selected sessions twice. Each of these fixtures has exactly one holder and no one waiting in front.
+const REQUIRED_BLOCKING_QUERIES: u32 = CONTEXT + 2 + (1 + 2 * 3) * QUERIES_WITH_VALUES;
+/// The holder's last statement is optional. Refuse one query before the required evidence can be complete.
+const TOO_FEW: u32 = REQUIRED_BLOCKING_QUERIES - 1;
+/// Most reads use their whole limit. A poll asks for the waits for rows only if the server lists fewer than it counts, and
+/// for whoever has the rows only if somebody waits. A server without a deadlock is not asked for its time zone. A question
+/// about a lock looks for the head of a queue only if there is one, and it has nobody else's text to read if the chain has
+/// ended. A short list of tables or indexes comes with one statement and not in parts.
 fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::CollectionManifest) {
     let limit = query_limit(schedule);
     assert_eq!(manifest.request.budget.max_queries, limit, "{schedule}");
     let sent = manifest.source_queries;
-    assert!(if schedule == "mysql.deadlock-history" { sent <= limit } else { sent == limit }, "{schedule}: {sent}");
+    let is_expected = match schedule {
+        "mysql.activity" => (CONTEXT + 3..=limit).contains(&sent),
+        "mysql.deadlock-history" => sent <= limit,
+        "mysql.blocking" => sent == REQUIRED_BLOCKING_QUERIES + QUERIES_WITH_VALUES && sent <= limit,
+        // Which tables there are, and their rows.
+        "mysql.tables" | "mysql.indexes" => sent == CONTEXT + 2 * QUERIES_WITH_VALUES,
+        _ => sent == limit,
+    };
+    assert!(is_expected, "{schedule}: {sent}");
 }
 #[tokio::test]
 #[ignore = "requires explicit nonce-owned MySQL8.4 or MariaDB11.8 supervisor and private safety receipt directory"]
 async fn normal_builtin_mysql_enrollment_automatically_explains_one_native_metadata_owner_without_a_cost_receipt() {
     BlockingFixture::run(|fixture| Box::pin(prove(fixture, Completion::Focused))).await;
+}
+#[tokio::test]
+#[ignore = "requires explicit nonce-owned MySQL8.4 or MariaDB11.8 supervisor and private safety receipt directory"]
+async fn normal_builtin_mysql_row_lock_names_the_idle_session_with_its_transaction_and_its_last_statement() {
+    BlockingFixture::run(|fixture| Box::pin(prove(fixture, Completion::RowLock))).await;
 }
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 supervisor and private safety receipts; waits for the next activity poll"]
@@ -71,44 +139,11 @@ fn configured(
     source: &culprit_protocol::connection::ConnectionSpec,
     directory: &Path,
 ) -> (CollectorConfig, Workspace, Enrollment) {
-    let mut config = super::super::config(directory);
-    config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
-    let target = &mut config.inventory.targets[0];
-    target.id = CONNECTION.into();
-    target.connection = CONNECTION.into();
-    target.admission_group = "owned-mysql-instance".into();
-    target.schedules.clear();
-    let workspace =
-        Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_secrets(Arc::new(Memory::default()))
-            .unwrap();
-    workspace
-        .connections()
-        .add(NewConnection {
-            name: CONNECTION.into(),
-            input: format!(
-                "mysql://{}@127.0.0.1:{}/{}?sslmode=disabled",
-                source.user.as_ref().unwrap(),
-                source.port.unwrap(),
-                source.database.as_ref().unwrap()
-            )
-            .into(),
-            engine: Some(culprit_portable_roster::engine_ids::MYSQL),
-            environment: Environment::Local,
-            auth: Some(AuthKind::PASSWORD),
-            password_env: Some("CULPRIT_SMOKE_PASSWORD".into()),
-            ..Default::default()
-        })
-        .unwrap();
+    let (config, workspace) = configured_workspace(source, "CULPRIT_SMOKE_PASSWORD", directory, CONNECTION);
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let mut selected = plan.summary.automatic.iter().map(|source| source.recipe_id.as_str()).collect::<Vec<_>>();
     selected.sort_unstable();
-    assert_eq!(
-        selected,
-        ["mysql.activity", "mysql.deadlock-history", "mysql.settings"],
-        "the actual normal production catalog, without filtering a sibling baseline"
-    );
+    assert_eq!(selected, BASELINES, "the actual normal production catalog, without filtering a sibling baseline");
     assert!(!plan.summary.gaps.iter().any(|gap| gap.recipe_id.as_deref() == Some("mysql.activity")));
     let schedule = plan.inventory.as_ref().unwrap().targets[0]
         .schedules
@@ -116,9 +151,13 @@ fn configured(
         .find(|schedule| schedule.id == "mysql.activity")
         .unwrap();
     assert_eq!(schedule.every_seconds, default_period(&schedule.id));
-    assert_eq!(schedule.budget.max_queries, 20, "focused policy cannot enlarge baseline native work");
+    assert_eq!(
+        schedule.budget.max_queries,
+        query_limit(&schedule.id),
+        "focused policy cannot enlarge baseline native work"
+    );
     let ScheduledCollection::Activity { policy } = &schedule.collection else { panic!() };
-    assert_eq!((policy.blocked_after_ms, policy.running_after_ms), (30_000, 60_000));
+    assert_eq!((policy.blocked_after_ms, policy.running_after_ms), (30_000, None));
     assert!(
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );
@@ -157,8 +196,11 @@ async fn step(
 async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     // Actual timeout and caller-retirement owners settle before the fixture's application lock is established.
     let cancellation =
-        crate::registry::mysql::fixture::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
-    Box::pin(fixture.prepare()).await;
+        crate::registry::mysql_server_tests::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
+    match completion {
+        Completion::RowLock => Box::pin(fixture.prepare_row_lock()).await,
+        Completion::Focused | Completion::DefaultCadenceRecovery => Box::pin(fixture.prepare()).await,
+    }
     Box::pin(fixture.wait_for_default_attention()).await;
     assert!(fixture.native_relation_observed);
     let directory = owned::automatic_directory().unwrap();
@@ -180,9 +222,11 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, completion)).await;
         }
     }
-    let original_capture = events[0].capture.clone().unwrap();
-    let focused_capture =
-        events.iter().find(|event| event.schedule == "mysql.blocking").unwrap().capture.clone().unwrap();
+    assert_eq!(events.iter().filter(|event| event.schedule == "mysql.activity").count(), completion.trigger_poll());
+    let trigger = events.iter().rposition(|event| event.schedule == "mysql.activity").unwrap();
+    assert_prompt_question(events[trigger..].iter().map(|event| event.schedule.as_str()));
+    let original_capture = events[trigger].capture.as_ref().unwrap();
+    let focused_capture = events.last().unwrap().capture.clone().unwrap();
     let baseline = Box::new(
         Box::pin(outbox.diagnostic_input(&original_capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION))
             .await
@@ -193,11 +237,30 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             .await
             .unwrap(),
     );
-    let (first, victim, owner, request) = verify_original(fixture, &baseline, &focused);
+    let (first, victim, holder, request) = verify_original(fixture, &baseline, &focused);
+    // The holder is idle in both cases, and what it ran last is the only trace of the transaction that holds the lock.
+    let last = last_statement(&holder);
+    if completion == Completion::RowLock {
+        verify_row_lock(&victim, &holder);
+        assert!(last.contains("UPDATE") && last.contains("value"), "{last}");
+    } else {
+        let initial_id = &events[0].capture.as_ref().unwrap().observation_id;
+        let initial = Box::pin(outbox.diagnostic_input(initial_id, DIAGNOSTIC_CONTROLLER_VERSION)).await.unwrap();
+        let (_, seen) = waiter(fixture, &initial);
+        assert_eq!(seen.key, victim.key, "the same ALTER TABLE waited in both polls");
+        for sample in [seen, &victim] {
+            assert_eq!(sample.waiting_on_lock, Some(true));
+            assert_eq!(sample.wait.as_ref().unwrap().elapsed_ms, None, "statement time is not lock time");
+        }
+        assert!(last.contains("SELECT") && last.contains("id"), "{last}");
+    }
+    let owner = holder.key.session.clone();
     let manifest = Box::new(outbox.verify(&focused_capture.observation_id).await.unwrap());
     let intent = manifest.investigation.as_ref().unwrap().intent_for_source(&focused.source).unwrap();
     let strict =
-        Box::pin(crate::registry::mysql::fixture::strict_refusal(&fixture.specification, &request, 32)).await.unwrap();
+        Box::pin(crate::registry::mysql_server_tests::strict_refusal(&fixture.specification, &request, TOO_FEW))
+            .await
+            .unwrap();
     Box::pin(fixture.release_and_complete()).await;
     // Settle the genuine application owner immediately after its selected proof. Any still-due independent
     // Settings baseline then pays the same scheduler/cooldown without holding an unrelated native lock for it.
@@ -207,17 +270,18 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, completion)).await;
         }
     }
-    let mut selected = events.iter().map(|event| event.schedule.as_str()).collect::<Vec<_>>();
-    selected.sort_unstable();
-    assert_eq!(selected, ["mysql.activity", "mysql.blocking", "mysql.deadlock-history", "mysql.settings"]);
+    assert_baselines(events.iter().map(|event| event.schedule.as_str()), completion);
     if completion == Completion::DefaultCadenceRecovery {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        while events.iter().filter(|event| event.schedule == "mysql.activity").count() < 2 {
+        let after_release = events.len();
+        while events.last().unwrap().schedule != "mysql.activity" {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, completion)).await;
         }
+        assert!(events[after_release..events.len() - 1].iter().all(|event| event.schedule == "mysql.deadlock-history"));
         assert!(
-            started.elapsed() >= Duration::from_secs(MIN_ACTIVITY_POLL_SECONDS.into()),
-            "the next activity poll owns recovery"
+            started.elapsed()
+                >= Duration::from_secs(u64::from(MIN_ACTIVITY_POLL_SECONDS) * completion.trigger_poll() as u64),
+            "the first activity poll after release owns recovery"
         );
     }
     let last_capture = events.last().unwrap().capture.clone().unwrap();
@@ -233,11 +297,9 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             revisions.extend(captured.revisions);
         }
     }
-    // One original row may legitimately start both an attention episode and a lock-wait episode.
-    // Follow the exact controller-selected episode, never merge their revision sequences.
-    assert!(
-        revisions.iter().any(|row| row.revision.episode.first == first && row.revision.episode.id != intent.episode_id)
-    );
+    // Both the duration and repeated-sighting paths must open exactly one incident.
+    let episodes: BTreeSet<_> = revisions.iter().map(|row| row.revision.episode.id.as_str()).collect();
+    assert_eq!(episodes, BTreeSet::from([intent.episode_id.as_str()]));
     let history = Box::new(history::for_episode(&revisions, &intent.episode_id, &first).unwrap());
     assert_eq!(history.first.first, first);
     assert_eq!(history.latest.first, first);
@@ -247,7 +309,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     let active =
         active.checkpoints.iter().flat_map(|point| &point.episodes).any(|episode| episode.id == history.first.id);
     match completion {
-        Completion::Focused => {
+        Completion::Focused | Completion::RowLock => {
             assert!(active);
             assert!(history.latest.recovery.is_none(), "fixture cleanup is not an observed controller recovery");
         }
@@ -264,14 +326,11 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     let incidents = Box::pin(synthesis.drain(&mut outbox, &mut archive, &fixture.cancellation)).await.unwrap();
     let reference = history.references.last().unwrap();
     let incident = incidents.iter().find(|row| row.revision_reference == *reference).unwrap();
-    synthesis::verify_incident(incident, &history.latest, reference, &victim, &owner, &focused_capture);
-    assert_eq!(
-        incidents.iter().filter(|row| row.entry.episode_id == history.first.id).count(),
-        history.references.len()
-    );
-    assert!(
-        history.references.iter().all(|reference| incidents.iter().any(|row| row.revision_reference == *reference))
-    );
+    let idle = IdleHolder { session: &owner, last, known: KnownOfHolder::OnlyTheSession };
+    synthesis::verify_incident(incident, &history.latest, reference, &victim, &idle, &focused_capture);
+    let pages = Box::pin(archive.told_about(CONNECTION)).await;
+    told::names_who_has_the_lock(&pages, incident, &idle, &victim);
+    history.has_an_analysis_of_each_news_and_of_nothing_else(&incidents);
     Box::pin(write_receipt(
         &mut outbox,
         ReceiptContext {
@@ -281,6 +340,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             incidents: &incidents,
             cancellation: &cancellation,
             strict: &strict,
+            completion,
             elapsed: started.elapsed(),
         },
     ))
@@ -291,11 +351,25 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
         reopened.verify(&event.capture.as_ref().unwrap().observation_id).await.unwrap();
     }
 }
+fn waiter<'a>(
+    fixture: &BlockingFixture,
+    baseline: &'a DiagnosticInput,
+) -> (&'a DiagnosticEvidenceRef, &'a ActivityObservation) {
+    let id = fixture.waiter_id.to_string();
+    baseline
+        .rows
+        .iter()
+        .find_map(|row| match &row.row.record {
+            TelemetryRecord::Activity(actor) if actor.key.session.id == id => Some((&row.reference, actor.as_ref())),
+            _ => None,
+        })
+        .expect("the waiting session")
+}
 fn verify_original(
     fixture: &BlockingFixture,
     baseline: &DiagnosticInput,
     focused: &DiagnosticInput,
-) -> (DiagnosticEvidenceRef, Box<ActivityObservation>, NativeActivityIdentity, CollectionRequest) {
+) -> (DiagnosticEvidenceRef, Box<ActivityObservation>, Box<ActivityObservation>, CollectionRequest) {
     let SourceObservation::Activity {
         snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), ..
     } = &focused.source.observation
@@ -306,10 +380,9 @@ fn verify_original(
     assert_eq!(result.membership, FocusedRequestMembership::Observed);
     assert_eq!(result.request_end, BlockingRequestState::SameStatement);
     assert!(!snapshot.coverage.complete_scope, "one selected hop cannot be a database census");
-    assert_eq!(result.closure.max_depth, 1);
-    let original=baseline.rows.iter().find(|row|matches!(&row.row.record,TelemetryRecord::Activity(actor) if actor.key.session.id==fixture.waiter_id.to_string())).unwrap();
-    let TelemetryRecord::Activity(victim) = &original.row.record else { panic!() };
-    assert_eq!(result.focus.parent, original.reference);
+    assert_eq!(result.closure.max_depth, MAX_NATIVE_DEPTH);
+    let (original, victim) = waiter(fixture, baseline);
+    assert_eq!(&result.focus.parent, original);
     assert_eq!(result.focus.original.key, victim.key);
     let rows = focused
         .rows
@@ -326,7 +399,7 @@ fn verify_original(
         &culprit_portable_roster::builtin_roster(),
     )
     .unwrap();
-    assert_eq!(report.original, original.reference);
+    assert_eq!(&report.original, original);
     assert!(report.context.has_qualified_local_owner());
     let owner =
         rows.iter().find(|row| row.observation.key.session.id == fixture.holder_id.to_string()).unwrap().observation;
@@ -334,9 +407,9 @@ fn verify_original(
     assert!(!owner.statement.is_available(), "previous/idle SQL is not acquiring-query proof");
     assert!(report.relationships.iter().any(|edge|edge.waiter==victim.key&&edge.owner_observed&&matches!(&edge.owner,ActivityWaitOwner::Session{id,generation:Some(generation)} if id==&owner.key.session.id&&generation==&owner.key.session.generation)));
     (
-        original.reference.clone(),
-        victim.clone(),
-        owner.key.session.clone(),
+        original.clone(),
+        Box::new(victim.clone()),
+        Box::new(owner.clone()),
         CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_blocking(Box::new(result.focus.clone())),
@@ -351,6 +424,21 @@ fn verify_original(
         },
     )
 }
+/// The poll saw the wait itself. The question about it then found who holds the row.
+fn verify_row_lock(victim: &ActivityObservation, holder: &ActivityObservation) {
+    assert_eq!(victim.waiting_on_lock, Some(true));
+    let wait = victim.wait.as_ref().unwrap();
+    assert_eq!(wait.native_type.as_deref(), Some("LOCK WAIT"));
+    assert!(wait.elapsed_ms.is_some_and(|elapsed| elapsed.get() >= 20_000), "{:?}", wait.elapsed_ms);
+    assert!(holder.key.transaction.is_some() && holder.open_transactions == Some(1));
+    assert!(holder.transaction_age_ms.is_some_and(|age| age.get() >= 20_000), "{:?}", holder.transaction_age_ms);
+}
+fn last_statement(holder: &ActivityObservation) -> &str {
+    let Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) = &holder.previous else {
+        panic!("the last statement of the holder: {:?}", holder.previous)
+    };
+    text
+}
 struct ReceiptContext<'a> {
     plan: &'a Enrollment,
     events: &'a [FleetCollectionEvent],
@@ -358,6 +446,7 @@ struct ReceiptContext<'a> {
     incidents: &'a [DerivedIncident],
     cancellation: &'a serde_json::Value,
     strict: &'a ReadWorkMetrics,
+    completion: Completion,
     elapsed: Duration,
 }
 async fn write_receipt(outbox: &mut Outbox, ctx: ReceiptContext<'_>) {
@@ -387,7 +476,7 @@ async fn write_receipt(outbox: &mut Outbox, ctx: ReceiptContext<'_>) {
     receipt(ctx, originals);
 }
 fn receipt(ctx: ReceiptContext<'_>, originals: Vec<serde_json::Value>) {
-    let ReceiptContext { plan, events, history, incidents, cancellation, strict, elapsed } = ctx;
+    let ReceiptContext { plan, events, history, incidents, cancellation, strict, completion, elapsed } = ctx;
     owned::write_receipt("automatic-source-incident.json",&serde_json::json!({
         "normal_enrollment":plan.summary,"events":events,"originals":originals,
         "original_incident":history.latest,"retained_revision_references":history.references,
@@ -395,10 +484,10 @@ fn receipt(ctx: ReceiptContext<'_>, originals: Vec<serde_json::Value>) {
         "stored_output_native_queries":0,"controller_elapsed_ms":elapsed.as_millis().to_string(),
         "default_attention_ms":30_000,"activity_period_seconds":MIN_ACTIVITY_POLL_SECONDS,
         "default_cadence_recovery_exercised":history.latest.recovery.is_some(),
-        "source_capture_cap":events.len(),"source_query_cap_including_setup":events.iter().map(|event| query_limit(&event.schedule)).sum::<u32>(),
-        "strict32_caller_metrics":strict,
+        "source_capture_cap":completion.most_captures(),"source_query_cap_including_setup":events.iter().map(|event| query_limit(&event.schedule)).sum::<u32>(),
+        "strict_caller_query_limit":TOO_FEW,"strict_caller_metrics":strict,
         "source_cancellation":cancellation,"measured_cpu":null,"measured_cost_qualification":false,
-        "one_hop_only":true,"complete_head_chain":false,"ddl_sandwich_exercised":false,"row_lock_trigger_exercised":false,
+        "one_hop_only":true,"complete_head_chain":false,"ddl_sandwich_exercised":false,"row_lock_trigger_exercised":completion == Completion::RowLock,
     })).unwrap();
 }
 #[test]

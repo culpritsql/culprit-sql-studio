@@ -70,6 +70,13 @@ impl InnodbPurgeBacklog {
         change.exceeded_limit().then_some(change)
     }
 
+    /// Whether these two reads of the same server show that the old versions fit its limit again.
+    pub fn is_over(&self, before: &InnodbPurgeReading, now: &InnodbPurgeReading) -> Option<bool> {
+        let of_this_server =
+            [before, now].into_iter().all(|reading| reading.is_valid() && reading.member == self.after.member);
+        of_this_server.then_some(now.history_length <= now.limit)
+    }
+
     pub fn guidance(&self) -> Message {
         message!("incident.innodb.purge.action")
     }

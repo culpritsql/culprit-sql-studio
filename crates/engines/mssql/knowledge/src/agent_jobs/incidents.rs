@@ -1,8 +1,12 @@
 //! SQL Agent retains separate history rows for a job outcome and each executed step.
-use super::{AgentObservation, AgentRowRef, JOBS, MssqlAgentHistory, MssqlAgentJobsMetadata};
+use super::{AgentObservation, AgentRowRef, AgentSampleRef, JOBS, MssqlAgentHistory, MssqlAgentJobsMetadata};
 use chrono::{NaiveDateTime, TimeDelta};
 use culprit_model::{JobExecutionStatus, MeasurementScope, ObservationBounds, SharedResourceKind};
-use culprit_protocol::{CollectionTarget, SourcePartition, scheduler::SchedulerOriginal};
+use culprit_protocol::{
+    CollectionTarget, SourcePartition,
+    diagnostic_revision::{GoodRun, Moment, WorkRow},
+    scheduler::SchedulerOriginal,
+};
 use std::collections::BTreeMap;
 
 pub fn measurement(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> Option<MeasurementScope> {
@@ -13,9 +17,18 @@ pub fn measurement(target: &CollectionTarget, partition: &SourcePartition, sourc
     Some(MeasurementScope::Server)
 }
 
-pub struct FailedAgentRun<'a> {
+pub struct AgentRun<'a> {
     pub job: &'a str,
     pub run: &'a str,
+    /// On the Agent's clock, which has no offset.
+    pub started: Option<String>,
+}
+
+impl AgentRun<'_> {
+    /// The Agent's clock is the server's own, and its number counts on with every record.
+    pub fn moment(self) -> Option<Moment> {
+        Some(Moment::numbered(self.run.parse().ok()?, self.started))
+    }
 }
 
 pub struct AgentOriginal<'a> {
@@ -38,18 +51,45 @@ impl MssqlAgentJobsMetadata {
 
 impl AgentOriginal<'_> {
     pub(crate) fn history<'row>(&self, row: &'row impl AgentObservation) -> Option<&'row MssqlAgentHistory> {
-        let sample = row.agent_sample()?;
+        let sample = self.accepted(row)?;
         let AgentRowRef::History(point) = sample.row else { return None };
-        (sample.row.fits(self.metadata, sample.source, &self.bounds) && point.key().is_ok_and(|key| key == sample.key))
-            .then_some(point)
+        point.key().is_ok_and(|key| key == sample.key).then_some(point)
+    }
+
+    /// What this row was read as, if the read could show such a row.
+    fn accepted<'row>(&self, row: &'row impl AgentObservation) -> Option<AgentSampleRef<'row>> {
+        row.agent_sample().filter(|sample| sample.row.fits(self.metadata, sample.source, &self.bounds))
     }
 
     /// The failed job-summary record establishes the outcome. A failed
     /// individual step may add context but cannot establish a failed run.
-    pub fn failed_run<'row>(&self, row: &'row impl AgentObservation) -> Option<FailedAgentRun<'row>> {
+    pub fn failed_run<'row>(&self, row: &'row impl AgentObservation) -> Option<AgentRun<'row>> {
+        self.run_that_ended(row, JobExecutionStatus::Failed)
+    }
+
+    /// The list of the jobs has each of them, and the history has every run with its outcome. A step that went well says
+    /// nothing about the job either.
+    pub fn work<'row>(&self, row: &'row impl AgentObservation) -> Option<(&'row str, WorkRow)> {
+        let sample = self.accepted(row)?;
+        if let AgentRowRef::Job(job) = sample.row {
+            let is_its_row = job.key().is_ok_and(|key| key == sample.key);
+            return is_its_row.then_some((&job.job_id, WorkRow { is_listed: true, went_well: None }));
+        }
+        let run = self.run_that_ended(row, JobExecutionStatus::Succeeded)?;
+        Some((run.job, WorkRow { is_listed: false, went_well: Some(GoodRun::Listed(run.moment()?)) }))
+    }
+
+    fn run_that_ended<'row>(
+        &self,
+        row: &'row impl AgentObservation,
+        status: JobExecutionStatus,
+    ) -> Option<AgentRun<'row>> {
         let run = self.history(row)?;
-        (run.step_id == "0" && run.run_status == 0)
-            .then_some(FailedAgentRun { job: &run.job_id, run: &run.instance_id })
+        (run.step_id == "0" && run.execution_status() == status).then(|| AgentRun {
+            job: &run.job_id,
+            run: &run.instance_id,
+            started: run.local_start(),
+        })
     }
 }
 

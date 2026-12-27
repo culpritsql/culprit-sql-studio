@@ -91,13 +91,14 @@ fn read_batch(path: &Path) -> Result<AlertBatchInput> {
 #[cfg(test)]
 mod tests {
     use culprit_model::{
+        derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus},
         error::{Error, Result},
         t,
     };
 
     use super::*;
     use clap::Parser;
-    use culprit_notify::{IncidentAlertInput, RecordedTransport};
+    use culprit_notify::{CaseStatement, IncidentAlertInput, RecordedTransport};
 
     #[tokio::test]
     async fn notify_cli_parses_validates_offline_and_delivers_signed_webhook_end_to_end() {
@@ -159,7 +160,11 @@ mod tests {
                 environment: Some("production".into()),
                 title: "Blocking chain on orders".into(),
                 victim_summary: "4 sessions blocked".into(),
-                culprit_query: Some("UPDATE orders SET total = 99 WHERE id = 7".into()),
+                statement: Some(CaseStatement {
+                    sql: "UPDATE orders SET total = 99 WHERE id = 7".into(),
+                    kind: AnsweredStatementKind::Responsible,
+                    status: DerivedAttributionStatus::StatementConfirmed,
+                }),
                 developer_action: "Commit open transaction.".into(),
                 verification: "Check blocked sessions.".into(),
             }],

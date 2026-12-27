@@ -67,9 +67,9 @@ fn targeted_database_cache_and_shared_tempdb_templates_are_tagged_and_compile_on
             assert!(otherwise < shared_guard && shared_guard < shared_call);
             assert!(sql.contains("WHERE vfs.database_id = 2 AND DB_ID() <> 2"));
         }
-        assert!(database().starts_with("/* culprit */ SELECT"));
-        assert!(tempdb().starts_with("/* culprit */ SELECT"));
-        assert!(cache().starts_with("/* culprit */ SELECT"));
+        assert!(database().starts_with("SELECT /* culprit */ "));
+        assert!(tempdb().starts_with("SELECT /* culprit */ "));
+        assert!(cache().starts_with("SELECT /* culprit */ "));
         assert!(sql.contains("OPTION(MAXDOP 1)"));
         assert!(sql.contains("df.size AS logical_pages, df.max_size AS maximum_pages"));
         assert!(sql.contains("CAST(NULL AS int) AS logical_pages, CAST(NULL AS int) AS maximum_pages"));

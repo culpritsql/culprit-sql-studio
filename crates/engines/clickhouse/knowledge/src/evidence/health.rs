@@ -29,6 +29,10 @@ pub struct ClickHouseActivityMinute {
     pub merges: u64,
     pub mutations: u64,
     pub replica_fetches: u64,
+    /// Reads that waited for a local disk, because the page cache of the operating system didn't have the data.
+    pub disk_reads: u64,
+    pub disk_read_us: u64,
+    pub disk_read_bytes: u64,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
@@ -39,6 +43,24 @@ pub struct ClickHouseDiskSpace {
     pub disk: String,
     pub available_bytes: u64,
     pub total_bytes: u64,
+}
+/// A partition with many active parts, and from how many on ClickHouse acts.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct ClickHousePartLimit {
+    pub node: String,
+    pub database: String,
+    pub observed_us: i64,
+    pub table: String,
+    pub partition_id: String,
+    pub active_parts: u64,
+    pub bytes_on_disk: u64,
+    /// With this many parts each insert waits. 0 if none ever does.
+    pub slows_from: u64,
+    /// With this many parts an insert fails.
+    pub refuses_from: u64,
+    /// If the average part is larger, ClickHouse allows any number. 0 if the size doesn't matter.
+    pub largest_average_bytes: u64,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
@@ -86,10 +108,10 @@ impl ClickHousePartsMinute {
             "provider.clickhouse.part_flow",
             table = super::table_argument(&self.table),
             at = MessageValue::Timestamp(time),
-            created = MessageValue::Count(self.new_parts as f64),
+            created = self.new_parts,
             inserted = MessageValue::Count(self.inserted_rows as f64),
-            merged = MessageValue::Count(self.merged_parts as f64),
-            inputs = MessageValue::Count(self.merge_input_parts as f64)
+            merged = self.merged_parts,
+            inputs = self.merge_input_parts
         )
     }
 }

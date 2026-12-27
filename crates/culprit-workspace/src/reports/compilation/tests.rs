@@ -9,6 +9,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     identity::{BaselinePurpose, NativeIdentity},
 };
+use culprit_mssql::read_sources::query_store::QUERY_COMPILATION;
 use culprit_mssql_portable::reports::compilation::CompilationComparisonIssue;
 use culprit_portable_roster::engine_ids;
 
@@ -38,7 +39,7 @@ fn snapshot(point: usize) -> Snapshot {
         state: SourceState::Collected,
         reason: None,
     });
-    culprit_core::facts::mssql::set_query_compilation(
+    culprit_mssql::facts::scan::set_query_compilation(
         &mut snapshot,
         Some(CompilationSnapshot {
             source: source_name,
@@ -131,6 +132,44 @@ fn an_immediate_compilation_baseline_avoids_even_an_unreadable_directory() {
 }
 
 #[test]
+fn a_compile_read_without_an_answer_leaves_the_start_to_an_older_scan() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut older = snapshot(0);
+    older.id = "20200101T115901.000Z".into();
+    older.taken_at = "2020-01-01T11:59:01Z".into();
+    save(directory.path(), &crate::fixture_admission::analyze_fixture(older.clone())).unwrap();
+    let starts_at = |previous: &Snapshot| {
+        let mut current = snapshot(1);
+        apply(directory.path(), &mut current, Some(previous), &roster);
+        let before = current.mssql().unwrap().compilations_before.clone().unwrap();
+        (before.reference.unwrap().id.unwrap(), before.source_state)
+    };
+    let ended = |state| {
+        let mut previous = snapshot(0);
+        let read = culprit_mssql::facts::scan::query_compilation(&previous).unwrap().source.clone();
+        previous.sources.iter_mut().find(|source| *source.source == *read).unwrap().state = state;
+        previous
+    };
+    let previous = snapshot(0).id;
+    let whole = Some(SourceState::Collected);
+    assert_eq!(starts_at(&ended(SourceState::Collected)), (previous.clone(), whole));
+    assert_eq!(starts_at(&ended(SourceState::Partial)), (previous, Some(SourceState::Partial)), "it names its gap");
+    assert_eq!(starts_at(&ended(SourceState::Unavailable)), (older.id.clone(), whole), "refused");
+
+    let mut unread = snapshot(0);
+    culprit_mssql::facts::scan::set_query_compilation(&mut unread, None).unwrap();
+    assert_eq!(starts_at(&unread), (older.id.clone(), whole), "the read never ended, so it left no fact");
+    let mut foreign = snapshot(0);
+    let row = foreign.observations.iter_mut().find(|row| {
+        let fact = row.body.engine_fact();
+        fact.and_then(|fact| fact.singleton_envelope()).is_some_and(|(source, _)| source == QUERY_COMPILATION.id)
+    });
+    row.unwrap().key = "one-of-many".into();
+    assert_eq!(starts_at(&foreign), (older.id, whole), "the row isn't the one that the read made");
+}
+
+#[test]
 fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -164,11 +203,11 @@ fn original_namespace_changes_stay_explicit_and_do_not_fall_back_to_endpoint_or_
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut previous = snapshot(0);
-    let mut context = culprit_core::facts::mssql::query_compilation(&previous).unwrap().context.clone().unwrap();
+    let mut context = culprit_mssql::facts::scan::query_compilation(&previous).unwrap().context.clone().unwrap();
     let culprit_protocol::CollectionTarget::Database(database) = &mut context.target else { panic!() };
     database.incarnation = Some("another-native-database".into());
     previous.identity = Some(database.clone());
-    culprit_core::facts::mssql::query_compilation_mut(&mut previous).unwrap().context = Some(context);
+    culprit_mssql::facts::scan::query_compilation_mut(&mut previous).unwrap().context = Some(context);
     let mut current = snapshot(1);
     apply(directory.path(), &mut current, Some(&previous), &roster);
     let report = comparison(current, &roster);
@@ -223,9 +262,9 @@ fn replay_prefers_the_newest_compilation_read_across_offsets_and_submillisecond_
     let reference = current.mssql().unwrap().compilations_before.clone().unwrap().reference.unwrap();
     assert_eq!(reference.id.as_deref(), Some(newer.0));
     assert_eq!(reference.taken_at, newer.1);
-    assert_eq!(latest_summary(directory.path(), None).unwrap().id, newer.0);
+    assert_eq!(latest_summary(directory.path(), None).unwrap().unwrap().id, newer.0);
     let history = list(directory.path()).unwrap();
-    assert_eq!(history.iter().map(|scan| scan.taken_at.as_str()).collect::<Vec<_>>(), [newer.1, older.1]);
+    assert_eq!(history.reports.iter().map(|scan| scan.taken_at.as_str()).collect::<Vec<_>>(), [newer.1, older.1]);
 }
 
 #[test]

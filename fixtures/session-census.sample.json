@@ -1104,7 +1104,7 @@
           "grouped_sessions": 2,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -1495,7 +1495,7 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -1661,7 +1661,7 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -2337,7 +2337,7 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -3229,7 +3229,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -3836,7 +3836,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -4463,7 +4463,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -5088,7 +5088,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -5713,7 +5713,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -6338,7 +6338,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -6964,7 +6964,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -7590,7 +7590,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -8482,7 +8482,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -8559,6 +8559,7 @@
             "native": {
               "data": {
                 "default_database": "db",
+                "last_statement_ms": null,
                 "request_schema": null,
                 "thread_name": "thread/sql/one_connection",
                 "thread_type": "FOREGROUND"
@@ -8622,6 +8623,7 @@
             "native": {
               "data": {
                 "default_database": "db",
+                "last_statement_ms": null,
                 "request_schema": "statement-default",
                 "thread_name": "thread/sql/one_connection",
                 "thread_type": "FOREGROUND"
@@ -9161,7 +9163,6 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -9238,6 +9239,7 @@
             "native": {
               "data": {
                 "default_database": "other",
+                "last_statement_ms": null,
                 "request_schema": null,
                 "thread_name": "thread/sql/one_connection",
                 "thread_type": "FOREGROUND"
@@ -9301,6 +9303,7 @@
             "native": {
               "data": {
                 "default_database": "other",
+                "last_statement_ms": null,
                 "request_schema": "db",
                 "thread_name": "thread/sql/one_connection",
                 "thread_type": "FOREGROUND"
@@ -9840,7 +9843,6 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -9917,6 +9919,7 @@
             "native": {
               "data": {
                 "default_database": "db",
+                "last_statement_ms": null,
                 "request_schema": null,
                 "thread_name": "thread/sql/one_connection",
                 "thread_type": "FOREGROUND"
@@ -9980,6 +9983,7 @@
             "native": {
               "data": {
                 "default_database": "db",
+                "last_statement_ms": null,
                 "request_schema": "statement-default",
                 "thread_name": "thread/sql/slave_sql",
                 "thread_type": "BACKGROUND"
@@ -10520,7 +10524,6 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -11135,7 +11138,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -12044,7 +12047,6 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -12946,7 +12948,6 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -14084,7 +14085,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -14870,7 +14871,7 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -15063,7 +15064,7 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -15257,7 +15258,7 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -17773,7 +17774,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -18427,7 +18428,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -19346,7 +19347,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -20001,7 +20002,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -20663,7 +20664,7 @@
           "grouped_sessions": 1,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -21563,7 +21564,7 @@
           "grouped_sessions": 2,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -22713,7 +22714,7 @@
           "grouped_sessions": 2,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -22767,6 +22768,9 @@
               "coverage": {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "sessions",
                 "state": "unavailable",
@@ -22858,6 +22862,9 @@
       "native_source": {
         "complete_scope": false,
         "error_code": "permission_denied",
+        "missing_right": {
+          "kind": "not-known"
+        },
         "records": 0,
         "source": "sessions",
         "state": "unavailable",
@@ -22881,7 +22888,7 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",
@@ -23272,7 +23279,7 @@
           "grouped_sessions": 0,
           "limitations": [
             "This filters the same original census. A sleeping pooled session can qualify; an active request alone does not establish a recent completion.",
-            "Culprit's reported-label policy excludes case-insensitive prefixes Microsoft SQL Server Management Studio, SqlServerExtension and azdata. Equivalence with Hub's private matching predicate is unverified. Client labels can be changed by the client.",
+            "Sessions of Microsoft SQL Server Management Studio, SqlServerExtension and azdata are left out here: people use these programs to look at the server. Culprit knows them by the name that a program gives itself, and a client can change that name.",
             "Reads, writes and elapsed time are native session-lifetime values summed once per session, not work performed during the previous hour. They do not attribute work to a service or to the current query.",
             "The session count is not a physical-connection or query count. Observed idle primary connections and current-request connection tokens are separate; multiple MARS tokens do not prove multiple physical connections.",
             "Login and last-completion tokens keep the native clock without an offset. Native age selects this sample’s window; no past last-seen UTC time, connection closure or observation history is inferred.",

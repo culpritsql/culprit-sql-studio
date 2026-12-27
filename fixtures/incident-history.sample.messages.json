@@ -71,7 +71,7 @@
     "arguments": {
       "analysis": {
         "kind": "keyword",
-        "value": "pending"
+        "value": "open"
       },
       "lifecycle": {
         "kind": "keyword",

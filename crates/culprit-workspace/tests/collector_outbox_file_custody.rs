@@ -100,7 +100,7 @@ fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
     let error = files.describe(foreign).expect_err("an empty capture still has an owner-bearing header");
     assert_eq!(error.code, culprit_model::ErrorCode::QueryFailed);
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("capture.description.owner_matches_target"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("capture.description.owner_matches_target"));
     assert_eq!(fs::read(manifest_path).unwrap(), original_manifest);
     assert!(files.manifest.description.is_none());
 
@@ -139,7 +139,7 @@ fn foreign_rows_are_refused_during_append_and_record_reopen() {
     let stop = files.write_page(0, std::slice::from_ref(&foreign)).unwrap().unwrap();
     assert_eq!(stop.reason, CollectionStop::InvalidPage);
     let rule = Some("telemetry.export.owner_matches_capture");
-    assert_eq!(stop.diagnostic().unwrap().locator(), rule);
+    assert_eq!(stop.diagnostic().unwrap().locator_in_test(), rule);
     assert_eq!(files.manifest.files[0].rows, 0);
 
     files.write_stream(0, &rows).unwrap();
@@ -149,14 +149,14 @@ fn foreign_rows_are_refused_during_append_and_record_reopen() {
     let mut first: ExportedRecord = serde_json::from_str(original.lines().next().unwrap()).unwrap();
     first.record = foreign;
     let error = DiagnosticEvidenceRef::from_export(&source, &digest(b"fixture-manifest"), &first, 0).unwrap_err();
-    assert_eq!(error.diagnostic().unwrap().locator(), rule);
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), rule);
     let mut replacement = serde_json::to_string(&first).unwrap();
     replacement.push_str(&original[original.find('\n').unwrap()..]);
     fs::write(&path, replacement.as_bytes()).unwrap();
     files.manifest.files[0].bytes = u32::try_from(replacement.len()).unwrap();
-    files.manifest.files[0].sha256 = Some(digest(replacement.as_bytes()));
+    files.manifest.files[0].sha256 = Some(digest(replacement.as_bytes()).into());
     let error = files.verify_source_records().unwrap_err();
-    assert_eq!(error.diagnostic().unwrap().locator(), rule);
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), rule);
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn the_first_incomplete_stream_supplies_the_capture_rule_even_when_reasons_match
     }
     let result = files.finish_diagnosed(0).unwrap();
     assert_eq!(result.manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
-    assert_eq!(result.diagnostic.unwrap().locator(), Some("capture.test.first_stream"));
+    assert_eq!(result.diagnostic.unwrap().locator_in_test(), Some("capture.test.first_stream"));
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn export_creation_keeps_the_io_class_without_exposing_the_path() {
     assert!(local.contains(&cause.to_string()));
     assert!(local.contains(directory.to_str().unwrap()));
     let owner = "culprit_collector::collection_files";
-    let line = diagnostic.locator().unwrap().strip_prefix(owner).unwrap().strip_prefix(':').unwrap();
+    let line = diagnostic.locator_in_test().unwrap().strip_prefix(owner).unwrap().strip_prefix(':').unwrap();
     assert!(line.parse::<u32>().unwrap() > 0);
 }
 
@@ -235,7 +235,7 @@ fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tam
         let path = directory.join(&files.manifest.files[0].file);
         match change {
             "bytes" => files.manifest.files[0].bytes += 1,
-            "hash" => files.manifest.files[0].sha256 = Some("0".repeat(64)),
+            "hash" => files.manifest.files[0].sha256 = Some("0".repeat(64).into()),
             "count" => files.manifest.files[0].rows += 1,
             _ => {
                 let text = std::fs::read_to_string(&path).unwrap();
@@ -263,7 +263,7 @@ fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tam
                 // Isolate semantic final-header validation: matching file bytes/hash cannot authorize
                 // a point outside its native clock/member/source, even after its initial staging succeeded.
                 files.manifest.files[0].bytes = bytes.len().try_into().unwrap();
-                files.manifest.files[0].sha256 = Some(digest(&bytes));
+                files.manifest.files[0].sha256 = Some(digest(&bytes).into());
             }
         }
         let manifest = files.finish(3).unwrap();
@@ -466,6 +466,8 @@ fn sealed_query_history(directory: &Path) -> Writer {
             source: "query-store".into(),
             observation: culprit_core::telemetry::SourceObservation::QueryHistory(
                 culprit_protocol::QueryHistoryDescription {
+                    recording: culprit_protocol::IntervalRecording::Throughout,
+                    query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                     acquisition_owner: None,
                     population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                     population_catalog: None,

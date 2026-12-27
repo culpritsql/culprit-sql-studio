@@ -32,6 +32,7 @@ fn statement(start: u32) -> CacheEntryStatement {
     CacheEntryStatement {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x0102".into(),
                 sql_handle: "0x0304".into(),
                 statement_start_bytes: start,
@@ -189,7 +190,7 @@ fn native_key_unknown_values_remain_unknown_and_oversized_or_duplicate_attribute
     let mut value = entry();
     value.cache_keys[0].value = None;
     assert!(value.is_valid());
-    value.cache_keys[0].value = Some("x".repeat(MAX_CACHE_KEY_VALUE_BYTES + 1));
+    value.cache_keys[0].value = Some("x".repeat(MAX_CACHE_KEY_VALUE_BYTES + 1).into());
     assert!(!value.is_valid());
     value = entry();
     value.cache_keys.push(value.cache_keys[0].clone());

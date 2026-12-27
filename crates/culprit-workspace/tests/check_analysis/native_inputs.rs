@@ -1,10 +1,8 @@
 //! Small native controls for the demo snapshots used by these integration tests.
-use culprit_core::{
-    SnapshotDraft,
-    facts::{EngineFact, PostgresFact},
-    telemetry::StatementGrantSnapshot,
-};
+use culprit_core::{SnapshotDraft, telemetry::StatementGrantSnapshot};
 use culprit_model::{coverage::SourceOutcome, resources::OpenTransaction};
+use culprit_mssql::facts::scan::edit_statement_grants;
+use culprit_postgres_knowledge::facts as postgres;
 use culprit_postgres_knowledge::{
     retention::RetentionSnapshot,
     settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsRead},
@@ -15,7 +13,7 @@ pub(super) fn cached_grant(snapshot: &mut SnapshotDraft) {
         serde_json::from_str(include_str!("inputs/cached-grant.json")).unwrap();
     assert!(read.is_valid());
     assert_eq!(read.description.target.database(), Some(&snapshot.database_identity()));
-    snapshot.pressure.get_or_insert_default().native.grants = vec![read];
+    edit_statement_grants(snapshot, |reads| *reads = vec![read]);
     snapshot.sources.retain(|row| row.source != coverage.source);
     snapshot.sources.push(coverage);
 }
@@ -28,9 +26,8 @@ pub(super) fn replication_slot(snapshot: &mut SnapshotDraft, input: &str, displa
     assert_eq!(slot.activity, display.activity);
     assert_eq!(slot.holder, display.holder);
     assert!(read.is_valid());
-    let pressure = snapshot.pressure.get_or_insert_default();
-    pressure.native.retention = Some(read);
-    pressure.oldest_transaction = Some(display);
+    postgres::scan::set_retention(snapshot, Some(read)).unwrap();
+    snapshot.pressure.get_or_insert_default().oldest_transaction = Some(display);
 }
 
 pub(super) fn autovacuum_settings(snapshot: &mut SnapshotDraft) {
@@ -54,8 +51,5 @@ pub(super) fn autovacuum_settings(snapshot: &mut SnapshotDraft) {
         })
         .collect();
     assert!(read.is_valid());
-    snapshot
-        .observations
-        .retain(|row| !matches!(row.body.engine_fact(), Some(EngineFact::Postgres(PostgresFact::SettingsRead(_)))));
-    snapshot.observations.push(read.into());
+    postgres::scan::set_settings(snapshot, Some(Box::new(read))).unwrap();
 }

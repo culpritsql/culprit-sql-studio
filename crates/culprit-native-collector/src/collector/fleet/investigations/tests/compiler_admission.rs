@@ -1,8 +1,9 @@
 //! Real durable admission and offline consumption over synthetic compiler evidence; never production qualification.
 
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
@@ -24,9 +25,10 @@ use culprit_protocol::{
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn focused_frame(
-    focus: &ActivityRequestFocus,
+    selected: &SnapshotSelectionFocus,
     native_gateways: Option<&[culprit_core::Observation]>,
 ) -> Frame {
+    let focus = selected.participant();
     let (_, mut records) = compiler_admission_evidence();
     if let Some(gateways) = native_gateways {
         records.retain(|row| {
@@ -45,7 +47,7 @@ pub(super) fn focused_frame(
     let at = (chrono::DateTime::parse_from_rfc3339(&focus.original_observed_at).unwrap()
         + chrono::Duration::seconds(1))
     .to_rfc3339();
-    let mut gateways = Vec::new();
+    let mut gateways = 0;
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { panic!() };
         match &mut row.body {
@@ -56,7 +58,7 @@ pub(super) fn focused_frame(
                 waiter.observed_at = at.clone();
                 row.key = waiter.key().unwrap();
             }
-            culprit_core::ObservationBody::CounterSet(counters) => gateways.push(counters.identity.clone()),
+            culprit_core::ObservationBody::CounterSet(_) => gateways += 1,
             _ => panic!(),
         }
     }
@@ -64,7 +66,7 @@ pub(super) fn focused_frame(
         source: CollectionDescription {
             target: focus.target.clone(),
             partition: focus.partition.clone(),
-            source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
+            source: culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
@@ -73,7 +75,7 @@ pub(super) fn focused_frame(
                     observed_until: at.clone(),
                     records: records.len() as u32,
                     sources: vec![StateSourceCoverage::collected(
-                        culprit_core::source_id::COMPILATION_GATEWAYS.into(),
+                        culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
                         records.len() as u32,
                     )],
                 },
@@ -86,6 +88,8 @@ pub(super) fn focused_frame(
                             source: FocusSourceState::Matched,
                             membership: CompilationAdmissionMembership::Observed,
                             gateways,
+                            // The server has forgotten what they ran.
+                            waiters: selected.others().map(|asked| focus.take_answers(asked, vec![], vec![])),
                         }),
                     },
                 ),
@@ -146,7 +150,7 @@ async fn an_admitted_compiler_waiter_retains_original_incident_and_all_gateway_r
     assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Analyzed);
     assert!(revision.episode.recovery.is_none());
     assert_eq!(revision.episode.latest, parent);
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })) =
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission { report }))) =
         &revision.episode.report
     else {
         panic!()
@@ -180,7 +184,7 @@ async fn unqualified_cost_never_dispatches_the_compiler_followup() {
         runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
     assert!(checkpoints.checkpoints.iter().flat_map(|checkpoint| &checkpoint.episodes).any(|episode| matches!(
         episode.signal,
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. })
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }))
     ) && episode.issue
         == Some(DiagnosticAnalysisIssue::CostUnqualified)));
 }

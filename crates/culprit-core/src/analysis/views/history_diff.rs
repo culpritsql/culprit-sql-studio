@@ -57,7 +57,7 @@ fn build_snapshot(s: &Snapshot) -> HistorySnapshot<'_> {
         version: &s.server.version,
         started_at: s.server.started_at.as_deref(),
         has_index_usage: s.server.has(Capability::IndexUsage),
-        uptime_hours: s.pressure.as_ref().and_then(|p| p.uptime_hours),
+        counted_from: crate::analysis::support::tables_counted_from(s),
         catalog: IndexCatalogRows::compared(s),
         statistics: &s.statistics,
         workload_start: s.workload.as_ref().and_then(|w| w.window_start.as_deref()),

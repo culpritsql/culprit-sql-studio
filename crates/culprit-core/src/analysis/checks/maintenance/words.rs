@@ -2,15 +2,15 @@
 //! locales/en.json, and moving them there must not change a word of English.
 
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::MAINTENANCE;
 use crate::analysis::checks::pressure::words::pin;
+use crate::analysis::checks::{builtins, test_own_run};
 use crate::analysis::waits::snapshot_with;
 use culprit_model::catalog::TableStorage;
 use culprit_model::{
     catalog::{Setting, StatisticsInfo},
     resources::{CleanupHolder, OpenTransaction},
 };
-use culprit_postgres_knowledge::maintenance::FreezeAge;
+use culprit_postgres_knowledge::{dead_rows, maintenance::FreezeAge};
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| x.name != name);
@@ -43,14 +43,14 @@ fn session(behind: f64) -> OpenTransaction {
 
 #[test]
 fn every_maintenance_check_describes_itself() {
-    let said: Vec<String> = MAINTENANCE
-        .iter()
-        .map(|c| {
-            let roster = culprit_portable_roster::builtin_roster();
-            let engines = culprit_model::CheckEngines::Admitted(&roster);
-            let info = c.info_in(engines);
-            format!("{}: {}: {}", info.id, info.title, info.description)
-        })
+    // Each engine lists its own ones, so take all that run after the statements and before the settings.
+    let roster = culprit_portable_roster::builtin_roster();
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
+    let said: Vec<String> = builtins()
+        .map(|check| check.info_in(engines))
+        .skip_while(|info| info.id != "clickhouse-health")
+        .take_while(|info| info.id != "config")
+        .map(|info| format!("{}: {}: {}", info.id, info.title, info.description))
         .collect();
     pin(vec![("infos", said.join("\n"))], INFOS);
 }
@@ -73,7 +73,7 @@ fn said_slot(id: &str, snapshot: &Snapshot) -> String {
 fn multixact_age_words() {
     let ages = |ages: &[(f64, Option<f64>)]| {
         let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
-        crate::facts::postgres::set_multixacts(
+        crate::analysis::postgres_settings_fixture::set_multixacts(
             &mut s,
             ages.iter()
                 .enumerate()
@@ -140,7 +140,7 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
 
     let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut snapshot, "datfrozenxid_age", "1300000000");
-    crate::facts::postgres::set_multixacts(
+    crate::analysis::postgres_settings_fixture::set_multixacts(
         &mut snapshot,
         vec![FreezeAge {
             subject: "table public.orders".into(),
@@ -172,13 +172,14 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
     assert_eq!(observed.len(), 2);
     assert_eq!(observed, findings(&replay(snapshot.clone())));
 
-    snapshot.sources.retain(|source| source.source != crate::source_id::MULTIXACTS);
+    snapshot.sources.retain(|source| source.source != culprit_postgres_knowledge::scan_sources::MULTIXACTS.name);
     snapshot.sources.push(culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::MULTIXACTS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_postgres_knowledge::scan_sources::MULTIXACTS.name)
+            .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Unavailable,
         reason: None,
     });
-    crate::facts::postgres::set_multixacts(&mut snapshot, vec![]);
+    crate::analysis::postgres_settings_fixture::set_multixacts(&mut snapshot, vec![]);
     let denied = replay(snapshot);
     assert_eq!(findings(&denied).len(), 1);
     let status = denied.assessments.iter().find(|assessment| assessment.check == "multixact-age").unwrap().status;
@@ -231,7 +232,9 @@ fn scale_advice_requires_measured_churn_and_preserves_independent_analyze_policy
     orders.deletes = None;
     options(orders, &["autovacuum_analyze_scale_factor=0.001"]);
     let scale = |snapshot: &Snapshot| {
-        super::dead_rows(snapshot).into_iter().find(|f| f.id == "dead-rows:scale-factor:public.orders")
+        test_own_run(&dead_rows::DECLARATION, snapshot)
+            .into_iter()
+            .find(|f| f.id == "dead-rows:scale-factor:public.orders")
     };
     assert!(scale(&snapshot).is_none());
     table(&mut snapshot, "orders").updates = Some(250_000.0);
@@ -261,7 +264,7 @@ fn disabled_autovacuum_reports_only_measured_row_counts_including_zero() {
     for (live, dead) in [(None, Some(0.0)), (Some(0.0), None), (None, None)] {
         let products = table(&mut snapshot, "products");
         (products.rows, products.dead_rows) = (live, dead);
-        let finding = super::dead_rows(&snapshot)
+        let finding = test_own_run(&dead_rows::DECLARATION, &snapshot)
             .into_iter()
             .find(|finding| finding.id == "dead-rows:autovacuum-disabled:public.products")
             .unwrap();
@@ -393,6 +396,8 @@ fn stale_stats_words() {
 const INFOS: &[(&str, &str)] = &[(
     "infos",
     r#"clickhouse-health: ClickHouse operational failures: Initial query exceptions, failed mutations, replica faults and rejected asynchronous inserts recorded by the observed node.
+disk-space: Free disk space: Reports local disks that are at least 80% full, and earlier ones that the last days show filling up. From 95% on somebody has to act.
+part-limit: Too many parts: Reports tables with so many active parts in one partition that inserts wait or soon fail. If the last days show that a table gets there within a week, it's reported earlier.
 stale-stats: Stale statistics: Tables whose optimizer statistics are far behind their data, which leads to bad row estimates and plans.
 heap-table: Large tables without a clustered index: Heaps grow forwarded records and can't be read in key order; most OLTP tables should be clustered.
 dead-rows: Dead rows and lagging autovacuum: Tables carrying many dead tuples, which bloat storage and slow scans.
@@ -571,19 +576,7 @@ verify: Re-scan after VACUUM (ANALYZE): the dead-row count should fall below the
     ),
     (
         "scale-factor",
-        r#"dead-rows:scale-factor:public.customers · Low · High · OptionalImprovement · score 8.00
-title: customers (5.5M rows) waits for 1.1M dead rows before autovacuum starts
-summary: public.customers has 5.5M live rows. With `autovacuum_vacuum_scale_factor` at 20%, updates and deletes can leave about 1.1M dead rows before autovacuum starts.
-impact: trigger 1.1M rows
-metric: Live rows
-metric: Dead rows
-metric: Autovacuum trigger
-fix: Lower the vacuum scale factor for public.customers so autovacuum can run sooner.
-sql: ALTER TABLE public.customers SET (autovacuum_vacuum_scale_factor = 0.01);
-cost: Setting per-table storage parameters is a fast metadata change and does not rewrite the table.
-verify: Scan again and check that the autovacuum threshold for public.customers has fallen.
---
-dead-rows:scale-factor:public.events · Low · High · OptionalImprovement · score 8.00
+        r#"dead-rows:scale-factor:public.events · Low · High · OptionalImprovement · score 8.00
 title: events (6.0M rows) waits for 1.2M dead rows before autovacuum starts
 summary: public.events has 6.0M live rows. With `autovacuum_vacuum_scale_factor` at 20%, updates and deletes can leave about 1.2M dead rows before autovacuum starts.
 impact: trigger 1.2M rows
@@ -593,7 +586,19 @@ metric: Autovacuum trigger
 fix: Lower the vacuum scale factor for public.events so autovacuum can run sooner.
 sql: ALTER TABLE public.events SET (autovacuum_vacuum_scale_factor = 0.01);
 cost: Setting per-table storage parameters is a fast metadata change and does not rewrite the table.
-verify: Scan again and check that the autovacuum threshold for public.events has fallen."#,
+verify: Scan again and check that the autovacuum threshold for public.events has fallen.
+--
+dead-rows:scale-factor:public.customers · Low · High · OptionalImprovement · score 8.00
+title: customers (5.5M rows) waits for 1.1M dead rows before autovacuum starts
+summary: public.customers has 5.5M live rows. With `autovacuum_vacuum_scale_factor` at 20%, updates and deletes can leave about 1.1M dead rows before autovacuum starts.
+impact: trigger 1.1M rows
+metric: Live rows
+metric: Dead rows
+metric: Autovacuum trigger
+fix: Lower the vacuum scale factor for public.customers so autovacuum can run sooner.
+sql: ALTER TABLE public.customers SET (autovacuum_vacuum_scale_factor = 0.01);
+cost: Setting per-table storage parameters is a fast metadata change and does not rewrite the table.
+verify: Scan again and check that the autovacuum threshold for public.customers has fallen."#,
     ),
     (
         "disabled",

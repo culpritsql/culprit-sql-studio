@@ -12,6 +12,7 @@ use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{NativeReadContext, SourceShutdown};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::time::Instant;
 
 const OBSERVER_TIMEOUT: Duration = Duration::from_secs(3);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(10);
@@ -135,6 +136,12 @@ pub(crate) struct MeasuredRead {
 }
 
 impl MeasuredRead {
+    /// Lets the time of the read begin, as its first request does.
+    #[cfg(test)]
+    pub fn begin_time(&self) {
+        self.owner.time.end();
+    }
+
     pub(crate) async fn open(
         pool: Arc<Pool>,
         host: &str,
@@ -403,14 +410,14 @@ impl ReadSession {
             || self.acquiring
             || !self.cancellation_confirmed
             || !settled
-            || self.deadline <= Instant::now()
+            || self.time.remaining().is_zero()
             || self.queries >= self.budget.max_queries
         {
             return Err(invalid_data());
         }
         self.pool.ensure_available()?;
         self.budget = budget;
-        self.deadline = Instant::now() + Duration::from_millis(self.budget.total_timeout_ms.into());
+        self.time = culprit_read::ReadTime::new(&self.budget, self.pool.sessions.clone());
         self.queries = 0;
         self.metrics = crate::read_metrics::Metrics::with_grammar(self.pool.engine().grammar());
         self.native_work = super::session_work::SessionWork::default();
@@ -424,6 +431,9 @@ impl SqlServerSession for MeasuredRead {
         self.owner.observe_session_work(observation);
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.owner.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.owner.engine()
     }

@@ -1,17 +1,19 @@
 //! Controlled SQL Server native originals for transport/pure/Gold conformance. No runtime or cost qualification.
 
 use culprit_mssql::activity::locks::{
-    MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker,
-    MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
+    MssqlActivityLock, MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability,
+    MssqlObjectLockBlocker, MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource,
+    MssqlObjectLockWaitEdge,
 };
+use culprit_mssql::request_work::mssql_request_statement_identity;
 
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
     CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_observation};
+use culprit_core::LockWait;
 pub use culprit_core::telemetry::fixture::cases::MssqlMetadataQueueCase;
-use culprit_core::{LockWait, blocking::*};
 use culprit_model::MeasurementScope;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
@@ -192,7 +194,7 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
                     resource: None,
                     object: None,
                     index: None,
-                    native: Some(Box::new(NativeLockEvidence::MssqlBlockingSession(Box::new(point)))),
+                    native: Some(Box::new(MssqlActivityLock::BlockingSession(Box::new(point)).into())),
                 },
             );
         }
@@ -217,10 +219,12 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 3,
+            counted: Default::default(),
             observations: 3,
             coverage: StateSourceCoverage::observed("mssql-blocking".into(), 3, false),
         },
         Box::new(ActivityBlockingFocusResult {
+            chain: Default::default(),
             focus,
             binding: FocusedRequestBinding::Matched,
             membership: FocusedRequestMembership::Observed,
@@ -274,6 +278,7 @@ fn parent_source() -> CollectionDescription {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(culprit_core::source_id::SESSIONS.into(), 1),
         }),
@@ -290,7 +295,7 @@ fn actor(id: u32, sql: &str) -> ActivityObservation {
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T11:59:00.0030000".into() }),
         transaction: None,
     };
-    actor.statement_identity.as_mut().unwrap().id = format!("{id:02X}").repeat(64);
+    actor.statement_identity = mssql_request_statement_identity(&format!("{id:02X}").repeat(64), 0, -1, 7);
     actor.waiting_on_lock = Some(true);
     actor.blocking_status = ActivityBlockingStatus::Known;
     actor.client = Some(ActivityClient {
@@ -387,6 +392,6 @@ fn set_point(row: &mut ActivityObservation, point: MssqlObjectLockPoint, label: 
         resource: Some("OBJECT".into()),
         object: label.then(|| "dbo.orders".into()),
         index: None,
-        native: Some(Box::new(NativeLockEvidence::MssqlObject(Box::new(point)))),
+        native: Some(Box::new(MssqlActivityLock::Object(Box::new(point)).into())),
     }]);
 }

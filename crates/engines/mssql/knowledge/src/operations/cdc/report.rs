@@ -1,7 +1,8 @@
 //! One pure interpretation of original CDC snapshots. No event deduplication, cross-capture delta or health zero.
 use super::{MssqlCdcData, MssqlCdcObservation};
-use crate::operations::change_capture::{
-    ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample, digits,
+use crate::{
+    facts::snapshot::FactIn,
+    operations::change_capture::{ChangeCapturePoint, ChangeCaptureRow, digits, lent_rows},
 };
 use culprit_model::{
     ErrorCode, Result, SourceState, format,
@@ -10,19 +11,18 @@ use culprit_model::{
     sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField},
     t,
 };
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_protocol::{own_rows::HostRow, saved_report::OwnRead};
 use std::collections::BTreeSet;
 
 pub type CdcReport = culprit_mssql_portable::reports::change_capture::CdcReport<culprit_protocol::NativeReadContext>;
 
-pub fn explain<'a, Row: ChangeCaptureSample + 'a>(
-    read: ChangeCaptureRead<'_>,
-    rows: impl IntoIterator<Item = &'a Row>,
-) -> Result<CdcReport> {
-    let (context, rows) = read.qualify(rows, |point| match point {
+pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<CdcReport> {
+    let (context, rows) = lent_rows(read, MssqlChangeCaptureFamily::Cdc, |point| match point {
         ChangeCapturePoint::Cdc(sample) => Some(sample),
         _ => None,
     })?;
-    let sources = read.sources;
+    let (sources, read_complete) = (read.declared, read.is_complete());
     let status = rows.iter().find_map(|row| match &row.point.data {
         MssqlCdcData::Status(status) => Some(status),
         _ => None,
@@ -32,7 +32,7 @@ pub fn explain<'a, Row: ChangeCaptureSample + 'a>(
     let native_complete = sources
         .iter()
         .all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::NotApplicable));
-    let source_state = if !read.read_complete || !native_complete {
+    let source_state = if !read_complete || !native_complete {
         if rows.is_empty() { SourceState::Unavailable } else { SourceState::Partial }
     } else {
         SourceState::Collected
@@ -47,7 +47,7 @@ pub fn explain<'a, Row: ChangeCaptureSample + 'a>(
         t!("view.cdc.summary.unavailable")
     };
     let mut limitations = vec![t!("view.cdc.limit.snapshot"), t!("view.cdc.limit.reset"), t!("view.cdc.limit.clocks")];
-    if source_state == SourceState::Partial || !read.read_complete {
+    if source_state == SourceState::Partial || !read_complete {
         limitations.push(t!("view.cdc.limit.partial"));
     }
     if context.database_writable == Some(false) {
@@ -79,7 +79,7 @@ pub fn explain<'a, Row: ChangeCaptureSample + 'a>(
         context: Some(context),
         sources: sources.to_vec(),
         source_state,
-        read_complete: read.read_complete,
+        read_complete,
         enabled,
         title: super::REPORT_TITLE.display(),
         summary,

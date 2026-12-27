@@ -1,10 +1,10 @@
 //! PostgreSQL heap space, partition capacity, and time-correlated access in the admitted catalog.
 
 mod brin;
+use crate::PostgresCheck;
 use crate::checks::{DefaultPartition, default_partition};
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, SharedCheck, Verdict, Wording, Words,
-    WorstCases,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words, WorstCases,
     evidence::requirements::{Requirement, TableMeasure},
     partition_tail::ExpiringPartition,
     severity_score as base_score,
@@ -23,8 +23,9 @@ const GB: f64 = 1024.0 * MB;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        SharedCheck::TableBloat,
+        PostgresCheck::TableBloat,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Tables(TableMeasure::Bloat)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.table_bloat.info.title"),
@@ -224,8 +225,8 @@ fn evidence(case: TableBloat<'_>) -> Decision<TableBloat<'_>> {
             SubjectKind::Table,
             row.parent.clone(),
             vec![
-                number(key!("check.table_bloat.partition.metric.partitions"), row.parts as f64, Unit::Count),
-                number(key!("check.table_bloat.partition.metric.days"), row.days_remaining.max(0.0), Unit::Days),
+                number(key!("check.partition_tail.metric.partitions"), row.parts as f64, Unit::Count),
+                number(key!("check.partition_tail.metric.days"), row.days_remaining.max(0.0), Unit::Days),
             ],
             None,
         ),

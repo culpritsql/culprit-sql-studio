@@ -6,9 +6,9 @@ use ts_rs::{Config, ExportError, TS};
 use crate::{
     Ability, Capability, CapabilityAction, CleanupEvidence, ClientName, CloudProvider, Connect, ConnectionSecurityMode,
     ConnectionSecuritySpec, ConstraintValidation, EngineAbilities, EngineFacts, EvidencePresentation, FileKind, Fix,
-    IndexState, MaintenanceKind, MeasurementScope, MissingCapability, PartitionTail, PlanningStep, Platform,
-    ProductFacts, ReadUnit, Refusal, ServerInfo, SessionAction, SessionIdFormat, SignalScope, StatementMaintenance,
-    StatementMetrics, StatisticsFreshness, WaitSampling, WaitScope, WriteLog, WriteRows,
+    IndexState, LimitedResource, MaintenanceKind, MeasuredLoad, MeasurementScope, MissingCapability, PartitionTail,
+    PlanningStep, Platform, ProductFacts, ReadUnit, Refusal, ServerInfo, SessionAction, SessionIdFormat, SignalScope,
+    StatementMaintenance, StatementMetrics, StatisticsFreshness, WaitSampling, WaitScope, WriteLog, WriteRows,
 };
 
 use crate::{
@@ -38,6 +38,40 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::FileSize::export(&config)?;
     crate::resources::FileSizeLimit::export(&config)?;
     crate::workload::StatementOrigin::export(&config)?;
+    crate::workload::family::FamilyBasis::export(&config)?;
+    crate::workload::family::FamilyDifference::export(&config)?;
+    crate::workload::family::FamilyMember::export(&config)?;
+    crate::workload::family::OmittedMembers::export(&config)?;
+    crate::workload::family::RecordedPeriod::export(&config)?;
+    crate::workload::family::RecordedWork::export(&config)?;
+    crate::workload::family::StatementFamily::export(&config)?;
+    crate::workload::family::StatementId::export(&config)?;
+    crate::workload::family::FollowedAs::export(&config)?;
+    crate::workload::family::WorkExtent::export(&config)?;
+    crate::ledger::TextRules::export(&config)?;
+    crate::workload::heavy::HeavyMeasure::export(&config)?;
+    crate::workload::heavy::HeavyStatement::export(&config)?;
+    crate::workload::heavy::HeavyWork::export(&config)?;
+    crate::workload::heavy::ReadPart::export(&config)?;
+    crate::workload::share::OmittedStatements::export(&config)?;
+    crate::workload::share::RankedStatements::export(&config)?;
+    crate::workload::share::CallPattern::export(&config)?;
+    crate::workload::share::ComparedStatement::export(&config)?;
+    crate::workload::share::FollowedStatement::export(&config)?;
+    crate::workload::share::ContendedTime::export(&config)?;
+    crate::workload::share::ContendedWait::export(&config)?;
+    crate::workload::share::LongestWaiter::export(&config)?;
+    crate::workload::share::GrowingWork::export(&config)?;
+    crate::workload::share::GrownDay::export(&config)?;
+    crate::workload::share::CallsCompared::export(&config)?;
+    crate::workload::share::EarlierHours::export(&config)?;
+    crate::workload::share::HourCompared::export(&config)?;
+    crate::workload::share::RecordedShare::export(&config)?;
+    crate::workload::family::UnreadWork::export(&config)?;
+    crate::workload::sampled::SampledHour::export(&config)?;
+    crate::workload::sampled::SampledTime::export(&config)?;
+    crate::workload::share::ShareOf::export(&config)?;
+    crate::workload::share::WorkMeasure::export(&config)?;
     crate::workload::StatementTemporaryWork::export(&config)?;
     crate::workload::ParallelWorkerCounts::export(&config)?;
     crate::workload::StatementWorkBaseline::export(&config)?;
@@ -54,6 +88,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::CollectorNote::export(&config)?;
     crate::SourceOutcome::export(&config)?;
     crate::SourceState::export(&config)?;
+    crate::cause::CauseSubject::export(&config)?;
+    crate::resources::TimeAtLimit::export(&config)?;
     crate::resources::ResourceLimitBasis::export(&config)?;
     crate::resources::ResourceMetricSample::export(&config)?;
     crate::resources::ResourceMeasurement::<()>::export(&config)?;
@@ -62,8 +98,37 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::ResourceUnit::export(&config)?;
     crate::StateSourceCoverage::export(&config)?;
     crate::coverage::UnreadCount::export(&config)?;
-    crate::coverage::CatalogPart::export(&config)?;
+    crate::coverage::CostliestPart::export(&config)?;
+    crate::index_parts::AttachedIndexPart::export(&config)?;
+    crate::index_parts::MissingIndexPart::export(&config)?;
+    crate::index_parts::MissingIndexParts::export(&config)?;
+    crate::index_parts::PartitionKind::export(&config)?;
+    crate::index_parts::PartOwner::export(&config)?;
+    crate::index_parts::PresentIndexPart::export(&config)?;
+    crate::index_parts::RelationName::export(&config)?;
+    crate::NativeValue::export(&config)?;
+    crate::OriginalName::export(&config)?;
+    crate::coverage::FailureKindsPart::export(&config)?;
+    crate::coverage::CallsWithoutEntry::export(&config)?;
+    crate::coverage::UnreadLog::export(&config)?;
+    crate::coverage::UnreadAnswer::export(&config)?;
+    crate::coverage::QueryMemoryGap::export(&config)?;
+    crate::coverage::UnlistedQueryMemory::export(&config)?;
+    crate::coverage::UnlistedReservations::export(&config)?;
+    crate::coverage::UnreadLockWaits::export(&config)?;
+    crate::coverage::UnplacedAnswer::export(&config)?;
+    crate::coverage::MissingRight::export(&config)?;
+    crate::coverage::ClosedSource::export(&config)?;
+    crate::coverage::ClosedSources::export(&config)?;
+    crate::coverage::ListedTables::export(&config)?;
+    crate::coverage::OtherMember::export(&config)?;
+    crate::coverage::OtherMembers::export(&config)?;
     crate::ActivityKey::export(&config)?;
+    crate::request_code::RequestCode::export(&config)?;
+    crate::request_code::CodeIdentity::export(&config)?;
+    crate::request_code::CodeContent::export(&config)?;
+    crate::request_code::CodePhase::export(&config)?;
+    crate::request_code::NameLookup::export(&config)?;
     crate::identity::BlockingRequestState::export(&config)?;
     crate::identity::SessionLifecycle::export(&config)?;
     crate::identity::FocusedRequestBinding::export(&config)?;
@@ -122,6 +187,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::MeasurementSource::export(&config)?;
     crate::ObservationWindow::export(&config)?;
     crate::ResetMarker::export(&config)?;
+    crate::CountedFrom::export(&config)?;
+    crate::CounterStart::export(&config)?;
     crate::SourceContinuity::export(&config)?;
     crate::TelemetryInterval::export(&config)?;
     crate::WorkloadKind::export(&config)?;
@@ -145,6 +212,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::FileScope::export(&config)?;
     crate::resources::FileWriteOperation::export(&config)?;
     crate::resources::FileIoContext::export(&config)?;
+    crate::resources::UnlistedFiles::export(&config)?;
     crate::resources::IoAccounting::export(&config)?;
     crate::resources::CountBaseline::export(&config)?;
     crate::resources::SizeBaseline::export(&config)?;
@@ -192,6 +260,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::workload::Spread::export(&config)?;
     crate::workload::StatementCost::export(&config)?;
     crate::workload::StatementActivity::export(&config)?;
+    crate::workload::RecordedTotals::export(&config)?;
+    crate::workload::RecordedWaits::export(&config)?;
     crate::workload::CounterSet::export(&config)?;
     crate::workload::CounterScope::export(&config)?;
     crate::workload::PlanHistoryKind::export(&config)?;
@@ -202,10 +272,25 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::finding::IndexAdviceRole::export(&config)?;
     crate::finding::Finding::<crate::finding::FindingFacts>::export(&config)?;
     crate::finding::FindingFacts::export(&config)?;
+    crate::outlook::Outlook::export(&config)?;
+    crate::finding::FindingStatement::export(&config)?;
+    crate::finding::OriginalRow::export(&config)?;
+    crate::NativeValue::export(&config)?;
     crate::finding::FindingMessages::export(&config)?;
     crate::error::DatabaseFailure::export(&config)?;
     crate::error::ErrorDiagnostic::export(&config)?;
     crate::error::PressureReading::export(&config)?;
+    crate::error::StoppedRead::export(&config)?;
+    crate::error::ReadInterval::export(&config)?;
+    crate::error::RefusedAnswer::export(&config)?;
+    crate::error::ExpectedValue::export(&config)?;
+    crate::error::FoundValue::export(&config)?;
+    crate::error::StoppedStatement::export(&config)?;
+    crate::error::StepTime::export(&config)?;
+    crate::error::ReadStep::export(&config)?;
+    crate::error::TimeLimit::export(&config)?;
+    crate::error::SourceRefusal::export(&config)?;
+    crate::error::SwitchOn::export(&config)?;
     crate::error::FailureClass::export(&config)?;
     crate::error::HttpFailure::export(&config)?;
     crate::error::IoFailure::export(&config)?;
@@ -230,6 +315,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::sections::change_capture::ChangeCaptureEntry::export(&config)?;
     crate::JobsSection::<crate::JobEntryRow>::export(&config)?;
     crate::JobEntryRow::export(&config)?;
+    crate::reports::jobs::JobEntry::export(&config)?;
+    crate::reports::jobs::JobEntryKind::export(&config)?;
     crate::JobState::export(&config)?;
     crate::JobExecutionStatus::export(&config)?;
     crate::JobExecutionLabel::export(&config)?;
@@ -251,6 +338,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     SessionAction::export(&config)?;
     SessionIdFormat::export(&config)?;
     IndexState::export(&config)?;
+    crate::UnfinishedIndexOperation::export(&config)?;
     MaintenanceKind::export(&config)?;
     StatementMaintenance::export(&config)?;
     PartitionTail::export(&config)?;
@@ -268,6 +356,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     StatementMetrics::export(&config)?;
     Fix::export(&config)?;
     MeasurementScope::export(&config)?;
+    LimitedResource::export(&config)?;
+    MeasuredLoad::export(&config)?;
     WaitScope::export(&config)?;
     SignalScope::export(&config)?;
     FileKind::export(&config)?;
@@ -278,6 +368,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     ClientName::export(&config)?;
     UtcInstant::export(&config)?;
     crate::Digest::export(&config)?;
+    crate::OriginalDigest::export(&config)?;
+    crate::QueryHash::export(&config)?;
     SqlIdent::export(&config)?;
     PlanRelationKind::export(&config)?;
     PlanRelationName::export(&config)?;
@@ -358,6 +450,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::plan::NativeLogLimits::export(&config)?;
     crate::plan::NativeLogIssue::export(&config)?;
     crate::plan::NativeLogProblem::export(&config)?;
+    crate::plan::ImportedEventLocation::export(&config)?;
+    crate::plan::ImportedEventDeadlock::export(&config)?;
     crate::cloud::CloudLimitKind::export(&config)?;
     crate::cloud::CloudPoint::export(&config)?;
     crate::cloud::CloudSeries::export(&config)?;
@@ -383,6 +477,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::analysis_provenance::AnalysisProvenance::export(&config)?;
     crate::refinement::RefinementDecision::export(&config)?;
     crate::refinement::RefinementOutcome::export(&config)?;
+    crate::refinement::BeforeFix::export(&config)?;
     crate::refinement::HistoryBasis::export(&config)?;
     crate::refinement::FixWithholdingBasis::export(&config)?;
     crate::refinement::PresentationAspect::export(&config)?;
@@ -464,14 +559,20 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::jobs::JobExecution::<(), (), ()>::export(&config)?;
     crate::reports::jobs::JobExecutionProjection::<(), (), ()>::export(&config)?;
     crate::reports::statement_outcomes::StatementOutcomeCounts::<()>::export(&config)?;
+    crate::derived_diagnosis::AnsweredStatementKind::export(&config)?;
     crate::derived_diagnosis::DerivedDiagnosisCounts::export(&config)?;
     crate::derived_diagnosis::DerivedOutputGap::export(&config)?;
+    crate::derived_diagnosis::EvidenceUse::export(&config)?;
     crate::derived_diagnosis::DerivedOutputCoverage::export(&config)?;
     crate::derived_diagnosis::DerivedOutputCoverageSet::export(&config)?;
+    crate::cause::CauseId::export(&config)?;
+    crate::cause::CauseIdentity::export(&config)?;
+    crate::cause::SubjectId::export(&config)?;
     crate::derived_diagnosis::DerivedContextIssue::export(&config)?;
     crate::derived_diagnosis::DerivedCheckEvaluation::export(&config)?;
     crate::derived_diagnosis::CollectedAnalysisLimit::export(&config)?;
     crate::derived_diagnosis::CollectedAnalysisLimitation::export(&config)?;
+    crate::derived_diagnosis::LimitedPart::export(&config)?;
     crate::derived_diagnosis::CollectedQueryPopulation::export(&config)?;
     crate::derived_diagnosis::CollectedQueryInput::export(&config)?;
     crate::derived_diagnosis::CollectedQueryRuntimeTotals::export(&config)?;
@@ -482,8 +583,17 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::derived_diagnosis::DerivedDisplayContext::export(&config)?;
     crate::derived_diagnosis::DerivedGuidance::export(&config)?;
     crate::derived_diagnosis::DerivedAttributionStatus::export(&config)?;
-    crate::derived_diagnosis::DerivedCausalRoleKind::export(&config)?;
-    crate::derived_diagnosis::DerivedCausalRole::export(&config)?;
+    crate::derived_diagnosis::DerivedClaimKind::export(&config)?;
+    crate::derived_diagnosis::DerivedParticipantRole::export(&config)?;
+    crate::derived_diagnosis::DerivedPartKind::export(&config)?;
+    crate::derived_diagnosis::DerivedSessionState::export(&config)?;
+    crate::derived_diagnosis::DerivedTransactionStart::export(&config)?;
+    crate::derived_diagnosis::DerivedObjectKind::export(&config)?;
+    crate::derived_diagnosis::DerivedUnseen::export(&config)?;
+    crate::derived_diagnosis::PreparedTransaction::export(&config)?;
+    crate::derived_diagnosis::DerivedWaitBasis::export(&config)?;
+    crate::derived_diagnosis::DerivedLockBasis::export(&config)?;
+    crate::derived_diagnosis::DerivedPlanLink::export(&config)?;
     crate::blocking::MetadataQueueIssue::export(&config)?;
     crate::blocking::MetadataQueueHolder::export(&config)?;
     crate::blocking::MetadataQueueAffected::export(&config)?;

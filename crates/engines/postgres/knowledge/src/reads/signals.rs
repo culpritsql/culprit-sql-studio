@@ -1,14 +1,15 @@
 //! Driver execution for PostgreSQL secondary scan signals; SQL and decoders live in Knowledge.
 use std::collections::HashMap;
 
-use crate::maintenance;
+use crate::connection_outcomes::DatabaseOutcomes;
+use crate::maintenance::{self, CounterTraces};
 use crate::probe::{Probe, StatementsAccess};
 use crate::reads::sources;
 use crate::scan::pressure::ScanPressure as Pressure;
 use crate::scan::{PostgresStatement as QueryStat, PostgresWorkload as Workload, ScanCatalog};
 use crate::statements as pg_statements;
-use culprit_model::catalog::{ConstraintIssue, Setting, TableStorage};
-use culprit_model::{Coverage, resources::FileIo};
+use culprit_model::catalog::{ConstraintIssue, Setting};
+use culprit_model::{Bounded, Coverage, resources::FileIo};
 use culprit_protocol::text_query::ArrayParameter;
 use culprit_protocol::text_query::{QueryRead, query, query_one};
 
@@ -35,22 +36,31 @@ pub async fn collect(
             }
         }
     }
-    if let Some(mut by_table) =
-        coverage.read(&crate::PostgresRead::HeapStorage.source(), storage(client, probe.version_num).await)
-    {
+    let pressure = pressure.get_or_insert_with(Pressure::default);
+    let stored = storage(client, probe).await;
+    let mut counted_from = None;
+    if let Some(stored) = coverage.read(&crate::PostgresRead::HeapStorage.source(), stored) {
+        let named = pressure.native.connection_outcomes.as_ref().and_then(DatabaseOutcomes::reset);
+        let traces = stored
+            .first()
+            .map_or_else(|| CounterTraces { reset: named, oldest_use: None }, maintenance::HeapStorage::traces);
+        counted_from = counters_start(client, probe, &traces, &mut coverage).await;
+        let details = stored.into_iter().map(|table| maintenance::project_table_storage(table, counted_from.as_ref()));
+        let mut by_table: HashMap<_, _> = details.collect();
         // Without the estimate, the updates that didn't fit on their page still stand.
         for (table, bytes) in coverage.read(&sources::BLOAT_ESTIMATE, bloat(client).await).unwrap_or_default() {
-            if let Some(storage) = by_table.get_mut(&table) {
-                storage.bloat_bytes = Some(bytes);
+            if let Some(details) = by_table.get_mut(&table) {
+                details.storage.bloat_bytes = Some(bytes);
             }
         }
         for t in &mut catalog.tables {
-            if let Some(s) = by_table.get(&(t.schema.clone(), t.name.clone())) {
-                t.storage = Some(s.clone());
+            if let Some(details) = by_table.remove(&(t.schema.clone(), t.name.clone())) {
+                (t.storage, t.counted_from) = (Some(details.storage), details.counted_from);
             }
         }
     }
-    if let Some(list) = coverage.read(&sources::CONSTRAINTS, constraints(client).await) {
+    pressure.record_database(counted_from.as_ref());
+    if let Some(list) = coverage.read_bounded(&sources::CONSTRAINTS, constraints(client).await) {
         catalog.constraints = list;
     }
     for setting in coverage.read(&sources::ADVICE_SETTINGS, advice_settings(client).await).unwrap_or_default() {
@@ -58,9 +68,8 @@ pub async fn collect(
             settings.push(setting);
         }
     }
-    let pressure = pressure.get_or_insert_with(Pressure::default);
     if let Some(files) = coverage.read(&sources::FILE_LATENCY, files(client, probe.version_num).await) {
-        pressure.base.files = files;
+        pressure.base.keep_files(files);
     }
     let replication = crate::PostgresRead::Replication.source();
     if probe.version_num >= 100_000
@@ -112,22 +121,39 @@ async fn attach_costs(
     pg_statements::attach_cost_rows(queries, &rows)
 }
 
-async fn storage(
-    client: &mut impl QueryRead,
-    version_num: u32,
-) -> culprit_model::Result<HashMap<(String, String), TableStorage>> {
-    let sql = maintenance::heap_storage_sql(version_num);
-    query(client, &sql)
-        .await?
-        .iter()
-        .map(|row| maintenance::decode_heap_storage(row).map(maintenance::project_table_storage))
-        .collect()
+async fn storage(client: &mut impl QueryRead, probe: &Probe) -> culprit_model::Result<Vec<maintenance::HeapStorage>> {
+    let sql = maintenance::heap_storage_sql(probe.version_num);
+    query(client, &sql).await?.iter().map(maintenance::decode_heap_storage).collect()
 }
 
-/// The estimated bloat of every table. A list that was cut would leave out columns, and so estimate too much.
+/// Since when the database's counters can have run at the most. If the last reset doesn't say it, this asks when the
+/// server's data was set up. Aurora has no such data of its own.
+async fn counters_start(
+    client: &mut impl QueryRead,
+    probe: &Probe,
+    traces: &CounterTraces,
+    coverage: &mut Coverage,
+) -> Option<culprit_model::CountedFrom> {
+    if let Some(reset) = traces.start(None) {
+        return Some(reset);
+    }
+    if probe.version_num < crate::instance::MIN_INSTANCE_VERSION
+        || probe.platform == Some(culprit_model::Platform::AmazonAurora)
+    {
+        return None;
+    }
+    let answer = query(client, maintenance::SET_UP_SQL).await.and_then(|rows| {
+        let row = rows.first().ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())?;
+        maintenance::decode_set_up(row)
+    });
+    traces.start(coverage.read(&sources::SET_UP, answer).as_ref())
+}
+
+/// The estimated bloat of every table. A list that was cut would leave out columns, and so estimate too much. It asks for
+/// no more rows than the session takes: one more would stop the statement, and end its connection.
 async fn bloat(client: &mut impl QueryRead) -> culprit_model::Result<HashMap<(String, String), f64>> {
     let limit = culprit_model::limits::MAX_RESULT_ROWS;
-    let sql = maintenance::bloat_sql(u32::try_from(limit + 1).unwrap_or(u32::MAX));
+    let sql = maintenance::bloat_sql(u32::try_from(limit).unwrap_or(u32::MAX));
     let rows = query(client, &sql).await?;
     if rows.len() >= limit {
         return Err(culprit_protocol::CollectionStop::RowLimit.error());
@@ -135,13 +161,16 @@ async fn bloat(client: &mut impl QueryRead) -> culprit_model::Result<HashMap<(St
     Ok(maintenance::bloat_estimates(&rows))
 }
 
-async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Vec<ConstraintIssue>> {
-    use crate::family::catalog::{DefinitionKind, DefinitionRead, DefinitionText};
+async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Bounded<ConstraintIssue>> {
+    use crate::family::catalog::{CatalogRow, DefinitionKind, DefinitionRead, DefinitionText};
 
-    let rows = DefinitionRead::new(DefinitionKind::UnvalidatedChecks, 0, DefinitionText::Withheld, 100_001)
+    DefinitionRead::new(DefinitionKind::UnvalidatedChecks, 0, DefinitionText::Withheld)
         .acquire(|sql, limit| async move { client.query(&sql, limit).await })
-        .await?;
-    Ok(rows.into_iter().filter_map(|row| crate::catalog_scan::project_check_constraint(&row.properties)).collect())
+        .await?
+        .read_as(|rows| {
+            let issue = |row: CatalogRow| crate::catalog_scan::project_check_constraint(&row.properties);
+            Ok(rows.into_iter().filter_map(issue).collect())
+        })
 }
 
 async fn advice_settings(client: &mut impl QueryRead) -> culprit_model::Result<Vec<Setting>> {
@@ -176,10 +205,10 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_model::
 #[cfg(test)]
 mod tests {
     use crate::reads::sources;
-    use crate::scan::pressure::session_signals;
     use culprit_model::{
+        CountedFrom, CounterStart,
         coverage::{SourceState, source_outcome},
-        waits::SignalScope,
+        resources::signal_id,
     };
     use culprit_protocol::{
         CollectionStop,
@@ -204,40 +233,64 @@ mod tests {
         assert_eq!(state(&sources::BLOAT_ESTIMATE), SourceState::Unavailable);
     }
 
+    /// PostgreSQL 15 and later knows no reset until the first one. Then the server's data dates the counters.
     #[tokio::test]
-    async fn a_bloat_estimate_from_a_cut_list_is_refused() {
-        let rows = vec![Row::from_fields([]); culprit_model::limits::MAX_RESULT_ROWS];
-        let mut reader = Reader { replies: [Ok(rows)].into(), ..Reader::default() };
-        let error = super::bloat(&mut reader).await.unwrap_err();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
+    async fn the_servers_data_dates_counters_that_were_never_reset() {
+        let row = |fields: &[(&str, Option<&str>)]| {
+            Row::from_fields(fields.iter().map(|(name, value)| ((*name).to_owned(), value.map(str::to_owned))))
+        };
+        let table = |reset, used| {
+            let empty = ["hot", "new_page", "planner_rows", "fillfactor"].map(|name| (name, None));
+            let named = [("relation_oid", Some("7")), ("schema_name", Some("app")), ("table_name", Some("orders"))];
+            row(&[&empty[..], &named, &[("stats_reset", reset), ("oldest_use", used)]].concat())
+        };
+        let set_up = || row(&[("set_up_seconds", Some("1790000000"))]);
+        let reset_at = "2026-10-01T00:00:00Z";
+        let since_set_up = Some(("2026-09-21T14:13:20Z", CounterStart::ServerSetUp));
+        for (reset, used, platform, expected, asked) in [
+            (None, None, None, since_set_up, true),
+            (Some(reset_at), None, None, Some((reset_at, CounterStart::StatisticsReset)), false),
+            // Somebody reset a single table then.
+            (Some(reset_at), Some("2026-09-25T00:00:00Z"), None, since_set_up, true),
+            (None, None, Some(culprit_model::Platform::AmazonAurora), None, false),
+        ] {
+            let mut probe =
+                crate::probe::decode_probe(&Row::from_fields([]), "db.invalid", crate::reads::fixture_owner()).probe;
+            (probe.version_num, probe.platform) = (170_000, platform);
+            let mut reader =
+                Reader { replies: [Ok(vec![table(reset, used)]), Ok(vec![set_up()])].into(), ..Reader::default() };
+            let mut coverage = culprit_model::Coverage::default();
+            let stored = super::storage(&mut reader, &probe).await.unwrap();
+            let from = super::counters_start(&mut reader, &probe, &stored[0].traces(), &mut coverage).await;
+            assert_eq!(from.as_ref().map(|from| (from.at.as_str(), from.proof)), expected);
+            assert_eq!(reader.calls.len(), if asked { 2 } else { 1 }, "{reset:?} {platform:?}");
+        }
     }
 
-    // Without stats_reset (PostgreSQL 15+ until the first reset) how long the counts ran is unknown: no rate, but the
-    // shares that need no time stay.
-    #[test]
-    fn sessions_without_a_known_age_have_no_rate() {
-        let mut values = crate::reads::native::sessions::tests::values();
-        values["stats_reset"] = serde_json::Value::Null;
-        let unknown = session_signals(&crate::reads::native::sessions::tests::snapshot(values));
-        assert!(unknown.iter().all(|s| s.key != "new-connections"));
-        assert!(unknown.iter().any(|s| s.key == "sessions-abandoned"));
-        assert!(unknown.iter().all(|s| s.key != "session-length" && s.scope == SignalScope::Cumulative));
-        let known = session_signals(&crate::reads::native::sessions::tests::snapshot(
-            crate::reads::native::sessions::tests::values(),
-        ));
-        assert_eq!(known[0].value, 9007199254740993u64 as f64 / 86400.0);
+    #[tokio::test]
+    async fn a_bloat_estimate_from_a_cut_list_is_refused() {
+        let limit = culprit_model::limits::MAX_RESULT_ROWS;
+        let rows = |count| Ok(vec![Row::from_fields([]); count]);
+        let mut reader = Reader { replies: [rows(limit), rows(limit - 1)].into(), ..Reader::default() };
+        let error = super::bloat(&mut reader).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
+        assert!(super::bloat(&mut reader).await.is_ok());
+        // The session stops a statement that returns more.
+        assert!(reader.calls[0].ends_with(&format!(" LIMIT {limit}")), "{}", reader.calls[0]);
     }
 
     // What the session signals are called and what healthy looks like, word for word.
     #[test]
     fn session_signals_in_english() {
-        let said: Vec<(String, Option<String>)> = session_signals(&crate::reads::native::sessions::tests::snapshot(
-            crate::reads::native::sessions::tests::values(),
-        ))
-        .into_iter()
-        .map(|s| (s.label, s.healthy.map(|text| text.to_string())))
-        .collect();
-        assert_eq!(said, [("New connections".into(), None), ("Sessions with a lost client connection".into(), None),]);
+        let mut pressure = super::Pressure::default();
+        let read = crate::reads::native::sessions::tests::snapshot(crate::reads::native::sessions::tests::values());
+        let start = read.reset().map(|at| CountedFrom { at, proof: CounterStart::StatisticsReset });
+        pressure.native.connection_outcomes = Some(read);
+        pressure.record_database(start.as_ref());
+        let of_sessions =
+            pressure.base.signals.into_iter().skip_while(|signal| signal.key != signal_id::NEW_CONNECTIONS);
+        let said: Vec<_> = of_sessions.map(|s| (s.label, s.healthy.map(|text| text.to_string()))).collect();
+        assert_eq!(said, [("New connections".into(), None), ("Sessions with a lost client connection".into(), None)]);
     }
 }
 

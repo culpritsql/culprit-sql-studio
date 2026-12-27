@@ -21,16 +21,19 @@ culprit conn add shop-priv --env prod --ssh ops@bastion.example.com --url 'yugab
 
 ## Permissions and setup
 
-Grant `pg_read_all_stats` for full statement, plan-cache and ASH visibility across roles, and optionally `yb_db_admin` if you want host CPU/memory and TServer memory-tracker metrics:
+Grant `pg_read_all_stats` for full statement, plan-cache and ASH visibility across roles, and optionally `yb_db_admin` if you want to see who holds the lock that a session waits for, and host CPU/memory and TServer memory-tracker metrics:
 
 ```sql
 CREATE ROLE culprit_reader WITH LOGIN PASSWORD '<strong-password>';
 GRANT CONNECT ON DATABASE shop TO culprit_reader;
 GRANT pg_read_all_stats TO culprit_reader;
 
--- Optional: enables yb_servers_metrics() shared node CPU & TServer memory limits
+-- Optional: enables yb_lock_status() for who waits for whom, and yb_servers_metrics() for
+-- shared node CPU & TServer memory limits
 GRANT yb_db_admin TO culprit_reader;
 ```
+
+YugabyteDB hides the column statistics of a table from a login that may not read the table, and raises no error. Culprit then says in the report that the list can be incomplete, and names the right. The [PostgreSQL guide](postgres.md#permissions-and-setup) has the optional grant for that.
 
 ### Node-local vs cluster-wide statistics
 
@@ -63,15 +66,22 @@ Retained `yb_pg_stat_plans` entries keep their own independent cache lifetime an
 | Capability | YugabyteDB source and behavior |
 |---|---|
 | Live sessions & locks | Current-database sessions paired with `yb_lock_status` contention evidence (capped at 1,000 sessions / 2,000 waits); session IDs are node-qualified (`<32-hex-node-uuid>/<pid>/<backend_start>`) |
+| Who waits for whom | When a transaction or a write has lasted a second, the collector's poll asks `yb_lock_status` for the waits of the whole cluster (needs `yb_db_admin`). It names the session that holds the lock, counts everybody who waits for it, and opens one incident for all of them |
 | Recorded activity (ASH) | Reads [native Active Session History](https://docs.yugabyte.com/stable/launch-and-manage/monitor-and-alert/active-session-history-monitor/) inverse-sampling weights, wait components, observation nodes and query IDs (up to 10,000 samples / 8 MiB) |
 | Sampled storage waits | The scheduled collector opens an incident when the same local YSQL request is sampled waiting for a table read or write at three distinct instants spanning at least five seconds. The investigation shows the sample times, statement ID and originating node. It identifies a transaction conflict when the TServer reports conflict resolution for that request at three matching instants spanning at least five seconds. |
-| Unexpected terminations | Reads [`yb_terminated_queries`](https://docs.yugabyte.com/stable/explore/observability/yb-pg-stat-get-queries/) for backend crashes (`SIGKILL` / `SIGSEGV`) and temp-file limit aborts (up to 1,000 rows, 10s deadline; SQL/PIDs omitted) |
-| Shared node resources | Calls `yb_servers_metrics()` (when granted `yb_db_admin`) for per-node CPU user/system fractions, host RAM and TServer root memory-tracker soft/hard limits |
+| Unexpected terminations | Reads [`yb_terminated_queries`](https://docs.yugabyte.com/stable/explore/observability/yb-pg-stat-get-queries/) for backend crashes (`SIGKILL` / `SIGSEGV`) and temp-file limit aborts (up to 1,000 rows, 10s deadline; SQL/PIDs omitted). The check `terminated-queries` names the query, the nodes and the last time. For a kill it adds how much memory the node had left when it was last read, and how long before or after the kill that was. A crash or a kill counts at once, the temp-file limit from five times. The view doesn't record the user |
+| Shared node resources | Calls `yb_servers_metrics()` (when granted `yb_db_admin`) for per-node CPU user/system fractions, host RAM and TServer root memory-tracker soft/hard limits. A period of the archive says when each node had the least memory left, when its CPU was busiest and when YB-TServer came closest to its own limit, each with the time of that read. It also says how often a node gave no numbers, and why a read found out nothing. An incident shows the read closest to its beginning, up to five minutes before or after: up to three nodes with the least left, each with the time of that read. It never names the nodes as the cause, because the read doesn't show who used the memory or the CPU. `culprit collect evidence analyze --config FILE --range SHA256 --analysis node-resources` shows the nodes of one saved read |
 | Live command progress | Tracks [index backfill](https://docs.yugabyte.com/stable/explore/ysql-language-features/indexes-constraints/index-backfill/) rows, `ANALYZE` phases and active `IN PROGRESS` `COPY` counters after verifying current SQL and backend identity |
 
+- **Waiting without a transaction**: A statement that changes a single row can run without a transaction, so `yb_lock_status` counts it and can't name it. The session history of the node that leads this part of the table says which session waits there. If everybody who waits there waits for the same transaction, Culprit names it as the blocker and says that this is concluded. If the view and the history are more than two seconds apart or don't agree, the blocker stays unknown.
+- **"At least" counts the cluster, names come from one node**: Each node records only waits in the parts of the tables that it leads, and lists only its own sessions. So an incident can count more waiting requests than it names. A blocker on another node is shown with its transaction and that node. YugabyteDB has views over all nodes behind `yb_enable_global_views`, which is off by default and which only a superuser can turn on.
+- **One incident for one wait**: The samples of the session history show the same waits as the poll. If an incident of the poll already follows the lock that a sampled request waits for, the samples open no second one. If they came first, their incident says which one follows the lock, with the next read of the samples. It takes the same process of the same node in a poll between the first and the last of the samples. If the server only counted a waiter, that is assumed for a statement that writes a single row, and only while the poll has as many unexplained waiters as the server counted. Without `yb_db_admin` the samples stay the only sign and open their own incident.
+- **Which statement took the lock**: If the transaction of the session that has the lock began together with its query, that query took it, and Culprit calls it responsible. The rule and its limits are [those of PostgreSQL](postgres.md). Nothing is concluded if somebody waits for an advisory lock.
+- **A session with two transactions**: A session that holds an advisory lock for as long as it is connected has a second transaction for it, and `pg_stat_activity` shows only one of the two. If somebody waits for the other one, Culprit shows the transaction and says that no session of the node shows it as its own.
 - **ASH weight discipline**: ASH weights measure sampled active task presence—not elapsed query duration, exclusive wait share or host CPU %.
+- **SQL of the counted statements**: The collector learns it from the sessions, as [for PostgreSQL](../collector.md), on servers that are built on PostgreSQL 14 or later. A poll that has to ask who waits for whom leaves that question to the next one. All nodes give a statement the same ID, so its SQL can come from a session of another node. The counters stay those of one node.
 - **Request attribution** uses the native root request and originating node identifiers when the local ASH source exposes both. The collector reads them in its existing bounded activity query. A gap between samples has unknown activity, and the identity of a conflicting transaction's owner requires separate lock evidence.
-- **Distributed deadlocks**: Live `yb_lock_status` shows active lock waits, whereas retrospective distributed deadlocks surface as `40P01` errors in application / `yb-tserver` logs rather than PostgreSQL's heap deadlock counter.
+- **Distributed deadlocks**: Live `yb_lock_status` shows active lock waits, whereas retrospective distributed deadlocks surface as `40P01` errors in application / `yb-tserver` logs rather than PostgreSQL's heap deadlock counter. The collector saves the counter `deadlocks` of `pg_stat_database` for each node, but no check reads it: it is no proof of a distributed deadlock, nor of its absence.
 
 ## Schema and indexes
 
@@ -88,8 +98,9 @@ Catalog inspection covers tables, logical row estimates, columns, defaults, fore
 | No PostgreSQL heap myths | Heap bloat, buffer hit ratios, dead tuples, HOT updates, autovacuum, XID/MultiXact wraparound and `ALTER SYSTEM` heap GUCs are disabled by design; database tuning suggestions are restricted to the 5 supported `ALTER DATABASE` YSQL settings |
 | Sequence exhaustion | `pg_sequences.last_value` returns `NULL` in YSQL rather than reading DocDB sequence slabs, and Culprit never calls `nextval()`; sequence headroom stays unknown rather than guessed |
 | Plan capture budgets | Capped at `20s` and `8 MiB` across estimated and retained `yb_pg_stat_plans` bodies (`--plans 0` skips bodies); uncalibrated YSQL optimizer costs never trigger findings without measured work |
+| One address for several nodes | Each node has settings of its own, so the collector compares the settings only between two captures of the same node. If the address of a connection leads to another node each time, a change shows up only when two captures in a row come from the same one. Give the collector the address of a single node to see every change |
 | Multi-node comparisons | Saved-scan deltas (`culprit changes`) require identical contributing node sets and uninterrupted per-node reset timestamps; skipped or restarted nodes mark comparisons partial |
-| Background telemetry | `culprit collect` ships **16 dedicated `yugabyte.*` recipes** (workload counters, QPM metadata, ASH, terminations, node resources, DocDB locks and catalog fingerprints) over the owned wire reader; see [collector source coverage](../collector.md#other-provider-source-coverage) and [evidence rules](coverage.md) |
+| Background telemetry | `culprit collect` ships **16 dedicated `yugabyte.*` recipes** (workload counters, QPM metadata, ASH, terminations, node resources, DocDB locks and catalog fingerprints) over the owned wire reader. By itself it starts only the poll of the sessions, and only on [the releases that it was measured on](../collector.md#configure-and-validate); the others need a measured approval. See [collector source coverage](../collector.md#other-provider-source-coverage) and [evidence rules](coverage.md) |
 
 ## Verification
 

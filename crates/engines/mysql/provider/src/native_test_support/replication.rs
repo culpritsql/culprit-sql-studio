@@ -136,10 +136,10 @@ pub async fn witnessed_show(
     let connector = Arc::new(Connector::new(specification)?);
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
     let (rows, native) = if observe_raw {
-        let context = metadata::read(&mut reader, connector.target()).await;
+        let context = metadata::read(&mut reader, connector.target(), None).await;
         match context {
             Ok(context) => {
-                assert!(!context.process_wide && !context.database_wide, "minimal monitored scope");
+                assert!(context.hidden_sessions().is_some(), "minimal monitored scope");
                 let mut observed = ShowRows { reader: &mut reader, native: vec![] };
                 let rows =
                     replication::read(&mut observed, context.connection.flavor, &context.connection.version).await;
@@ -224,5 +224,11 @@ impl QueryRead for ShowRows<'_> {
 
     async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
         panic!("replication conformance must not dispatch EXPLAIN")
+    }
+    fn queries_left(&self) -> u32 {
+        self.reader.queries_left()
+    }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        self.reader.until_innodb_looks_again().await
     }
 }

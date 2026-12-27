@@ -14,7 +14,7 @@ pub fn bind_execution_relational_inputs<Focus: ExecutionFocus>(
     bindings.sort_by_key(|binding| binding.node_id);
     let source_scope = execution_scope(point)?;
     let value = MssqlRelationalInputProof {
-        input_sha256: execution_input(&source_scope, point, inputs, &bindings)?,
+        input_sha256: execution_input(&source_scope, point, inputs, &bindings)?.into(),
         source_scope,
         bindings,
     };
@@ -52,7 +52,7 @@ fn execution_scope<Focus: ExecutionFocus>(point: &MssqlCurrentExecutionProfilePo
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    encoded_digest(&(
+    culprit_protocol::capture_id(&(
         "mssql-current-execution-relational-input-scope-v1",
         &point.context,
         point.focus.parent(),
@@ -91,8 +91,9 @@ fn execution_input<Focus: ExecutionFocus>(
         return Err(culprit_model::locate_error!(invalid()));
     }
     encoded_digest(&(
-        "mssql-current-execution-relational-input-v1",
-        scope,
+        "mssql-current-execution-relational-input-v2",
+        // The scope is a name, so it leaves out what proves the original poll.
+        (scope, point.focus.parent()),
         context,
         &inputs.module_parameters,
         (&inputs.statement_utf16_bytes, &inputs.statement_native_sha256),
@@ -104,5 +105,5 @@ fn execution_input<Focus: ExecutionFocus>(
 }
 
 fn encoded_digest(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
+    culprit_protocol::capture_digest(value)
 }

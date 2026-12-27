@@ -1,6 +1,6 @@
-//! Checks of statements: the heaviest ones and why, chatty ones, plan warnings and insights, plans that changed for
-//! the worse, statements that got slower, runs that swing with their values, and spills to temporary files. What several of them share (how a slow log's time is named, the
-//! statement's shape) is here; each check is a file of its own.
+//! Checks of statements: the heaviest ones and why, chatty ones, plan warnings and insights, statements that got
+//! slower, runs that swing with their values, and spills to temporary files. What several of them share (how a slow
+//! log's time is named, the statement's shape) is here; each check is a file of its own.
 
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
@@ -24,8 +24,6 @@ pub(crate) mod unstable_query;
 #[cfg(test)]
 mod words;
 
-pub(crate) use crate::analysis::checks::mssql::plan_regression::PlanRegressionCheck;
-pub(crate) use crate::analysis::checks::postgres::parallel_worker_shortfall::ParallelWorkerShortfallCheck;
 pub(crate) use chatty_query::ChattyQueryCheck;
 #[cfg(test)]
 pub(crate) use heavy_query::heavy_query;

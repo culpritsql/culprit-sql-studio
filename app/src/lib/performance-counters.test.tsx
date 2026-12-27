@@ -1,4 +1,4 @@
-import { nativeSection } from "../test/health-report";
+import { ownSection } from "../test/health-report";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { HealthTab } from "../views/ReportHealth";
@@ -48,7 +48,7 @@ test("native performance inputs stay folded, paged and exact without a pressure 
 
 test("Health retains counter-only and marker-only evidence without its empty-state branch", () => {
   for (const view of [performanceCounterReport(), null]) {
-    const html = renderToStaticMarkup(<HealthTab report={performanceCounterHealthReport(view)} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+    const html = renderToStaticMarkup(<HealthTab report={performanceCounterHealthReport(view)} pressure={null} resources={[]} />);
     expect(html).toContain(t("view.performance_counters.title")); expect(html).not.toContain(t("ui.health.empty"));
     if (view === null) { expect(html).toContain(t("ui.dashboard.status.unavailable")); expect(html).not.toContain(EXACT_PERFORMANCE_COUNTER); }
   }
@@ -108,8 +108,8 @@ test("Health renders shared and selected counter populations independently with 
   selected.entries[0]!.scope = "database";
   selected.limitations = [t("view.performance_counters.limit.historical")];
   const report = performanceCounterHealthReport(shared);
-  report.sections = [nativeSection({ kind: "performance_counters", body: [shared, selected] })];
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+  report.sections = [ownSection({ engine: "mssql", report: { kind: "performance_counters", body: [shared, selected] } })];
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html.match(/class="evidence-panel observation-list"/g)).toHaveLength(2);
   expect(html).toContain(t("view.performance_counters.scope"));
   expect(html).toContain("original &lt;database&gt;");
@@ -130,8 +130,8 @@ test("withdrawn selected counters stay an unavailable selected population alongs
   selected.native_observations = null;
   selected.context = null;
   const report = performanceCounterHealthReport(shared);
-  report.sections = [nativeSection({ kind: "performance_counters", body: [shared, selected] })];
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+  report.sections = [ownSection({ engine: "mssql", report: { kind: "performance_counters", body: [shared, selected] } })];
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html).toContain(selected.summary);
   expect(html).toContain(t("view.performance_counters.selected_scope"));
   expect(html).toContain(t("ui.dashboard.status.unavailable"));
@@ -144,7 +144,7 @@ test("withdrawn selected counters stay an unavailable selected population alongs
 test("an empty counter collection does not itself suppress the Health empty state", () => {
   const report = performanceCounterHealthReport(null);
   report.snapshot.sources = [];
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html).toContain(t("ui.health.empty"));
   expect(html).not.toContain(t("view.performance_counters.title"));
 });

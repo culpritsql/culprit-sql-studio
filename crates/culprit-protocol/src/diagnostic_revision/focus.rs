@@ -7,7 +7,7 @@ use culprit_model::Result;
 
 /// Only a positive plan carries a verified focus. Preserve the reason for an unavailable
 /// question when binding a native participant into the installed diagnostic roster.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FocusPlan<Focus> {
     Ready(Box<Focus>),
     Unavailable(DiagnosticAnalysisIssue),
@@ -37,6 +37,9 @@ pub trait FocusIntent: serde::Serialize + super::DiagnosticReferences {
     fn accepts_episode(&self, episode: &Self::Episode) -> bool;
     fn accepts_outcome(&self, episode: &Self::Episode, outcome: &super::DiagnosticInvestigationOutcome) -> bool;
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef>;
+    /// The words for what a follow-up found, if only its event says it. The number is unknown if the read didn't see
+    /// everything.
+    fn finding(&self, found: Option<u32>) -> Option<culprit_model::i18n::Message>;
     /// Public identity only. Native focus and execution authority remain private.
     fn recorded_recipe(&self) -> (&str, u32);
 }
@@ -108,7 +111,7 @@ impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
                 episodes.push(next);
                 continue;
             }
-            analyze(before)?.install(next.history_mut(), self.input);
+            analyze(before)?.install(next.history_mut());
             let Some(revision) = DiagnosticRevision::with_inputs(Some(before), next, self.analyzed_at, &inputs)? else {
                 episodes.push(before.clone());
                 continue;
@@ -119,6 +122,7 @@ impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
             }
             revisions.push(revision);
         }
-        DiagnosticCommit::publish(&self.previous.target, self.input, episodes, revisions)
+        let DiagnosticCheckpoint { target, watch, ended, recorded, .. } = self.previous.clone();
+        DiagnosticCommit::publish(&target, self.input, watch, ended, recorded, episodes, revisions)
     }
 }

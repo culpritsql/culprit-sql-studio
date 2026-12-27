@@ -1,7 +1,7 @@
 //! Decide progress from the exact journaled request and a settled scheduled capture.
 //! Query history has its own discovery cursor and interval receipts.
 
-use super::{CatalogPosition, Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
+use super::{Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
 use chrono::{DateTime, Utc};
 use culprit_core::telemetry::{CollectionManifest, CollectionRequest, CollectionSelection, TelemetryCollection};
 use culprit_model::{CaptureIdentity, Error, Result, error_detail::CollectionStop, locate_error, plan::digest};
@@ -14,13 +14,29 @@ pub(super) struct Progress {
     pub(super) durable_gaps: Vec<FleetGap>,
     /// Set when the window had expired before this capture could read it.
     pub(super) expired: Option<Outcome>,
+    has_large_list: bool,
 }
 
 impl Progress {
     pub(super) fn on_complete(&self) -> Outcome {
         // Even a complete artifact can be a bounded prefix of the requested window.
-        if self.next.pending.is_some() { Outcome::ReadFailed } else { Outcome::Complete }
+        match (&self.next.pending, self.has_large_list) {
+            (Some(_), _) => Outcome::ReadFailed,
+            (None, true) => Outcome::LargeList,
+            (None, false) => Outcome::Complete,
+        }
     }
+}
+
+/// A longer list costs its server too much to be read several times a day.
+const LARGE_LIST_ROWS: u32 = 10_000;
+
+/// Whether the source has a long list. One that ended before its last table took as long as a read may, so it counts too.
+fn has_large_list(manifest: &CollectionManifest) -> bool {
+    let snapshot = manifest.description.as_ref().and_then(|source| source.observation.snapshot());
+    snapshot.filter(|snapshot| snapshot.dataset.is_catalog()).is_some_and(|list| {
+        list.records > LARGE_LIST_ROWS || list.sources.iter().any(|source| source.cut_message().is_some())
+    })
 }
 
 #[derive(Debug)]
@@ -41,6 +57,16 @@ enum Action {
 }
 
 impl Checkpoint {
+    /// A source that refused a read for its load has read nothing. So the window isn't bound to that request, and the next
+    /// one also covers the time since then. Says whether there was such a window.
+    pub(super) fn reopen_window(&mut self) -> bool {
+        let is_window = self.pending.as_ref().is_some_and(|request| history_window(request).is_some());
+        if is_window {
+            (self.pending, self.pending_gap) = (None, None);
+        }
+        is_window
+    }
+
     pub(super) fn after_capture(
         mut self,
         job: &Job,
@@ -54,6 +80,19 @@ impl Checkpoint {
         {
             return Err(Refusal::OtherDatabase(Box::new(other)));
         }
+        let is_refused = matches!(
+            manifest.status,
+            CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable)
+        );
+        if is_refused && self.reopen_window() {
+            return Ok(Progress {
+                next: self,
+                event_gap: None,
+                durable_gaps: vec![],
+                expired: None,
+                has_large_list: false,
+            });
+        }
         let gap = |range: &TelemetryRange, reason| {
             record_gap(job, range, reason, Some(&manifest.capture), now).map_err(Refusal::Checkpoint)
         };
@@ -65,15 +104,7 @@ impl Checkpoint {
             durable_gaps.push(gap(range, reason)?);
         }
         let mut expired = None;
-        if action == Action::Retry {
-            if let Some(position) = self.catalog.take() {
-                self.catalog = position.after_failure(&manifest.status);
-                if self.catalog.is_none() {
-                    self.pending = None;
-                }
-            }
-        } else {
-            self.catalog = CatalogPosition::following(manifest);
+        if action != Action::Retry {
             if let Some((from, until)) = history_window(&request) {
                 let expired_at = (action == Action::NativeRetention).then_some(now);
                 let history = manifest.description.as_ref().and_then(|source| source.observation.sample_history());
@@ -82,21 +113,37 @@ impl Checkpoint {
                     .transpose()
                     .map_err(Refusal::Capture)?
                     .flatten();
+                let events = manifest.description.as_ref().and_then(|source| source.observation.events());
+                // A source of events answers and says in the same answer from when on it had them.
+                let begins = match events {
+                    Some(events) => events.retained_from.as_deref(),
+                    None => retained.as_ref().map(|retained| retained.begins.as_str()),
+                };
                 let mut read_until = until.to_owned();
-                if action == Action::NativeRetention {
-                    let begins = retained.as_ref().map(|retained| retained.begins.as_str());
-                    let (start, end) = self.lost(from, until, begins).map_err(Refusal::Checkpoint)?;
-                    read_until = end.to_rfc3339();
-                    if start < end {
-                        let lost = |from| TelemetryRange::TimeWindow { from, until: read_until.clone() };
-                        durable_gaps.push(gap(&lost(start.to_rfc3339()), FleetGapReason::NativeRetention)?);
-                        event_gap = Some(lost(match event_gap {
+                if action == Action::NativeRetention || events.is_some() && begins.is_some() {
+                    // An event can reach its source late. So a part that was read before may still have lost some.
+                    let read = if events.is_some() { None } else { self.last_until.as_deref() };
+                    let (start, end) = lost(from, until, read, begins).map_err(Refusal::Checkpoint)?;
+                    let end = end.to_rfc3339();
+                    if start.to_rfc3339() != end {
+                        let part = |from| TelemetryRange::TimeWindow { from, until: end.clone() };
+                        durable_gaps.push(gap(&part(start.to_rfc3339()), FleetGapReason::NativeRetention)?);
+                        event_gap = Some(part(match event_gap {
                             Some(TelemetryRange::TimeWindow { from: skipped, .. }) => skipped,
                             _ => start.to_rfc3339(),
                         }));
                     }
-                    // What survives expires too, so it's read soon. A second expiry in a row waits its turn.
-                    expired = Some(Outcome::Expired { resume: retained.is_some() && !after_expiry });
+                    if action == Action::NativeRetention {
+                        read_until = end;
+                        // What survives expires too, so it's read soon. A second expiry in a row waits its turn.
+                        expired = Some(Outcome::Expired { resume: retained.is_some() && !after_expiry });
+                    }
+                }
+                if let Some(events) = events {
+                    self.events = events.next.clone();
+                    if let Some(stopped) = &events.read_until {
+                        read_until = self.furthest(stopped).map_err(Refusal::Capture)?;
+                    }
                 }
                 self.last_until = Some(read_until);
                 self.retained = retained;
@@ -104,29 +151,42 @@ impl Checkpoint {
             self.pending = None;
             self.pending_gap = None;
         }
-        Ok(Progress { next: self, event_gap, durable_gaps, expired })
+        Ok(Progress { next: self, event_gap, durable_gaps, expired, has_large_list: has_large_list(manifest) })
     }
 
-    /// The part of an expired window that nobody read: from the end of the last read to where the source's history
-    /// begins. When the source doesn't say where that is, the rest of the window is lost.
-    fn lost(&self, from: &str, until: &str, begins: Option<&str>) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-        let mut start = parse_time(from)?;
-        if let Some(read_until) = &self.last_until {
-            start = start.max(parse_time(read_until)?);
+    /// A window begins before the end of the last one, so a read that stopped early can end before it too.
+    fn furthest(&self, stopped: &str) -> Result<String> {
+        let mut read_until = parse_time(stopped)?;
+        if let Some(before) = &self.last_until {
+            read_until = read_until.max(parse_time(before)?);
         }
-        let mut end = parse_time(until)?;
-        if let Some(begins) = begins {
-            end = end.min(parse_time(begins)?);
-        }
-        Ok((start, end.max(start)))
+        Ok(read_until.to_rfc3339())
     }
+}
+
+/// The part of an expired window that nobody read: from the end of the last read to where the source's history begins.
+/// When the source doesn't say where that is, the rest of the window is lost.
+fn lost(
+    from: &str,
+    until: &str,
+    read_until: Option<&str>,
+    begins: Option<&str>,
+) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
+    let mut start = parse_time(from)?;
+    if let Some(read_until) = read_until {
+        start = start.max(parse_time(read_until)?);
+    }
+    let mut end = parse_time(until)?;
+    if let Some(begins) = begins {
+        end = end.min(parse_time(begins)?);
+    }
+    Ok((start, end.max(start)))
 }
 
 fn history_window(request: &CollectionRequest) -> Option<(&str, &str)> {
     match &request.selection {
-        CollectionSelection::ResourceHistory { from, until } | CollectionSelection::DeadlockHistory { from, until } => {
-            Some((from, until))
-        }
+        CollectionSelection::ResourceHistory { from, until }
+        | CollectionSelection::DeadlockHistory { from, until, .. } => Some((from, until)),
         _ => None,
     }
 }

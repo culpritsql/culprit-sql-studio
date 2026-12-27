@@ -134,8 +134,8 @@ async fn a_workload_plan_link_reopens_just_its_verified_adx_definition_without_b
     let reference = &section.plan_references[query.plan_id.as_ref().unwrap()];
     let rows = fixture.rows_for(EvidenceFamily::PlanDefinitions);
     fixture.replies(vec![vec![rows[reference.row_ordinal as usize].clone()]]);
-    let selected =
-        fixture.reader().read_records(&fixture.range, std::slice::from_ref(reference), budget(), None).await.unwrap();
+    let (reader, references) = (fixture.reader(), std::slice::from_ref(reference));
+    let selected = reader.read_records(&fixture.range, references, Originals::Every, budget(), None).await.unwrap();
     assert!(selected.is_selection_complete());
     assert_eq!(selected.metrics().returned_rows, 1);
     let actual = selected.selected(reference).unwrap().unwrap().row();
@@ -178,9 +178,7 @@ async fn changing_or_removing_a_native_cohort_cannot_pass_the_original_row_recei
         for changed in [json!(serde_json::to_string(&cohort).unwrap()), Value::Null] {
             let mut rows = original.clone();
             rows[0][column] = changed;
-            fixture.replies(vec![rows]);
-            let error = fixture.reader().read_capture(&fixture.range, &[family], budget(), None).await.unwrap_err();
-            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_changes_cost_only_themselves(&fixture, &[family], &rows).await;
         }
     }
 }
@@ -225,13 +223,7 @@ async fn changed_variant_parent_dispatcher_or_incarnation_fails_the_original_pro
         let mut family: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *family.pointer_mut(pointer).unwrap() = json!("another-native-incarnation");
         rows[0][column] = json!(serde_json::to_string(&family).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::QueryDefinitions], budget(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::QueryDefinitions], &rows).await;
     }
 }
 
@@ -246,13 +238,7 @@ async fn temporary_space_average_or_page_unit_tampering_fails_the_original_commi
         let mut metrics: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *metrics.pointer_mut(pointer).unwrap() = replacement;
         rows[0][column] = json!(serde_json::to_string(&metrics).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::QueryRuntime], budget(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::QueryRuntime], &rows).await;
     }
 }
 
@@ -351,29 +337,24 @@ async fn changed_plan_parent_identity_or_source_scope_fails_against_the_committe
             }
             _ => json!(digest(b"another-native-scope-or-parent")),
         };
-        fixture.replies(vec![fixture.rows_for(EvidenceFamily::QueryDefinitions), plans]);
-        let error = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        let rows = [fixture.rows_for(EvidenceFamily::QueryDefinitions), plans].concat();
+        assert_changes_cost_only_themselves(&fixture, FAMILIES, &rows).await;
     }
 }
 
 #[tokio::test]
-async fn conflicting_sql_with_the_same_definition_id_and_native_hash_is_rejected() {
+async fn conflicting_sql_with_the_same_definition_id_and_native_hash_never_replaces_the_original() {
     let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = Fixture::new(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::QueryDefinitions).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "DefinitionPayloads").unwrap();
-    let mut queries = fixture.rows_for(EvidenceFamily::QueryDefinitions);
-    let mut conflict = queries[0].clone();
+    let mut conflict = fixture.rows_for(EvidenceFamily::QueryDefinitions).remove(0);
     let mut payloads: Value = serde_json::from_str(conflict[column].as_str().unwrap()).unwrap();
     payloads[0]["preview"] = json!("SELECT another_column FROM another_table");
     payloads[0]["bytes"] = json!(payloads[0]["preview"].as_str().unwrap().len());
     payloads[0]["sha256"] = json!(digest(payloads[0]["preview"].as_str().unwrap().as_bytes()));
     conflict[column] = json!(serde_json::to_string(&payloads).unwrap());
-    queries.push(conflict);
-    fixture.replies(vec![queries]);
-    let error = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_one_good_copy_is_enough(&fixture, FAMILIES, &conflict).await;
 }
 
 #[tokio::test]
@@ -488,17 +469,7 @@ async fn changed_wait_last_deviation_or_native_descriptions_cannot_pass_the_orig
         let column = schema.columns().iter().position(|column| column.name == name).unwrap();
         let mut rows = original.clone();
         rows[0][column] = changed;
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::QueryWaits], budget(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{name}"
-        );
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::QueryWaits], &rows).await;
     }
 }
 
@@ -538,12 +509,6 @@ async fn nullable_runtime_means_keep_exact_bigint_endpoints_counts_and_native_re
         let mut metrics: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         metrics[0]["last"]["value"] = json!("9007199254740992");
         rows[0][column] = json!(serde_json::to_string(&metrics).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::QueryRuntime], &rows).await;
     }
 }

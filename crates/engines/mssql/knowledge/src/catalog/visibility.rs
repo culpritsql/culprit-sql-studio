@@ -1,15 +1,16 @@
 use super::MssqlCatalogAvailability;
+use crate::rights::{DEFINITION, database_right};
 use crate::row::{NativeRow, integer, invalid_data};
-use culprit_model::Result;
+use culprit_model::{Result, error::SourceRefusal};
 
-pub const DATABASE_METADATA: &str =
-    "SELECT HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility";
+pub const DATABASE_METADATA: &str = concat!("SELECT ", database_right!("'VIEW DEFINITION'"), " AS metadata_visibility");
 
 pub fn unavailable() -> culprit_model::Error {
     culprit_model::Error::new(
         culprit_model::ErrorCode::PermissionDenied,
         culprit_model::t!("provider.mssql.catalog.metadata_unavailable"),
     )
+    .with_refusal(SourceRefusal::missing_right(DEFINITION))
     .with_hint("GRANT VIEW DEFINITION TO [<user>];")
 }
 

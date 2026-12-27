@@ -32,18 +32,11 @@ pub(crate) fn bind<'a>(
 ) -> culprit_model::Result<HeavyDiagnosis<'a>> {
     let plans = source.plans();
     culprit_check_kit::statement_handle::verify_plan_rows(catalog.base(), source.wire().queries())?;
-    let native = crate::native_spec(source.engine());
     Ok(HeavyDiagnosis::bind(
         plans,
         catalog,
-        Box::new(Readings {
-            snapshot: source.wire(),
-            access: source.access(),
-            plans,
-            policies: source.policies(),
-            catalog: native.catalog(),
-        }),
-        native.waits().history,
+        Box::new(Readings { snapshot: source.wire(), access: source.access(), plans, policies: source.policies() }),
+        crate::own_policies(&source.engine().id()).waits.history,
     ))
 }
 
@@ -56,7 +49,6 @@ struct Readings<'a> {
     access: EngineAccess,
     plans: CheckPlans<'a>,
     policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
-    catalog: &'static dyn crate::NativeCatalogPolicy,
 }
 
 impl Observations for Readings<'_> {
@@ -74,7 +66,7 @@ impl Observations for Readings<'_> {
     }
 
     fn permits_table(&self, schema: &str, table: &str) -> bool {
-        self.catalog.permits_table_index_advice(self.snapshot, schema, table)
+        crate::analysis::checks::own::permits_index_on(self.snapshot, schema, table)
     }
 
     fn lock_holder(&self, position: usize) -> LockHolder {

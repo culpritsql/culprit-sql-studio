@@ -233,7 +233,7 @@ fn reads_the_sqlite_shells_plans() {
 fn explains_what_it_cannot_read() {
     for (input, needle) in [
         ("hello world", "doesn't recognize"),
-        ("<html><body/></html>", "isn't a SQL Server execution plan"),
+        ("<html><body/></html>", "XML isn't a plan"),
         ("- Plan:\n    Node Type: \"Seq Scan\"", "XML or YAML"),
         ("{\"rows\": []}", "isn't a plan"),
         ("  |--Clustered Index Scan(OBJECT:([db].[dbo].[t].[pk]))", "SHOWPLAN_TEXT"),
@@ -254,7 +254,10 @@ fn known_unsupported_format_keeps_its_diagnostic_with_a_disjoint_admission_roste
     let error = culprit_workspace::plan_io::read(input, &roster).unwrap_err().into_error();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_model::t!("engine.plans.unrecognized.postgres_xml_yaml"));
-    assert_eq!(error.hint.as_deref(), Some(culprit_model::t!("engine.plans.unrecognized.hint").as_str()));
+    let hint = error.hint.expect("the formats that Culprit reads");
+    for format in ["SQL Server showplan XML", "ClickHouse EXPLAIN PLAN JSON", "SQLite EXPLAIN QUERY PLAN"] {
+        assert!(hint.contains(format), "{format}: {hint}");
+    }
 }
 
 #[test]

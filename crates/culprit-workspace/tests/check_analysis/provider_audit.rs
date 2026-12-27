@@ -251,9 +251,9 @@ fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
 fn multixact_age_is_independent_of_ordinary_xid_age() {
     let mut s = snapshot(culprit_portable_roster::engine_ids::POSTGRES);
     let age = FreezeAge { subject: "public.events".into(), age: 1_500_000_000.0, freeze_max_age: Some(400_000_000.0) };
-    let fact = culprit_core::facts::PostgresFact::MultixactFreezeAge(age);
+    let fact = culprit_postgres_knowledge::facts::PostgresFact::MultixactFreezeAge(age);
     s.observations.push(culprit_core::Observation::database(
-        culprit_core::source_id::MULTIXACTS,
+        culprit_postgres_knowledge::scan_sources::MULTIXACTS.name,
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(fact)),
     ));
     let r = {
@@ -328,7 +328,7 @@ fn counter_comparisons_require_same_reset_and_increasing_counts() {
 #[test]
 fn galera_donor_and_historical_flow_control_do_not_become_outages() {
     let mut s = snapshot(culprit_portable_roster::engine_ids::MYSQL);
-    culprit_core::facts::mysql::set_cluster_health(
+    culprit_mysql_knowledge::facts::scan::set_cluster_health(
         &mut s,
         Some(ClusterHealth {
             ready: Some(true),
@@ -336,6 +336,7 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
             primary_component: Some(true),
             local_state: Some("Donor/Desynced".into()),
             flow_control_paused: Some(0.5),
+            ..Default::default()
         }),
     )
     .unwrap();
@@ -349,7 +350,7 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
         r.findings.iter().find(|f| f.check == "cluster-health").unwrap().actionability,
         Actionability::Information
     );
-    culprit_core::facts::mysql::cluster_health_mut(&mut s).unwrap().ready = Some(false);
+    culprit_mysql_knowledge::facts::scan::cluster_health_mut(&mut s).unwrap().ready = Some(false);
     let r = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -452,7 +453,7 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
 fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
     let mut s = snapshot(culprit_portable_roster::engine_ids::YUGABYTE);
     s.pressure = Some(culprit_core::Pressure::default());
-    culprit_core::facts::yugabyte::set_node_resources(
+    culprit_yugabyte_knowledge::evidence::scan::set_node_resources(
         &mut s,
         Some(culprit_yugabyte_portable::reports::NodeResources {
             source: culprit_model::LocalizedText::engine("shared native nodes"),
@@ -495,7 +496,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
     assert_eq!(tile.status, TileStatus::Info);
     assert!(tile.takeaway.contains("do not grade"));
     assert!(report.snapshot.pressure.as_ref().unwrap().signals.is_empty());
-    culprit_core::facts::yugabyte::node_resources_mut(&mut s).unwrap().nodes[0].available = false;
+    culprit_yugabyte_knowledge::evidence::scan::node_resources_mut(&mut s).unwrap().nodes[0].available = false;
     let dashboard = {
         let report: &culprit_core::Report = &{
             let snapshot = s;
@@ -515,7 +516,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
 fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_rates() {
     let mut s = snapshot(culprit_portable_roster::engine_ids::YUGABYTE);
     let query_id = s.queries()[0].id.clone();
-    culprit_core::facts::yugabyte::set_termination_history(
+    culprit_yugabyte_knowledge::evidence::scan::set_termination_history(
         &mut s,
         Some(culprit_yugabyte_portable::reports::TerminationHistory {
             source: culprit_model::LocalizedText::engine("native retained buffer"),
@@ -553,7 +554,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     assert!(tile.takeaway.contains("not a failure rate"));
     assert!(tile.detail.as_ref().unwrap().contains("2026-10-01T00:00:00Z"));
     assert!(!report.findings.iter().any(|f| f.check == "failing-query" || f.check == "logged-errors"));
-    culprit_core::facts::yugabyte::termination_history_mut(&mut s).unwrap().events.clear();
+    culprit_yugabyte_knowledge::evidence::scan::termination_history_mut(&mut s).unwrap().events.clear();
     let dashboard = {
         let report: &culprit_core::Report = &{
             let snapshot = s.clone();
@@ -569,10 +570,10 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Failures).unwrap();
     assert_eq!(tile.status, TileStatus::Info);
     assert!(tile.takeaway.contains("ordinary SQL errors are not counted"));
-    culprit_core::facts::yugabyte::set_termination_history(&mut s, None).unwrap();
-    s.sources.retain(|s| s.source != culprit_core::source_id::DOCDB_TERMINATIONS);
+    culprit_yugabyte_knowledge::evidence::scan::set_termination_history(&mut s, None).unwrap();
+    s.sources.retain(|s| s.source != culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name);
     s.sources.push(culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(culprit_core::source_id::DOCDB_TERMINATIONS)
+        source: culprit_model::SourceId::parse(culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name)
             .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Unavailable,
         reason: Some(culprit_model::LocalizedText::engine("The native view was denied")),

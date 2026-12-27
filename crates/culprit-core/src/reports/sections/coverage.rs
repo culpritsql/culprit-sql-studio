@@ -27,8 +27,8 @@ pub(super) fn native_failures(
 }
 
 pub(super) fn job_history(item: &crate::JobsReport, section: DetailSection<'_>) -> Result<SectionHeader> {
-    let sections = crate::engines::native_spec_for_id(&item.context.target.engine()).sections();
-    let declaration = sections.jobs_declaration().ok_or(EngineRefusal::InvalidSource)?;
+    let own = crate::own_policies(&item.context.target.engine());
+    let declaration = own.jobs.ok_or(EngineRefusal::InvalidSource)?;
     let title = declaration
         .checked_title(
             &item.title,

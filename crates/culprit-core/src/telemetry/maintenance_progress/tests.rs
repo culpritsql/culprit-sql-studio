@@ -1,7 +1,4 @@
-use super::{
-    FocusedRequestResult, MaintenanceProgressSnapshot, StateSourceCoverage, bind_postgres_maintenance,
-    bind_yugabyte_maintenance,
-};
+use super::{FocusedRequestResult, MaintenanceProgressSnapshot, StateSourceCoverage};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription,
@@ -34,7 +31,7 @@ mod waits;
 fn pg_point(snapshot: &MaintenanceProgressSnapshot) -> &PostgresMaintenanceProgressObservation {
     match &snapshot.observations[0].body {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::MaintenanceProgress(point),
+            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
         )) => point,
         _ => panic!(),
     }
@@ -46,7 +43,7 @@ fn edit_pg_point(
 ) {
     let row = &mut snapshot.observations[0];
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::MaintenanceProgress(point),
+        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
     )) = &mut row.body
     else {
         panic!()
@@ -104,7 +101,11 @@ fn snapshot() -> MaintenanceProgressSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![bind_postgres_maintenance(base_pg_point(), "pg_stat_progress_create_index").unwrap()],
+        observations: vec![crate::Observation::engine_sample(
+            "pg_stat_progress_create_index",
+            base_pg_point().key().unwrap(),
+            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(Box::new(base_pg_point())).into(),
+        )],
     }
 }
 
@@ -228,6 +229,7 @@ fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected("pg_stat_activity".into(), 1),
         }),
@@ -374,7 +376,11 @@ fn ysql_snapshot() -> MaintenanceProgressSnapshot {
             tuples_total_estimate: Some(Counter::new(42)),
         }),
     };
-    snapshot.observations = vec![bind_yugabyte_maintenance(ysql, snapshot.source.clone()).unwrap()];
+    snapshot.observations = vec![crate::Observation::engine_sample(
+        snapshot.source.as_str(),
+        ysql.key().unwrap(),
+        culprit_yugabyte_knowledge::evidence::YugabyteFact::MaintenanceProgress(Box::new(ysql)).into(),
+    )];
     assert!(!snapshot.is_valid(), "a YSQL point can't belong to a PostgreSQL server");
     snapshot.context.target = culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::YUGABYTE,
@@ -411,7 +417,7 @@ fn source(snapshot: &MaintenanceProgressSnapshot) -> CollectionDescription {
         partition: snapshot.context.partition.clone(),
         source: "postgres-maintenance-progress".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::maintenance_progress(
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: snapshot.context.observed_from.clone(),
@@ -449,7 +455,7 @@ fn a_consistently_relabelled_index_point_cannot_borrow_the_vacuum_coverage() {
     let mut read = snapshot();
     let point = &read.observations[0];
     assert!(read.is_valid());
-    assert!(point.maintenance_progress_fits(&source(&read)));
+    assert!(point.fits_request_read(&source(&read)));
 
     let vacuum = culprit_postgres_knowledge::maintenance_progress::VACUUM_PROGRESS_SOURCE;
     read.source = vacuum.into();
@@ -458,7 +464,7 @@ fn a_consistently_relabelled_index_point_cannot_borrow_the_vacuum_coverage() {
     assert!(pg_point(&read).is_valid(), "the native point itself is unchanged");
     let substituted = source(&read);
     assert!(!read.is_valid(), "a CREATE INDEX result cannot be observed by pg_stat_progress_vacuum");
-    assert!(!read.observations[0].maintenance_progress_fits(&substituted));
+    assert!(!read.observations[0].fits_request_read(&substituted));
     assert!(crate::analysis::maintenance_progress::explain(&read, true).is_err());
 }
 
@@ -482,39 +488,6 @@ fn a_missing_maintenance_row_still_requires_a_declared_native_source() {
 }
 
 #[test]
-fn the_maintenance_route_preserves_its_distinct_native_command_source_and_original_receipt() {
-    use culprit_postgres_knowledge::request_work::acquisition::{PostgresProgressFrame, ProgressRead};
-    use culprit_protocol::request_work::FocusedRequestRead;
-    let mut original = snapshot();
-    let focus = focus(&original);
-    original.result.focus = Some(Box::new(focus.clone()));
-    original.result.binding = FocusedRequestBinding::Matched;
-    assert!(original.is_valid());
-    let request = crate::telemetry::CollectionRequest {
-        subject: culprit_protocol::CollectionSubject::Database,
-        selection: crate::telemetry::CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::MaintenanceProgress,
-            focus,
-        ),
-        budget: Default::default(),
-    };
-    let read = ProgressRead {
-        actor: None,
-        sql: None,
-        progress: PostgresProgressFrame::Maintenance(FocusedRequestRead {
-            context: original.context.clone(),
-            coverage: original.coverage.clone(),
-            outcome: original.result.outcome(),
-            observations: vec![base_pg_point()],
-        }),
-    };
-    let frame = crate::read_adapter::bind_postgres_focused_frame(read, &request).unwrap();
-    assert_ne!(frame.description.source, original.coverage.source);
-    assert_eq!(serde_json::to_vec(&frame.description).unwrap(), serde_json::to_vec(&source(&original)).unwrap());
-    assert_eq!(frame.records, vec![crate::telemetry::TelemetryRecord::Operational(original.observations[0].clone())]);
-}
-
-#[test]
 fn maintenance_progress_requires_database_scope_on_the_snapshot_export_and_reopened_row() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut input = snapshot();
@@ -530,8 +503,11 @@ fn maintenance_progress_requires_database_scope_on_the_snapshot_export_and_reope
     let wrong = crate::telemetry::TelemetryRecord::Operational(input.observations.remove(0));
     let export = wrong.clone().into_export(&source, profile).err().unwrap();
     let reopened = wrong.validate_retained_native_row(&source).unwrap_err();
-    assert_eq!(export.diagnostic().unwrap().locator(), Some("telemetry.export.maintenance_progress_matches_source"));
-    assert_eq!(reopened.diagnostic().unwrap().locator(), export.diagnostic().unwrap().locator());
+    assert_eq!(
+        export.diagnostic().unwrap().locator_in_test(),
+        Some("telemetry.export.followed_request_matches_source")
+    );
+    assert_eq!(reopened.diagnostic().unwrap().locator_in_test(), export.diagnostic().unwrap().locator_in_test());
 }
 
 #[test]
@@ -618,6 +594,7 @@ fn private_progress() -> MaintenanceProgressSnapshot {
         sha256: culprit_model::Digest::sha256(b"CREATE INDEX ix ON sample(value) WHERE value = 'private-canary'"),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        is_cut: false,
     };
     point
 }
@@ -625,7 +602,9 @@ fn private_progress() -> MaintenanceProgressSnapshot {
 fn with_progress(point: MaintenanceProgressSnapshot) -> crate::SnapshotDraft {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-    crate::facts::postgres::set_maintenance_progress_read(&mut snapshot, Some(point)).unwrap();
+    snapshot
+        .set_own_fact(culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgressRead(Box::new(point)).into())
+        .unwrap();
     snapshot
 }
 

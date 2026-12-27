@@ -16,8 +16,8 @@ pub struct FailureAcquisition<'a> {
     resource: Option<&'a SharedResourceIdentity>,
 }
 
-impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 {
     pub fn failure_acquisition<'source>(
         source: &'source impl CollectionSource<Observation = Self>,

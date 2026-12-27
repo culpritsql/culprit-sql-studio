@@ -57,10 +57,11 @@ impl StatementQueryMetrics {
 
     /// Explain why a validated sample could not be represented in the query projection.
     pub fn unavailable_reason(sample: &StatementCounterSample) -> CollectedAnalysisLimit {
-        if sample.totals.iter().any(|counter| {
-            matches!(counter.key, RuntimeMetricKey::Executions | RuntimeMetricKey::Duration)
-                && counter.total.exact_real().is_none()
-        }) {
+        if sample
+            .totals
+            .iter()
+            .any(|counter| counter.key == RuntimeMetricKey::Executions && counter.total.exact_real().is_none())
+        {
             CollectedAnalysisLimit::CounterPrecision
         } else {
             CollectedAnalysisLimit::DurationUnavailable
@@ -107,7 +108,7 @@ impl StatementQueryMetrics {
     fn project(counters: &[StatementCounter], duration_distribution: Option<&RuntimeMetric>) -> Option<Self> {
         let total = |key: RuntimeMetricKey| counters.iter().find(|counter| counter.key == key);
         let executions = total(RuntimeMetricKey::Executions).and_then(count)?;
-        let total_time_ms = total(RuntimeMetricKey::Duration).and_then(milliseconds)?;
+        let total_time_ms = total(RuntimeMetricKey::Duration).and_then(StatementCounter::milliseconds)?;
         if executions == 0.0 && total_time_ms != 0.0 {
             return None;
         }
@@ -129,7 +130,7 @@ impl StatementQueryMetrics {
                 distribution.standard_deviation.and_then(|value| distribution.unit.milliseconds(value))
             }),
             min_time_ms: extremum(duration_distribution.and_then(|distribution| distribution.minimum.as_ref())),
-            cpu_time_ms: total(RuntimeMetricKey::CpuTime).and_then(milliseconds),
+            cpu_time_ms: total(RuntimeMetricKey::CpuTime).and_then(StatementCounter::milliseconds),
             rows: total(RuntimeMetricKey::Rows).and_then(count),
             logical_reads: total(RuntimeMetricKey::LogicalReads).and_then(reads),
             physical_reads: total(RuntimeMetricKey::PhysicalReads).and_then(reads),
@@ -141,8 +142,10 @@ impl StatementQueryMetrics {
     pub fn into_query<P, C, V, W>(self, id: String, text: String, costs: Option<C>) -> QueryStat<P, C, V, W> {
         QueryStat {
             recompile_on_execution: None,
+            text_is_cut: false,
             native_identity: None,
             native_plan_identity: None,
+            statement: None,
             plan_history: None,
             variant_family: None,
             resolved_write_target: None,
@@ -183,10 +186,6 @@ fn same_reset(left: &ResetMarker, right: &ResetMarker) -> bool {
 
 fn count(counter: &StatementCounter) -> Option<f64> {
     (counter.unit == RuntimeMetricUnit::Count).then(|| counter.total.exact_real()).flatten()
-}
-
-fn milliseconds(counter: &StatementCounter) -> Option<f64> {
-    counter.total.exact_real().and_then(|value| counter.unit.milliseconds(value))
 }
 
 fn reads(counter: &StatementCounter) -> Option<f64> {

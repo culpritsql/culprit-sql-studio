@@ -81,6 +81,8 @@ fn a_shared_live_sample_shows_our_sentences_and_withholds_texts_without_a_recipe
             status: culprit_model::resources::SignalStatus::Good,
             measurement_scope: None,
             limit: None,
+            counted_hours: None,
+            counted_from: None,
             label_message: culprit_model::i18n::Message::from("raw-signal-label-canary"),
         }],
         active_sessions: Some(2.0),
@@ -175,7 +177,8 @@ fn assert_saved_wait_ranking(highest_wait_sql: &str, include_highest: bool) {
         for body in [json!(rows), compact] {
             let serialized = body.to_string();
             assert_eq!(serialized.contains("private-waits-b"), policy.allows_original());
-            assert_eq!(serialized.contains("sys.dm_exec_requests"), include_highest && policy.allows_original());
+            // What a call runs is a name, which everybody may see. Only its values are hidden.
+            assert_eq!(serialized.contains("sys.dm_exec_requests"), include_highest);
         }
     }
 }
@@ -216,6 +219,8 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
         status: culprit_model::resources::SignalStatus::Good,
         measurement_scope: None,
         limit: None,
+        counted_hours: None,
+        counted_from: None,
         label_message: culprit_model::i18n::Message::from("raw-saved-signal-label-canary"),
     });
     let roster = culprit_portable_roster::builtin_roster();
@@ -348,7 +353,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
             })
             .collect(),
     })));
-    data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
+    data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
         source_state: None,
         source_reason: Some(culprit_model::i18n::ReportText::display_only("Source completeness is unknown.")),
         title: culprit_model::message!("view.task_space.title").into(),
@@ -371,7 +376,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
             })
             .collect(),
     })));
-    culprit_core::facts::mssql::set_page_waits(
+    culprit_mssql::facts::scan::set_page_waits(
         &mut data.snapshot,
         Some(PageWaitSnapshot {
             source: "private-raw-page-source-canary".into(),
@@ -381,7 +386,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
         }),
     )
     .unwrap();
-    culprit_core::facts::mssql::set_task_space(
+    culprit_mssql::facts::scan::set_task_space(
         &mut data.snapshot,
         Some(TaskSpaceSnapshot {
             source: "private-raw-task-source-canary".into(),
@@ -433,7 +438,7 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
             limitations: vec![ReportText::display_only("Missing task visibility is not zero.")],
             entries: vec![],
         })));
-        data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
+        data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
             source_state: state,
             source_reason: Some(culprit_model::i18n::ReportText::display_only("Native counter qualification.")),
             title: culprit_model::message!("view.task_space.title").into(),
@@ -546,7 +551,7 @@ fn compilation_report_data(entries: usize) -> Report {
         observations,
     };
     assert!(raw.is_valid());
-    culprit_core::facts::mssql::set_query_compilation(&mut data.snapshot, Some(raw)).unwrap();
+    culprit_mssql::facts::scan::set_query_compilation(&mut data.snapshot, Some(raw)).unwrap();
     data.snapshot.workload.as_mut().unwrap().queries[0].text =
         "SELECT private_value FROM compilation_sql_body_canary".into();
     data.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(CompilationReport {
@@ -815,7 +820,7 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
         }],
         entries,
     })));
-    culprit_core::facts::mssql::set_cleanups(
+    culprit_mssql::facts::scan::set_cleanups(
         &mut data.snapshot,
         vec![CleanupSnapshot {
             source: "private-cleanup-body-source-canary".into(),
@@ -853,7 +858,7 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
             )],
         }],
     );
-    assert!(culprit_core::facts::mssql::cleanups(&data.snapshot).next().unwrap().is_valid());
+    assert!(culprit_mssql::facts::scan::cleanups(&data.snapshot).next().unwrap().is_valid());
     data.snapshot.workload.as_mut().unwrap().queries[0].text =
         "SELECT private_value FROM cleanup_sql_body_canary".into();
     let original = data.sections.cleanup().unwrap();
@@ -983,7 +988,7 @@ fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
         "/../../fixtures/yugabyte-demo.report.json"
     )))
     .unwrap();
-    culprit_core::facts::yugabyte::set_node_resources(
+    culprit_yugabyte_knowledge::evidence::scan::set_node_resources(
         &mut data.snapshot,
         Some(culprit_yugabyte_portable::reports::NodeResources {
             source: culprit_model::LocalizedText::engine("shared native nodes"),
@@ -1007,7 +1012,7 @@ fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
         }),
     )
     .unwrap();
-    let resources = culprit_core::facts::yugabyte::node_resources_mut(&mut data.snapshot).unwrap();
+    let resources = culprit_yugabyte_knowledge::evidence::scan::node_resources_mut(&mut data.snapshot).unwrap();
     let mut failed = resources.nodes[0].clone();
     failed.node = "ffffffffffffffffffffffffffffffff".into();
     failed.available = false;
@@ -1032,7 +1037,7 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
         "/../../fixtures/yugabyte-demo.report.json"
     )))
     .unwrap();
-    culprit_core::facts::yugabyte::set_termination_history(
+    culprit_yugabyte_knowledge::evidence::scan::set_termination_history(
         &mut data.snapshot,
         Some(culprit_yugabyte_portable::reports::TerminationHistory {
             source: culprit_model::LocalizedText::engine("native termination buffer"),
@@ -1056,7 +1061,7 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
         }),
     )
     .unwrap();
-    let history = culprit_core::facts::yugabyte::termination_history_mut(&mut data.snapshot).unwrap();
+    let history = culprit_yugabyte_knowledge::evidence::scan::termination_history_mut(&mut data.snapshot).unwrap();
     let mut older = history.events[0].clone();
     older.reason = culprit_yugabyte_portable::reports::TerminationReason::Sigsegv;
     history.events.push(older);
@@ -1079,7 +1084,7 @@ fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_duration
         "/../../fixtures/yugabyte-demo.report.json"
     )))
     .unwrap();
-    culprit_core::facts::yugabyte::set_activity_history(
+    culprit_yugabyte_knowledge::evidence::scan::set_activity_history(
         &mut data.snapshot,
         Some(culprit_model::waits::ActivityHistory {
             period: culprit_model::waits::ActivityPeriod {
@@ -1159,8 +1164,10 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
 
 #[test]
 fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_measurements() {
-    use crate::reports::mssql::{PageWaitExplanation, PageWaitReport};
-    use culprit_core::telemetry::*;
+    use crate::{
+        capture_fixtures::own_reports,
+        reports::mssql::{PageWaitExplanation, PageWaitReport},
+    };
     use culprit_model::{
         ActivityKey, Metric, NativeActivityIdentity,
         cleanup_report::{CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport},
@@ -1175,37 +1182,15 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     };
     use culprit_postgres_knowledge::retention::CleanupHorizon;
     let mut data = compilation_report_data(2);
-    let idx_ev = crate::capture_fixtures::index_configuration::index_configuration_evidence(
+    let (idx_source, idx_records) = crate::capture_fixtures::index_configuration::index_configuration_evidence(
         crate::capture_fixtures::index_configuration::IndexConfigurationCase::Partial,
     );
-    let idx_cov = &idx_ev.0.observation.snapshot().unwrap().sources[0];
-    let idx_src = culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(&idx_cov.source).unwrap(),
-        state: idx_cov.state,
-        reason: None,
-    };
-    let idx_obs = idx_ev
-        .1
-        .iter()
-        .map(|r| {
-            let TelemetryRecord::Operational(row) = r else { panic!() };
-            row
-        })
-        .collect::<Vec<_>>();
-    let mut idx_report = culprit_core::analysis::index_configuration::explain(
-        culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
-            description: &idx_ev.0,
-            observations: &idx_obs,
-            source: &idx_src,
-            read_complete: true,
-        },
-    )
-    .unwrap();
+    let mut idx_report = own_reports::index_configuration::explained(&idx_source, &idx_records);
     idx_report.source_reason = Some(culprit_model::i18n::ReportText::display_only("CANARY_IDX_SOURCE_REASON"));
     idx_report.entries[0].parent_schema = "canary_idx_schema".into();
     idx_report.entries[0].parent_name = "canary_idx_table".into();
     idx_report.entries[0].index_name = Some("canary_idx_name".into());
-    data.put_native_fixture(culprit_core::NativeDetail::IndexConfiguration(vec![idx_report]));
+    data.put_engine_fixture(own_reports::index_configuration::finished(idx_report));
 
     let key = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "canary-login-gen".into() },
@@ -1235,7 +1220,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
             verify: ReportText::display_only("Compare."),
         }],
     })));
-    data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
+    data.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_TASK_SOURCE_REASON")),
         title: culprit_model::message!("view.task_space.title").into(),

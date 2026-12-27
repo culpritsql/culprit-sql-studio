@@ -7,7 +7,12 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 #[cfg(feature = "collector")]
 use culprit_model::derived_diagnosis::DerivedInputRole;
-use culprit_model::{Capability, coverage::SourceState, derived_diagnosis::DerivedContextIssue};
+use culprit_model::{
+    Capability,
+    coverage::{SourceState, sources},
+    derived_diagnosis::DerivedContextIssue,
+};
+use culprit_mssql::catalog::tables::MssqlTableSnapshot;
 
 async fn schemas(primary: &NativeProjection<'_>, case: Case) -> Vec<EvidenceCapture> {
     let mut originals = Vec::new();
@@ -22,7 +27,10 @@ async fn schemas(primary: &NativeProjection<'_>, case: Case) -> Vec<EvidenceCapt
     }
     originals
 }
-fn project(primary: &NativeProjection<'_>, originals: &[&NativeProjection<'_>]) -> (CatalogContext, SnapshotDraft) {
+pub(super) fn project(
+    primary: &NativeProjection<'_>,
+    originals: &[&NativeProjection<'_>],
+) -> (CatalogContext, SnapshotDraft) {
     let context =
         CatalogContext::from_originals_in(primary, originals, crate::fixture_admission::fixture_roster()).unwrap();
     let mut snapshot = crate::collected_evidence::settings_snapshot_in(
@@ -35,6 +43,16 @@ fn project(primary: &NativeProjection<'_>, originals: &[&NativeProjection<'_>]) 
     .unwrap();
     context.apply(&mut snapshot);
     (context, snapshot)
+}
+/// The catalogs without the query capture. The one that read the constraints comes first, because it reports them.
+fn judged_by_their_constraints<'a, 'b>(originals: &[&'a NativeProjection<'b>]) -> Vec<&'a NativeProjection<'b>> {
+    let dataset = |original: &NativeProjection<'_>| Some(original.source().observation.snapshot()?.dataset);
+    let mut catalogs: Vec<_> = originals.iter().copied().filter(|original| dataset(original).is_some()).collect();
+    catalogs.sort_by_key(|original| dataset(original) != Some(SnapshotDataset::CheckConstraints));
+    catalogs
+}
+fn is_untrusted(finding: &culprit_core::Finding) -> bool {
+    finding.id.starts_with("untrusted-constraint:")
 }
 fn state(snapshot: &SnapshotDraft, source: &str) -> SourceState {
     snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap().state
@@ -98,14 +116,13 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
     )
     .unwrap();
     assert!(analyses.len() > 1, "the original retains independent native workload populations");
-    assert!(
-        analyses
-            .iter()
-            .all(|analysis| analysis.findings.iter().any(|finding| finding.id.starts_with("untrusted-constraint:")))
-    );
+    assert!(analyses.iter().all(|analysis| !analysis.findings.iter().any(is_untrusted)), "they only explain a query");
     let output = policy().analyze_originals(&originals, "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
-    assert_eq!(output.findings.iter().filter(|row| row.finding.id.starts_with("untrusted-constraint:")).count(), 1);
-    let finding = output.findings.iter().find(|row| row.finding.id.starts_with("untrusted-constraint:")).unwrap();
+    assert!(!output.findings.iter().any(|row| is_untrusted(&row.finding)));
+    let catalogs = judged_by_their_constraints(&originals);
+    let reported = policy().analyze_originals(&catalogs, "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
+    let untrusted: Vec<_> = reported.findings.iter().filter(|row| is_untrusted(&row.finding)).collect();
+    let [finding] = untrusted.as_slice() else { panic!("{untrusted:?}") };
     let expected = originals
         .iter()
         .filter_map(|input| {
@@ -118,10 +135,12 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
         })
         .collect::<Vec<_>>();
     assert_eq!(expected.len(), 3);
-    assert_eq!(finding.inputs, expected, "only the table and both constraint originals establish this finding");
+    assert_eq!(finding.inputs.len(), 3, "only the table and both constraint originals establish this finding");
+    assert!(expected.iter().all(|input| finding.inputs.contains(input)));
     assert_eq!(output.description.finding_evaluations.assessment_count as usize, analyses.len());
     assert_eq!(output.description.finding_evaluations.assessments.len(), analyses.len());
-    assert!(output.findings.iter().all(|row| row.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none())));
+    let mut findings = output.findings.iter().chain(&reported.findings);
+    assert!(findings.all(|row| row.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none())));
     assert!(
         output
             .description
@@ -142,8 +161,10 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
             .collect::<Vec<_>>(),
         raw
     );
-    assert!(!serde_json::to_string(&output).unwrap().contains("private-schema-canary"));
-    output.validate().unwrap();
+    for output in [output, reported] {
+        assert!(!serde_json::to_string(&output).unwrap().contains("private-schema-canary"));
+        output.validate().unwrap();
+    }
 }
 
 #[tokio::test]
@@ -219,8 +240,9 @@ async fn hidden_check_text_preserves_native_trust_flags_without_reconstructing_a
     let (_, snapshot) = project(&primary, &originals);
     assert_eq!(snapshot.constraints.len(), 2);
     assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Collected);
-    let output = policy().analyze_originals(&originals, "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
-    assert!(output.findings.iter().any(|row| row.finding.id.starts_with("untrusted-constraint:")));
+    let catalogs = judged_by_their_constraints(&originals);
+    let output = policy().analyze_originals(&catalogs, "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
+    assert!(output.findings.iter().any(|row| is_untrusted(&row.finding)));
     assert!(output.findings.iter().all(|row| row.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none())));
     assert!(output.changes.is_empty() && output.description.change_evaluations.is_empty());
 }
@@ -241,8 +263,125 @@ async fn contradictory_parent_generation_or_object_kind_withdraws_schema_while_s
         let (context, snapshot) = project(&primary, &originals);
         assert!(context.issues().contains(&DerivedContextIssue::ChangedCatalogSubject), "{case:?}");
         assert!(snapshot.tables.is_empty() && snapshot.foreign_keys.is_empty() && snapshot.constraints.is_empty());
+        assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Collected, "never that there are none");
         assert_eq!(snapshot.setting("MAXDOP").unwrap().value, "8");
     }
+}
+
+fn table_record(table: MssqlTableSnapshot) -> TelemetryRecord {
+    use culprit_core::{
+        Observation, ObservationBody,
+        facts::{EngineFact, MssqlFact},
+    };
+    let key = table.identity.key().unwrap();
+    let body = ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTable(Box::new(table))));
+    TelemetryRecord::Operational(Observation::sample(sources::TABLES, key, body))
+}
+
+/// A capture that read exactly these rows and nothing less.
+async fn whole_capture(
+    mut source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    sequence: u64,
+    at: &str,
+    family: EvidenceFamily,
+) -> EvidenceCapture {
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records = rows.len() as u32;
+    snapshot.sources = vec![StateSourceCoverage::collected(snapshot.sources[0].source.clone(), rows.len() as u32)];
+    capture(source, rows, sequence, at, family).await
+}
+
+/// A nightly rebuild of all indexes gives every table a new time. Nothing is known then until both captures are newer.
+#[tokio::test]
+async fn a_rebuild_of_every_table_between_two_captures_says_how_many_rows_are_missing_and_why() {
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let mut rebuilt = native_table();
+    rebuilt.modified_without_offset = "2020-01-01T09:30:00.007".into();
+    let (tables, _) = table_rows(&primary, "2020-01-01T10:00:00Z", false);
+    let (indexes, mut of_indexes) = index_rows(&primary, "2020-01-01T10:01:00Z", false, false);
+    of_indexes.truncate(1);
+    let family = EvidenceFamily::OperationalSamples;
+    let tables = whole_capture(tables, vec![table_record(rebuilt)], 163, "2020-01-01T10:00:00Z", family).await;
+    let indexes = whole_capture(indexes, of_indexes, 164, "2020-01-01T10:01:00Z", family).await;
+    let captures = [&tables, &indexes].map(|capture| capture.verified_original().unwrap());
+    let (context, snapshot) = project(&primary, &[&primary, &captures[0], &captures[1]]);
+
+    assert!(snapshot.tables.is_empty() && snapshot.indexes.is_empty());
+    let issues = context.issues();
+    assert!(issues.contains(&DerivedContextIssue::ChangedCatalogSubject), "{issues:?}");
+    assert!(!issues.contains(&DerivedContextIssue::PartialCatalog), "both lists were read to their end: {issues:?}");
+    for source in ["tables", "indexes"] {
+        let read = snapshot.sources.iter().find(|read| read.source == source).unwrap();
+        assert_eq!(read.state, SourceState::Partial, "{source}");
+        let reason = read.reason.as_ref().unwrap().to_string();
+        assert!(reason.starts_with("The only row of this source is about a table that was changed"), "{reason}");
+    }
+}
+
+/// Before, one table that somebody changed between two captures silenced every check of the database's indexes.
+#[tokio::test]
+async fn one_changed_table_costs_only_itself_and_the_others_keep_their_own_options() {
+    use culprit_core::{
+        ObservationBody,
+        facts::{EngineFact, MssqlFact},
+    };
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let mut changed = native_table();
+    changed.modified_without_offset = "2020-01-01T09:30:00.007".into();
+    let mut invoices = native_table();
+    (invoices.identity.object_id, invoices.name) = (invoices.identity.object_id + 1000, "Invoices".into());
+
+    // The changed table comes first, so what follows it is no longer where it was.
+    let (tables, _) = table_rows(&primary, "2020-01-01T10:00:00Z", false);
+    let of_tables = vec![table_record(changed), table_record(invoices.clone())];
+
+    let (indexes, mut of_indexes) = index_rows(&primary, "2020-01-01T10:01:00Z", false, false);
+    of_indexes.truncate(1);
+    let mut other = of_indexes[0].clone();
+    let TelemetryRecord::Operational(row) = &mut other else { panic!() };
+    let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlIndex(index))) = &mut row.body else { panic!() };
+    (index.parent_object, index.parent_name) = (invoices.identity.clone(), invoices.name.clone());
+    row.key = index.key().unwrap();
+    of_indexes.push(other);
+
+    let schema = crate::capture_fixtures::mssql_schema_catalogs::mssql_schema_catalog_evidence(Case::Exact);
+    let is_triggers =
+        |source: &CollectionDescription| source.observation.snapshot_dataset() == Some(SnapshotDataset::Triggers);
+    let (mut triggers, of_triggers) = schema.into_iter().find(|(source, _)| is_triggers(source)).unwrap();
+    triggers.target = primary.source().target.clone();
+    let [TelemetryRecord::ObjectDefinition(row)] = of_triggers.as_slice() else { panic!() };
+    let ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlDmlTrigger(trigger))) = &row.fact else {
+        panic!()
+    };
+    let mut trigger = trigger.clone();
+    (trigger.parent, trigger.parent_name) = (invoices.identity, invoices.name);
+    let trigger = ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlDmlTrigger(trigger)));
+    let trigger = ObjectDefinitionRecord::new(row.source.clone(), trigger).unwrap();
+    let of_triggers = vec![TelemetryRecord::ObjectDefinition(trigger)];
+
+    let mut captures = Vec::new();
+    for (sequence, at, family, source, rows) in [
+        (160, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples, tables, of_tables),
+        (161, "2020-01-01T10:01:00Z", EvidenceFamily::OperationalSamples, indexes, of_indexes),
+        (162, "2020-01-01T10:10:00Z", EvidenceFamily::ObjectDefinitions, triggers, of_triggers),
+    ] {
+        captures.push(whole_capture(source, rows, sequence, at, family).await);
+    }
+    let captures = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
+    let mut originals = vec![&primary];
+    originals.extend(&captures);
+    let (context, snapshot) = project(&primary, &originals);
+    let issues = context.issues();
+    assert!(issues.contains(&DerivedContextIssue::ChangedCatalogSubject), "{issues:?}");
+    assert!(!issues.contains(&DerivedContextIssue::PartialCatalog), "every other table was read: {issues:?}");
+    assert_eq!(context.inputs().len(), 3);
+    let tables = snapshot.tables.iter().map(|table| table.name.as_str()).collect::<Vec<_>>();
+    let indexes = snapshot.indexes.iter().map(|index| index.table.as_str()).collect::<Vec<_>>();
+    assert_eq!((tables, indexes), (vec!["Invoices"], vec!["Invoices"]));
+    assert!(options(&snapshot).iter().any(|option| option == "trigger=Audit:Documents:IU"), "{:?}", options(&snapshot));
 }
 
 #[tokio::test]
@@ -274,7 +413,7 @@ async fn weak_statistic_reference_never_hides_a_later_conflicting_modification_w
 }
 
 #[cfg(feature = "collector")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn sealed_local_schema_originals_publish_one_source_free_diagnosis_through_the_real_writer() {
     use culprit_model::limits::OperationGuard;
     use culprit_native_collector::collector::{
@@ -292,7 +431,7 @@ async fn sealed_local_schema_originals_publish_one_source_free_diagnosis_through
     }
     let query = crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let primary = Box::pin(fixture.append_original(query.source, query.records)).await;
-    let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+    let guard = OperationGuard::until_dropped();
     let outbox = fixture.outbox.as_mut().unwrap();
     let reference = outbox
         .delivery()

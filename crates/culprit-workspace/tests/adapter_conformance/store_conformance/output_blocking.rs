@@ -11,7 +11,7 @@ pub async fn canonical_output_blocking_keeps_native_point_roster_generations_and
         Case::Mars,
         Case::UnknownRoster,
         Case::Parallel,
-        Case::LockPrefix,
+        Case::OwnerPrefix,
     ] {
         let fixture_data = crate::capture_fixtures::output_blocking::output_blocking_fixture(case);
         let source = fixture_data.source;

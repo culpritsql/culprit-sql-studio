@@ -74,6 +74,7 @@ pub fn query_population_evidence() -> (CollectionDescription, Vec<TelemetryRecor
                 RuntimeMetric::average(RuntimeMetricKey::CpuTime, RuntimeMetricUnit::Milliseconds, duration / 2.0),
             ],
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: Some("2020-01-01T06:10:00Z".into()),
             last_execution_at: Some("2020-01-01T06:50:00Z".into()),
         }));
@@ -81,7 +82,7 @@ pub fn query_population_evidence() -> (CollectionDescription, Vec<TelemetryRecor
             key: key("same-native-wait-fragment-id"),
             category: category.into(),
             unit: RuntimeMetricUnit::Milliseconds,
-            total: MeasurementValue::count(wait),
+            total: Some(MeasurementValue::count(wait)),
             average: None,
             minimum: None,
             maximum: None,

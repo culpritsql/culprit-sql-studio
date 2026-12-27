@@ -17,10 +17,8 @@ use culprit_model::finding::{
 };
 use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
 use culprit_model::workload::{QueryMatch, QueryPositions, QueryStat, Workload};
-use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SuggestedSql};
-use culprit_model::{
-    Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBaseFields, Unit, WorkloadKind, format, key, t,
-};
+use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
+use culprit_model::{Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBaseFields, Unit, format, key, t};
 use culprit_mssql_portable::{PROFILE, advice_fragments as sql};
 
 use super::{
@@ -40,12 +38,16 @@ pub const ID: &str = MssqlCheck::TuningAdvice.name();
 pub const SOURCE: &str = "tuning";
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    declaration(MssqlCheck::TuningAdvice, FindingRole::TuningAdvice, &[Requirement::Additional(&[SOURCE])], || {
-        culprit_check_kit::CheckText {
+    declaration(
+        MssqlCheck::TuningAdvice,
+        FindingRole::TuningAdvice,
+        culprit_check_kit::who::MEASURED_STATEMENT,
+        &[Requirement::Additional(&[SOURCE])],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.tuning_advice.info.title"),
             description: culprit_model::t!("check.tuning_advice.info.description"),
-        }
-    })
+        },
+    )
 });
 
 struct QueryImpact {
@@ -133,13 +135,7 @@ impl<'a> Diagnosis for TuningCheck<'a> {
         let recorded = self.0.recorded(scan)?;
         let Some(tuning) = recorded.tuning else { return Ok(Vec::new()) };
         let fields = self.0.catalog.base().fields();
-        let workload = fields.workload.as_ref().filter(|work| {
-            work.kind() == Some(WorkloadKind::IntervalHistory)
-                && work
-                    .population_catalog
-                    .as_ref()
-                    .is_some_and(|catalog| tuning.plan_scope.qualifies(catalog, work.population.as_ref()))
-        });
+        let workload = fields.workload.as_ref().filter(|work| tuning.covers(work));
         let read_write = super::native::read_write(fields);
         let manage = tuning.plan_scope.can_manage(fields, workload).then_some(&tuning.plan_scope);
         let input = ScanInput {
@@ -151,7 +147,7 @@ impl<'a> Diagnosis for TuningCheck<'a> {
             workload,
             read_write,
             manage,
-            correcting: scan.automatic_plan_correction(),
+            correcting: tuning.automatic_plan_correction(),
         };
         let mut keys = BTreeSet::new();
         Ok(tuning_cases(&input)
@@ -330,10 +326,14 @@ fn quiet_since<'a>(
     (silence >= 86_400.0).then_some((silence, last))
 }
 
+fn waiting(r: &TuningRecommendation) -> bool {
+    is_waiting(r.state.as_deref())
+}
+
 /// Waiting for someone to apply it. SQL Server applied the others itself (Verifying, Success) or let them go
 /// (Reverted, Expired): a plan it forced shows among the forced plans instead.
-fn waiting(r: &TuningRecommendation) -> bool {
-    r.state.as_deref().is_none_or(|s| matches!(s.to_ascii_lowercase().as_str(), "active" | "pending"))
+fn is_waiting(state: Option<&str>) -> bool {
+    state.is_none_or(|state| matches!(state.to_ascii_lowercase().as_str(), "active" | "pending"))
 }
 
 fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
@@ -527,8 +527,8 @@ fn force_plan_decision(p: &ForcePlan<'_>) -> Decision<()> {
     d
 }
 
-fn verification_command(sql: AdviceSql) -> Option<String> {
-    sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).ok()
+fn verification_command(sql: AdviceSql) -> Option<culprit_model::i18n::MessageValue> {
+    sql.in_a_sentence(PROFILE.dialect(), PROFILE.grammar()).ok()
 }
 
 fn force_plan_words(p: &ForcePlan<'_>, sql: Option<AdviceSql>, undo: Option<AdviceSql>) -> Words {
@@ -585,7 +585,7 @@ fn force_plan_words(p: &ForcePlan<'_>, sql: Option<AdviceSql>, undo: Option<Advi
     });
     f.verify = vec![t!("check.tuning_advice.force.verify", query = number(query_id), plan = number(plan_id))];
     if let Some(sql) = undo.and_then(verification_command) {
-        f.verify.push(t!("check.tuning_advice.force.verify_undo", sql = sql));
+        f.verify.push(culprit_model::message!("check.tuning_advice.force.verify_undo", sql = sql).render());
     }
     f
 }

@@ -83,6 +83,7 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
         analyzer: ComponentVersion::package("culprit-checks", "0.5.6", Some("6809956f")),
         rules_version: "/retained-diagnosis-13".into(),
         history_from: "2026-11-01T00:00:00Z".into(),
+        regression_checks: culprit_core::analysis::regression_checks(),
     };
     let adx_schema = culprit_store_adx::catalog::SchemaCatalog::new().unwrap();
     let ch_schema = culprit_store_clickhouse::catalog::SchemaCatalog::new().unwrap();
@@ -105,6 +106,7 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
     // nothing is installed.
     let adx_only = BTreeSet::from([
         "activity-freshness-standalone",
+        "answer-standalone",
         "incident-freshness-standalone",
         "long-poll-gaps-standalone",
         "opt-in-adx-queued-batching",
@@ -127,13 +129,24 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
         assert!(!script.contains("avg_cpu_percent >"), "warehouse helpers must not duplicate threshold detectors");
     }
 
+    // The view of slower queries takes its checks from the list of checks, so a renamed one can't leave it empty.
+    let checks = culprit_core::analysis::regression_checks();
+    assert_eq!(checks, ["plan-regression", "regression", "unstable-query"]);
+    assert!(checks.iter().all(|check| culprit_core::analysis::is_builtin_check_id(check.as_str())));
+    let listed = |quote: char| checks.iter().map(|id| format!("{quote}{id}{quote}")).collect::<Vec<_>>().join(",");
+    for (script, quote) in [(&adx.script, '"'), (&ch.script, '\'')] {
+        let script = script.to_lowercase();
+        assert_eq!(script.matches(&format!("checkid in ({quote}")).count(), 1, "only this view names checks");
+        assert!(script.contains(&format!("checkid in ({})", listed(quote))), "{}", listed(quote));
+    }
+
     for (store, pack) in [("adx", &adx.operator), ("clickhouse", &ch.operator)] {
         let panels = pack.dashboard["panels"].as_array().unwrap();
         assert_eq!(panels.len(), 8, "{store} dashboard must ship all 8 bounded operator panels");
         let groups = pack.alerts["groups"].as_array().unwrap();
         let rules: Vec<&serde_json::Value> =
             groups.iter().flat_map(|g| g["rules"].as_array().unwrap().iter()).collect();
-        assert_eq!(rules.len(), 3, "{store} alert pack must ship 3 paused rules (incident, deadlock, availability)");
+        assert_eq!(rules.len(), 2, "{store} alert pack must ship 2 paused rules (incident, availability)");
         assert!(
             rules.iter().all(|rule| rule["isPaused"] == serde_json::json!(true)),
             "{store} provisioned alert rules must start paused"

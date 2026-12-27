@@ -3,25 +3,28 @@ use super::{
     DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
     DiagnosticLifecycle, DiagnosticPopulation, ExportedRecord, MeasurementScope, NativeIdentity, PageWaitRelation,
     PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, after_fifteen_quiet_minutes, digest, frame,
+    observe, observe_again,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
     BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind, MssqlSessionReadWork, ReadWorkMetrics,
-    RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector,
+    DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind, ReadWorkMetrics, RecipeAdmission,
+    RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector,
     SnapshotSelectionFocus,
 };
-use culprit_model::ComponentVersion;
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
-use culprit_model::{SharedResourceIdentity, SharedResourceKind};
-use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+use culprit_model::{ComponentVersion, SharedResourceIdentity, SharedResourceKind, UtcInstant};
+use culprit_mssql::resources::session_read::{
+    NativeReadSettlement, NativeReadWorkIssue, qualification::accounting::RecordedSessionWork,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::diagnostic_revision::UnseenEnd;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     CollectedFile, CollectionBudget, CollectionStatus, CollectionStop, CollectionSubject, EXPORT_FORMAT_VERSION,
@@ -140,6 +143,7 @@ fn scenario() -> Scenario {
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
+            measured_loads: Default::default(),
             templates: vec![ReadQueryMetrics {
                 template_id: digest(b"bounded-native-metadata-template"),
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
@@ -159,6 +163,7 @@ fn scenario() -> Scenario {
     let recipe = RecipeDescriptor {
         id: receipt.recipe_id.clone(),
         version: receipt.recipe_version,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
@@ -166,6 +171,8 @@ fn scenario() -> Scenario {
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),
+        keeps_seconds: None,
+        uses: None,
     };
     Scenario { episode, focus, recipe, component, cost_source, cost_row }
 }
@@ -239,8 +246,20 @@ fn exact_receipt_digest_prevents_float_equality_from_substituting_different_acco
     let RecipeAdmission::Measured(receipt) = &mut changed.admission else { panic!() };
     receipt.read_metrics.templates[0].client_elapsed_ms = -0.0;
     assert_eq!(receipt.as_ref(), intent.qualification.measured().unwrap(), "numeric equality is not receipt identity");
-    assert_ne!(receipt.key().unwrap(), intent.qualification.key().unwrap());
+    assert_ne!(receipt.proof().unwrap(), intent.qualification.measured().unwrap().proof().unwrap());
     assert!(!intent.matches_admission(&scenario.episode, &changed, &scenario.component, &CollectionBudget::default(),));
+}
+
+#[test]
+fn an_approval_whose_measurement_was_exchanged_under_the_same_name_admits_no_question() {
+    let mut scenario = scenario();
+    let intent = scenario.intent();
+    let approved = intent.qualification.measured().unwrap().clone();
+    let budget = CollectionBudget::default();
+    assert!(intent.matches_admission(&scenario.episode, &scenario.recipe, &scenario.component, &budget));
+    scenario.receipt().evidence.manifest_sha256 = digest(b"another measurement").into();
+    assert_eq!(scenario.receipt().key().unwrap(), approved.key().unwrap(), "every reader sees the same");
+    assert!(!intent.matches_admission(&scenario.episode, &scenario.recipe, &scenario.component, &budget));
 }
 
 #[test]
@@ -310,7 +329,7 @@ fn scope_epoch_component_recipe_and_receipt_changes_cannot_borrow_an_existing_in
                         }
                     }
                     "scope" => activity_scope(receipt).measurement_scope = MeasurementScope::Server,
-                    "native-cost-proof" => receipt.evidence.payload_sha256 = digest(b"different-native-proof"),
+                    "native-cost-proof" => receipt.evidence.payload_sha256 = digest(b"different-native-proof").into(),
                     _ => receipt.read_metrics.templates[0].client_elapsed_ms = 2.0,
                 }
             }
@@ -390,6 +409,12 @@ fn full_intent_identity_binds_receipt_revision_and_budget_while_stage_identity_d
         assert_ne!(other.key().unwrap(), original, "{changed}");
         assert_eq!(other.episode_stage_key().unwrap(), stage, "{changed}");
     }
+    let mut exchanged = first.clone();
+    exchanged.focus.activity_participant_mut().unwrap().parent.payload_sha256 = digest(b"another hidden value").into();
+    assert_eq!(exchanged.key().unwrap(), original, "the name says nothing about what the row hides");
+    assert_ne!(exchanged.proof().unwrap(), first.proof().unwrap());
+    assert!(DiagnosticInvestigationLineage::from_intent(&first).unwrap().is_of(&first));
+    assert!(!DiagnosticInvestigationLineage::from_intent(&exchanged).unwrap().is_of(&first));
 }
 
 #[test]
@@ -413,7 +438,7 @@ fn a_newer_sighting_preserves_owed_work_but_an_ended_request_and_a_rollback_do_n
         &scenario.component,
         &CollectionBudget::default()
     ));
-    let ended = observe(&frame(3, vec![], true), Some(&newer.checkpoint));
+    let ended = observe(&frame(3, vec![], true), Some(&after_fifteen_quiet_minutes(&newer.checkpoint)));
     let terminal = &ended.revisions[0].episode;
     assert_eq!(terminal.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(terminal.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
@@ -454,6 +479,7 @@ fn completed_result(scenario: &Scenario) -> ActivityWaitFocusResult {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     }
 }
 
@@ -506,6 +532,7 @@ fn owner_manifest(scenario: &Scenario) -> CollectionManifest {
         status: CollectionStatus::Incomplete(CollectionStop::Pending),
         source_queries: 0,
         read_metrics: None,
+        stopped_read: None,
         directory_synced: true,
         files: vec![CollectedFile {
             batch_id: batch_id(&capture.observation_id, stream).unwrap(),
@@ -528,8 +555,8 @@ fn public_provenance_never_reuses_an_intent_key_after_the_saved_admission_change
     let intent = scenario().intent();
     let mut saved = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
     let public = crate::telemetry::publication::lineage(&saved).unwrap();
-    assert_eq!(public["intent_key"], intent.key().unwrap());
-    assert!(public.get("focus").is_none());
+    assert_eq!(public.intent_key, intent.key().unwrap());
+    assert!(serde_json::to_value(&public).unwrap().get("focus").is_none());
     saved.intent.qualification.measured_mut().unwrap().evidence.row_ordinal += 1;
     assert!(!saved.matches_intent(&intent.focus, &intent));
     assert!(crate::telemetry::publication::lineage(&saved).is_err());
@@ -550,6 +577,16 @@ fn initial_owner_lineage_reconstructs_the_exact_intent_without_a_native_source_d
     assert_eq!(lineage.intent_key, intent.key().unwrap());
     assert_eq!(lineage.checked_intent().unwrap(), &intent);
     assert_eq!(serde_json::to_value(lineage).unwrap()["intent"], serde_json::to_value(&intent).unwrap());
+
+    // The request stands right before it in the file, so the question isn't written twice. The key still covers it.
+    let mut other_request = serde_json::to_value(&manifest).unwrap();
+    assert_eq!(other_request["investigation"]["intent"]["focus"], "as-requested");
+    let asked_at = &intent.focus.activity_participant().unwrap().original_observed_at;
+    let changed = other_request["request"].to_string().replace(asked_at.as_str(), "2026-11-14T11:00:00Z");
+    assert_ne!(changed, other_request["request"].to_string());
+    other_request["request"] = serde_json::from_str(&changed).unwrap();
+    let other_request = serde_json::from_value::<CollectionManifest>(other_request).unwrap();
+    assert!(other_request.investigation_intent().is_err());
 
     let mut missing_focus = serde_json::to_value(&manifest).unwrap();
     missing_focus["investigation"]["intent"]
@@ -598,7 +635,7 @@ fn owner_lineage_rejects_changed_intent_episode_recipe_budget_approval_and_origi
             }
             _ => {
                 let CollectionSelection::Snapshot {
-                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), .. }),
+                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait { focus, .. }, .. }),
                     ..
                 } = &mut manifest.request.selection
                 else {
@@ -713,7 +750,7 @@ fn native_ownership_must_be_settled_before_client_accounting_can_form_a_cost_rec
         let mut scenario = scenario();
         let receipt = scenario.receipt();
         receipt.read_metrics.native_session_work =
-            Some(Box::new(crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+            Some(Box::new(crate::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
                 qualification_work: None,
                 settlement,
                 issue: Some(NativeReadWorkIssue::MissingFinalObservation),
@@ -807,6 +844,36 @@ fn builtin_admission_retains_the_exact_original_scope_and_caller_limits_without_
     assert!(std::mem::size_of::<RecipeExecutionAdmission>() <= 128, "actual authority enum storage must stay bounded");
 }
 
+/// The search for questions can find a reason that would end an answered question a second time, such as a limit that was
+/// changed since.
+#[test]
+fn an_answer_that_lacks_something_keeps_its_reason_whatever_a_search_finds() {
+    let (mut scenario, at) = (scenario(), "2020-01-01T01:00:00Z");
+    let found = DiagnosticAnalysisIssue::CostUnqualified;
+    let open = scenario.episode.leave_unasked(None, found.clone(), at).unwrap().unwrap().episode;
+    assert_eq!((open.analysis, open.issue.as_ref()), (DiagnosticAnalysisStatus::Deferred, Some(&found)));
+
+    let lacks = Some(DiagnosticAnalysisIssue::BudgetExhausted);
+    (scenario.episode.analysis, scenario.episode.issue) = (DiagnosticAnalysisStatus::Partial, lacks);
+    assert!(scenario.episode.leave_unasked(None, found, at).unwrap().is_none());
+    let queued = scenario.episode.leave_unasked(None, DiagnosticAnalysisIssue::Queued, at).unwrap().unwrap().episode;
+    assert_eq!(queued.issue, Some(DiagnosticAnalysisIssue::Queued), "another question is on its way");
+}
+
+/// Only a page that many wait for is worth another read after one that came too late.
+#[test]
+fn only_the_question_about_a_contended_page_stays_open_after_a_read_that_came_too_late() {
+    let mut episode = scenario().episode;
+    let late = Some(DiagnosticAnalysisIssue::NativeContextGone);
+    (episode.analysis, episode.issue) = (DiagnosticAnalysisStatus::Unresolved, late);
+    assert!(episode.seen_waits().is_some() && episode.may_ask_again());
+    let mut without_answer = episode.clone();
+    without_answer.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
+    assert!(!without_answer.may_ask_again(), "another read would bring the same");
+    episode.recurrence = None;
+    assert!(!episode.may_ask_again());
+}
+
 #[test]
 fn a_result_that_cannot_be_used_ends_its_question_without_an_answer() {
     let (scenario, at) = (scenario(), "2020-01-01T01:00:00Z");
@@ -818,9 +885,76 @@ fn a_result_that_cannot_be_used_ends_its_question_without_an_answer() {
     assert_eq!((&unanswered.lifecycle, &unanswered.latest), (&scenario.episode.lifecycle, &scenario.episode.latest));
     assert!(!unanswered.has_owed_question());
     assert!(unanswered.leave_unanswered(&intent, &result, at).unwrap().is_none());
+    assert!(unanswered.drop_answer(&intent, None, at).unwrap().is_none());
+
+    let rule = Some("fixture.answer".to_owned());
+    let dropped = scenario.episode.drop_answer(&intent, rule.clone(), at).unwrap().unwrap().episode;
+    assert_eq!(dropped.analysis, DiagnosticAnalysisStatus::Deferred);
+    assert_eq!(dropped.issue, Some(DiagnosticAnalysisIssue::NotPlanned { rule }));
+    assert!(dropped.needs_question(&intent.focus), "another try can still bring an answer that fits");
 
     let lost = scenario.episode.lose_history(&intent, at).unwrap().unwrap().episode;
     assert_eq!((lost.analysis, &lost.issue), (unanswered.analysis, &unanswered.issue));
     assert_eq!(lost.lifecycle, DiagnosticLifecycle::Uncertain);
     assert!(lost.lose_history(&intent, at).unwrap().is_none());
+}
+
+/// The collector writes this without a new sample, so the saved incident alone has to prove it.
+#[test]
+fn an_incident_of_a_database_that_nobody_reads_ends_once_and_claims_nothing() {
+    let (scenario, at) = (scenario(), "2020-01-01T01:00:00Z");
+    let ended = scenario.episode.stop_observing(at).unwrap().unwrap();
+    assert!(ended.is_valid());
+    let episode = &ended.episode;
+    assert_eq!(ended.inputs, std::slice::from_ref(&episode.latest), "only the sample that saw the trouble last");
+    assert_eq!((episode.lifecycle, &episode.recovery), (DiagnosticLifecycle::NoLongerObserved, &None));
+    let unread = DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: None };
+    assert_eq!((episode.analysis, &episode.issue), (DiagnosticAnalysisStatus::Unresolved, &Some(unread)));
+    assert_eq!((&episode.last_seen_at, &episode.latest), (&scenario.episode.last_seen_at, &scenario.episode.latest));
+    assert!(scenario.episode.retained_in_checkpoint() && !episode.retained_in_checkpoint());
+    assert!(episode.stop_observing(at).unwrap().is_none(), "it ends once");
+
+    assert!(scenario.episode.ends_without_proof_with(&ended));
+    let answered = scenario.episode.lose_history(&scenario.intent(), at).unwrap().unwrap();
+    assert!(!scenario.episode.ends_without_proof_with(&answered), "this one says more");
+    let mut claims_more = ended.clone();
+    claims_more.episode.lifecycle = DiagnosticLifecycle::Uncertain;
+    assert!(!scenario.episode.ends_without_proof_with(&claims_more));
+
+    // The end of one whose server nobody reads has the time and the reason.
+    let (since, until) = (UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(), ended.analyzed_at.clone());
+    let lost = scenario.episode.lose_server(&since, &until).unwrap().unwrap();
+    assert!(lost.is_valid() && scenario.episode.ends_without_proof_with(&lost));
+    assert_eq!((lost.episode.lifecycle, &lost.episode.recovery), (DiagnosticLifecycle::NoLongerObserved, &None));
+    assert_eq!(lost.episode.unseen_end.as_ref().and_then(UnseenEnd::server_unread_since), Some(&since));
+    assert!(lost.episode.lose_server(&since, &until).unwrap().is_none(), "it ends once");
+    assert!(lost.episode.retained_in_checkpoint(), "the next incident about this names it");
+    let mut claims_more = lost.clone();
+    claims_more.episode.latest.row_ordinal += 1;
+    assert!(!scenario.episode.ends_without_proof_with(&claims_more), "a sample would have to show this");
+
+    // One that nobody can follow ends in the same way, and it names the rule.
+    let (rule, now) = (Some("diagnostic.commit.size".to_owned()), ended.analyzed_at.clone());
+    let given_up = scenario.episode.stop_following(rule.clone(), &now).unwrap().unwrap();
+    assert!(given_up.is_valid() && scenario.episode.ends_without_proof_with(&given_up));
+    let episode = &given_up.episode;
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::NotFollowed);
+    assert_eq!(episode.not_followed.as_ref().map(|ended| (&ended.rule, &ended.since)), Some((&rule, &now)));
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NotPlanned { rule }));
+    assert_eq!((&episode.last_seen_at, &episode.latest), (&scenario.episode.last_seen_at, &scenario.episode.latest));
+    assert!(episode.retained_in_checkpoint(), "the next incident about this names it");
+    assert!(episode.stop_following(None, &now).unwrap().is_none() && episode.stop_observing(at).unwrap().is_none());
+    let mut with_a_sample = given_up.clone();
+    with_a_sample.episode.latest.row_ordinal += 1;
+    assert!(!scenario.episode.ends_without_proof_with(&with_a_sample), "a sample would have to show this");
+
+    // A read that is on its way keeps its incident until its answer is there, or until the next look.
+    let mut reading = scenario.episode.clone();
+    reading.analysis = DiagnosticAnalysisStatus::Collecting;
+    let ended = reading.stop_observing(at).unwrap().unwrap().episode;
+    assert_eq!(
+        (ended.lifecycle, ended.analysis),
+        (DiagnosticLifecycle::NoLongerObserved, DiagnosticAnalysisStatus::Collecting)
+    );
+    assert!(ended.retained_in_checkpoint());
 }

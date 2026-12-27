@@ -4,7 +4,8 @@ use crate::agent_jobs::{
     AgentObservation, MssqlAgentMetadataRecheck, MssqlAgentObject,
     incidents::{AgentOriginal, FailedAgentStep, failed_agent_run_steps},
 };
-use culprit_model::{Result, i18n::MessageValue, message};
+use culprit_check_kit::own_incidents::CaptureContext;
+use culprit_model::{Result, derived_diagnosis::DerivedClaimKind, i18n::MessageValue, message};
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 use std::collections::BTreeMap;
 
@@ -27,15 +28,15 @@ impl AgentOriginal<'_> {
     }
 }
 
-impl FailedSteps<'_> {
-    pub fn annotate<Q>(
+impl CaptureContext for FailedSteps<'_> {
+    fn explain(
         &self,
         position: usize,
-        answer: &mut IncidentExplanation<Q>,
-        reference: impl FnOnce(usize) -> Result<DiagnosticEvidenceRef>,
+        answer: &mut IncidentExplanation,
+        cite: &dyn Fn(usize) -> Result<DiagnosticEvidenceRef>,
     ) -> Result<()> {
         let Some(step) = self.0.get(&position) else { return Ok(()) };
-        let receipt = reference(step.position)?;
+        let receipt = cite(step.position)?;
         let history = step.history;
         let detail_message = match history.stored_step_name.as_deref().filter(|s| !s.is_empty()) {
             Some(name) => {
@@ -45,7 +46,7 @@ impl FailedSteps<'_> {
                 message!("incident.agent.step.unnamed", id = MessageValue::Digits(history.step_id.clone()))
             }
         };
-        answer.append_mechanism_message(detail_message);
+        answer.claim(DerivedClaimKind::Observed, detail_message);
         answer.cite(receipt, message!("incident.agent.step.evidence"), message!("incident.agent.step.provenance"));
         Ok(())
     }

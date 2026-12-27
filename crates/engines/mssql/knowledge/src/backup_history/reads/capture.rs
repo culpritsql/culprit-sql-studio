@@ -113,7 +113,7 @@ impl crate::session::FrozenDeclaration for Capture {
                 }
                 (records, coverage)
             }
-            Err(error) => (Vec::new(), source_failure(SOURCE.into(), error)?),
+            Err(error) => (Vec::new(), source_failure(SOURCE.into(), error, crate::rights::BACKUP_HISTORY)?),
         };
         self.original = Some((authority, completed));
         Ok(BackupHistoryFrame { context, scope: before.scope, coverage, records })

@@ -2,11 +2,13 @@
 
 use std::collections::BTreeSet;
 
+use culprit_check_kit::own_schedule::ScheduleReport;
 use culprit_model::{
     EngineOwners, Metric, Result, SharedResourceKind, SourceId, SourceState, UtcInstant, catalog_key,
     i18n::{MessageValue, ReportText},
     ids::valid_evidence_key,
     message, parse_utc_instant,
+    reports::jobs::{JobEntry, JobEntryKind},
     sections::{JobEntryRow, SectionEntry},
     t,
     time::canonical_time,
@@ -22,8 +24,7 @@ use crate::{invalid, label, reads::NativeEvidenceRow};
 mod evidence;
 pub mod recorded;
 pub use evidence::{
-    EventAcquisition, MysqlEventsMetadata, MysqlEventsSnapshot, ScheduledEventRecord, acquire_events, capture_events,
-    declared_event_read,
+    EventAcquisition, MysqlEventsMetadata, MysqlEventsSnapshot, acquire_events, capture_events, declared_event_read,
 };
 
 mod sql;
@@ -59,7 +60,9 @@ pub fn event_budget(requested: &CollectionBudget) -> CollectionBudget {
 
 fn budget() -> CollectionBudget {
     CollectionBudget {
-        max_queries: 7 + 3 * 5 + 1 + 2,
+        // The setup, the context three times, which asks for the rights of the login only once, the columns of the
+        // catalog, and the events.
+        max_queries: 7 + 5 + 2 * 4 + 1 + 2,
         max_snapshot_rows: MAX_EVENTS,
         page_rows: 32,
         page_bytes: 64 * 1024,
@@ -358,19 +361,12 @@ impl MysqlScheduledEvent {
 }
 
 /// Event catalog rows and their limitations come from the same admitted native read.
-pub struct EventsPresentation {
-    pub title: ReportText,
-    pub summary: ReportText,
-    pub limitations: Vec<ReportText>,
-    pub rows: Vec<JobEntryRow>,
-}
-
 pub fn present(
     read: &EventsRead,
     roster: &culprit_model::Roster,
     caller: &CollectionBudget,
     limit: usize,
-) -> Result<EventsPresentation> {
+) -> Result<ScheduleReport> {
     let rows = project(read, roster, caller, limit)?;
     let ObservationFrame::Snapshot { sources, .. } = &read.description.observation else {
         return Err(invalid());
@@ -383,7 +379,8 @@ pub fn present(
         message!("view.mysql_events.limit.clock"),
         message!("view.mysql_events.limit.setting"),
     ];
-    match coverage.error_code {
+    // A login that sees only some of the events can lack a right although the server answered.
+    match coverage.error_code.filter(|_| coverage.state == SourceState::Unavailable) {
         Some(culprit_model::ErrorCode::PermissionDenied) => {
             limitations.push(message!("view.mysql_events.limit.denied"))
         }
@@ -405,7 +402,7 @@ pub fn present(
     if read.rows.len() > limit {
         limitations.push(message!("view.jobs.limit.presentation"));
     }
-    Ok(EventsPresentation {
+    Ok(ScheduleReport {
         title: JOBS_SECTION.title().display(),
         summary: message!(
             "view.mysql_events.summary",
@@ -415,7 +412,7 @@ pub fn present(
         )
         .into(),
         limitations: limitations.into_iter().map(ReportText::from).collect(),
-        rows,
+        entries: rows.into_iter().map(|row| JobEntry { kind: JobEntryKind::State, row }).collect(),
     })
 }
 

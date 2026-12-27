@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { DeadlockViewer } from "@culpritsql/plan-viewer";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Deadlock } from "../gen/Deadlock";
 import type { DeadlockReport } from "../gen/DeadlockReport";
@@ -33,6 +34,14 @@ test("the count-only log guidance belongs to PostgreSQL and distinguishes off fr
     expect(markup).toContain("<code>deadlock detected</code>");
     expect(markup).toContain("<code>STATEMENT</code>");
     expect(markup.includes(t("ui.deadlocks.log_lock_waits_tip"))).toBe(logging === false);
+  }
+});
+
+test("a deadlock whose time nobody wrote down says so, also when somebody pasted it", () => {
+  const undated = partial<Deadlock>({ ...graph(), at: null, pattern: "cycle", explanation: "", processes: [], resources: [], fixes: [] });
+  for (const [source, said] of [["pasted", t("ui.deadlocks.pasted")], ["InnoDB status", "InnoDB status"]] as const) {
+    const markup = renderToStaticMarkup(<DeadlockViewer deadlock={{ ...undated, source }} />);
+    expect(markup).toContain(`${t("ui.deadlocks.time_unknown")} · ${said}`);
   }
 });
 

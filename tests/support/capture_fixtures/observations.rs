@@ -27,9 +27,9 @@ pub fn memory_failure_observation(position: u32) -> MssqlOutOfMemoryObservation 
         position,
         event_time_without_offset: "2020-01-01T10:30:00.003".into(),
         oom_cause: 11,
-        oom_cause_desc: "native heuristic cause 11".into(),
-        oom_factor: 255,
-        oom_factor_desc: "native internal diagnostic".into(),
+        oom_cause_desc: "QUERY_MEMORY_GRANTS".into(),
+        oom_factor: 10,
+        oom_factor_desc: "QUERY_MEM_QUEUE".into(),
         available_physical_memory_mb: i32::MIN,
         process_memory_usage_mb: i32::MAX,
         non_sos_memory_usage_mb: -7,
@@ -56,7 +56,7 @@ pub fn memory_failure_observation(position: u32) -> MssqlOutOfMemoryObservation 
 /// A complete read of one retained shared pool buffer does not establish a complete native event history.
 pub fn memory_failure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
-    let source = culprit_core::source_id::MEMORY_FAILURES;
+    let source = culprit_mssql::read_sources::resources::MEMORY_FAILURES.id;
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Pool,
@@ -245,14 +245,14 @@ fn retention_capture(
     let mut records = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         coverage.key().unwrap(),
-        culprit_core::facts::PostgresFact::RetentionCoverage(coverage).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(coverage).into(),
     ))];
     let native_rows = u32::from(holder.is_some());
     if let Some(holder) = holder {
         records.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             holder.source.clone(),
             holder.key().unwrap(),
-            culprit_core::facts::PostgresFact::Retention(Box::new(holder)).into(),
+            culprit_postgres_knowledge::facts::PostgresFact::Retention(Box::new(holder)).into(),
         )));
     }
     manifest.source.source = "cleanup-holders".into();

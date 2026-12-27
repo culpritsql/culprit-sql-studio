@@ -75,11 +75,7 @@ fn explicit_native_nulls_remain_unknown_and_missing_or_malformed_columns_fail_cl
         );
     }
     for (name, value) in [
-        ("last_query_wait_time_ms", Val::Int(-1)),
         ("last_query_wait_time_ms", Val::Float(1.25)),
-        ("stdev_query_wait_time_ms", Val::Float(-1.0)),
-        ("stdev_query_wait_time_ms", Val::Float(f64::NAN)),
-        ("stdev_query_wait_time_ms", Val::Float(f64::INFINITY)),
         ("wait_category_desc", Val::Text("x".repeat(129))),
         ("execution_type_desc", Val::Int(3)),
     ] {
@@ -87,6 +83,30 @@ fn explicit_native_nulls_remain_unknown_and_missing_or_malformed_columns_fail_cl
             record(&changed(name, value), TelemetryStream::QueryWaits, StatementReferences::default()).is_err(),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn a_wait_number_that_can_not_be_right_is_missing_and_the_others_stay() {
+    for (name, value) in [
+        ("total_query_wait_time_ms", Val::Int(-1)),
+        ("avg_query_wait_time_ms", Val::Float(f64::NAN)),
+        ("min_query_wait_time_ms", Val::Int(-1)),
+        ("max_query_wait_time_ms", Val::Int(-1)),
+        ("last_query_wait_time_ms", Val::Int(-1)),
+        ("stdev_query_wait_time_ms", Val::Float(-1.0)),
+        ("stdev_query_wait_time_ms", Val::Float(f64::INFINITY)),
+    ] {
+        let mut whole = decode(&row());
+        match name {
+            "total_query_wait_time_ms" => whole.total = None,
+            "avg_query_wait_time_ms" => whole.average = None,
+            "min_query_wait_time_ms" => whole.minimum = None,
+            "max_query_wait_time_ms" => whole.maximum = None,
+            "last_query_wait_time_ms" => whole.last = None,
+            _ => whole.standard_deviation = None,
+        }
+        assert_eq!(decode(&changed(name, value)), whole, "{name}");
     }
 }
 

@@ -32,6 +32,9 @@ pub const WAIT_RELATION: &str = "WITH culprit_waits AS (SELECT /* culprit */ w.*
 pub const INTERVAL_SQL: &str =
     "SELECT CAST(interval_length_minutes AS int) AS minutes FROM sys.database_query_store_options";
 
+/// The view sorts and merges rows of 8 KB inside itself, and SQL Server reserves up to 28 MB for that. With loop joins,
+/// without an order and without a spool, for which it sorts all rows by their query first, it wants 1.5 MB. A question
+/// that asks for more than 5 MB queues for memory behind the victims of an incident.
 pub fn recommendations_sql() -> String {
     format!(
         r#"SELECT TOP (@P1) name,type,reason,score,valid_since AS native_valid_since,last_refresh,
@@ -56,15 +59,16 @@ pub fn recommendations_sql() -> String {
  COALESCE(JSON_VALUE(details,'$.createIndexDetails.indexColumns'),JSON_VALUE(details,'$.dropIndexDetails.indexColumns')) AS index_columns,
  COALESCE(JSON_VALUE(details,'$.createIndexDetails.includedColumns'),JSON_VALUE(details,'$.dropIndexDetails.includedColumns')) AS included_columns,
  (SELECT {last} FROM sys.query_store_plan p WHERE p.query_id=TRY_CAST(JSON_VALUE(details,'$.planForceDetails.queryId') AS bigint)) AS last_execution
- FROM sys.dm_db_tuning_recommendations ORDER BY name OPTION(MAXDOP 1)"#,
+ FROM sys.dm_db_tuning_recommendations OPTION(MAXDOP 1,LOOP JOIN,NO_PERFORMANCE_SPOOL)"#,
         valid = utc_local_iso("valid_since"),
         applied = utc_local_iso("execute_action_start_time"),
         last = utc_offset_precise_iso("MAX(p.last_execution_time)")
     )
 }
+/// In no order: with a sort and without loop joins SQL Server reserves 1.6 MB for it.
 pub fn forced_plans_sql(with_forcing: bool) -> String {
     format!(
-        "SELECT TOP (@P1) query_id,plan_id,force_failure_count,last_force_failure_reason_desc,{last} AS last_execution,{forcing} AS forcing FROM sys.query_store_plan WHERE is_forced_plan=1 ORDER BY plan_id OPTION(MAXDOP 1)",
+        "SELECT TOP (@P1) query_id,plan_id,force_failure_count,last_force_failure_reason_desc,{last} AS last_execution,{forcing} AS forcing FROM sys.query_store_plan WHERE is_forced_plan=1 OPTION(MAXDOP 1,LOOP JOIN)",
         last = utc_offset_precise_iso("last_execution_time"),
         forcing = if with_forcing { "plan_forcing_type_desc" } else { "CAST(NULL AS nvarchar(60))" }
     )

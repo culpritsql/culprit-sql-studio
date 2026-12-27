@@ -1,17 +1,20 @@
 use super::{CollectionDescription, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
-use crate::telemetry::MssqlDiagnosticSignal;
+use crate::telemetry::EngineDiagnosis;
+use crate::telemetry::EngineFocus;
 use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::NativeDiagnosticReport;
+use crate::telemetry::SourceReadQuestion;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate, DiagnosticOriginalRow,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders, observe_diagnostic_activity,
-    observe_diagnostic_page_tasks,
+    StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_own_answer, is_proven, observe_diagnostic_activity,
+    observe_diagnostic_later_read,
 };
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
 use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderRelation;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
@@ -21,7 +24,7 @@ use culprit_protocol::{
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 fn observe(scenario: &Scenario, previous: Option<&DiagnosticCheckpoint>) -> Result<DiagnosticObservationUpdate> {
-    observe_diagnostic_page_tasks(
+    observe_diagnostic_later_read(
         &scenario.page_source,
         &scenario.page_ref.capture_ref(),
         &[DiagnosticOriginalRow { reference: &scenario.page_ref, record: &scenario.page_record() }],
@@ -51,7 +54,9 @@ fn parallel_task_incident_retains_both_receipts_while_its_coordinator_waits_on_s
     assert_eq!(scenario.rows[0].wait.as_ref().unwrap().native_type.as_deref(), Some("CXCONSUMER"));
     assert!(scenario.rows[0].wait.as_ref().unwrap().identified_resources.is_empty());
     let (_, question) = &update.focuses[0];
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) = question else {
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus })) =
+        question
+    else {
         panic!("actual task question")
     };
     assert!(episode.matches_focus(question));
@@ -71,7 +76,7 @@ fn task_populations_bind_every_row_to_the_declared_input_before_opening_an_episo
     let input = scenario.page_ref.capture_ref();
     let frame = scenario.frame(true);
     let analyze = |rows: &[DiagnosticOriginalRow<'_>]| {
-        observe_diagnostic_page_tasks(&scenario.page_source, &input, rows, &frame, None, "2026-11-13T10:02:00Z", None)
+        observe_diagnostic_later_read(&scenario.page_source, &input, rows, &frame, None, "2026-11-13T10:02:00Z", None)
     };
     let record = scenario.page_record();
     let row = || DiagnosticOriginalRow { reference: &scenario.page_ref, record: &record };
@@ -90,6 +95,11 @@ fn one_population_preserves_input_order_and_replays_both_task_points_without_ano
     let task = second.page.task_wait.as_mut().unwrap();
     task.task_address = "0000000000000052".into();
     task.execution_context_id += 1;
+    // Everybody who waits for one page is one case.
+    task.resource.native.id = "5:1:43".into();
+    second.page.resource = task.resource.clone();
+    second.page.observed_address.as_mut().unwrap().page_id = 43;
+    second.page.target.as_mut().unwrap().header.page_id = 43;
     for (ordinal, scenario) in [&mut first, &mut second].into_iter().enumerate() {
         let SourceObservation::Snapshot { snapshot, .. } = &mut scenario.page_source.observation else {
             panic!("expected a task population");
@@ -105,7 +115,7 @@ fn one_population_preserves_input_order_and_replays_both_task_points_without_ano
         DiagnosticOriginalRow { reference: &second.page_ref, record: &second.page_record() },
     ];
     let analyze = |rows: &[DiagnosticOriginalRow<'_>], previous: Option<&DiagnosticCheckpoint>| {
-        observe_diagnostic_page_tasks(&first.page_source, &input, rows, &frame, previous, "2026-11-13T10:02:00Z", None)
+        observe_diagnostic_later_read(&first.page_source, &input, rows, &frame, previous, "2026-11-13T10:02:00Z", None)
     };
     let update = analyze(&rows, None).unwrap();
     assert_eq!(update.revisions.len(), 2);
@@ -152,12 +162,12 @@ fn exact_replay_is_idempotent_but_reused_task_address_in_a_new_capture_never_ext
     assert_eq!(next.checkpoint.episodes.len(), 2);
     assert_eq!(next.checkpoint.episodes[0], first.checkpoint.episodes[0]);
     assert_ne!(next.checkpoint.episodes[1].id, first.checkpoint.episodes[0].id);
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: original, .. }) =
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: original, .. })) =
         &first.checkpoint.episodes[0].signal
     else {
         panic!()
     };
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: next, .. }) =
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: next, .. })) =
         &next.checkpoint.episodes[1].signal
     else {
         panic!()
@@ -210,7 +220,7 @@ fn missing_original_authority_or_rows_stays_unavailable_without_becoming_an_empt
         }
         scenario.rebind_frame();
         scenario.rebind_page();
-        let update = observe_diagnostic_page_tasks(
+        let update = observe_diagnostic_later_read(
             &scenario.page_source,
             &scenario.page_ref.capture_ref(),
             &[DiagnosticOriginalRow { reference: &scenario.page_ref, record: &scenario.page_record() }],
@@ -235,7 +245,8 @@ fn a_task_point_needs_the_original_activity_scope_and_an_independent_page_captur
 
     for same_capture in [false, true] {
         let mut changed = original.clone();
-        let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, .. }) = &mut changed.signal
+        let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, .. })) =
+            &mut changed.signal
         else {
             panic!()
         };
@@ -257,7 +268,7 @@ fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replac
     let scenario = Scenario::new();
     let update = observe(&scenario, None).unwrap();
     let episode = &update.checkpoint.episodes[0];
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus })) =
         &update.focuses[0].1
     else {
         panic!()
@@ -276,8 +287,8 @@ fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replac
     ] {
         let mut other = (**focus).clone();
         match field {
-            "parent" => other.participant.parent.payload_sha256 = digest(b"another-parent"),
-            "page" => other.page.payload_sha256 = digest(b"another-page"),
+            "parent" => other.participant.parent.payload_sha256 = digest(b"another-parent").into(),
+            "page" => other.page.payload_sha256 = digest(b"another-page").into(),
             "session-generation" => other.participant.original.key.session.generation = "another-login".into(),
             "request-generation" => {
                 other.participant.original.key.request.as_mut().unwrap().generation = "another-request".into()
@@ -327,7 +338,7 @@ fn complete_activity_absence_cannot_resolve_or_advance_the_original_task_point()
                 sequence: "3".into(),
             }),
         },
-        manifest_sha256: digest(b"controlled later empty Activity manifest"),
+        manifest_sha256: digest(b"controlled later empty Activity manifest").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     assert!(input.is_valid());
@@ -376,13 +387,10 @@ fn task_admission_preserves_the_independent_coordinator_question_and_never_reuse
         "2026-11-13T10:02:00Z",
     )
     .unwrap();
-    assert!(
-        coordinator
-            .checkpoint
-            .episodes
-            .iter()
-            .any(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })))
-    );
+    assert!(coordinator.checkpoint.episodes.iter().any(|episode| matches!(
+        episode.signal,
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }))
+    )));
     let next = observe(&scenario, Some(&coordinator.checkpoint)).unwrap();
     assert_eq!(next.checkpoint.episodes.len(), coordinator.checkpoint.episodes.len() + 1);
     assert!(coordinator.checkpoint.episodes.iter().all(|episode| next.checkpoint.episodes.contains(episode)));
@@ -390,7 +398,12 @@ fn task_admission_preserves_the_independent_coordinator_question_and_never_reuse
         .checkpoint
         .episodes
         .iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+            )
+        })
         .unwrap();
     assert_eq!(task.analysis, DiagnosticAnalysisStatus::Pending);
     assert!(task.report.is_none());
@@ -418,8 +431,9 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
     for unavailable in [false, true] {
         let scenario = Scenario::new();
         let admitted = observe(&scenario, None).unwrap();
-        let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
-            &admitted.focuses[0].1
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders {
+            focus,
+        })) = &admitted.focuses[0].1
         else {
             panic!()
         };
@@ -482,23 +496,25 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         let mut nonzero = reference.clone();
         nonzero.row_ordinal = 1;
         assert!(
-            analyze_diagnostic_page_task_holders(
+            analyze_diagnostic_own_answer(
                 &source,
                 &nonzero.capture_ref(),
                 &[DiagnosticOriginalRow { reference: &nonzero, record: &exported.record }],
                 &admitted.checkpoint,
                 "2026-11-13T10:02:00Z",
                 None,
+                None
             )
             .is_err(),
             "a singleton aggregate has exactly its original ordinal zero"
         );
-        let update = analyze_diagnostic_page_task_holders(
+        let update = analyze_diagnostic_own_answer(
             &source,
             &reference.capture_ref(),
             &[DiagnosticOriginalRow { reference: &reference, record: &exported.record }],
             &admitted.checkpoint,
             "2026-11-13T10:02:00Z",
+            None,
             None,
         )
         .unwrap();
@@ -514,23 +530,89 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
             if unavailable { DiagnosticAnalysisStatus::Unresolved } else { DiagnosticAnalysisStatus::Analyzed }
         );
         assert!(
-            matches!(&episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { observation, page, parent }))
+            matches!(&episode.report, Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageTaskHolders { observation, page, parent })))
             if observation == &reference && page.as_ref() == &scenario.page_ref && parent.as_ref() == &scenario.refs[0])
         );
         assert!(revision.inputs.contains(&scenario.page_ref));
         assert!(revision.inputs.contains(&scenario.refs[0]));
         assert!(revision.inputs.contains(&reference));
-        episode
-            .verify_focused_rows(
-                &source,
-                &[crate::telemetry::DiagnosticOriginalRow { reference: &reference, record: &exported.record }],
-            )
-            .unwrap();
+        let rows = [crate::telemetry::DiagnosticOriginalRow { reference: &reference, record: &exported.record }];
+        let poll = scenario.frame(true);
+        episode.verify_focused_rows(&source, &rows, Some(&poll)).unwrap();
+        assert!(episode.verify_focused_rows(&source, &rows, None).is_err(), "the poll shows the task that waited");
+        assert!(episode.leads_on_from().is_none(), "the holder is the last question about a task");
+        for read in SourceReadQuestion::all() {
+            assert!(episode.source_read_focus(read).unwrap().is_none(), "{read:?}");
+        }
         let mut wrong = episode.clone();
-        wrong.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+        wrong.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
             observation: reference,
             blocking_contexts: vec![],
-        }));
+            after_wait: false,
+        })));
         assert!(!wrong.is_valid(), "a holder result cannot satisfy a coordinator or writer question");
+    }
+}
+
+/// The login may see the task but not what its page is. The wait stays a fact, with the reason why nobody asks further.
+#[test]
+fn a_task_whose_page_the_login_may_not_see_opens_an_incident_that_names_the_missing_right() {
+    use culprit_checks::views::incident_history::ReportedEpisode;
+    use culprit_mssql::request_work::page_waits::PageWaitResolution;
+    let hidden = |resolution| {
+        let mut scenario = Scenario::new();
+        let page = &mut scenario.page;
+        (page.resolution, page.target, page.statement_identity) = (resolution, None, None);
+        (page.plan_identity, page.index_operations) = (None, None);
+        (page.before_check, page.after_check) = (None, None);
+        scenario.rebind_page();
+        assert!(scenario.page.is_valid());
+        scenario
+    };
+    let scenario = hidden(PageWaitResolution::PermissionDenied);
+    let update = observe(&scenario, None).unwrap();
+    assert!(update.focuses.is_empty(), "there is no page to ask about");
+    let [revision] = update.revisions.as_slice() else { panic!("{:?}", update.revisions) };
+    let episode = &revision.episode;
+    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert!(episode.issue.as_ref().unwrap().lacks_permission());
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task, .. })) =
+        &episode.signal
+    else {
+        panic!("{:?}", episode.signal)
+    };
+    assert_eq!(Some(&**task), scenario.page.task_wait.as_ref());
+    let right = culprit_model::t!("view.page_holders.missing_right");
+    let named = |episode: &crate::telemetry::DiagnosticEpisode| {
+        episode.native_guidance().signal_reasons.iter().any(|reason| reason.render() == right)
+    };
+    assert!(named(episode));
+    let mut busy = episode.clone();
+    busy.issue = None;
+    assert!(!named(&busy));
+
+    let (frame, record) = (scenario.frame(true), scenario.page_record());
+    // The archive asks the same before it takes the incident.
+    let admits = |episode: &crate::telemetry::DiagnosticEpisode| {
+        let proven = is_proven(&episode.signal, &frame, Some((&scenario.page_source, &record))).unwrap();
+        let fits = episode.verify_new_episode_scope(&scenario.page_source, &record, &scenario.page_ref, Some(&frame));
+        assert_eq!(proven, fits.is_ok());
+        proven
+    };
+    assert!(admits(episode));
+    let mut other = episode.clone();
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task, .. })) =
+        &mut other.signal
+    else {
+        panic!()
+    };
+    task.execution_context_id += 1;
+    assert!(!admits(&other), "another task");
+    assert!(update.checkpoint.episodes.is_empty(), "nothing is left to ask, so it doesn't fill the working set");
+    let replay = observe(&scenario, Some(&update.checkpoint)).unwrap();
+    assert!(replay.revisions == update.revisions, "the same capture names the same revision");
+
+    for known in [PageWaitResolution::Unavailable, PageWaitResolution::Unsupported] {
+        assert!(observe(&hidden(known), None).unwrap().revisions.is_empty(), "{known:?}");
     }
 }

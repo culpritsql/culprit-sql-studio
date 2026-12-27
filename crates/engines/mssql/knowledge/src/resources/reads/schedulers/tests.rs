@@ -9,6 +9,8 @@ use culprit_model::native_counters::{CounterNature, CounterUnit, MeasurementValu
 use culprit_model::{ErrorCode, MeasurementScope, ResetMarker};
 use culprit_protocol::SourceShutdown;
 
+const IDENTITY_COLUMN: &str = "scheduler_id";
+
 fn counter<'a>(sample: &'a NativeCounterSet, name: &str) -> &'a NativeCounterSample {
     sample.counters.iter().find(|counter| counter.key == name).unwrap()
 }
@@ -54,6 +56,15 @@ async fn scheduler_facts_preserve_native_identity_shared_scope_and_exact_countin
     assert!(!reader.calls[1].sql.contains("sys.dm_exec_sessions"));
     assert!(!reader.calls[1].sql.contains("quantum_length_us"));
     assert!(!reader.calls[1].sql.contains("total_cpu_idle_capped_ms"));
+}
+
+#[tokio::test]
+async fn schedulers_are_ordered_by_their_number_here_and_not_on_the_server() {
+    let numbered = |id: i64| replace(&row(), &[(IDENTITY_COLUMN, Val::Int(id))]);
+    let mut reader = FakeRead::new(vec![Ok(fixture_columns()), Ok(vec![numbered(10), numbered(2), numbered(0)])]);
+    let samples = read(&mut reader, 10).await.unwrap();
+    assert_eq!(samples.iter().map(|sample| sample.identity.id.as_str()).collect::<Vec<_>>(), ["0", "2", "10"]);
+    assert!(reader.calls.iter().all(|call| !call.sql.contains("ORDER BY")));
 }
 
 #[tokio::test]

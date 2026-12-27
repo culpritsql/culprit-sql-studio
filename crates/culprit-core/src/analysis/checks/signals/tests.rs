@@ -1,25 +1,35 @@
 use super::{
-    BigResultCheck, ConnectionChurnCheck, FailingQueryCheck, FileIo, FileKind, Finding, HotRowsCheck, HotUpdatesCheck,
-    JitOverheadCheck, LargeRowsCheck, LastPageInsertCheck, LockEscalationsCheck, LockTimeCheck, LogVolumeCheck,
-    MissingHistogramCheck, PlanningTimeCheck, ReplicaLagCheck, Severity, SlowStorageCheck, TableBloatCheck,
-    UntrustedConstraintCheck, operational_errors, restate_large_rows, sequence_capacity,
+    BigResultCheck, ConnectionChurnCheck, FailingQueryCheck, FileIo, FileKind, Finding, LargeRowsCheck, LockTimeCheck,
+    LogVolumeCheck, PlanningTimeCheck, ReplicaLagCheck, Severity, SlowStorageCheck, UntrustedConstraintCheck,
+    operational_errors, restate_large_rows, sequence_capacity,
 };
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::test_own_run;
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, QueryCosts, WaitStat};
 use culprit_check_kit::{
-    SharedCheck,
+    Contributions, SharedCheck,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+    test_support::counted_for,
 };
 use culprit_model::SignalScope;
-use culprit_model::{Unit, finding::Confidence};
 use culprit_model::{
+    CounterStart,
     catalog::{ColumnHistogram, ConstraintIssue, ConstraintKind},
     resources::{Replica, ReplicaRole, Signal, SignalUnit},
 };
-use culprit_mssql::catalog::index_operations::contention::IndexContention;
-use culprit_mssql::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC;
+use culprit_model::{Unit, finding::Confidence};
+use culprit_mssql::{
+    catalog::index_operations::contention::{IndexContention, history::events::ESCALATIONS_METRIC},
+    hot_rows, lock_escalations,
+    pressure_checks::page_latch,
+};
+use culprit_mysql_knowledge::histograms::DECLARATION as MISSING_HISTOGRAM;
+use culprit_postgres_knowledge::{
+    dead_rows::DECLARATION as DEAD_ROWS, hot_updates::DECLARATION as HOT_UPDATES,
+    jit_overhead::DECLARATION as JIT_OVERHEAD, table_bloat::DECLARATION as TABLE_BLOAT,
+};
 use std::collections::BTreeMap;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -113,7 +123,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
     query.total_time_ms = 2000.0;
     query.costs = Some(QueryCosts {
         base: culprit_model::workload::QueryCosts { plan_ms: Some(6000.0), plans: Some(100.0), ..Default::default() },
-        native: Some(crate::NativeQueryCosts::Mssql(culprit_mssql::query_store::compilation::CompileHistory {
+        native: Some(crate::NativeQueryCosts::from(culprit_mssql::query_store::compilation::CompileHistory {
             count: 100.0,
             total_ms: 6000.0,
             within_window: true,
@@ -134,7 +144,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
     assert_eq!(memories[1].value, 16777216.0);
     assert_eq!(memories[2].value, 67108864.0);
     assert!(finding.caveats.iter().any(|caveat| caveat.contains("simultaneous memory")));
-    assert_eq!(snapshot.pressure.as_ref().map_or(0, |pressure| pressure.native.grants.len()), 0);
+    assert_eq!(culprit_mssql::facts::scan::statement_grants(&snapshot).count(), 0);
 }
 
 #[test]
@@ -153,7 +163,7 @@ fn jit_longer_than_the_query() {
         },
         ..Default::default()
     });
-    let f = crate::analysis::checks::test_kit_run(&JitOverheadCheck, &s);
+    let f = test_own_run(&JIT_OVERHEAD, &s);
     assert_eq!(f[0].title, "JIT compilation takes longer than running a read from orders");
     assert!(s.setting("jit_above_cost").is_none());
     assert!(f[0].summary.contains("Culprit did not read jit_above_cost."));
@@ -175,7 +185,7 @@ fn unknown_or_zero_jit_time_cannot_recommend_an_engine_setting() {
             base: culprit_model::workload::QueryCosts { jit_ms: time, ..Default::default() },
             ..Default::default()
         });
-        let findings = crate::analysis::checks::test_kit_run(&JitOverheadCheck, &snapshot);
+        let findings = test_own_run(&JIT_OVERHEAD, &snapshot);
         assert_eq!(!findings.is_empty(), expected);
     }
 }
@@ -413,12 +423,10 @@ fn registered_result_volume_and_jit_checks_keep_live_and_retained_evidence_in_ag
 
 fn with_pressure(engine: culprit_model::EngineId, f: impl FnOnce(&mut Pressure)) -> Snapshot {
     let mut s = snapshot_with(engine);
-    let mut p = Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), ..Default::default() },
-        ..Default::default()
-    };
+    let mut p = Pressure::default();
     f(&mut p);
     s.pressure = Some(p);
+    crate::dated_counters::counted_for(&mut s, 72.0);
     s
 }
 
@@ -499,11 +507,11 @@ fn hot_rows_and_last_page() {
         }
         .into(),
     );
-    let hot = crate::analysis::checks::test_kit_run(&HotRowsCheck, &s);
+    let hot = test_own_run(&hot_rows::DECLARATION, &s);
     assert_eq!(hot[0].title, format!("{table} has 40 recorded historical lock waits"));
     assert_eq!(hot[0].actionability, culprit_model::finding::Actionability::Information);
     assert!(hot[0].summary.contains("escalated"));
-    let page = crate::analysis::checks::test_kit_run(&LastPageInsertCheck, &s);
+    let page = test_own_run(&page_latch::DECLARATION, &s);
     assert_eq!(page[0].title, format!("Page-latch waits on {index}"));
     assert!(page[0].fix.as_ref().unwrap().sql.is_none());
     assert!(page[0].queries.is_empty());
@@ -564,13 +572,13 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
         c.page_latch_waits = 50_000.0;
         c.page_latch_wait_ms = 900_000.0;
     }
-    let escalations = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s);
-    let latch = crate::analysis::checks::test_kit_run(&LastPageInsertCheck, &s);
+    let escalations = test_own_run(&lock_escalations::DECLARATION, &s);
+    let latch = test_own_run(&page_latch::DECLARATION, &s);
     for findings in [escalations, latch] {
         assert!(!findings.is_empty());
         assert!(findings.iter().all(|f| f.severity == Severity::Low && !f.is_actionable()));
     }
-    let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let finding = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert!(finding.summary.contains("reset time is unknown"), "{}", finding.summary);
     assert!(!finding.summary.contains("too little time"));
 }
@@ -580,7 +588,7 @@ fn aggregating_indexes_with_different_reset_epochs_establishes_no_rate() {
     let mut s = escalations_on("orders", escalating(20.0, 0.0, 0.0), escalating(20.0, 0.0, 0.0));
     s.indexes.last_mut().unwrap().contention_mut().unwrap().reset =
         culprit_model::time::ResetMarker::At("2026-10-11T06:00:00Z".into());
-    let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let finding = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(finding.severity, Severity::Low);
     assert!(!finding.is_actionable());
     assert!(finding.summary.contains("reset time is unknown"), "{}", finding.summary);
@@ -605,7 +613,7 @@ fn an_escalation_names_only_a_write_to_that_local_table() {
     ] {
         query.text = text.into();
         snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
-        let findings = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &snapshot);
+        let findings = test_own_run(&lock_escalations::DECLARATION, &snapshot);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].queries.iter().any(|statement| statement.id == query.id), attributed, "{text}");
     }
@@ -626,7 +634,7 @@ fn an_escalation_names_only_a_write_to_that_local_table() {
         assert_eq!(checked.portable().root.names.relation, relation);
         query.plan = Some(checked);
         snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
-        let findings = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &snapshot);
+        let findings = test_own_run(&lock_escalations::DECLARATION, &snapshot);
         assert_eq!(findings.len(), 1);
         assert_eq!(
             !findings[0].queries.is_empty(),
@@ -645,7 +653,7 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
     q.executions = 4.0;
     q.rows = Some(40_000.0);
     let id = q.id.clone();
-    let f = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s);
+    let f = test_own_run(&lock_escalations::DECLARATION, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].id, "lock-escalations:dbo.orders");
     assert_eq!(
@@ -687,15 +695,15 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
 #[test]
 fn lock_escalation_attempts_alone_are_not_a_finding() {
     let s = escalations_on("audit_archive", escalating(0.0, 24.0, 0.0), escalating(0.0, 24.0, 0.0));
-    assert!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s).is_empty());
+    assert!(test_own_run(&lock_escalations::DECLARATION, &s).is_empty());
     let s = escalations_on("orders", escalating(0.0, 0.0, 90_000.0), IndexContention::default());
-    assert!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s).is_empty());
+    assert!(test_own_run(&lock_escalations::DECLARATION, &s).is_empty());
 }
 
 #[test]
 fn a_table_with_no_statement_writing_to_it_says_where_to_look() {
     let s = escalations_on("audit_archive", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let f = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s);
+    let f = test_own_run(&lock_escalations::DECLARATION, &s);
     assert_eq!(
         f[0].title,
         "Row locks on audit_archive escalated to a table lock 2 times since these counters were reset (Oct 11)"
@@ -708,7 +716,7 @@ fn a_table_with_no_statement_writing_to_it_says_where_to_look() {
 #[test]
 fn a_single_lock_escalation_is_high() {
     let s = escalations_on("orders", escalating(1.0, 1.0, 0.0), IndexContention::default());
-    let f = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s);
+    let f = test_own_run(&lock_escalations::DECLARATION, &s);
     assert_eq!(
         f[0].title,
         "Row locks on orders escalated to a table lock once since these counters were reset (Oct 11)"
@@ -747,7 +755,7 @@ fn with_earlier_scan_at(mut s: Snapshot, taken_at: &str, counts: &[(&str, f64)],
 #[test]
 fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate() {
     let mut s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert!(f.is_actionable());
     // Counted for 12 hours: none of them is older than that (the fresh SQL Server reading said "they may be old" three
@@ -764,7 +772,7 @@ fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate(
     assert_eq!(f.metrics.len(), 1);
     // Counted for days, they may be old.
     reset_contention_at(&mut s, "2026-10-08T00:13:03Z");
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::Medium);
     assert!(f.is_actionable());
     assert!(
@@ -784,18 +792,18 @@ fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate(
 fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     let mut s = escalations_on("orders", escalating(1.0, 0.0, 0.0), IndexContention::default());
     reset_contention_at(&mut s, "2026-04-11T12:00:00Z");
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::Low);
     assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(f.summary.contains("less than once a week on average since then: they may all be old"), "{}", f.summary);
     // A few a week since the start is Medium: likely to happen again.
     reset_contention_at(&mut s, "2026-10-01T12:00:00Z");
     s.indexes.iter_mut().filter_map(|i| i.contention_mut()).for_each(|c| c.lock_escalations = 3.0);
-    assert_eq!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].severity, Severity::Medium);
-    assert!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].is_actionable());
+    assert_eq!(test_own_run(&lock_escalations::DECLARATION, &s)[0].severity, Severity::Medium);
+    assert!(test_own_run(&lock_escalations::DECLARATION, &s)[0].is_actionable());
     // Minutes of counting make no rate: the demo's server started 44 seconds before the scan.
     reset_contention_at(&mut s, "2026-10-11T12:13:03Z");
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::Low);
     assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(f.summary.contains("cover too little time to assess a rate"), "{}", f.summary);
@@ -813,7 +821,7 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
         s.mssql().unwrap().escalations_before.as_ref().unwrap().since(&s.index_counters(), "dbo", "orders"),
         Some(1.0)
     );
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert_eq!(f.title, "Row locks on orders escalated to a table lock once since Oct 11, 06:00 UTC");
     assert!(
@@ -835,7 +843,7 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
 fn a_count_that_fell_without_a_restart_is_not_new_escalations() {
     let s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let s = with_earlier_scan(s, &[("pk_orders", 5.0)], None);
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert!(!f.title.contains("since Oct 11, 06:00"), "{}", f.title);
     assert!(f.summary.contains("since these counters were reset"), "{}", f.summary);
 }
@@ -850,7 +858,7 @@ fn escalations_with_none_since_the_previous_scan_are_low_history() {
     q.plan = None;
     q.rows = Some(q.executions * 900.0);
     let observed = with_earlier_scan(s, &[("pk_orders", 2.0)], None);
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &observed)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &observed)[0];
     assert_eq!(f.severity, Severity::Low);
     assert_eq!(
         f.title,
@@ -893,14 +901,14 @@ fn all_timespan_windows_require_baseline_to_cover_the_window_before_silencing_es
 
         // A baseline covering only a fraction of the selected window must never silence escalations into History.
         let partial = with_earlier_scan_at(selected.clone(), partial_at, &[("pk_orders", 40.0)], None);
-        let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &partial)[0];
+        let f = &test_own_run(&lock_escalations::DECLARATION, &partial)[0];
         assert_eq!(f.severity, Severity::High, "window {window_minutes}m should keep active escalations High");
         assert!(f.is_actionable(), "window {window_minutes}m");
         assert!(!f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
 
         // When the baseline covers the full selected window with zero delta, it is History.
         let full = with_earlier_scan_at(selected, full_at, &[("pk_orders", 40.0)], None);
-        let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &full)[0];
+        let f = &test_own_run(&lock_escalations::DECLARATION, &full)[0];
         assert_eq!(f.severity, Severity::Low, "window {window_minutes}m with full baseline should be Low");
         assert_eq!(f.actionability, culprit_model::finding::Actionability::History, "window {window_minutes}m");
         assert!(f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
@@ -927,7 +935,7 @@ fn an_escalation_baseline_cannot_extend_the_window_beyond_its_source_scan() {
         ),
         None
     );
-    let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &observed)[0];
+    let finding = &test_own_run(&lock_escalations::DECLARATION, &observed)[0];
     assert_eq!(finding.severity, Severity::High);
     assert!(finding.is_actionable());
     assert!(!finding.title.contains(", no observed increase since "));
@@ -941,7 +949,7 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
     // why this index's total shrank.
     let s = with_earlier_scan(s, &[("pk_orders", 9.0)], Some("2026-10-01T00:00:00Z"));
     assert!(s.mssql().unwrap().escalations_before.is_none());
-    let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
+    let f = &test_own_run(&lock_escalations::DECLARATION, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert!(f.title.contains("2 times since these counters were reset"), "{}", f.title);
     assert!(!f.summary.contains("restarted"), "{}", f.summary);
@@ -953,11 +961,9 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
 #[test]
 fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     let s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let sql = crate::test_support::granted_fix(
-        &s,
-        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].fix.as_ref().unwrap(),
-    )
-    .unwrap();
+    let sql =
+        crate::test_support::granted_fix(&s, test_own_run(&lock_escalations::DECLARATION, &s)[0].fix.as_ref().unwrap())
+            .unwrap();
     assert!(sql.contains("CREATE EVENT SESSION [culprit_lock_escalation] ON SERVER"), "{sql}");
     assert!(sql.contains("WHERE sqlserver.database_name = N'culprit_demo')"), "{sql}");
     assert!(sql.contains("FROM sys.dm_xe_session_targets t"), "{sql}");
@@ -987,7 +993,7 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     let other = escalations_on("customers", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let again = crate::test_support::granted_fix(
         &other,
-        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &other)[0].fix.as_ref().unwrap(),
+        test_own_run(&lock_escalations::DECLARATION, &other)[0].fix.as_ref().unwrap(),
     )
     .unwrap();
     let start = |sql: &str| sql[..sql.find("-- Then read").unwrap()].to_string();
@@ -1001,7 +1007,7 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     };
     let sql = crate::test_support::granted_fix(
         &azure,
-        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &azure)[0].fix.as_ref().unwrap(),
+        test_own_run(&lock_escalations::DECLARATION, &azure)[0].fix.as_ref().unwrap(),
     )
     .unwrap();
     assert!(sql.contains("CREATE EVENT SESSION [culprit_lock_escalation] ON DATABASE"), "{sql}");
@@ -1016,7 +1022,7 @@ fn lock_escalations_fix_omits_event_session_for_control_char_or_batch_splitting_
     quoted.identity.as_mut().unwrap().database = quoted.server.database.clone();
     let sql = crate::test_support::granted_fix(
         &quoted,
-        crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &quoted)[0].fix.as_ref().unwrap(),
+        test_own_run(&lock_escalations::DECLARATION, &quoted)[0].fix.as_ref().unwrap(),
     )
     .unwrap();
     assert!(sql.contains("WHERE sqlserver.database_name = N'o''brien')"), "{sql}");
@@ -1025,7 +1031,7 @@ fn lock_escalations_fix_omits_event_session_for_control_char_or_batch_splitting_
         let mut s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
         s.server.database = bad.into();
         s.identity.as_mut().unwrap().database = s.server.database.clone();
-        let fix = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].fix.clone().unwrap();
+        let fix = test_own_run(&lock_escalations::DECLARATION, &s)[0].fix.clone().unwrap();
         assert!(fix.sql.is_none(), "unsafe database name {bad:?} must not emit event session DDL: {:?}", fix.sql);
     }
 }
@@ -1193,7 +1199,7 @@ fn histograms_for_guessed_filter_columns() {
     // As the parser records it: the plan's facts, not its display properties, are what the checks read.
     crate::analysis::plan_fixture::edit(plan, |plan| plan.root.facts_mut().estimated_filtered_percent = Some(10.0));
     s.histograms = Some(vec![]);
-    let all = crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s);
+    let all = test_own_run(&MISSING_HISTOGRAM, &s);
     let f: Vec<&Finding> = all.iter().filter(|f| f.subject.name.ends_with(&format!(".{}", table.name))).collect();
     assert_eq!(f.len(), 1, "{all:?}");
     assert_eq!(f[0].title, format!("MySQL guesses how many {} rows match flavor: no histogram", table.name));
@@ -1209,23 +1215,19 @@ fn histograms_for_guessed_filter_columns() {
         kind: Some("singleton".into()),
         buckets: Some(3.0),
     }]);
-    assert!(
-        !crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s).iter().any(|f| f.title.contains("flavor"))
-    );
+    assert!(!test_own_run(&MISSING_HISTOGRAM, &s).iter().any(|f| f.title.contains("flavor")));
     // MariaDB collects them with ANALYZE … PERSISTENT. Its guess is that the condition keeps every row: MySQL's 10%
     // isn't one there.
     s.histograms = Some(vec![]);
     s.server.product = "MariaDB 11.8.9".into();
-    assert!(
-        crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s).iter().all(|f| !f.title.contains("flavor"))
-    );
+    assert!(test_own_run(&MISSING_HISTOGRAM, &s).iter().all(|f| !f.title.contains("flavor")));
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
     crate::analysis::plan_fixture::edit(q.plan.as_mut().unwrap(), |fixture| {
         let root = &mut fixture.root;
         root.props.insert("filtered".into(), "100".into());
         root.facts_mut().estimated_filtered_percent = Some(100.0);
     });
-    let maria = crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s);
+    let maria = test_own_run(&MISSING_HISTOGRAM, &s);
     let f = maria.iter().find(|f| f.title.contains("flavor")).unwrap();
     assert!(f.title.starts_with("MariaDB guesses"));
     assert!(
@@ -1235,7 +1237,7 @@ fn histograms_for_guessed_filter_columns() {
     );
     // MySQL 5.7 has no histograms: no finding at all.
     s.histograms = None;
-    assert!(crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s).is_empty());
+    assert!(test_own_run(&MISSING_HISTOGRAM, &s).is_empty());
 }
 
 #[test]
@@ -1251,11 +1253,11 @@ fn hot_updates_say_why() {
         ..Default::default()
     });
     let name = t.name.clone();
-    let f = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
+    let f = test_own_run(&HOT_UPDATES, &s);
     assert_eq!(f[0].title, format!("Only 10% of updates to {name} are HOT: the rest rewrite every index"));
     assert!(crate::test_support::granted_fix(&s, f[0].fix.as_ref().unwrap()).unwrap().contains("fillfactor = 85"));
     s.tables[0].storage.as_mut().unwrap().new_page_updates = Some(1_000.0);
-    let f = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
+    let f = test_own_run(&HOT_UPDATES, &s);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none());
     assert!(f[0].summary.contains("changed an indexed column"));
 }
@@ -1267,19 +1269,16 @@ fn bloat_needs_size_and_share() {
     t.data_bytes = Some(4.0 * GB);
     t.storage = Some(culprit_model::catalog::TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
     let name = t.name.clone();
-    assert_eq!(
-        crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)[0].title,
-        format!("{name} is about 60% empty space (≈ 2.4 GB)")
-    );
+    assert_eq!(test_own_run(&TABLE_BLOAT, &s)[0].title, format!("{name} is about 60% empty space (≈ 2.4 GB)"));
     let mut graded = |dead_rows, rows| {
         (s.tables[0].dead_rows, s.tables[0].rows) = (dead_rows, rows);
-        crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)[0].severity
+        test_own_run(&TABLE_BLOAT, &s)[0].severity
     };
     assert_eq!(graded(Some(0.0), Some(1_000_000.0)), Severity::Medium);
     assert_eq!(graded(Some(9_000_000.0), Some(1_000_000.0)), Severity::Low, "VACUUM clears dead rows");
     assert_eq!(graded(None, Some(1_000_000.0)), Severity::Low, "nobody counted the dead rows");
     s.tables[0].storage.as_mut().unwrap().bloat_bytes = Some(50.0 * MB);
-    assert!(crate::analysis::checks::test_kit_run(&TableBloatCheck, &s).is_empty());
+    assert!(test_own_run(&TABLE_BLOAT, &s).is_empty());
 }
 
 /// The demo's support tickets (its events on PostgreSQL) made into a table of 9.7K rows taking 2.9 GB, almost all
@@ -1585,7 +1584,7 @@ fn bloated_default_partition_is_flagged() {
         ..Default::default()
     });
     s.tables.push(part);
-    let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
+    let out = test_own_run(&TABLE_BLOAT, &s);
     let f = out.iter().find(|f| f.id.starts_with("table-bloat:default-partition:")).expect("default partition finding");
     assert!(f.title.contains("DEFAULT partition events_default holds 250K rows"), "{}", f.title);
     assert!(f.summary.contains("ACCESS EXCLUSIVE lock"), "{}", f.summary);
@@ -1603,7 +1602,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
         ..Default::default()
     });
     s.tables.push(oct);
-    let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
+    let out = test_own_run(&TABLE_BLOAT, &s);
     let f = out
         .iter()
         .find(|f| f.id == "table-bloat:expiring-partition:public.events")
@@ -1620,11 +1619,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
         ..Default::default()
     });
     s.tables.push(def);
-    assert!(
-        !crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)
-            .iter()
-            .any(|f| f.id == "table-bloat:expiring-partition:public.events")
-    );
+    assert!(!test_own_run(&TABLE_BLOAT, &s).iter().any(|f| f.id == "table-bloat:expiring-partition:public.events"));
 
     // MySQL's explicitly bounded last partition is also checked via sequence_capacity.
     let mut mysql = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
@@ -1716,7 +1711,7 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
     });
     let qual = s.tables[0].qualified();
     let table_name = s.tables[0].name.clone();
-    let maint = crate::analysis::checks::maintenance::dead_rows(&s);
+    let maint = test_own_run(&DEAD_ROWS, &s);
     let sf = maint
         .iter()
         .find(|f| f.id.as_str() == format!("dead-rows:scale-factor:{qual}"))
@@ -1739,7 +1734,7 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
 
     // Explicitly disabled per-table autovacuum is flagged with RESET fix SQL.
     s.tables[0].storage.as_mut().unwrap().options.push("autovacuum_enabled=false".into());
-    let maint = crate::analysis::checks::maintenance::dead_rows(&s);
+    let maint = test_own_run(&DEAD_ROWS, &s);
     let disabled = maint
         .iter()
         .find(|f| f.id.as_str() == format!("dead-rows:autovacuum-disabled:{qual}"))
@@ -1784,17 +1779,17 @@ fn unavailable_checksum_evidence_keeps_observed_failures_without_certifying_abse
     let mut previous_version = coverage.clone();
     previous_version.recorded(&sources::CHECKSUM_FAILURES, SourceState::NotApplicable, None);
     snapshot.sources = previous_version.outcomes();
-    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Available));
+    assert!(matches!(check.evidence_in(&snapshot, access, &Contributions::default()), CheckEvidence::Available));
 
     coverage.source_failed(&sources::CHECKSUM_FAILURES, &culprit_protocol::CollectionStop::TimedOut.error());
     snapshot.sources = coverage.outcomes();
-    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
+    assert!(matches!(check.evidence_in(&snapshot, access, &Contributions::default()), CheckEvidence::Insufficient(_)));
     let findings = crate::analysis::checks::test_kit_run(&check, &snapshot);
     assert_eq!(findings.len(), 1);
     assert!(findings[0].id.starts_with("operational-errors:standby-conflicts:"));
 
     snapshot.clear_counters();
-    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Unavailable(_)));
+    assert!(matches!(check.evidence_in(&snapshot, access, &Contributions::default()), CheckEvidence::Unavailable(_)));
 }
 
 #[test]
@@ -1881,9 +1876,9 @@ fn postgres_non_hot_updates_on_referenced_parent_escalate_fk_lock_contention() {
     orders.updates = Some(300_000.0);
     let st = orders.storage.get_or_insert_with(Default::default);
     st.hot_updates = Some(10_000.0);
-    st.counter_hours = Some(24.0);
+    orders.counted_from = counted_for(24.0, &s.taken_at, CounterStart::StatisticsReset);
 
-    let hot = crate::analysis::checks::test_kit_run(&HotUpdatesCheck, &s);
+    let hot = test_own_run(&HOT_UPDATES, &s);
     let f = hot.iter().find(|f| f.id == "hot-updates:public.orders").expect("orders hot-updates finding");
     assert_eq!(f.severity, Severity::Medium, "referencing FKs lower the non-HOT Medium threshold");
     assert!(f.summary.contains("FOR KEY SHARE"), "{}", f.summary);
@@ -1929,7 +1924,7 @@ fn unknown_write_or_dead_row_counts_cannot_establish_an_append_only_table() {
         let mut snapshot = appended_events();
         let events = snapshot.tables.last_mut().unwrap();
         (events.updates, events.deletes, events.dead_rows) = counts;
-        let findings = crate::analysis::checks::test_kit_run(&TableBloatCheck, &snapshot);
+        let findings = test_own_run(&TABLE_BLOAT, &snapshot);
         assert!(
             findings.iter().all(
                 |finding| finding.id != "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at"
@@ -1952,7 +1947,7 @@ fn a_measured_non_time_column_vetoes_a_temporal_sounding_index_key() {
         generated: false,
         ordinal: 1,
     });
-    let findings = crate::analysis::checks::test_kit_run(&TableBloatCheck, &snapshot);
+    let findings = test_own_run(&TABLE_BLOAT, &snapshot);
     assert!(
         findings
             .iter()
@@ -1963,7 +1958,7 @@ fn a_measured_non_time_column_vetoes_a_temporal_sounding_index_key() {
 #[test]
 fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin() {
     let s = appended_events();
-    let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
+    let out = test_own_run(&TABLE_BLOAT, &s);
     let f = out
         .iter()
         .find(|f| f.id == "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at")
@@ -1995,7 +1990,7 @@ fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin()
     };
     let expected_column = CatalogObjectRef::from(&column);
     measured.columns.push(column);
-    let measured_findings = crate::analysis::checks::test_kit_run(&TableBloatCheck, &measured);
+    let measured_findings = test_own_run(&TABLE_BLOAT, &measured);
     let measured = measured_findings.iter().find(|row| row.id == f.id).unwrap();
     assert_eq!(measured.facts.catalog_refs, [table, index, expected_column]);
 }

@@ -9,7 +9,7 @@ use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_protocol::{
     CaptureFileDomain, CaptureFileManifest, CollectionStatus, EXPORT_FORMAT_VERSION, ExportedRecord,
-    ManifestInvestigation, RetainedRecord,
+    ManifestInvestigation, RetainedRecord, SavedInvestigation,
 };
 use serde::de::DeserializeOwned;
 use std::{
@@ -46,7 +46,7 @@ impl<D: RangeDomain> PreparedRange<D> {
         F: CaptureFileDomain<Description = D::Source, Investigation = D::Investigation, ReadMetrics = D::ReadMetrics>,
         D::Source: culprit_model::EngineOwners<culprit_model::EngineId>,
         F::Request: DeserializeOwned,
-        F::Investigation: ManifestInvestigation<F::Request, F::Description>,
+        F::Investigation: ManifestInvestigation<F::Request, F::Description> + SavedInvestigation<F::Request>,
     {
         contract.validate()?;
         if manifest.format_version != EXPORT_FORMAT_VERSION {
@@ -126,12 +126,12 @@ impl<D: RangeDomain> PreparedRange<D> {
             if rows.len() != file.rows as usize {
                 return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
-            let sha = file.sha256.clone().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+            let sha = file.sha256.as_deref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
             batches.push(BatchManifest {
                 batch_id: file.batch_id.clone(),
                 stream: file.stream,
                 object: format!("payloads/{sha}.ndjson"),
-                sha256: sha,
+                sha256: sha.to_owned(),
                 bytes: u64::from(file.bytes),
                 rows,
                 delivery_required: file.stream.delivery_required(),

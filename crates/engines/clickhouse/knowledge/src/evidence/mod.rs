@@ -1,6 +1,6 @@
 //! Node-local ClickHouse system table records. Source queries omit raw SQL, users and free-form errors.
 use crate::reads::source_id;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{
     DatabaseIdentity, DatabaseLocation, NativeIdentity, ObservationBounds, Result,
     ids::valid_evidence_key as valid_key,
@@ -9,12 +9,17 @@ use culprit_model::{
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// The reads for slow executions and for slower ones look no further back, however much a scan asks for.
+pub const CLICKHOUSE_RECENT_WINDOW: TimeDelta = TimeDelta::minutes(15);
+
 mod execution_pressure;
 pub use execution_pressure::{
-    CLICKHOUSE_PRESSURE_SOURCE, CLICKHOUSE_PRESSURE_WINDOW_MINUTES, ClickHouseExecutionPressure,
-    ClickHousePressureEvent, MIN_PRESSURE_EXECUTION_MS,
+    CLICKHOUSE_PRESSURE_SOURCE, ClickHouseExecutionPressure, ClickHousePressureEvent, MIN_PRESSURE_EXECUTION_MS,
 };
 mod fact;
+#[cfg(test)]
+pub(crate) use fact::tests::request_work;
 pub use fact::{CapturedFact, ClickhouseFact};
 mod acquisition;
 pub use acquisition::ClickHouseAcquisition;
@@ -43,16 +48,19 @@ pub use worker_pool::{
 mod incident;
 mod performance;
 mod plan_comparison;
+mod storage;
 use health::closed_minute;
 pub(crate) use health::minute_precedes_capture;
-pub use health::{ClickHouseActivityMinute, ClickHouseDiskSpace, ClickHouseNodeMinute, ClickHousePartsMinute};
+pub use health::{
+    ClickHouseActivityMinute, ClickHouseDiskSpace, ClickHouseNodeMinute, ClickHousePartLimit, ClickHousePartsMinute,
+};
 pub use performance::{ClickHouseQueryResources, valid_clickhouse_endpoint};
 pub use plan_comparison::{
     CLICKHOUSE_MAX_PLAN_NODES, CLICKHOUSE_PLAN_COMPARISON_SOURCE, ClickHouseOperatorShape, ClickHousePlanComparison,
 };
 mod validation;
 mod workload;
-pub use workload::{CapturedWorkload, ClickHousePopulation, PositionedWorkload};
+pub use workload::{CapturedWorkload, ClickHousePopulation};
 mod sharing;
 pub(crate) use incident::table_argument;
 pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident};
@@ -101,12 +109,24 @@ pub enum ClickHouseObservation {
     PlanComparison(ClickHousePlanComparison),
     QueryFamily(ClickHouseQueryFamily),
     Parts(ClickHouseParts),
+    PartLimit(ClickHousePartLimit),
     Merge(ClickHouseMerge),
     Mutation(ClickHouseMutation),
     Replica(ClickHouseReplica),
     ReplicationTask(ClickHouseReplicationTask),
     DistributedQueue(ClickHouseDistributedQueue),
     AsyncInsert(ClickHouseAsyncInsert),
+}
+
+/// The server counted both in one pass over the time of the read, however few of the failures the read itself shows.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct ClickHouseCountedFailures {
+    #[ts(type = "number")]
+    pub failures: u64,
+    /// With the runs that failed.
+    #[ts(type = "number")]
+    pub runs: u64,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -130,6 +150,10 @@ pub struct ClickHouseFailure {
     pub memory_usage: u64,
     pub tables: Vec<String>,
     pub total_tables: u64,
+    /// How often this statement ran, and how often it failed with this error. `None` if nobody counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted: Option<ClickHouseCountedFailures>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub profile: std::collections::BTreeMap<String, u64>,
 }
@@ -188,6 +212,13 @@ pub struct ClickHouseReplica {
     pub queue_size: u64,
     pub oldest_seconds: u64,
     pub absolute_delay: u64,
+    /// The clock of the server when it answered.
+    pub read_seconds: u64,
+    /// Since when it takes no writes. `None` if it does, or if the server is too old to say: the column is in 24.10 and in
+    /// the later releases of 24.6 to 24.9. The read asks for it by a pattern, so without it the row has one value less.
+    #[serde(default, alias = "toUnixTimestamp(readonly_start_time)", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub readonly_start_seconds: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -286,6 +317,7 @@ observation_sources! {
     ExecutionPressure => CLICKHOUSE_PRESSURE_SOURCE,
     WorkerExecution => source_id::CLICKHOUSE_WORKER_EXECUTIONS,
     Parts => source_id::CLICKHOUSE_PARTS,
+    PartLimit => source_id::CLICKHOUSE_PART_LIMITS,
     Merge => source_id::CLICKHOUSE_MERGES,
     Mutation => source_id::CLICKHOUSE_MUTATIONS,
     Replica => source_id::CLICKHOUSE_REPLICAS,

@@ -1,16 +1,24 @@
 //! Family adapters borrow the one canonical original read; native acquisition and local ownership are elsewhere.
 
+mod engine;
 mod mssql;
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::native_operations::{DeclaredCapture, declared_meaning};
+use crate::retained_synthesis::collected_evidence::native_operations::DeclaredCapture;
 use crate::{LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_evidence::original_projection::{
     admit_originals_in,
     state::{CapturedRows, SnapshotEnvelope, reports::SnapshotSources},
 };
-use culprit_model::{Engine, OwnerVisitor, engine_access::EngineAccess, error::Error, locate_error};
+use culprit_model::{Engine, engine_access::EngineAccess, error::Error, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
+#[cfg(test)]
+pub(crate) use engine::explain_captured;
+pub use engine::{explain_history, keep_original};
+pub(super) use engine::{explain_original, explain_original_history, require_dataset};
+#[cfg(any(test, feature = "test-support"))]
+pub use engine::{explain_rows, explain_setting_rows};
+pub(super) use mssql::{memory_failures, task_space};
 
 pub fn explain_in(
     kind: LocalCaptureAnalysisKind,
@@ -28,21 +36,6 @@ pub fn explain_in(
     let claims = culprit_model::roster::collect_claims(read).map_err(|_| locate_error!(invalid()))?;
     let access = source.admitted_access(owner, roster)?;
     culprit_model::roster::admit_claims(claims, |id| roster.resolve(id).map(|_| ()))?;
-    if let Some(report) =
-        crate::retained_synthesis::collected_evidence::native_operations::project_selected_report(read, Some(kind))?
-    {
-        return Ok(report);
-    }
-    if let Some(projection) = declared_meaning(source)? {
-        let expected = owner.id();
-        OwnerVisitor::walk(read, &mut |id| *id == expected).map_err(|_| locate_error!(invalid()))?;
-        let report =
-            projection.local_report(kind, read, owner)?.ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-        if report.kind() != kind {
-            return Err(locate_error!(invalid()));
-        }
-        return Ok(report);
-    }
     match kind {
         LocalCaptureAnalysisKind::ConnectionOutcomes => SnapshotSources::All
             .interpret_local(read, crate::analysis::connection_outcomes::explain_recorded)
@@ -73,42 +66,40 @@ pub fn explain_in(
                 read.read_complete,
             )?,
         ))),
-        LocalCaptureAnalysisKind::Storage => {
-            Ok(LocalSnapshotReport::Storage(Box::new(culprit_core::analysis::storage::explain_captured(read)?)))
-        }
         LocalCaptureAnalysisKind::IncidentHistory
         | LocalCaptureAnalysisKind::SourceOverhead
         | LocalCaptureAnalysisKind::Replication
         | LocalCaptureAnalysisKind::RuntimeFragments
         | LocalCaptureAnalysisKind::QueryWaitFragments
         | LocalCaptureAnalysisKind::SessionCensus
+        | LocalCaptureAnalysisKind::WaitCounters
         | LocalCaptureAnalysisKind::CatalogObjects
         | LocalCaptureAnalysisKind::CatalogMeasurements
         | LocalCaptureAnalysisKind::Blocking => Err(DeliveryProblem::UnsupportedSchema.error()),
-        other => crate::native_spec(owner).operational().explain_local_report(other, verified, context, access),
+        LocalCaptureAnalysisKind::Engine(own) => {
+            engine::explain_local(own, verified, access).map(LocalSnapshotReport::Engine)
+        }
+        LocalCaptureAnalysisKind::Mssql(own) => own.explain_retained_read(verified, context, access),
     }
 }
 
 /// One native acquisition. Its outer capture label can differ from the
 /// declared source whose coverage and rows are used for interpretation.
 pub(super) struct SingleSource<'a> {
-    description: &'a CollectionDescription,
     pub(super) input: CapturedRows<'a, crate::Observation>,
-    access: EngineAccess,
 }
 
 impl<'a> SingleSource<'a> {
     /// The local dispatcher has already authenticated the captured read and its owner.
-    fn local(read: &'a VerifiedOperationalRead, access: EngineAccess) -> Result<Self> {
-        let input = CapturedRows::from_single_read(read)?;
-        Ok(Self { description: &read.as_read().description, input, access })
+    fn local(read: &'a VerifiedOperationalRead) -> Result<Self> {
+        CapturedRows::from_single_read(read).map(|input| Self { input })
     }
 
     pub(super) fn original(original: &'a NativeProjection<'a>, owner: Engine, roster: &Roster) -> Result<Self> {
         let input = CapturedRows::from_single_original(original)
             .map_err(|cause| super::remap_integrity(&cause, |error| locate_error!(error)))?;
-        let access = Self::admit_original(original, owner, roster)?;
-        Ok(Self { description: original.source(), input, access })
+        Self::admit_original(original, owner, roster)?;
+        Ok(Self { input })
     }
 
     pub(super) fn admit_original(
@@ -116,16 +107,25 @@ impl<'a> SingleSource<'a> {
         owner: Engine,
         roster: &Roster,
     ) -> Result<EngineAccess> {
-        let description = original.source();
-        admit_originals_in(&[original], roster)?;
-        let access = description.admitted_access(owner, roster)?;
-        // A registered read keeps its own interpretation and cannot be relabelled
-        // as a request snapshot by one of the direct typed entry points.
-        if DeclaredCapture::admit(description, owner)?.is_some() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+        match admit_declared(original, owner, roster)? {
+            (access, None) => Ok(access),
+            // A registered read keeps its own interpretation and cannot be relabelled
+            // as a request snapshot by one of the direct typed entry points.
+            (_, Some(_)) => Err(DeliveryProblem::UnsupportedSchema.error()),
         }
-        Ok(access)
     }
+}
+
+/// The owner of a capture, and the read that it is registered as, if it is one.
+fn admit_declared<'a>(
+    original: &'a NativeProjection<'_>,
+    owner: Engine,
+    roster: &Roster,
+) -> Result<(EngineAccess, Option<DeclaredCapture<'a>>)> {
+    let description = original.source();
+    admit_originals_in(&[original], roster)?;
+    let access = description.admitted_access(owner, roster)?;
+    Ok((access, DeclaredCapture::admit(description, owner)?))
 }
 
 fn invalid() -> Error {

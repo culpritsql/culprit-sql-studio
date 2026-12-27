@@ -8,6 +8,30 @@ pub use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 pub struct Secret<T: Zeroize = String>(Zeroizing<T>);
 
 impl<T: Zeroize> ZeroizeOnDrop for Secret<T> {}
+// The line above is only a promise. This is what keeps it.
+const _: fn(Secret) -> Zeroizing<String> = |secret| secret.0;
+
+/// Stop the build when the type has this trait, by a derive or by hand. For a type that holds a credential.
+///
+/// Rust allows two implementations of `Never` only as long as they can't meet, so as long as the type has no such trait.
+#[macro_export]
+macro_rules! never_implements {
+    ($holder:ty: $forbidden:path $(; $param:ident: $bound:path)?) => {
+        const _: () = {
+            #[allow(dead_code, reason = "Nobody uses it. It has to compile")]
+            trait Never {}
+            impl<T: $forbidden + ?Sized> Never for T {}
+            impl$(<$param: $bound>)? Never for $holder {}
+        };
+    };
+}
+// Whoever holds a secret can't derive these either.
+never_implements!(Secret<T>: std::fmt::Debug; T: Zeroize);
+never_implements!(Secret<T>: std::fmt::Display; T: Zeroize);
+never_implements!(Secret<T>: serde::Serialize; T: Zeroize);
+never_implements!(Secret<T>: Clone; T: Zeroize);
+// It would open a secret without a call that dev/budgets.py could count.
+never_implements!(Secret<T>: Deref; T: Zeroize);
 
 impl<T: Zeroize> Secret<T> {
     pub fn new(value: T) -> Self {

@@ -3,20 +3,57 @@ use super::{
     ObjectDefinitionFact, SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::object_definitions::parameters::{ParameterEvidenceCase, parameter_evidence};
+use culprit_core::telemetry::{ActivitySessionContext, SessionNativeContext};
 use culprit_model::MeasurementScope;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
     coverage::StateSourceCoverage,
     error_detail::CollectionStop,
-    identity::NativeIdentity,
+    identity::{NativeIdentity, SessionLifecycle},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::SourceContinuity,
 };
+use culprit_mssql::activity::session_context::{MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens};
+use culprit_mssql_portable::Handle;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, SourcePartition,
     UnknownWaitOwner, activity::ActivityCounters,
 };
+
+/// What every poll of SQL Server says about the session of a running request.
+pub fn running_mssql_session(
+    row: &ActivityObservation,
+    request: Option<MssqlRequestExecution>,
+) -> ActivitySessionContext {
+    let native = MssqlSessionContext {
+        native_state: "running".into(),
+        login_established: true,
+        tds_protocol_version: None,
+        elapsed_ms: None,
+        session_database_id: None,
+        session_database_name: None,
+        request_database_id: None,
+        times: MssqlSessionTimeTokens {
+            login_without_offset: row.key.session.generation.clone(),
+            last_request_start_without_offset: None,
+            last_request_end_without_offset: None,
+        },
+        has_current_request: true,
+        request_connection_id: None,
+        idle_connection: None,
+        request,
+        transaction: None,
+    };
+    ActivitySessionContext {
+        lifecycle: SessionLifecycle::Running,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(SessionNativeContext::Mssql(native))),
+    }
+}
 
 pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation {
     ActivityObservation {
@@ -56,9 +93,10 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
             owners: vec![ActivityWaitOwner::Session { id: "62".into(), generation: None }],
         }),
         query_hash: None,
+        code: None,
         statement_identity: Some(
-            NativeIdentity::new("AB".repeat(64))
-                .qualified("native_object", "sys.dm_exec_requests.sql_handle")
+            Handle::from("AB".repeat(64))
+                .identity("sys.dm_exec_requests.sql_handle")
                 .qualified("database_id", "7")
                 .qualified("statement_start_offset", "0")
                 .qualified("statement_end_offset", "-1"),
@@ -69,6 +107,7 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
             host: None,
         }),
         statement,
+        previous: None,
         statement_maintenance: None,
     }
 }
@@ -181,13 +220,7 @@ pub fn scalar_blocking_activity_evidence() -> (CollectionDescription, Vec<Teleme
     waiter.wait.as_mut().unwrap().native_type = Some("LCK_M_S".into());
     waiter.wait.as_mut().unwrap().owners =
         vec![ActivityWaitOwner::Session { id: "62".into(), generation: Some("2020-01-01T11:01:00.0030000".into()) }];
-    waiter.statement_identity = Some(
-        NativeIdentity::new(context.identity.sql_handle.trim_start_matches("0x"))
-            .qualified("native_object", "sys.dm_exec_requests.sql_handle")
-            .qualified("database_id", context.database_id.to_string())
-            .qualified("statement_start_offset", context.identity.statement_start_bytes.to_string())
-            .qualified("statement_end_offset", context.identity.statement_end_bytes.to_string()),
-    );
+    waiter.statement_identity = context.native_statement();
     waiter.query_hash = context.query_hash.as_ref().map(|hash| hash.trim_start_matches("0x").to_owned());
     waiter.database = Some(plan_source.target.database().unwrap().database.clone());
     let mut owner = waiter.clone();
@@ -253,6 +286,7 @@ fn frame(native_rows: u32, epoch: Option<String>, coverage: StateSourceCoverage)
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows,
+            counted: Default::default(),
             observations: coverage.records,
             coverage,
         }),

@@ -1,7 +1,7 @@
 //! Native statistics readers shared by interactive projection and background capture.
 pub mod activity;
 pub mod catalog {
-    pub use crate::family::catalog::{DefinitionRead, DefinitionText, statistics_visible};
+    pub use crate::family::catalog::{DefinitionRead, DefinitionText, Withheld};
     pub use culprit_protocol::CatalogDefinitionKind as Kind;
 }
 pub mod indexes;

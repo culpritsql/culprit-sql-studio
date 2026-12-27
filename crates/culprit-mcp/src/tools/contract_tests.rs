@@ -14,11 +14,13 @@ use rmcp::model::{CallToolResult, JsonObject};
 #[path = "../../../../tests/support/disclosure_event.rs"]
 mod disclosure_event;
 #[path = "../../../../tests/support/disclosure.rs"]
-mod disclosure_probe;
+pub(super) mod disclosure_probe;
 #[path = "../../../../tests/support/disclosure_snapshot.rs"]
 mod disclosure_snapshot;
 #[path = "../../../../tests/support/foreign_plan.rs"]
 mod foreign_plan;
+#[path = "../../../../tests/support/hidden_value.rs"]
+pub(super) mod hidden_value;
 
 pub(super) const BROKEN_TOOL: &str = "test_broken_statement";
 fn broken_definition() -> Tool {
@@ -32,7 +34,7 @@ fn broken_definition() -> Tool {
 const PRIVATE: &str = "private-argument-canary-7461";
 
 fn valid_arguments(tool: &Tool, host: &Host) -> JsonObject {
-    let reference = &report(&host.database()).incidents[0].affected_queries[0].evidence[0];
+    let reference = &report(&host.database()).incidents[0].case.participants.entries[0].evidence[0];
     let examples = json!({
         "connection": PRIVATE, "a": PRIVATE, "b": PRIVATE, "text": PRIVATE, "session": "41", "by": "reads",
         "sql": format!("SELECT '{PRIVATE}'"), "with_indexes": [format!("CREATE INDEX ix ON shop.orders({PRIVATE})")],
@@ -82,6 +84,8 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
         Ok(value)
     }
 
+    let originals = disclosure_probe::OriginalDigests::default().withheld_in(&report(&host.database()));
+    assert!(!originals.is_empty());
     let names = tools.iter().map(|tool| tool.name.as_ref()).collect::<std::collections::BTreeSet<_>>();
     assert_eq!(names, CulpritMcp::registered_tool_names().into_iter().collect());
     for tool in tools {
@@ -93,6 +97,7 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
         }
         let control = server.handle("contract", name, input.clone()).await;
         assert_eq!(disclosure_probe::violation(&serde_json::to_string(&control).unwrap()), None, "{name}");
+        assert_eq!(originals.shown_in(&serde_json::to_string(&control).unwrap()), None, "{name}");
         assert!(serde_json::to_vec(&control).unwrap().len() <= response::MAX_OUTPUT_BYTES, "{name}");
         let control_row = server.ws.audit_log(1).unwrap().pop().unwrap();
         assert_eq!(disclosure_probe::violation(&serde_json::to_string(&control_row).unwrap()), None, "{name} audit");
@@ -348,7 +353,7 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
     query.text.clone_from(&sql);
     query.waits = vec![wait];
     let id = query.id.clone();
-    culprit_core::facts::yugabyte::set_activity_history(
+    culprit_yugabyte_knowledge::evidence::scan::set_activity_history(
         &mut saved.snapshot,
         Some(culprit_model::waits::ActivityHistory {
             period: culprit_model::waits::ActivityPeriod {
@@ -502,8 +507,9 @@ async fn saved_waits_rechecks_grant_and_route_after_projection() {
     }
 }
 
+/// Culprit wrote this statement itself, and it has no value of a customer in it.
 #[tokio::test]
-async fn dashboard_capability_action_sql_is_query_only() {
+async fn a_dashboard_tile_shows_the_sql_that_culprit_wrote_with_every_access() {
     let host = Host::new();
     let server = CulpritMcp::new(host.server.ws.clone(), Default::default());
     add_shop(&server);
@@ -512,10 +518,8 @@ async fn dashboard_capability_action_sql_is_query_only() {
     culprit_workspace::reports::save_for_connection(&server.ws, "shop", &saved).unwrap();
     let args = json!({"connection": "shop", "live": false}).as_object().unwrap().clone();
 
-    for (access, expected) in [
-        (AgentAccess::Query, json!("ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);")),
-        (AgentAccess::Stats, Value::Null),
-    ] {
+    let expected = json!("ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);");
+    for access in [AgentAccess::Query, AgentAccess::Stats] {
         server.ws.set_agent_access("shop", access).unwrap();
         let reply = server.handle("contract", "dashboard", args.clone()).await;
         assert_ne!(reply.is_error, Some(true), "{}", body(&reply));
@@ -558,10 +562,10 @@ fn save_marked_report(server: &CulpritMcp, engine: &culprit_model::EngineId) -> 
     save_scan(server, snapshot)
 }
 
-fn save_scan(server: &CulpritMcp, mut snapshot: culprit_core::SnapshotDraft) -> Report {
+/// Saves the connection "shop", which an agent may read.
+fn save_connection(server: &CulpritMcp, engine: &culprit_model::EngineId) {
     use culprit_model::AuthKind;
     use culprit_portable_roster::engine_ids;
-    let engine = &snapshot.server.engine.clone();
     let (input, auth) = if engine == &engine_ids::SQLITE {
         ("sqlite:///offline/fixture.sqlite".to_owned(), AuthKind::NONE)
     } else {
@@ -579,6 +583,11 @@ fn save_scan(server: &CulpritMcp, mut snapshot: culprit_core::SnapshotDraft) -> 
         })
         .unwrap();
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+}
+
+fn save_scan(server: &CulpritMcp, mut snapshot: culprit_core::SnapshotDraft) -> Report {
+    let engine = &snapshot.server.engine.clone();
+    save_connection(server, engine);
     snapshot.connection = "shop".into();
     let roster = server.roster();
     let owner = roster.require(engine).unwrap();
@@ -690,17 +699,7 @@ impl culprit_workspace::ProviderReads for MarkedScan {
         unreachable!("a scan does not probe")
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
-        use culprit_clickhouse_knowledge::evidence::{CapturedWorkload, ClickHouseAcquisition};
-        if self.engine.id() != culprit_portable_roster::engine_ids::CLICKHOUSE {
-            return culprit_core::SnapshotAcquisition::from_snapshot((*self.snapshot).clone());
-        }
-        // ClickHouse seals a scan of its own type.
-        let mut fields = self.snapshot.checked_pair()?.base().clone().into_fields();
-        let workload =
-            fields.workload.take().map(|workload| CapturedWorkload { workload, resources: Default::default() });
-        let base = culprit_model::SnapshotBase::assemble(fields, Default::default())?;
-        let input = ClickHouseAcquisition::new(base, workload, Vec::new())?;
-        Ok(culprit_core::SnapshotAcquisition::from_clickhouse(input))
+        culprit_core::SnapshotAcquisition::from_snapshot((*self.snapshot).clone())
     }
 }
 
@@ -723,23 +722,99 @@ impl culprit_workspace::Provider for MarkedScan {
 
 /// A server whose database answers every scan with `snapshot`, which is also its saved report.
 fn server_with_scan(host: &Host, mut snapshot: culprit_core::SnapshotDraft) -> (CulpritMcp, Report) {
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
-    let engine = snapshot.server.engine.clone();
-    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
-    let owner = roster.require(&engine).unwrap();
     snapshot.connection = "shop".into();
     let scanned = std::sync::Arc::new(snapshot.clone());
+    let server = server_with_provider(host, &snapshot.server.engine, move |engine| MarkedScan {
+        engine,
+        snapshot: scanned.clone(),
+    });
+    let report = save_scan(&server, snapshot);
+    (server, report)
+}
+
+fn server_with_provider<P: culprit_workspace::Provider + 'static>(
+    host: &Host,
+    engine: &culprit_model::EngineId,
+    provider: impl Fn(culprit_model::Engine) -> P + Send + Sync + 'static,
+) -> CulpritMcp {
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+    let owner = roster.require(engine).unwrap();
     let registration = ProviderRegistration::new(
         engine.clone(),
-        std::sync::Arc::new(move |_, _| Ok(Box::new(MarkedScan { engine: owner, snapshot: scanned.clone() }))),
+        std::sync::Arc::new(move |_, _| Ok(Box::new(provider(owner)))),
         ProviderConstructionPolicy::DeferredNativeWork,
         Vec::new(),
     )
     .unwrap();
-    let ws = host.reopen(roster).with_provider(engine, registration).unwrap();
-    let server = CulpritMcp::new(std::sync::Arc::new(ws), Default::default());
-    let report = save_scan(&server, snapshot);
-    (server, report)
+    let ws = host.reopen(roster).with_provider(engine.clone(), registration).unwrap();
+    CulpritMcp::new(std::sync::Arc::new(ws), Default::default())
+}
+
+/// Its server answers for the sessions only once somebody asks it to stop.
+struct EndsWhenAsked {
+    engine: culprit_model::Engine,
+    asked: std::sync::Arc<tokio::sync::Notify>,
+    confirmed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl culprit_workspace::ProviderReads for EndsWhenAsked {
+    fn engine(&self) -> culprit_model::Engine {
+        self.engine
+    }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
+    async fn probe(&self) -> Result<culprit_model::ServerInfo> {
+        unreachable!("the sessions need no probe")
+    }
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        unreachable!("nobody asks for a scan")
+    }
+}
+
+#[async_trait::async_trait]
+impl culprit_workspace::Provider for EndsWhenAsked {
+    async fn explain(
+        &self,
+        _: &str,
+        _: culprit_model::interactive::ExplainMode,
+    ) -> Result<culprit_portable_roster::BuiltinPlan> {
+        unreachable!("nobody asks for a plan")
+    }
+    async fn live(&self) -> Result<culprit_core::LiveState> {
+        let unanswered = culprit_workspace::Unanswered::begin();
+        self.asked.notify_one();
+        unanswered.stop_asked().await;
+        tokio::task::yield_now().await;
+        self.confirmed.store(true, std::sync::atomic::Ordering::SeqCst);
+        Err(culprit_model::error_detail::CollectionStop::Cancelled.error())
+    }
+    async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
+        unreachable!("nobody runs a statement")
+    }
+}
+
+/// An agent gives up more often than a person. Dropping the read would leave a connection of which nobody can say whether
+/// its server still works for it.
+#[tokio::test]
+async fn an_agent_that_cancels_a_read_waits_until_the_server_has_ended_it() {
+    let host = Host::new();
+    let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+    let confirmed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (begun, ended) = (asked.clone(), confirmed.clone());
+    let engine = &disclosure_snapshot::engines()[0];
+    let server = server_with_provider(&host, engine, move |engine| EndsWhenAsked {
+        engine,
+        asked: begun.clone(),
+        confirmed: ended.clone(),
+    });
+    save_connection(&server, engine);
+    let input = json!({"connection":"shop"}).as_object().unwrap().clone();
+    let cancelled = server.handle_cancellable("contract", ToolId::Live.name(), input, asked.notified()).await;
+    assert!(confirmed.load(std::sync::atomic::Ordering::SeqCst), "{}", body(&cancelled));
+    assert_eq!(body(&cancelled)["error"]["detail"]["collection-stopped"], "cancelled");
 }
 
 /// `scan` and `verify` publish what the provider just returned, with IDs that the other tools accept.
@@ -1793,8 +1868,8 @@ async fn saved_tools_refuse_a_same_engine_replacement_after_the_grant() {
         let result = server.handle("contract", tool, args.as_object().unwrap().clone()).await;
         replies.push((
             body(&result)["error"].clone(),
-            culprit_workspace::marks::list(&original_path).len(),
-            culprit_workspace::marks::list(&replacement_path).len(),
+            culprit_workspace::marks::list(&original_path).unwrap().len(),
+            culprit_workspace::marks::list(&replacement_path).unwrap().len(),
         ));
         host.assert_source_free();
     }
@@ -2107,7 +2182,7 @@ async fn corrupt_store_does_not_disclose_a_path_or_publish_a_mark() {
     let args = json!({"connection":"shop","text":"deploy"}).as_object().unwrap().clone();
     let mark = server.handle("contract", "mark", args).await;
     assert_eq!(body(&mark)["error"], json!(server.store_unavailable()));
-    assert!(culprit_workspace::marks::list(&report_dir).is_empty());
+    assert!(culprit_workspace::marks::list(&report_dir).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -2242,7 +2317,7 @@ fn with_advertised_field(tool: &Tool, host: &Host, key: &str) -> JsonObject {
             }
         }
         "continuation" => {
-            let reference = &report(&host.database()).incidents[0].affected_queries[0].evidence[0];
+            let reference = &report(&host.database()).incidents[0].case.participants.entries[0].evidence[0];
             json!({"binding":digest,"reference_key":reference.key().unwrap(),"capture_key":reference.capture_ref().key().unwrap(),
                 "location":"/record/sql","payload_sha256":digest,"chunk_chars":1,"next_character":0})
         }
@@ -2346,6 +2421,27 @@ async fn round_four_publication_panic_preserves_the_written_mark() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].outcome, AuditOutcome::Ok);
     assert_eq!(rows[0].message.as_deref(), Some("The mark was written. The response was not delivered."));
+}
+
+#[tokio::test]
+async fn list_connections_says_when_the_latest_scan_cannot_be_read() {
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    let row = async || {
+        body(&server.handle("contract", "list_connections", Default::default()).await)["connections"][0].clone()
+    };
+    let never = row().await;
+    assert!(never["latest_scan"].is_null() && never.get("latest_scan_error").is_none());
+
+    let directory = server.ws.reports().directory("shop").unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    let latest = directory.join("latest.json");
+    std::fs::write(&latest, "{").unwrap();
+    let damaged = row().await;
+    assert!(damaged["latest_scan"].is_null());
+    let said = format!("{} can't be read, so Culprit can't tell which scan is the latest.", latest.display());
+    assert_eq!(damaged["latest_scan_error"], said);
 }
 
 #[tokio::test]

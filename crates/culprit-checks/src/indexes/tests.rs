@@ -28,8 +28,9 @@ fn a_catalog_answers_only_for_its_own_scan() {
 fn indexes_share_an_action_only_when_all_have_it() {
     let sql = || WRITES_INDEXES.dialect().drop_index_advice("app", "orders", "ix_a");
     let shared = |actions: &[(Option<AdviceSql>, FixActionKind)]| {
+        let removal = |sql: &Option<AdviceSql>| sql.clone().map_or_else(IndexRemoval::default, IndexRemoval::hide);
         let actions: Vec<_> =
-            actions.iter().map(|(sql, role)| IndexCleanup { sql: sql.clone(), role: *role }).collect();
+            actions.iter().map(|(sql, role)| IndexCleanup { removal: removal(sql), role: *role }).collect();
         shared_cleanup_role(actions.iter())
     };
     use FixActionKind::{AlterIndex, DropIndex};

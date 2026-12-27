@@ -3,7 +3,6 @@
 #[cfg(not(target_family = "wasm"))]
 const DECODE_STACK_BYTES: usize = include!("decode_stack_mib.txt") * 1024 * 1024;
 
-pub mod access;
 mod activity;
 pub mod actual;
 mod admitted;
@@ -41,7 +40,7 @@ pub use deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockProcess,
     DeadlockReport, DeadlockResource, LockHolder,
 };
-pub use definition::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest};
+pub use definition::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest, shown_text};
 pub use export::*;
 pub use expressions::{ConversionCall, ConversionUse, PlanExpressions};
 pub use facts as plan_facts;

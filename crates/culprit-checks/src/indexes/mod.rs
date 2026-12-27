@@ -1,5 +1,5 @@
 //! Portable index diagnoses with the native scope and access layout supplied by the admitted host.
-use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric};
+use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric, IndexRemoval};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, SharedCheck, Verdict, Wording, Words,
     WorstCases, severity_score,
@@ -49,7 +49,10 @@ pub struct CatalogFacts<'a> {
     pub usage: Usage,
 }
 
-#[derive(Clone, Copy)]
+/// The most that one check lists where one habit can stand behind hundreds of cases.
+const MOST_LISTED: usize = 20;
+
+#[derive(Clone, Copy, Debug)]
 pub enum CatalogRule {
     Duplicate,
     Overlapping,
@@ -154,11 +157,8 @@ impl<'a> AdmittedCatalog<'a> {
     where
         'a: 't,
     {
-        culprit_check_kit::IndexTarget {
-            schema,
-            table,
-            kind: self.base.table(schema, table).and_then(|row| row.kind.as_deref()),
-        }
+        let tables = self.base.fields().tables.iter();
+        culprit_check_kit::IndexTarget::new(schema, table, self.base.table(schema, table), tables)
     }
 
     fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
@@ -169,6 +169,7 @@ impl<'a> AdmittedCatalog<'a> {
             self.usage().covers_week(),
             self.base.table(schema, table),
             self.base.fields().indexes.iter(),
+            self.base.fields().taken_at.as_str(),
         )
     }
 
@@ -258,10 +259,8 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
         };
         let unread_cleanup = |position: usize| catalog.usage.allow(cleanup(position));
         Ok(match self.rule {
-            CatalogRule::Duplicate => catalog
-                .covered()
-                .iter()
-                .copied()
+            CatalogRule::Duplicate => largest_first(catalog.covered().to_vec(), |&(a, _)| index(a).size_bytes)
+                .into_iter()
                 .map(|(a, b)| {
                     let (index, keeper) = (index(a), index(b));
                     let row = &catalog.rows[a];
@@ -270,7 +269,7 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
                         index,
                         keeper,
                         exact,
-                        row.drop_sql(profile, table_kind(row)),
+                        row.removal(profile, table_kind(row)),
                         catalog.usage,
                     ))
                     .map_case(CatalogCase::Duplicate)
@@ -303,10 +302,15 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
         })
     }
 
-    /// Half a schema can look unread on a server that answers few of its queries. The index advisor lists them all.
+    /// Half a schema can look unread on a server that answers few of its queries, and a tool that writes the schema can give
+    /// every table the same index twice. The index advisor lists them all.
     fn list(&self, case: &Self::Case<'_>) -> Option<WorstCases> {
-        let by_reads = matches!(case, CatalogCase::Overlapping(_) | CatalogCase::Unused(_));
-        (by_reads && !self.catalog.usage().counts_every_reader()).then(|| WorstCases::first(20))
+        let is_one_habit = match case {
+            CatalogCase::Duplicate(_) => true,
+            CatalogCase::Overlapping(_) | CatalogCase::Unused(_) => !self.catalog.usage().counts_every_reader(),
+            CatalogCase::OverIndexed(_) => false,
+        };
+        is_one_habit.then(|| WorstCases::first(MOST_LISTED))
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -331,14 +335,14 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
 culprit_check_kit::diagnose!(CatalogCheck<'_>);
 
 pub(crate) struct IndexCleanup {
-    pub(crate) sql: Option<culprit_model::AdviceSql>,
+    pub(crate) removal: IndexRemoval,
     role: FixActionKind,
 }
 
 impl Usage {
     /// Another server may read what these counters call unread, so there is no statement to run before somebody looked.
     pub(crate) fn allow(self, cleanup: IndexCleanup) -> IndexCleanup {
-        IndexCleanup { sql: cleanup.sql.filter(|_| self.counts_every_reader()), ..cleanup }
+        if self.counts_every_reader() { cleanup } else { IndexCleanup { removal: IndexRemoval::default(), ..cleanup } }
     }
 
     /// What to look at first, unless every server that serves reads was counted.
@@ -348,12 +352,8 @@ impl Usage {
 }
 
 impl SearchIndex<'_> {
-    pub(crate) fn drop_sql(
-        &self,
-        profile: &culprit_model::Profile,
-        table_kind: Option<&str>,
-    ) -> Option<culprit_model::AdviceSql> {
-        culprit_check_kit::index_findings::drop_index_for_table_in(
+    pub(crate) fn removal(&self, profile: &culprit_model::Profile, table_kind: Option<&str>) -> IndexRemoval {
+        IndexRemoval::drop_in(
             table_kind,
             self.index.schema.as_str(),
             self.index.table.as_str(),
@@ -377,9 +377,9 @@ impl SearchIndex<'_> {
                 self.index.name.as_str(),
             )
         {
-            IndexCleanup { sql: Some(sql), role: FixActionKind::AlterIndex }
+            IndexCleanup { removal: IndexRemoval::hide(sql), role: FixActionKind::AlterIndex }
         } else {
-            IndexCleanup { sql: self.drop_sql(profile, table_kind), role: FixActionKind::DropIndex }
+            IndexCleanup { removal: self.removal(profile, table_kind), role: FixActionKind::DropIndex }
         }
     }
 }
@@ -394,6 +394,11 @@ fn subject(kind: SubjectKind, name: &str) -> Subject {
     Subject { kind, name: name.to_owned() }
 }
 
+/// What dropping an index brings if nobody knows its size.
+fn cheaper_writes(table: &str) -> String {
+    t!("check.unused_index.fix_cost_unsized", table = table)
+}
+
 fn set_label(words: &mut Words, label: String) {
     words.impact_label = label;
     words.impact_label_key.clear();
@@ -406,13 +411,21 @@ fn counter_rate_basis(measured: bool, days: f64) -> culprit_check_kit::evidence:
 
 fn shared_cleanup_role<'a>(mut actions: impl Iterator<Item = &'a IndexCleanup>) -> Option<FixActionKind> {
     let first = actions.next()?;
-    first.sql.as_ref()?;
-    actions.all(|action| action.sql.is_some() && action.role == first.role).then_some(first.role)
+    first.removal.sql.as_ref()?;
+    actions.all(|action| action.removal.sql.is_some() && action.role == first.role).then_some(first.role)
+}
+
+/// The indexes of one script are all on one table, so the first one has the warning for all of them.
+fn advise(actions: &[IndexCleanup], advice: String) -> String {
+    match actions.first() {
+        Some(first) => first.removal.advise(advice),
+        None => advice,
+    }
 }
 
 fn cleanup_script(actions: &[IndexCleanup], profile: &culprit_model::Profile) -> Option<culprit_model::SuggestedSql> {
     let syntax = profile.dialect().advice_syntax()?;
-    let statements = actions.iter().map(|action| action.sql.clone()).collect::<Option<Vec<_>>>()?;
+    let statements = actions.iter().map(|action| action.removal.sql.clone()).collect::<Option<Vec<_>>>()?;
     culprit_model::AdviceSql::join(statements, syntax.newline).map(Into::into)
 }
 

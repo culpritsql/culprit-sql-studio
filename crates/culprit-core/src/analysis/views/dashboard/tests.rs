@@ -442,7 +442,7 @@ fn query_store_capacity_warning_requires_the_settings_owner() {
     use culprit_mssql::query_store::settings::{CLEANUP_MODE, MAX_SIZE_MB, SIZE_MB};
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 
-    let warning = t!("view.dashboard.statistics.query_store_full", share = culprit_model::format::percent(0.9));
+    let warning = t!("core.engines.mssql.query_store.full", share = culprit_model::format::percent(0.9));
     for (id, warns) in [(MSSQL, true), (POSTGRES, false)] {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let owner = roster.require(&id).unwrap();

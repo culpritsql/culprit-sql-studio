@@ -12,7 +12,7 @@ use crate::resources::numa_nodes::NumaNodeRead;
 use culprit_model::{SharedResourceKind, StateSourceCoverage, native_counters::NativeCounterSet, valid_digest};
 use culprit_protocol::{
     CollectionBudget, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
-    source_observation::CollectionSource,
+    own_datasets::ReadHeader, own_rows::RowSource, saved_report::SavedRead, source_observation::CollectionSource,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,15 +46,46 @@ impl ProcessorRead {
         source: &impl CollectionSource,
         snapshot: &StateSnapshotDescription<DatasetFields<D>>,
     ) -> bool {
-        let (target, partition) = source.target_partition();
-        source.source_name() == self.source()
+        self.is_read(source.source_name(), source.target_partition(), snapshot)
+    }
+
+    fn is_read<D: From<MssqlDataset> + PartialEq>(
+        self,
+        source: &str,
+        (target, partition): (&CollectionTarget, &SourcePartition),
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+    ) -> bool {
+        source == self.source()
             && snapshot.dataset == DatasetFields::Native(self.dataset().into())
             && snapshot.is_valid()
             && self.accepts_population(target, partition, &snapshot.sources)
     }
 
-    pub fn accepts_header(self, has_additional_context: bool) -> bool {
-        self == Self::ProcessCpu || !has_additional_context
+    /// The same for a capture that its host lends.
+    pub(crate) fn matches_lent<Fact>(self, read: &SavedRead<'_, Fact, MssqlDataset>) -> bool {
+        let NativeReadContext { target, partition, .. } = &read.context;
+        self.fits_scope(read.scope.is_none()) && self.is_read(read.source, (target, partition), &read.header())
+    }
+
+    /// A read of the memory nodes records nothing else about itself.
+    fn fits_scope(self, is_bare: bool) -> bool {
+        self == Self::ProcessCpu || is_bare
+    }
+
+    /// Whether a capture is this read.
+    pub fn matches_source<Row>(
+        self,
+        source: &impl RowSource<Row, NativeDataset: From<MssqlDataset> + PartialEq>,
+    ) -> bool {
+        self.fits(source, ReadHeader { snapshot: source.operational_header(), is_bare: source.is_bare() })
+    }
+
+    pub(crate) fn fits<D: From<MssqlDataset> + PartialEq>(
+        self,
+        source: &impl CollectionSource,
+        read: ReadHeader<'_, D>,
+    ) -> bool {
+        self.fits_scope(read.is_bare) && read.snapshot.is_some_and(|snapshot| self.matches_snapshot(source, snapshot))
     }
 
     pub fn source(self) -> &'static str {

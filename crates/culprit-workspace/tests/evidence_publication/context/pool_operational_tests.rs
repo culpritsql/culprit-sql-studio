@@ -32,6 +32,7 @@ fn public_pool_coverage_keeps_dataset_and_gaps_without_minting_native_member_or_
         }],
     };
     authority.native = Some(Box::new(MssqlPoolNativeAuthority { after: scope.key().unwrap(), before: scope }));
+    source.partition = authority.partition();
     snapshot.dataset = SnapshotDataset::Operational;
     snapshot.records = 0;
     snapshot.sources = MSSQL_POOL_OPERATIONAL_SOURCES

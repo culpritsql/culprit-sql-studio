@@ -7,7 +7,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from telemetry_fixture import ROOT, command, test_binary, run_test
+from telemetry_fixture import ROOT, command, remove, run_test, test_binary
 
 IMAGE = "mcr.microsoft.com/azuredataexplorer/kustainer-linux@sha256:983a27314b6dfa91a950bdf8fb4c6c2b8ce0d61fecf7decbcf370b3fdbfaa3a7"
 TEST = "adapter_conformance::adx::emulator::functional_contract_and_canonical_sets"
@@ -56,7 +56,7 @@ def main():
         command(["docker", "logs", container], timeout=10)
         raise
     finally:
-        command(["docker", "rm", "--force", container], timeout=30, stdout=subprocess.DEVNULL)
+        remove(container)
 
 
 if __name__ == "__main__":

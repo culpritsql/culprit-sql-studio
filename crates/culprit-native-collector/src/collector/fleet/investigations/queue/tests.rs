@@ -12,6 +12,7 @@ use crate::collector::fleet::investigations::tests::support::Harness;
 use crate::collector::fleet::investigations::tests::support::capture_frame;
 use crate::collector::fleet::schedule::Work;
 use crate::collector::fleet::scheduler::Outcome;
+use crate::collector::outbox::pass;
 use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
@@ -50,7 +51,7 @@ fn investigations(harness: &mut Harness) -> Investigations {
 }
 async fn enqueue(harness: &mut Harness, scheduler: &mut Scheduler) -> DiagnosticInvestigationIntent {
     let candidate = harness.prepare(&CancellationToken::new()).await.unwrap().pop().unwrap();
-    harness.outbox.pin_investigation_parent(&candidate.intent).await.unwrap();
+    harness.outbox.pin_investigation_parent(&candidate.intent).await.unwrap().unwrap();
     let FocusEnrollment::Enqueued(update) =
         scheduler.enqueue_focus(candidate.job, Duration::ZERO, chrono::Utc::now()).unwrap()
     else {
@@ -61,10 +62,24 @@ async fn enqueue(harness: &mut Harness, scheduler: &mut Scheduler) -> Diagnostic
 }
 /// The next poll doesn't see the request any more. Only one that saw every session shows that it ended.
 async fn poll_without_the_request(harness: &mut Harness, manager: &mut Investigations, saw_every_session: bool) {
+    poll_without_the_request_at("2020-01-01T12:01:00Z", harness, manager, saw_every_session).await;
+}
+/// Nobody waits for the page any more, and these polls show it for more than fifteen minutes.
+async fn the_page_stays_quiet(harness: &mut Harness, manager: &mut Investigations) {
+    for minute in (2..=16).step_by(2) {
+        poll_without_the_request_at(&format!("2020-01-01T12:{minute:02}:00Z"), harness, manager, true).await;
+    }
+}
+async fn poll_without_the_request_at(
+    at: &str,
+    harness: &mut Harness,
+    manager: &mut Investigations,
+    saw_every_session: bool,
+) {
     let mut recovered = harness.backend.activity.clone();
     recovered.records.clear();
     let SourceObservation::Activity { snapshot: frame, .. } = &mut recovered.source.observation else { panic!() };
-    frame.at = "2020-01-01T12:01:00Z".into();
+    frame.at = at.into();
     frame.observed_from = frame.at.clone();
     frame.observed_until = frame.at.clone();
     frame.native_rows = 0;
@@ -84,7 +99,7 @@ async fn startup_reconciles_orphan_owners_without_removing_or_reopening_canonica
     let key = intent.key().unwrap();
     let mut orphan_intent = intent.clone();
     orphan_intent.episode_revision = "2".parse().unwrap();
-    harness.outbox.pin_investigation_parent(&orphan_intent).await.unwrap();
+    harness.outbox.pin_investigation_parent(&orphan_intent).await.unwrap().unwrap();
     let mut manager = Investigations::new(&harness.inventory, "one");
     let source_calls = harness.backend.calls.opened.load(std::sync::atomic::Ordering::SeqCst);
     manager
@@ -104,13 +119,17 @@ async fn startup_reconciles_orphan_owners_without_removing_or_reopening_canonica
 }
 
 #[tokio::test]
-async fn a_queued_question_stays_until_a_poll_that_saw_every_session_misses_its_request() {
+async fn a_queued_question_stays_until_polls_that_saw_every_session_show_that_its_wait_is_over() {
     for saw_every_session in [false, true] {
         let mut harness = Harness::new(1).await;
         let mut scheduler = scheduler(&harness).await;
         let intent = enqueue(&mut harness, &mut scheduler).await;
         let mut manager = investigations(&mut harness);
-        poll_without_the_request(&mut harness, &mut manager, saw_every_session).await;
+        if saw_every_session {
+            the_page_stays_quiet(&mut harness, &mut manager).await;
+        } else {
+            poll_without_the_request(&mut harness, &mut manager, false).await;
+        }
         manager
             .reconcile(
                 &harness.backend,
@@ -177,7 +196,7 @@ async fn a_stale_never_started_route_cancels_durably_without_changing_native_res
     let before = serde_json::to_value(&before.resources[resource]).unwrap();
     let after = serde_json::to_value(&after.resources[resource]).unwrap();
     assert_eq!(after["attempts"], before["attempts"]);
-    assert_eq!(after["pressure_failures"], before["pressure_failures"]);
+    assert_eq!(after["rests"], before["rests"]);
     assert_eq!(after["max_reservation_ms"], before["max_reservation_ms"]);
     assert_eq!(harness.backend.calls.opened.load(std::sync::atomic::Ordering::SeqCst), opened);
     let current = harness
@@ -246,14 +265,14 @@ async fn declared_missing_metadata_cancels_only_the_queued_stage_and_keeps_perio
 }
 
 #[tokio::test]
-async fn typed_integrity_and_storage_metadata_errors_preserve_the_queued_stage_and_fail_closed() {
+async fn a_queued_question_that_fails_keeps_its_place_and_rests() {
     for problem in [DeliveryProblem::Integrity, DeliveryProblem::Storage] {
         let mut harness = Harness::new(1).await;
         let mut scheduler = scheduler(&harness).await;
         let intent = enqueue(&mut harness, &mut scheduler).await;
         let mut manager = investigations(&mut harness);
         harness.backend.route_error = Some(problem.error());
-        let error = manager
+        manager
             .reconcile(
                 &harness.backend,
                 &harness.journal,
@@ -263,12 +282,57 @@ async fn typed_integrity_and_storage_metadata_errors_preserve_the_queued_stage_a
                 &CancellationToken::new(),
             )
             .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(problem)));
+            .unwrap();
+        let told = harness.outbox.records().take_untold();
+        assert!(told.len() == 1 && told[0].stage == Stage::AskedQuestions && !told[0].given_up, "{told:?}");
+        assert_eq!(told[0].piece, intent.key().unwrap());
         assert_eq!(harness.journal.focused_intent(&intent.key().unwrap()).await.unwrap(), Some(intent.clone()));
         assert_eq!(harness.outbox.investigation_parent_keys().await.unwrap(), [intent.key().unwrap()]);
         assert_eq!(harness.backend.calls.captured.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
+}
+
+#[tokio::test]
+async fn a_queued_question_that_always_fails_leaves_the_queue_and_its_incident_says_why() {
+    let mut harness = Harness::new(1).await;
+    let mut scheduler = scheduler(&harness).await;
+    let intent = enqueue(&mut harness, &mut scheduler).await;
+    let mut manager = investigations(&mut harness);
+    harness.backend.route_error = Some(DeliveryProblem::Integrity.error());
+    let (key, started) = (intent.key().unwrap(), tokio::time::Instant::now());
+    let mut left_at = None;
+    for minute in 0..30 {
+        if minute > 0 {
+            pass(Duration::from_secs(60)).await;
+        }
+        manager
+            .reconcile(
+                &harness.backend,
+                &harness.journal,
+                &mut CaptureStorage::local(&mut harness.outbox),
+                &mut scheduler,
+                started,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        if harness.journal.focused_intent(&key).await.unwrap().is_none() {
+            left_at.get_or_insert(minute);
+        }
+    }
+    assert_eq!(left_at, Some(23), "after 1, 2, 4, 8 and 8 minutes");
+    assert_eq!(harness.outbox.records().failing().given_up_in_all(Stage::AskedQuestions), 1);
+    assert!(harness.outbox.investigation_parent_keys().await.unwrap().is_empty());
+    let receipt = harness.journal.focused_receipt(&intent.episode_stage_key().unwrap()).await.unwrap().unwrap();
+    let crate::collector::fleet::journal::FocusedSettlement::Cancelled { reason } = receipt.settlement else {
+        panic!("{receipt:?}")
+    };
+    assert!(matches!(reason, DiagnosticAnalysisIssue::GivenUp { tries: 6, .. }), "{reason:?}");
+    let observation = &intent.focus.parent().capture.observation_id;
+    let input = harness.outbox.diagnostic_input(observation, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
+    let episodes = input.checkpoint.unwrap().episodes;
+    let episode = episodes.into_iter().find(|episode| episode.id == intent.episode_id).unwrap();
+    assert_eq!((episode.analysis, episode.issue.clone()), (DiagnosticAnalysisStatus::Deferred, Some(reason)));
 }
 
 #[tokio::test]
@@ -349,7 +413,7 @@ async fn an_interrupted_receipt_inventory_walk_never_turns_an_unvisited_head_int
         .await
         .unwrap();
     assert_eq!(harness.journal.focused_receipt_episode_ids().await.unwrap(), [intent.episode_id.clone()].into());
-    poll_without_the_request(&mut harness, &mut manager, true).await;
+    the_page_stays_quiet(&mut harness, &mut manager).await;
     set_analysis(
         &mut harness.outbox,
         intent.focus.parent(),
@@ -394,6 +458,7 @@ fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_inten
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
@@ -505,10 +570,6 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
         "native archival does not undo durable consumption",
     );
     let archived_result = archived_result.expect("the focused result reached the archive");
-    assert!(
-        !harness.outbox.delivery().evict(&archived_result).await.unwrap(),
-        "the pending investigation still pins its result"
-    );
     let result =
         harness.outbox.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     assert_eq!(result.parent, capture);
@@ -581,17 +642,17 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
         cold.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::EvidenceOnly
     );
-    assert!(
-        manager
-            .result_consumed(
-                &mut CaptureStorage { outbox: &mut cold, recovery: Some(&recovery) },
-                &intent,
-                &capture,
-                &CancellationToken::new()
-            )
-            .await
-            .unwrap()
-    );
+    let used = manager
+        .use_of(
+            &mut CaptureStorage { outbox: &mut cold, recovery: Some(&recovery) },
+            &intent,
+            &job,
+            &capture,
+            &RoundTime::default().begin(Duration::MAX),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(used, Use::Over));
     assert_eq!(
         cold.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::EvidenceOnly,

@@ -12,7 +12,7 @@ use culprit_protocol::{
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
-async fn prepared(qualified: bool) -> Runtime {
+pub(in crate::collector::fleet::investigations::tests) async fn prepared(qualified: bool) -> Runtime {
     prepared_with_fence(qualified, None).await
 }
 async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Runtime {
@@ -48,14 +48,13 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
     }
     harness.backend.additional_recipes.push(retained);
     let mut runtime = Runtime::from_fixture(harness).await;
+    runtime.baseline_again().await;
     assert!(runtime.enroll().await);
     let intent = selected_intent(&runtime).await;
     let participant = intent.focus.activity_participant().unwrap();
     let mut source = original.work_source;
-    let SourceObservation::Snapshot {
-        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-        ..
-    } = &mut source.observation
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), .. } =
+        &mut source.observation
     else {
         panic!()
     };
@@ -77,8 +76,7 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
         FocusStatus::Completed { result } if result == capture
     ));
     let calls = runtime.native_calls();
-    assert!(!runtime.enroll().await, "the prior completed owner still occupies this episode until reconciliation");
-    // Match FleetRunner: consumed offline analysis is followed by awaited owner retirement before new planning.
+    // Match FleetRunner: consumed offline analysis is followed by awaited owner retirement before idle planning.
     runtime.reconcile().await;
     assert!(runtime.scheduler.focused_state(&job.key).is_none());
     assert!(runtime.fixture.journal.focused_intent(&job.key).await.unwrap().is_none());
@@ -168,7 +166,7 @@ async fn adverse_current_work_automatically_owes_one_selected_retained_question_
             .diagnostic_input(&observation.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
             .await
             .unwrap();
-        let (_, _, result) = input.source.observation.current_request_work_result().unwrap();
+        let (_, result) = input.source.observation.current_request_work_result().unwrap();
         assert_eq!(result.focus.as_ref().unwrap().parent, selected_basis);
     }
     assert_eq!(selected_basis, before.latest);

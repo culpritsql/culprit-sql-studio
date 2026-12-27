@@ -1,5 +1,5 @@
 use super::*;
-use crate::row::{NativeRow, integer, invalid_data, optional_signed_integer, optional_text, signed_integer, text};
+use crate::row::{NativeRow, invalid_data, optional_text, text};
 use culprit_model::Error;
 
 pub const NATIVE_OBJECT: &str = "sys.dm_os_out_of_memory_events";
@@ -48,10 +48,10 @@ impl MemoryField {
         }
     }
     fn required(self, row: &NativeRow) -> Result<i32> {
-        crate::row::narrow::<i32>(signed_integer(row, self.column())?)
+        crate::row::code(row, self.column())
     }
     fn optional(self, row: &NativeRow) -> Result<Option<i32>> {
-        optional_signed_integer(row, self.column())?.map(crate::row::narrow::<i32>).transpose()
+        Ok(crate::row::optional_code(row, self.column())?)
     }
 }
 #[derive(Clone, Copy)]
@@ -104,9 +104,9 @@ impl MssqlOutOfMemoryObservation {
         let observation = Self {
             position: crate::row::narrow::<u32>(position)?,
             event_time_without_offset: text(row, EVENT_TIME)?,
-            oom_cause: crate::row::narrow::<u8>(integer(row, CAUSE)?)?,
+            oom_cause: crate::row::code::<u8>(row, CAUSE)?,
             oom_cause_desc: text(row, CAUSE_DESCRIPTION)?,
-            oom_factor: crate::row::narrow::<u8>(integer(row, FACTOR)?)?,
+            oom_factor: crate::row::code::<u8>(row, FACTOR)?,
             oom_factor_desc: text(row, FACTOR_DESCRIPTION)?,
             available_physical_memory_mb: MemoryField::AvailablePhysical.required(row)?,
             process_memory_usage_mb: MemoryField::ProcessUsage.required(row)?,

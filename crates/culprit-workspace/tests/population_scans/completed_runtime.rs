@@ -5,8 +5,9 @@ use crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
-use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
 use culprit_model::{
+    SavedCopy,
+    advice_sql::for_any_reader,
     coverage::StateSourceCoverage,
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -14,8 +15,9 @@ use culprit_model::{
     plan::digest,
     snapshot_options::SnapshotOptions,
 };
+use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
 use culprit_mssql::plan_cache::runtime::read::CachedRuntimeReadOrigin;
-use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CompletedSpillState;
 use culprit_native_collector::collector::analytical::test_support::fixture_collection_selection;
 use culprit_native_collector::collector::capture;
@@ -70,8 +72,27 @@ fn shared_replay(workspace: &Workspace, report: &culprit_core::Report) -> culpri
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )
     .unwrap();
-    let saved = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
-    culprit_core::analysis::analyze_admitted(saved, &[], roster, owner).unwrap()
+    let analyze = |saved| culprit_core::analysis::analyze_admitted(saved, &[], roster, owner).unwrap();
+    let saved = analyze(serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap());
+
+    // In the file that somebody else gets, the digests of originals and the names made of them are withheld as well.
+    let copy = for_any_reader(|| serde_json::to_vec(&shared)).unwrap();
+    let opened = analyze(SavedCopy::of(&copy).read(|| serde_json::from_slice(&copy)).unwrap());
+    let sections =
+        |report| for_any_reader(|| serde_json::to_value(culprit_workspace::reports::display(report))).unwrap();
+    assert_eq!(sections(&opened)["sections"], sections(&saved)["sections"]);
+    saved
+}
+
+/// A report that only its own engine has, as a client gets it.
+fn displayed_own(report: &culprit_core::Report, engine: &str, id: &str) -> serde_json::Value {
+    let wire = serde_json::to_value(culprit_workspace::reports::display(report)).unwrap();
+    let mut named = wire["sections"].as_array().unwrap().iter().filter(|section| section["header"]["id"] == id);
+    let section = named.next().unwrap();
+    assert!(named.next().is_none(), "duplicate {id} section");
+    assert_eq!((&section["kind"], &section["detail"]["engine"]), (&"engine".into(), &engine.into()));
+    assert_eq!(section["detail"]["report"]["kind"], id);
+    section["detail"]["report"]["body"].clone()
 }
 
 fn assert_same_section(shared: impl serde::Serialize, original: impl serde::Serialize) {
@@ -88,7 +109,7 @@ async fn assert_mssql_capture_cannot_move(
     workspace.connections().add(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
     let error = attach(workspace, other, attachment, original).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
-    assert!(workspace.reports().history(other).unwrap().is_empty());
+    assert!(workspace.reports().history(other).unwrap().reports.is_empty());
 }
 
 #[derive(Clone)]
@@ -124,6 +145,9 @@ impl CaptureSource<BuiltinCaptureFiles> for CapturedRows {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         assert!(self.records.is_empty());
         Ok(SourceCompletion::Verified)
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
     }
     async fn close(&mut self) -> SourceShutdown {
         SourceShutdown::Quiescent
@@ -327,7 +351,7 @@ impl Captured {
 }
 
 fn assert_captured(report: &culprit_core::Report, original: &Captured) {
-    let read = culprit_core::facts::mssql::cached_runtime(&report.snapshot).unwrap();
+    let read = culprit_mssql::facts::scan::cached_runtime(&report.snapshot).unwrap();
     assert!(matches!(read.origin, CachedRuntimeReadOrigin::Captured(_)));
     assert_eq!(read.description, *original.source());
     assert_eq!(read.captured_references().unwrap(), Some(vec![original.reference()]));
@@ -337,8 +361,8 @@ fn assert_captured(report: &culprit_core::Report, original: &Captured) {
     assert_eq!(view.entries[0].metrics[0].text.as_deref(), Some("9007199254740993"));
     assert_eq!(view.context.observed_from, "2020-01-01T12:00:00Z");
     assert_ne!(view.context.observed_from, report.snapshot.taken_at);
-    let retained = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
-    assert_eq!(culprit_core::facts::mssql::cached_runtime(retained), Some(read));
+    let retained = report.evidence.as_ref().unwrap().collected.as_deref().unwrap();
+    assert_eq!(culprit_mssql::facts::scan::cached_runtime(retained), Some(read));
 }
 
 #[tokio::test]
@@ -378,7 +402,7 @@ async fn a_ready_original_capture_is_authenticated_before_one_normal_scan_and_su
             )
             .unwrap()
             .unwrap();
-        assert!(culprit_core::facts::mssql::cached_runtime(&selected.snapshot).is_none());
+        assert!(culprit_mssql::facts::scan::cached_runtime(&selected.snapshot).is_none());
         assert!(selected.sections.completed_spills().is_none());
     }
 }
@@ -400,7 +424,7 @@ async fn the_population_api_attaches_a_partial_native_population_once_without_co
     .await
     .unwrap();
     assert_captured(&reports.requested, &captured);
-    let read = culprit_core::facts::mssql::cached_runtime(&reports.requested.snapshot).unwrap();
+    let read = culprit_mssql::facts::scan::cached_runtime(&reports.requested.snapshot).unwrap();
     assert!(read.read_complete);
     assert_eq!(read.description.observation.snapshot().unwrap().sources[0].state, SourceState::Partial);
     let view = reports.requested.sections.completed_spills().unwrap();
@@ -408,7 +432,7 @@ async fn the_population_api_attaches_a_partial_native_population_once_without_co
     assert_eq!(view.sources[0].state, SourceState::Partial);
     assert_eq!(reports.populations.len(), 2);
     assert!(
-        reports.populations.iter().all(|report| culprit_core::facts::mssql::cached_runtime(&report.snapshot).is_none()
+        reports.populations.iter().all(|report| culprit_mssql::facts::scan::cached_runtime(&report.snapshot).is_none()
             && report.sections.completed_spills().is_none())
     );
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
@@ -489,7 +513,7 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
                 "{change}"
             );
         }
-        assert!(workspace.reports().history("shop").unwrap().is_empty(), "{change}");
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty(), "{change}");
         assert_eq!(state.active.load(Ordering::SeqCst), 0, "the original scan owner is settled before refusal");
     }
 }
@@ -511,7 +535,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
         .into_cached_runtime_read()
         .unwrap();
     let mut batch = captured.batch();
-    culprit_core::facts::mssql::set_cached_runtime(&mut batch.requested, Some(Box::new(existing))).unwrap();
+    culprit_mssql::facts::scan::set_cached_runtime(&mut batch.requested, Some(Box::new(existing))).unwrap();
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
     let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
@@ -526,7 +550,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
     .await
     .unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
 }
 
@@ -547,7 +571,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
         }
         let mut attempt = captured.attempt.clone();
         if refusal == "manifest" {
-            attempt.manifest_sha256 = Some(digest(b"not-the-original-manifest"));
+            attempt.manifest_sha256 = Some(digest(b"not-the-original-manifest").into());
         }
         let delivery = captured.outbox.delivery();
         let budget = if refusal == "bytes" {
@@ -581,7 +605,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
         assert_eq!(state.active.load(Ordering::SeqCst), 0, "{refusal}");
         assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{refusal}");
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 0, "{refusal}");
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 
@@ -604,7 +628,7 @@ async fn unconfirmed_scan_shutdown_withholds_the_attached_original_and_all_repor
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 
@@ -635,7 +659,7 @@ async fn dropping_a_native_scan_future_preserves_existing_ownership_debt_and_nev
     }
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     assert!(
         workspace.collection_admission_status().await.unwrap().source_quiescence_required,
         "dropping a scan is not proof of native shutdown"
@@ -652,7 +676,7 @@ async fn ordinary_scans_do_not_read_or_attach_existing_local_captures() {
     })
     .await
     .unwrap();
-    assert!(culprit_core::facts::mssql::cached_runtime(&report.snapshot).is_none());
+    assert!(culprit_mssql::facts::scan::cached_runtime(&report.snapshot).is_none());
     assert!(report.sections.completed_spills().is_none());
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
 }
@@ -668,26 +692,19 @@ async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_openin
         table_memory::{TableMemoryCase, table_memory_evidence},
         tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},
     };
+    use culprit_mysql_knowledge::own_reports::MysqlReportKind;
     use culprit_native_collector::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 
+    let own = |kind| ScanAttachment::own(culprit_core::EngineReportKind::Mysql(kind));
     // Bind each original to the correct saved id AND generation. Only its native engine is foreign.
     for (attachment, (source, rows)) in [
         (ScanAttachment::TABLE_MEMORY, table_memory_evidence(TableMemoryCase::Exact)),
         (ScanAttachment::FULL_TEXT_POPULATIONS, full_text_population_evidence(FullTextPopulationCase::ALL[0])),
-        (
-            ScanAttachment::section(LabelledSection::TempdbMetadataMemory),
-            tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::ALL[0]),
-        ),
-        (
-            ScanAttachment::section(LabelledSection::MemoryClerks),
-            memory_clerk_evidence(MemoryClerkCase::SharedInstance),
-        ),
-        (
-            ScanAttachment::section(LabelledSection::HyperscaleLogComponents),
-            hyperscale_log_component_evidence_cases().remove(0),
-        ),
-        (ScanAttachment::GROUP_REPLICATION, group_replication_evidence(GroupReplicationCase::Queued)),
-        (ScanAttachment::GALERA, galera_evidence(GaleraCase::Queued)),
+        (ScanAttachment::TEMPDB_METADATA_MEMORY, tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::ALL[0])),
+        (ScanAttachment::MEMORY_CLERKS, memory_clerk_evidence(MemoryClerkCase::SharedInstance)),
+        (ScanAttachment::HYPERSCALE_LOG_COMPONENTS, hyperscale_log_component_evidence_cases().remove(0)),
+        (own(MysqlReportKind::GroupReplication), group_replication_evidence(GroupReplicationCase::Queued)),
+        (own(MysqlReportKind::Galera), galera_evidence(GaleraCase::Queued)),
     ] {
         let batch = if source.target.engine() == engine_ids::MYSQL { snapshots() } else { mysql_snapshots() };
         let issuer = Issuer::new("shop", &batch.requested.server.engine);

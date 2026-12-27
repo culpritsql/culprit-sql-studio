@@ -79,6 +79,7 @@ async fn missing_and_recorded_empty_metrics_preserve_the_independent_original_qu
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
+            measured_loads: Default::default(),
             templates: vec![],
         }),
     ] {
@@ -116,8 +117,20 @@ async fn absent_publication_is_explicit_without_claiming_native_rows_or_losing_a
     assert_eq!(analysis.read_gaps, metadata.gaps());
 }
 
+/// What the archive says of a capture is damaged, so all of it comes from the original manifest, and the gap says so.
+fn assert_only_the_publication_is_damaged(
+    metadata: &culprit_core::evidence::EvidenceCaptureMetadata,
+    original: &ReadWorkMetrics,
+) {
+    assert_eq!(metadata.source_queries(), 100);
+    assert_eq!(metadata.source_read_metrics(), Some(original));
+    let [gap] = metadata.gaps() else { panic!("{:?}", metadata.gaps()) };
+    assert_eq!((gap.reason, gap.stream), (EvidenceGapReason::Damaged, None));
+    assert!(metadata.is_published() && !metadata.is_read_complete());
+}
+
 #[tokio::test]
-async fn altered_total_or_template_metrics_and_changed_original_manifest_are_integrity_errors() {
+async fn altered_total_or_template_metrics_are_never_shown_and_a_changed_original_manifest_is_an_integrity_error() {
     for field in ["SourceQueries", "ReadMetrics", "manifest"] {
         let fixture = fixture(Some(crate::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
         match field {
@@ -130,7 +143,15 @@ async fn altered_total_or_template_metrics_and_changed_original_manifest_are_int
         }
         let cancellation = CancellationToken::new();
         let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
-        let error = session.read_metadata(&fixture.request.range_id).await.unwrap_err();
+        let read = session.read_metadata(&fixture.request.range_id).await;
+        if field != "manifest" {
+            assert_only_the_publication_is_damaged(
+                &read.unwrap(),
+                &crate::capture_fixtures::source_overhead::source_overhead_read_metrics(),
+            );
+            continue;
+        }
+        let error = read.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}: {error:?}");
         let before = fixture.store.requests.load(Ordering::SeqCst);
         assert_eq!(
@@ -290,15 +311,12 @@ async fn warehouse_native_summary_changes_cannot_replace_the_original_private_se
     altered["native_session_work"]["interval"]["cpu_ms"] = serde_json::json!("700");
     fixture.store.replace_publication("ReadMetrics", altered);
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
-    let error = session.read_metadata(&fixture.request.range_id).await.unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    assert_eq!(payload_reads(&fixture), 0);
-    let requests = fixture.store.requests.load(Ordering::SeqCst);
-    assert_eq!(
-        session.read_metadata(&fixture.request.range_id).await.unwrap_err().detail,
-        Some(ErrorDetail::Delivery(DeliveryProblem::Capacity))
+    let metadata = session.read_metadata(&fixture.request.range_id).await.unwrap();
+    assert_only_the_publication_is_damaged(
+        &metadata,
+        &crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics(),
     );
-    assert_eq!(fixture.store.requests.load(Ordering::SeqCst), requests);
+    assert_eq!(payload_reads(&fixture), 0);
 }
 
 #[tokio::test]

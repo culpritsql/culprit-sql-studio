@@ -107,8 +107,8 @@ async fn absent_or_conflicting_direct_binding_remains_visibility_evidence_withou
         let binding = observed.absence.unwrap().direct_binding_after_exact_absence.unwrap();
         assert!(matches!(binding.matching_plan_sql_binding_visible, Ok(false)));
         let encoded = serde_json::to_string(&binding).unwrap();
-        assert!(!encoded.contains(&original.identity.plan_handle));
-        assert!(!encoded.contains(&original.identity.sql_handle));
+        assert!(!encoded.contains(original.identity.plan_handle.for_the_server().unwrap()));
+        assert!(!encoded.contains(original.identity.sql_handle.for_the_server().unwrap()));
         assert!(!encoded.contains("evicted") && !encoded.contains("replacement"));
         assert_eq!(reader.queries(), 3);
         assert_eq!(reader.closed, 1);
@@ -218,6 +218,9 @@ struct CancellingRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for CancellingRead {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }

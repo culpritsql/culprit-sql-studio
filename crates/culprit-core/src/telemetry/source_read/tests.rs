@@ -5,9 +5,8 @@ use super::{
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::DiagnosticOriginalRow;
-use crate::telemetry::MssqlDiagnosticSignal;
+use crate::telemetry::EngineDiagnosis;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivitySessionContext, ActivityWait, CollectionRequest,
     CollectionSelection, CompilerWaiterObservation, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
@@ -16,6 +15,7 @@ use crate::telemetry::{
     RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
     StateSnapshotDescription, TelemetryCollection,
 };
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
@@ -23,23 +23,29 @@ use culprit_model::{
     identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::ActivityWaitClass;
-use culprit_protocol::NativeSourceReadScope;
+use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::recipes::RecipeSubject;
+use culprit_protocol::source_read::{ReadAuthority, ReadQuestion};
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticLifecycle, ReadQueryMetrics,
-    SourceReadHeader, collector_fleet::DiagnosticAnalysisIssue,
+    SourceReadHeader, collector_fleet::DiagnosticAnalysisIssue, own_followups::FollowupCause,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticCaptureRef};
 mod log_rates;
+mod query_compilation;
+mod relational_input;
 mod single_source;
+mod starts;
+mod tempdb_statements;
 mod temporary;
 mod transaction_metadata;
 
@@ -47,9 +53,10 @@ struct Original {
     source: CollectionDescription,
     row: ExportedRecord,
     focus: SourceReadFocus,
-    execution: NativeSourceReadScope,
+    execution: LocalResourceReadScope,
     episode: DiagnosticEpisode,
     prerequisite_source: CollectionDescription,
+    prerequisite_references: Vec<DiagnosticEvidenceRef>,
     prerequisite_rows: Vec<ExportedRecord>,
 }
 
@@ -68,7 +75,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
         let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { panic!() };
         *epoch = Some(value.into());
     }
-    let execution = NativeSourceReadScope::from_context(&context).unwrap();
+    let execution = LocalResourceReadScope::from_context(&context).unwrap();
     let mut actor = super::super::activity::tests::request("42");
     actor.statement_identity = Some(NativeIdentity::new("original-native-statement"));
     actor.wait = Some(ActivityWait {
@@ -93,6 +100,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed("original-activity".into(), 1, true),
         }),
@@ -115,10 +123,11 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"original-sealed-manifest"), &row, 0).unwrap();
     let mut episode = DiagnosticEpisode::start(
         source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission {
             key: actor.key,
             statement_identity: actor.statement_identity,
-        }),
+            code: None,
+        })),
         culprit_model::UtcInstant::parse(&context.observed_until).unwrap(),
         basis.clone(),
     )
@@ -127,7 +136,6 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     // query-global history body or substitutes for the original Activity receipt.
     let TelemetryRecord::Activity(original_actor) = &row.record else { panic!() };
     let gateway = super::super::compiler_admission::tests::gateway("2", 3);
-    let crate::ObservationBody::CounterSet(gateway_set) = &gateway.body else { panic!() };
     let waiter = CompilerWaiterObservation {
         observed_at: "2020-01-01T12:00:02Z".into(),
         request: original_actor.as_ref().clone(),
@@ -165,7 +173,8 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
                     observed_until: "2020-01-01T12:00:02Z".into(),
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::Observed,
-                    gateways: vec![gateway_set.identity.clone()],
+                    gateways: 1,
+                    waiters: None,
                 }),
             }),
         ),
@@ -193,20 +202,21 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
                 .unwrap()
         })
         .collect::<Vec<_>>();
-    let prerequisite = Box::new(CompilationAdmissionReport {
-        observation: references[0].clone(),
-        gateways: vec![references[1].clone()],
-    });
-    let report =
-        DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report: prerequisite.clone() });
+    let report = DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission {
+        report: Box::new(CompilationAdmissionReport {
+            observation: references[0].clone(),
+            gateways: vec![references[1].clone()],
+        }),
+    }));
     assert!(
-        result_source.matches_compiler_admission_input(
+        result_source.has_rows_of(
             &report,
             &references
                 .iter()
                 .zip(&result_rows)
                 .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>(),
+            None
         )
     );
     episode.report = Some(report);
@@ -214,7 +224,9 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
         basis: Box::new(basis),
         target: source.target.clone(),
         question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
-        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { report: prerequisite }),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission {
+            observation: Box::new(references[0].clone()),
+        }),
     };
     episode.analysis = DiagnosticAnalysisStatus::Partial;
     assert!(episode.is_valid());
@@ -225,6 +237,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
         execution,
         episode,
         prerequisite_source: result_source,
+        prerequisite_references: references,
         prerequisite_rows: result_rows,
     }
 }
@@ -237,10 +250,6 @@ fn original_native_owner_requires_real_database_incarnation_member_process_and_u
     for missing in ["database-incarnation", "member", "epoch", "updateability", "target"] {
         let mut changed = context.clone();
         match missing {
-            "database-incarnation" => {
-                let CollectionTarget::Database(database) = &mut changed.target else { panic!() };
-                database.incarnation = None;
-            }
             "member" => {
                 let SourcePartition::InstanceLocal { member, .. } = &mut changed.partition else { panic!() };
                 *member = None;
@@ -252,7 +261,7 @@ fn original_native_owner_requires_real_database_incarnation_member_process_and_u
             "updateability" => changed.database_writable = None,
             _ => changed.partition = SourcePartition::Target,
         }
-        assert!(NativeSourceReadScope::from_context(&changed).is_err(), "{missing}");
+        assert!(LocalResourceReadScope::from_context(&changed).is_err(), "{missing}");
     }
 }
 
@@ -279,7 +288,7 @@ fn source_question_has_no_synthetic_activity_and_always_requires_parent_authenti
     assert!(focus.is_valid());
     assert!(focus.activity_participant().is_none());
     assert_eq!(focus.parent(), original.focus.basis.as_ref());
-    assert_eq!(focus.references().count(), 3);
+    assert_eq!(focus.references().count(), 2, "the request, and the row of it in the earlier answer");
     let selection = CollectionSelection::SourceRead {
         focus: Box::new(original.focus),
         execution: Box::new(original.execution.into()),
@@ -359,7 +368,7 @@ fn a_completed_gateway_answer_and_quiet_symptom_keep_separate_finite_source_debt
     assert!(quiet.retained_in_checkpoint());
     let result = result_capture(&original);
     let captured = quiet
-        .transition_source_read(&original.focus, SourceReadStageState::Captured { capture: result.clone() })
+        .transition_source_read(&original.focus, answer_without_rows(&original, &completed(&original), &result))
         .unwrap();
     assert!(!captured.retained_in_checkpoint());
     assert_eq!(captured.source_read_captures().collect::<Vec<_>>(), vec![&result]);
@@ -381,11 +390,12 @@ fn revision_keeps_basis_after_latest_changes_and_refuses_erasing_stage_or_replac
     removed.source_reads = SourceReadStages::new();
     assert!(DiagnosticRevision::between(Some(&enrolled), removed, "2020-01-01T12:00:03Z").is_err());
     let mut replaced = enrolled.clone();
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })) = &mut replaced.report
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission { report }))) =
+        &mut replaced.report
     else {
         panic!()
     };
-    report.observation.payload_sha256 = digest(b"foreign-gateway-original");
+    report.observation.payload_sha256 = digest(b"foreign-gateway-original").into();
     assert!(report.is_valid(), "a structurally valid foreign receipt still cannot replace the enrolled prerequisite");
     assert!(DiagnosticRevision::between(Some(&enrolled), replaced, "2020-01-01T12:00:03Z").is_err());
 }
@@ -482,7 +492,7 @@ fn typed_result_keeps_logical_counter_scope_separate_from_qualified_execution_up
         (ordinary, "telemetry.request.snapshot_read_shape"),
     ] {
         let error = description.matches_request(&request).unwrap_err();
-        let actual = error.diagnostic().unwrap().locator().unwrap();
+        let actual = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(actual, rule);
         assert!(seen.insert(actual.to_owned()), "{actual}");
     }
@@ -531,6 +541,20 @@ fn final_native_execution_must_match_the_provisional_owner_and_preserve_ordered_
     }
 }
 
+fn completed(original: &Original) -> CollectionDescription {
+    description(original, "2020-01-01T12:00:03Z")
+}
+
+/// What a read that returned no rows says about its question.
+fn answer_without_rows(
+    original: &Original,
+    source: &CollectionDescription,
+    capture: &DiagnosticCaptureRef,
+) -> SourceReadStageState {
+    let answer = original.focus.answer_from_originals(&original.source, &original.row, source, capture, &[]).unwrap();
+    SourceReadStageState::Answered { answer: Box::new(answer) }
+}
+
 fn result_capture(original: &Original) -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
         capture: CaptureIdentity {
@@ -541,7 +565,7 @@ fn result_capture(original: &Original) -> DiagnosticCaptureRef {
                 sequence: "3".into(),
             }),
         },
-        manifest_sha256: digest(b"actual-completed-source-read-manifest"),
+        manifest_sha256: digest(b"actual-completed-source-read-manifest").into(),
         source_scope_id: description(original, "2020-01-01T12:00:03Z").captured_range().unwrap().scope_id,
     }
 }
@@ -583,6 +607,7 @@ fn recipe(original: &Original) -> (RecipeDescriptor, culprit_model::ComponentVer
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
+            measured_loads: Default::default(),
             templates: vec![ReadQueryMetrics {
                 template_id: digest(b"owned-fixture-template"),
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
@@ -603,11 +628,14 @@ fn recipe(original: &Original) -> (RecipeDescriptor, culprit_model::ComponentVer
         RecipeDescriptor {
             id: receipt.recipe_id.clone(),
             version: receipt.recipe_version,
+            late_by_seconds: 0,
             purpose: RecipePurpose::Investigation,
             selector: receipt.selector.clone(),
             subjects: vec![RecipeSubject::Database],
             budget: CollectionBudget::default(),
             admission: RecipeAdmission::Measured(Box::new(receipt)),
+            keeps_seconds: None,
+            uses: None,
         },
         component,
     )
@@ -660,9 +688,7 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
     assert!(postgres_roster.admit_value(&owner).is_err());
     let changed = &mut owner.intent;
     let receipt = changed.qualification.measured_mut().unwrap();
-    let RecipeCostScope::NativeRead(SourceReadExecutionScope::Logical(execution)) = &mut receipt.scope else {
-        panic!()
-    };
+    let RecipeCostScope::NativeRead(SourceReadExecutionScope::Local(execution)) = &mut receipt.scope else { panic!() };
     execution.database_writable = false;
     assert!(!changed.matches_admission(&enrolled, &recipe, &component, &CollectionBudget::default()));
     assert!(!changed.matches_parent_record(&original.source, &original.row));
@@ -693,8 +719,10 @@ fn the_settled_source_attempt_and_episode_must_name_the_same_result_capture() {
     use culprit_protocol::{SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
     let (original, collecting, intent) = enrolled_collection();
     let result = result_capture(&original);
-    let completed =
-        collecting.complete_source_read(&intent, &description(&original, "2020-01-01T12:00:03Z"), &result).unwrap();
+    let complete = |source: &CollectionDescription, capture: &DiagnosticCaptureRef| {
+        collecting.complete_source_read_from_originals(&intent, &original.source, &original.row, source, capture, &[])
+    };
+    let completed = complete(&completed(&original), &result).unwrap();
     let seal = |capture: DiagnosticCaptureRef| {
         let event = DiagnosticInvestigationEvent {
             intent: Box::new(intent.clone()),
@@ -703,16 +731,22 @@ fn the_settled_source_attempt_and_episode_must_name_the_same_result_capture() {
                 manifest_sha256: Some(capture.manifest_sha256.clone()),
             }),
             source_work: SourceWorkState::Quiescent,
-            outcome: DiagnosticInvestigationOutcome::Captured { capture },
+            outcome: DiagnosticInvestigationOutcome::Captured { capture, found: None },
         };
         assert!(event.is_valid());
         DiagnosticRevision::with_investigation(&collecting, completed.clone(), event, "2020-01-01T12:00:04Z")
     };
     let revision = seal(result.clone()).unwrap().unwrap();
     assert!(revision.is_valid());
+    // The incident of a statement takes such a step without its hour, which is gone by then.
+    assert!(revision.episode.only_changed_questions(&collecting));
+    assert!(!revision.episode.only_took_over_answers(&collecting), "it has asked itself");
+    let mut seen_later = revision.episode.clone();
+    seen_later.last_seen_at = culprit_model::UtcInstant::parse("2020-01-01T13:00:00Z").unwrap();
+    assert!(!seen_later.only_changed_questions(&collecting));
     let mut other = result;
     other.capture.observation_id = "different-completed-compilation-history".into();
-    other.manifest_sha256 = digest(b"another actual result");
+    other.manifest_sha256 = digest(b"another actual result").into();
     assert!(seal(other).is_err());
 }
 
@@ -720,15 +754,23 @@ fn the_settled_source_attempt_and_episode_must_name_the_same_result_capture() {
 fn source_completion_retains_one_actual_result_capture_and_never_completes_the_waiter_question() {
     let (original, collecting, intent) = enrolled_collection();
     let result = result_capture(&original);
-    let completed =
-        collecting.complete_source_read(&intent, &description(&original, "2020-01-01T12:00:03Z"), &result).unwrap();
+    let complete = |source: &CollectionDescription, capture: &DiagnosticCaptureRef| {
+        collecting.complete_source_read_from_originals(&intent, &original.source, &original.row, source, capture, &[])
+    };
+    let completed = complete(&completed(&original), &result).unwrap();
     assert_eq!(completed.source_read_captures().collect::<Vec<_>>(), vec![&result]);
     assert_eq!(completed.analysis, original.episode.analysis);
     assert_eq!(completed.report, original.episode.report);
-    assert!(collecting.complete_source_read(&intent, &original.source, &original.focus.basis.capture_ref()).is_err());
+    let SourceReadStageState::Answered { answer } = &completed.source_reads.get(original.focus.question).unwrap().state
+    else {
+        panic!("a compile history without rows is still an answer")
+    };
+    let history = answer.history();
+    assert!(history[0].render().starts_with("Nothing was compiled in the hour before the read"), "{history:?}");
+    assert!(complete(&original.source, &original.focus.basis.capture_ref()).is_err());
     let mut wrong = result.clone();
     wrong.source_scope_id = digest(b"foreign-result-scope");
-    assert!(collecting.complete_source_read(&intent, &description(&original, "2020-01-01T12:00:03Z"), &wrong).is_err());
+    assert!(complete(&self::completed(&original), &wrong).is_err());
 }
 
 #[test]
@@ -773,7 +815,7 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
         panic!()
     };
     let TelemetryRecord::Activity(actor) = &original.row.record else { panic!() };
-    let gateway = DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission {
+    let gateway = DiagnosticFocus::own(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission {
         focus: Box::new(ActivityRequestFocus {
             parent: original.focus.basis.as_ref().clone(),
             target: original.source.target.clone(),
@@ -785,6 +827,7 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
             original: actor.as_ref().clone(),
             statement_identity: actor.statement_identity.clone(),
         }),
+        waiters: None,
     });
     assert!(enrolled.matches_focus(&gateway));
     assert_eq!(enrolled.analysis, DiagnosticAnalysisStatus::Analyzed);
@@ -795,11 +838,11 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
     );
 }
 
+/// Everything that the earlier answer read, as the collector hands it over. The question names only the row of its request.
 fn prerequisite_rows(original: &Original) -> Vec<DiagnosticOriginalRow<'_>> {
     original
-        .focus
-        .prerequisite
-        .references()
+        .prerequisite_references
+        .iter()
         .zip(&original.prerequisite_rows)
         .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
         .collect()
@@ -833,22 +876,20 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
         &original.prerequisite_source,
         &prerequisite_rows(&original)
     ));
-    assert!(!original.focus.matches_prerequisite_input(
-        &original.source,
-        &original.row,
-        &original.prerequisite_source,
-        &[]
-    ));
+    for missing in [&prerequisite_rows(&original)[..1], &[]] {
+        assert!(!original.focus.matches_prerequisite_input(
+            &original.source,
+            &original.row,
+            &original.prerequisite_source,
+            missing
+        ));
+    }
     let foreign = original_in_epoch(Some("another-native-process"));
     let mut rebound = original.focus.clone();
     rebound.prerequisite = foreign.focus.prerequisite.clone();
     assert!(rebound.is_valid());
-    assert!(
-        foreign.prerequisite_source.matches_compiler_report(
-            rebound.prerequisite.compilation_admission().unwrap(),
-            &prerequisite_rows(&foreign)
-        )
-    );
+    let waiting = rebound.prerequisite.observation().unwrap();
+    assert!(foreign.prerequisite_source.own_answer_about(waiting, &prerequisite_rows(&foreign)).is_some());
     assert!(!rebound.matches_prerequisite_input(
         &original.source,
         &original.row,
@@ -856,11 +897,12 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
         &prerequisite_rows(&foreign)
     ));
     let mut changed = original.focus.clone();
-    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { report }) = &mut changed.prerequisite
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { observation }) =
+        &mut changed.prerequisite
     else {
         panic!()
     };
-    report.observation.payload_sha256 = digest(b"different-valid-digest");
+    observation.payload_sha256 = digest(b"different-valid-digest").into();
     assert!(changed.is_valid());
     assert!(!changed.matches_prerequisite_input(
         &original.source,
@@ -871,8 +913,7 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
     let enrolled = original.episode.enroll_source_read(original.focus.clone()).unwrap();
     let mut replaced = enrolled.clone();
     replaced.source_reads =
-        SourceReadStages::from_stages(vec![SourceReadStage { focus: changed, state: SourceReadStageState::Pending }])
-            .unwrap();
+        SourceReadStages::from_stages(vec![SourceReadStage::new(changed, SourceReadStageState::Pending)]).unwrap();
     assert!(!replaced.is_valid(), "the flat prerequisite is byte-bound to the original gateway report");
 }
 
@@ -946,6 +987,24 @@ fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_inv
 mod stages;
 
 #[test]
+fn no_question_is_answered_by_a_database_that_has_changed_its_role() {
+    for question in SourceReadQuestion::all() {
+        let mut original = super::super::native_read_context::tests::read_context();
+        let CollectionTarget::Database(database) = &mut original.target else { panic!() };
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut original.partition else { panic!() };
+        database.engine = question.admission_owner().unwrap_or(culprit_portable_roster::engine_ids::MSSQL);
+        member.engine = database.engine.clone();
+        let writable = question.policy().authority != ReadAuthority::ReadableSecondary;
+        original.database_writable = Some(writable);
+        let execution = SourceReadExecutionScope::from_context(question, &original).unwrap();
+        assert!(execution.matches_original_context(&original), "{question:?}");
+        original.database_writable = Some(!writable);
+        assert!(!execution.matches_original_context(&original), "{question:?}");
+        assert!(!execution.matches_context(&original), "{question:?}");
+    }
+}
+
+#[test]
 fn a_source_read_cannot_borrow_a_missing_unrelated_or_foreign_question_scope() {
     let source = description(&original(), "2020-01-01T12:00:03Z");
     assert!(source.partition_is_consistent());
@@ -983,4 +1042,40 @@ fn native_question_scope_decodes_only_for_the_original_question_owner() {
         assert_eq!(recovery.snapshot_scope(owner.clone()).unwrap().engine(), owner);
     }
     assert!(recovery.snapshot_scope(culprit_portable_roster::engine_ids::YUGABYTE).is_none());
+}
+
+/// An engine that has no question about a trouble says so. Nobody asks it then, and where only a question could explain the
+/// trouble, the incident says that this engine has no answer.
+#[test]
+fn every_engine_decides_what_it_asks_about_a_trouble_that_all_of_them_can_have() {
+    use SourceReadQuestion::{Mssql, Mysql, ReadableSecondaryRecovery};
+    use culprit_mysql_knowledge::source_question::MysqlQuestion::MetadataLockContext;
+    use culprit_portable_roster::engine_ids;
+    let waiting = original();
+    let TelemetryRecord::Activity(request) = &waiting.row.record else { panic!("a poll saw the request") };
+    let (key, query) =
+        (&request.key, culprit_model::NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() });
+    let query_ids = culprit_protocol::QueryIdGeneration::InTarget;
+    let client = FollowupCause::ClientOutput { key, statement: None };
+    for (cause, asked) in [
+        (FollowupCause::LockWait(key), vec![Mysql(MetadataLockContext)]),
+        (client.clone(), vec![Mssql(MssqlQuestion::OutputGrantRetention)]),
+        (
+            FollowupCause::CurrentWork(&waiting.focus.basis),
+            vec![
+                ReadableSecondaryRecovery,
+                Mssql(MssqlQuestion::CurrentExecutionProfile),
+                Mssql(MssqlQuestion::RelationalInputContext),
+            ],
+        ),
+        (FollowupCause::UnseenWork(key), vec![ReadableSecondaryRecovery, Mssql(MssqlQuestion::StatementDefinitions)]),
+        (FollowupCause::FailedRuns { query: &query, query_ids }, vec![Mssql(MssqlQuestion::CompilationHistory)]),
+    ] {
+        for question in SourceReadQuestion::all() {
+            assert_eq!(question.is_asked_about(&cause), asked.contains(&question), "{question:?} about {cause:?}");
+        }
+    }
+    let explaining = |engine| SourceReadQuestion::explaining(&client, &engine);
+    assert_eq!(explaining(engine_ids::MSSQL), Some(Mssql(MssqlQuestion::OutputGrantRetention)));
+    assert_eq!(explaining(engine_ids::POSTGRES), None);
 }

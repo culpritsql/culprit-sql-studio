@@ -3,4 +3,8 @@ import type { MetadataQueueCascade } from "./MetadataQueueCascade";
 import type { MetadataQueueIssue } from "./MetadataQueueIssue";
 import type { MetadataQueueStatus } from "./MetadataQueueStatus";
 
-export type MetadataQueueEvidence<Resource, Candidate> = { status: MetadataQueueStatus, candidates: Array<Candidate>, cascades: Array<MetadataQueueCascade<Resource>>, issues: Array<MetadataQueueIssue>, };
+export type MetadataQueueEvidence<Resource> = { status: MetadataQueueStatus, 
+/**
+ * Who may stand in the queue, from an engine that lists its locks and doesn't say who waits for whom.
+ */
+candidates: Array<Resource>, cascades: Array<MetadataQueueCascade<Resource>>, issues: Array<MetadataQueueIssue>, };

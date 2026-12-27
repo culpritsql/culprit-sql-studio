@@ -279,7 +279,9 @@ pub fn lex_with_spans<'a>(
             _ if c < 0x20 || c == 0x7f || (c >= 0x80 && text[i..].chars().next().is_some_and(invisible)) => {
                 return Err(LexError::UnusualWhitespace);
             }
-            _ if is_word_start(c) && (c != b'@' || grammar.statement_word_extra_continue.contains(&c)) => {
+            _ if (is_word_start(c) || grammar.begins_with_a_hash_name(&text[i..]))
+                && (!matches!(c, b'@' | b'#') || grammar.statement_word_extra_continue.contains(&c)) =>
+            {
                 let start = i;
                 while i < bytes.len()
                     && is_word_part(bytes[i])
@@ -328,3 +330,6 @@ pub fn lex_with_spans<'a>(
 pub fn line_end(bytes: &[u8], from: usize) -> usize {
     bytes[from..].iter().position(|b| matches!(b, b'\n' | b'\r')).map_or(bytes.len(), |p| from + p + 1)
 }
+
+#[cfg(test)]
+mod tests;

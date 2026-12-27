@@ -19,6 +19,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         PostgresCheck::ParallelWorkerShortfall,
         Category::Queries,
+        culprit_check_kit::who::WORKERS,
         &[Requirement::Query(QueryMeasure::ParallelWorkers)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.worker_shortfall.info.title"),

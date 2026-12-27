@@ -6,6 +6,8 @@ mod contention;
 #[cfg(test)]
 mod ending_request;
 pub(crate) mod fixture;
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub(crate) mod late_text;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod output_retention;
 #[cfg(feature = "native-test-support")]

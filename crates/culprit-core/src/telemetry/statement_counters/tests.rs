@@ -235,6 +235,8 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
     };
     let capture = CaptureIdentity { observation_id: "native-counter-capture".into(), revision: None };
     let original = TelemetryRecord::Operational(input.observations[0].clone());
+    let listed = SourceObservation::listed_statements(&source, original.operational().unwrap()).unwrap();
+    assert_eq!(listed.iter().map(|point| point.key()).collect::<Vec<_>>(), [input.observations[0].key.as_str()]);
     assert!(
         ExportedRecord::new_in(
             &source,
@@ -271,6 +273,7 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
         assert!(point.is_valid());
         assert!(!SourceObservation::accepts_statement_counter(&source, point));
         assert!(!SourceObservation::accepts_statement_counter(&staged, point));
+        assert!(SourceObservation::listed_statements(&source, &*row).is_none());
         assert!(
             ExportedRecord::new_in(
                 &source,

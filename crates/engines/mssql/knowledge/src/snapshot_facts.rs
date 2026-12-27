@@ -7,6 +7,9 @@ use crate::{
     suspect_pages::SuspectPagesRead,
     workload_advice::TuningAdvice,
 };
+use culprit_model::{
+    BaselinePurpose, BaselineReference, DatabaseIdentity, Result, ServerInfo, own_facts::DescribesScan,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -42,11 +45,25 @@ pub struct MssqlSnapshotFacts {
 }
 
 impl MssqlSnapshotFacts {
-    pub fn validate(
-        &self,
-        server: &culprit_model::ServerInfo,
-        identity: Option<&culprit_model::DatabaseIdentity>,
-    ) -> culprit_model::Result<()> {
+    /// The earlier scans that this one is compared with, and for what.
+    pub fn baseline_references(&self) -> Vec<BaselineReference> {
+        let escalations = self.escalations_before.as_ref().map(|before| {
+            BaselineReference::new(BaselinePurpose::Escalations, &before.taken_at, before.reference.as_ref())
+        });
+        let compilations = self
+            .compilations_before
+            .as_ref()
+            .and_then(|before| before.reference.as_ref())
+            .map(|scan| BaselineReference::new(BaselinePurpose::Compilation, &scan.taken_at, Some(scan)));
+        let contention = self.contention_before.as_ref().map(|before| {
+            BaselineReference::new(BaselinePurpose::Contention, &before.taken_at, before.reference.as_ref())
+        });
+        escalations.into_iter().chain(compilations).chain(contention).collect()
+    }
+}
+
+impl DescribesScan for MssqlSnapshotFacts {
+    fn validate(&self, server: &ServerInfo, identity: Option<&DatabaseIdentity>) -> Result<()> {
         match &self.suspect_pages {
             Some(read) => crate::suspect_pages::validate_scan_read(server, identity, read),
             None => Ok(()),

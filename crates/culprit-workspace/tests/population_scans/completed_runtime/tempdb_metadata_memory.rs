@@ -13,7 +13,7 @@ use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 
 fn assert_original(report: &Report, source: &CollectionDescription) {
     let read =
-        culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::TempdbMetadataMemory).unwrap();
+        culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::TempdbMetadataMemory).unwrap();
     assert!(read.is_valid() && read.read_complete);
     assert_eq!(&read.description, source);
     assert_eq!(read.captured_references().unwrap().len(), read.observations.len());
@@ -27,8 +27,8 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(view.header.observed_rows, Some(rows));
     assert_eq!(view.value("feature_observed_at").unwrap().shown(), "2020-01-01T12:00:00.2Z");
     assert_ne!(context.observed_from, report.snapshot.taken_at);
-    let retained = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
-    assert_eq!(culprit_core::facts::mssql::saved_section(retained, LabelledSection::TempdbMetadataMemory), Some(read));
+    let retained = report.evidence.as_ref().unwrap().collected.as_deref().unwrap();
+    assert_eq!(culprit_mssql::facts::scan::saved_section(retained, LabelledSection::TempdbMetadataMemory), Some(read));
 }
 
 #[tokio::test]
@@ -42,21 +42,11 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
         batch.populations.clear();
         batch.catalog = None;
         let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-        let original = captured.read(ScanAttachment::section(LabelledSection::TempdbMetadataMemory)).await;
+        let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
         let LocalCapturedAnalysis::Snapshot(view) = original.analysis() else { panic!("expected metadata report") };
-        let expected = match view.report() {
-            culprit_workspace::LocalSnapshotReport::Mssql(
-                culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
-                    section: LabelledSection::TempdbMetadataMemory,
-                    report: view,
-                },
-            ) => view.clone(),
-            _ => panic!(),
-        };
-        let report =
-            attach(&workspace, "shop", ScanAttachment::section(LabelledSection::TempdbMetadataMemory), original)
-                .await
-                .unwrap();
+        let culprit_workspace::LocalSnapshotReport::Engine(view) = view.report() else { panic!("metadata report") };
+        let expected = crate::capture_fixtures::own_reports::labels(view).clone();
+        let report = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap();
         assert_original(&report, &source);
         assert!(report.snapshot.identity.is_none());
         assert_eq!(report.sections.section("tempdb_metadata_memory").unwrap().body, expected.body);
@@ -74,27 +64,19 @@ async fn wrong_connection_or_selected_report_kind_refuses_before_any_native_scan
     let (source, rows) = tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = captured.read(ScanAttachment::section(LabelledSection::TempdbMetadataMemory)).await;
-    assert_mssql_capture_cannot_move(
-        &workspace,
-        ScanAttachment::section(LabelledSection::TempdbMetadataMemory),
-        original,
-    )
-    .await;
+    let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
+    assert_mssql_capture_cannot_move(&workspace, ScanAttachment::TEMPDB_METADATA_MEMORY, original).await;
     let (source, rows) = crate::capture_fixtures::performance_counters::performance_counter_evidence(
         crate::capture_fixtures::performance_counters::PerformanceCounterCase::Exact,
     );
     let wrong = captured.next(source, rows).await;
     let original = wrong.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
     assert_eq!(
-        attach(&workspace, "shop", ScanAttachment::section(LabelledSection::TempdbMetadataMemory), original)
-            .await
-            .unwrap_err()
-            .detail,
+        attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap_err().detail,
         Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
     );
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }
 
 #[tokio::test]
@@ -118,7 +100,7 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
                 .into_operational_read()
                 .unwrap()
                 .into_read();
-            culprit_core::facts::mssql::set_saved_section(
+            culprit_mssql::facts::scan::set_saved_section(
                 &mut batch.requested,
                 LabelledSection::TempdbMetadataMemory,
                 Some(Box::new(read)),
@@ -127,11 +109,8 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
         }
         let (_home, workspace, state) =
             captured.workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
-        let original = captured.read(ScanAttachment::section(LabelledSection::TempdbMetadataMemory)).await;
-        let error =
-            attach(&workspace, "shop", ScanAttachment::section(LabelledSection::TempdbMetadataMemory), original)
-                .await
-                .unwrap_err();
+        let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
+        let error = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap_err();
         if conflict {
             assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         } else {
@@ -139,7 +118,7 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
         }
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 
@@ -148,16 +127,14 @@ async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     let (source, rows) = tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = captured.read(ScanAttachment::section(LabelledSection::TempdbMetadataMemory)).await;
-    let report = attach(&workspace, "shop", ScanAttachment::section(LabelledSection::TempdbMetadataMemory), original)
-        .await
-        .unwrap();
+    let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
+    let report = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap();
     let shared = shared_replay(&workspace, &report);
     let section = |report: &Report| serde_json::to_value(report.sections.section("tempdb_metadata_memory")).unwrap();
     assert!(section(&report).is_object());
     assert_eq!(section(&shared), section(&report));
     let read = |report: &Report| {
-        culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::TempdbMetadataMemory).cloned()
+        culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::TempdbMetadataMemory).cloned()
     };
     assert_eq!(read(&shared), read(&report));
 }

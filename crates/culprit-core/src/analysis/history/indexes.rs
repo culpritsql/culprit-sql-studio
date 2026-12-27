@@ -28,12 +28,15 @@ pub fn date_new_indexes(
 ) -> Result<Vec<BaselineReference>> {
     let server = ResolvedServer::open(&snapshot.server, engine)?;
     let Some(now) = epoch(&snapshot.taken_at) else { return Ok(Vec::new()) };
-    let Some(EventHistory { events, mut inputs }) = history.index_events(snapshot, now - HISTORY_SECONDS, now)? else {
+    let Some(EventHistory { events, mut inputs, unread_until }) =
+        history.index_events(snapshot, now - HISTORY_SECONDS, now)?
+    else {
         // Without the timeline every index may have come since the scan before.
         snapshot.indexes.iter_mut().for_each(|index| index.base.created_at_latest = Some(snapshot.taken_at.clone()));
         return Ok(Vec::new());
     };
     let gaps = look_into_gaps(history, snapshot, events.iter().chain(current), engine, &mut inputs);
+    let unlisted_until = ages::later(gaps.unlisted_until, unread_until.as_deref());
     let known: Vec<_> = events.iter().chain(current).chain(&gaps.changes).map(index_event).collect();
     let first = history
         .scans()
@@ -59,7 +62,7 @@ pub fn date_new_indexes(
             &index.name,
             &known,
             first_scan,
-            gaps.unlisted_until.as_deref(),
+            unlisted_until.as_deref(),
             index.counters_since.take(),
             observed_since.as_deref(),
         );

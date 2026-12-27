@@ -28,10 +28,10 @@ fn component_attachment_requires_exactly_one_explicit_original_and_a_local_outbo
     ])
     .unwrap();
     assert_eq!(
-        parsed.captured.original().unwrap().unwrap().attachment.analysis(),
-        ScanAttachment::section(LabelledSection::HyperscaleLogComponents).analysis()
+        parsed.captured.original().unwrap().attachment.analysis(),
+        ScanAttachment::HYPERSCALE_LOG_COMPONENTS.analysis()
     );
-    assert_eq!(parsed.captured.original().unwrap().unwrap().observation_id, "original");
+    assert_eq!(parsed.captured.original().unwrap().observation_id, "original");
     assert!(!parsed.snapshot_options().collect_shared_resources);
     assert_eq!(parsed.snapshot_options().window_in_minutes(), 360);
 }
@@ -54,7 +54,7 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
     let report = observed_scan(&workspace, &parsed).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let read =
-        culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents).unwrap();
+        culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents).unwrap();
     assert_eq!(read.description, source);
     assert_eq!(read.origin.capture.capture, fixture.manifest.capture);
     assert_eq!(read.captured_references().unwrap().len(), 2);
@@ -81,7 +81,7 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
     .unwrap();
     let reopened = offline.reports().analyze_file(&path).unwrap();
     assert_eq!(
-        culprit_core::facts::mssql::saved_section(&reopened.snapshot, LabelledSection::HyperscaleLogComponents),
+        culprit_mssql::facts::scan::saved_section(&reopened.snapshot, LabelledSection::HyperscaleLogComponents),
         Some(read)
     );
     assert_eq!(
@@ -104,7 +104,7 @@ async fn cancelled_component_read_never_dispatches_the_native_scan() {
     .unwrap();
     let selection = CapturedOriginal {
         observation_id: &fixture.manifest.capture.observation_id,
-        attachment: ScanAttachment::section(LabelledSection::HyperscaleLogComponents),
+        attachment: ScanAttachment::HYPERSCALE_LOG_COMPONENTS,
     };
     let cancellation = CancellationToken::new();
     cancellation.cancel();

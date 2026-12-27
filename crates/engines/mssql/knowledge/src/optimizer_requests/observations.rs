@@ -1,15 +1,10 @@
 //! Automatic tuning and optimizer requests consume one admitted catalog and the
 //! original statement positions. A foreign plan is distinct from an absent plan.
+use super::workload::RequestWorkload;
 use crate::{catalog::indexes::MssqlIndexedViewCatalog, workload_advice::TuningAdvice};
-use culprit_check_kit::{
-    Contributed, Scan,
-    index_remedy::IndexCatalog,
-    statement_handle::{check_query_plan_view, verify_plan_rows},
-};
+use culprit_check_kit::{Contributed, Scan, index_remedy::IndexCatalog};
 use culprit_model::{
-    CheckPlans, EngineOwners, EngineRefusal, Result, SectionProvenance, SnapshotBase,
-    catalog::MissingIndex,
-    plan::{NativePlanFacts, PlanWire, PortablePlan},
+    EngineOwners, EngineRefusal, Result, SectionProvenance, SnapshotBase, catalog::MissingIndex, plan::PortablePlan,
     workload::QueryStat,
 };
 use std::sync::Arc;
@@ -43,16 +38,15 @@ pub struct OptimizerInputs<'a> {
 }
 
 impl<'a> OptimizerInputs<'a> {
-    pub fn bind<F: NativePlanFacts, C, V, W>(
-        catalog: impl IndexCatalog<'a> + 'a,
+    /// `plans` lends the admitted plan of each statement, only when a request or a recommendation needs one.
+    pub fn bind(
+        catalog: Box<dyn IndexCatalog<'a> + 'a>,
         origin: SectionProvenance,
         indexed_views: Option<&'a MssqlIndexedViewCatalog>,
         tuning: Option<&'a TuningAdvice>,
-        originals: &'a [QueryStat<PlanWire<F>, C, V, W>],
-        admission: CheckPlans<'_>,
+        plans: impl FnOnce() -> Result<Vec<Option<&'a PortablePlan>>>,
     ) -> Result<Arc<Self>> {
         let base = catalog.base();
-        verify_plan_rows(base, originals)?;
         let recorded = RecordedAdvice { tuning, indexed_views };
         let requests: Vec<_> = base
             .fields()
@@ -64,18 +58,13 @@ impl<'a> OptimizerInputs<'a> {
         let plans = if candidates.is_empty() && tuning.is_none() {
             Vec::new()
         } else {
-            originals
-                .iter()
-                .map(|original| check_query_plan_view(original, Some(admission)).map(|view| view.wire().portable()))
-                .collect()
+            let plans = plans()?;
+            if plans.len() != base.queries().len() {
+                return Err(EngineRefusal::InvalidSource.into());
+            }
+            plans
         };
-        Ok(Arc::new(Self {
-            catalog: Box::new(catalog),
-            requests,
-            candidates,
-            plans,
-            native: Contributed::new(origin, recorded),
-        }))
+        Ok(Arc::new(Self { catalog, requests, candidates, plans, native: Contributed::new(origin, recorded) }))
     }
 
     pub(crate) fn recorded(&self, scan: &Scan<'_>) -> Result<&RecordedAdvice<'a>> {
@@ -83,6 +72,14 @@ impl<'a> OptimizerInputs<'a> {
             return Err(EngineRefusal::InvalidSource.into());
         }
         scan.contribution(&self.native)
+    }
+
+    /// The statements that ask for each candidate, by their own hash or by a hint in their admitted plan.
+    pub(crate) fn asking(&self) -> RequestWorkload<'a, QueryStat> {
+        let base = self.catalog.base();
+        RequestWorkload::observe(&base.fields().server.database, base.queries(), |position, _| {
+            Some(self.local_plan(position)?.index_hints.as_slice())
+        })
     }
 
     pub(crate) fn plan(&self, position: usize) -> Option<&'a PortablePlan> {

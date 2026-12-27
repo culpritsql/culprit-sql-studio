@@ -6,10 +6,9 @@ import type { EngineFact } from "./EngineFact";
 import type { NativeDataset } from "./NativeDataset";
 import type { NativeLockEvidence } from "./NativeLockEvidence";
 import type { SessionNativeContext } from "./SessionNativeContext";
-import type { SharedResourceReadScope } from "./SharedResourceReadScope";
 import type { SourceReadExecutionScope } from "./SourceReadExecutionScope";
 import type { SourceReadFocus } from "./SourceReadFocus";
 import type { CollectionRequest } from "./protocol/CollectionRequest";
 import type { OutboxEntryFields } from "./protocol/OutboxEntryFields";
 
-export type OutboxEntry = OutboxEntryFields<CollectionRequest<CollectionSelection<NativeDataset, ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>, EngineFact, SourceReadFocus, SourceReadExecutionScope<SharedResourceReadScope>>>>;
+export type OutboxEntry = OutboxEntryFields<CollectionRequest<CollectionSelection<NativeDataset, ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>, EngineFact, SourceReadFocus, SourceReadExecutionScope>>>;

@@ -123,6 +123,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
         SharedCheck::PlanWarnings,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::CapturedPlans)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.plan_warnings.info.title"),

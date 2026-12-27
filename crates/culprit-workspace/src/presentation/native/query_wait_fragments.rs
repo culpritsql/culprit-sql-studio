@@ -1,7 +1,5 @@
 //! Concise native fragment output reuses the canonical report and the shared bounded text formatter.
-use super::{
-    SourceQualification, Summary, append_remaining_limitations, native_metrics, native_work_summary, statement,
-};
+use super::{SourceQualification, Summary, append_remaining_limitations, metric_lines, native_work_summary, statement};
 use culprit_core::query_wait_report::QueryWaitFragmentReport;
 use culprit_model::t;
 pub fn query_wait_fragments(report: &QueryWaitFragmentReport) -> String {
@@ -15,7 +13,7 @@ pub fn query_wait_fragments(report: &QueryWaitFragmentReport) -> String {
                 category = statement::preview(entry.category_description.as_deref().unwrap_or(&entry.category)),
                 outcome = statement::preview(entry.outcome_description.as_deref().unwrap_or(&unknown))
             );
-            (label, native_metrics(&entry.metrics).collect::<Vec<_>>())
+            (label, metric_lines(&entry.metrics).collect::<Vec<_>>())
         })
         .collect::<Vec<_>>();
     let mut text = native_work_summary(

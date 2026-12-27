@@ -1,6 +1,6 @@
 use super::fields::{native_big_id, signed_integer};
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
+use crate::row::{invalid_data, optional_text, text};
 use culprit_model::Result;
 use culprit_model::time::canonical_time;
 
@@ -24,11 +24,11 @@ pub struct HeaderRecord {
 impl HeaderRecord {
     pub fn decode(row: &NativeRow) -> Result<Self> {
         Ok(Self {
-            ordinal: crate::row::narrow::<usize>(integer(row, "ordinal")?)?,
+            ordinal: crate::row::code::<usize>(row, "ordinal")?,
             address: PageAddress {
-                database: crate::row::narrow::<u32>(integer(row, "target_database_id")?)?,
-                file: crate::row::narrow::<u32>(integer(row, "target_file_id")?)?,
-                page: crate::row::narrow::<u32>(integer(row, "target_page_id")?)?,
+                database: crate::row::code::<u32>(row, "target_database_id")?,
+                file: crate::row::code::<u32>(row, "target_file_id")?,
+                page: crate::row::code::<u32>(row, "target_page_id")?,
             },
             observed_at: canonical_time(&text(row, "observed_at")?)?,
             header: super::fields::Header::decode(row)?,
@@ -95,7 +95,7 @@ impl Catalog {
             index_name: optional_text(row, "index_name")?,
             index_type: signed_integer(row, "index_type")?,
             partition_id: native_big_id(row, "catalog_partition_id")?,
-            partition_number: optional_integer(row, "catalog_partition_number")?.map(crate::row::narrow).transpose()?,
+            partition_number: crate::row::optional_code(row, "catalog_partition_number")?,
             hobt_id: native_big_id(row, "catalog_hobt_id")?,
         })
     }

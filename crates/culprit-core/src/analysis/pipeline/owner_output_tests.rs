@@ -1,12 +1,12 @@
 use super::{Arc, Check, Finding, Pipeline, Refine, Report};
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::CheckEngines;
-use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::finding::{Category, CheckInfo, OriginalRow};
+use culprit_model::json_changes::json_changes;
 use culprit_model::{
     CaptureIdentity,
     engine_access::{CheckPlans, EngineAccess},
 };
-use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, StatementGrantReference};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct FixedFinding(Finding);
@@ -22,6 +22,10 @@ fn fixture_id() -> culprit_model::CheckId {
 }
 
 impl Check for FixedFinding {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
         engines.restrict(CheckInfo {
             id: fixture_id(),
@@ -38,10 +42,10 @@ impl Check for FixedFinding {
     }
 }
 
-struct InsertGrant(StatementGrantReference);
-impl Refine for InsertGrant {
+struct InsertRow(Box<OriginalRow>);
+impl Refine for InsertRow {
     fn name(&self) -> &str {
-        "insert native grant"
+        "insert the row of another engine"
     }
 
     fn refine_traced_in(
@@ -51,7 +55,7 @@ impl Refine for InsertGrant {
         _: culprit_model::engine_access::EngineAccess,
         _: culprit_model::CheckEngines<'_>,
     ) -> Vec<culprit_model::refinement::RefinementDecision> {
-        findings[0].facts.statement_grant = Some(self.0.clone());
+        findings[0].facts.original_row = Some(self.0.clone());
         Vec::new()
     }
 }
@@ -74,20 +78,15 @@ impl Refine for Observe {
     }
 }
 
-fn grant_reference() -> StatementGrantReference {
-    StatementGrantReference {
-        snapshot_key: "archived-grants".into(),
-        observation_key: "statement-grant".into(),
+fn row_of_sql_server() -> Box<OriginalRow> {
+    Box::new(OriginalRow {
+        engine: culprit_portable_roster::engine_ids::MSSQL,
+        source: culprit_model::SourceId::from_static("cached rows"),
         capture: CaptureIdentity { observation_id: "native-capture".into(), revision: None },
-        identity: CachedStatementIdentity {
-            plan_handle: "0102".into(),
-            sql_handle: "0304".into(),
-            statement_start_bytes: 0,
-            statement_end_bytes: -1,
-            created_without_offset: "2026-01-01T00:00:00".into(),
-            plan_generation: "1".into(),
-        },
-    }
+        named_by: [("handle".into(), "0102".into())].into(),
+        snapshot_key: "read-key".into(),
+        observation_key: "row-key".into(),
+    })
 }
 
 #[test]
@@ -144,6 +143,7 @@ fn portable_check_output_requires_its_declaration_even_when_the_last_row_is_wron
         declaration: CheckDecl::new(
             FixtureCheck::Fixture,
             Category::Queries,
+            culprit_check_kit::who::MEASURED_STATEMENT,
             &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
             || CheckText { title: "Test".into(), description: "Test".into() },
         ),
@@ -187,9 +187,9 @@ fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
         let mut pipeline = Pipeline::builtin().without_checks();
         let mut finding = report.findings[0].clone();
         if from_check {
-            finding.facts.statement_grant = Some(grant_reference());
+            finding.facts.original_row = Some(row_of_sql_server());
         } else {
-            pipeline = pipeline.with_refine(Arc::new(InsertGrant(grant_reference())));
+            pipeline = pipeline.with_refine(Arc::new(InsertRow(row_of_sql_server())));
         }
         let pipeline = pipeline
             .with_check_in(Arc::new(FixedFinding(finding)), engines)
@@ -202,14 +202,20 @@ fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
 
 #[test]
 fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engines() {
-    let report: Report = serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
+    const SAVED: &str = include_str!("../../../../../fixtures/pg-demo.report.json");
+    let report: Report = serde_json::from_str(SAVED).unwrap();
     let input = report.analysis_input();
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&input.server.engine).unwrap();
     let pipeline = Pipeline::builtin();
     let mut admitted = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
+    // A new report keeps its input, so that it can be judged again. The demo is saved without this second copy.
+    let evidence = admitted.evidence.take().expect("the input of the replay");
+    assert!(evidence.collected.is_none() && evidence.recorded_changes.is_empty());
+    let [kept, given] = [&*evidence.input, input].map(|snapshot| serde_json::to_value(snapshot).unwrap());
+    assert!(kept == given, "{}", json_changes("input", &given, &kept).join("\n"));
     let revision = option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA"));
-    let analyzer = &mut admitted.provenance.analyzer;
+    let analyzer = &admitted.provenance.analyzer;
     assert_eq!(analyzer.component, "culprit-checks");
     assert_eq!(analyzer.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(analyzer.revision.as_deref(), revision.filter(|value| !value.trim().is_empty()));
@@ -217,9 +223,6 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     let assessment = admitted.summary.workload_assessment.as_ref().expect("assessed workload");
     assert_eq!(assessment.statements.len(), 19);
     assert!(assessment.per_day.is_none(), "a short observation cannot establish daily rates");
-    // Both build fields are checked above. Keep the content digests stable across releases.
-    analyzer.version = Some("test-version".into());
-    analyzer.revision = None;
     // The old joined display key could not distinguish periods inside identifiers.
     // These five accesses must retain catalog spelling, query order and operators on replay.
     assert_eq!(admitted.summary.index_usage.len(), 5);
@@ -236,16 +239,21 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
             [culprit_model::finding::CatalogObjectRef::Table { schema: schema.to_owned(), table: table.to_owned() }]
         );
     }
-    // Pin presentation independently from the storage layout of the advice parts.
+    // The demo's two reports are this replay, as it's saved and as it's presented. The command line made them.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
-    let digests =
-        [serde_json::to_vec(&admitted).unwrap(), presented.into_bytes()].map(|text| culprit_model::plan::digest(&text));
-    assert_eq!(
-        digests,
-        [
-            "90bb6fb94756c686d3047c164ffe94bb40c971bf999fcd6d09b8cc7d8ac62781",
-            "2e3c598bafd2b8a1dcb4508d2c8edadecf0de0fc15cffdd7548ca075efb3a229",
-        ]
-    );
+    for (name, saved, replayed) in [
+        ("pg-demo", SAVED, serde_json::to_string(&admitted).unwrap()),
+        ("demo/pg-demo", include_str!("../../../../../fixtures/demo/pg-demo.report.json"), presented),
+    ] {
+        let [saved, replayed] = [saved, &replayed].map(|text| {
+            let mut report: serde_json::Value = serde_json::from_str(text).unwrap();
+            // The analyzer is checked above. What else the command line writes about a report's origin isn't Core's.
+            let pipeline = report["provenance"]["pipeline"].take();
+            report["provenance"] = pipeline;
+            report
+        });
+        let changes = json_changes(name, &saved, &replayed).join("\n");
+        assert!(saved == replayed, "If this change is wanted, dev/refresh-demo.py records it:\n{changes}");
+    }
 }

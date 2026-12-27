@@ -34,7 +34,7 @@ fn one_bounded_default_database_session_point_retains_no_native_request_or_plan_
         assert!(!sql.contains("TIME AS") && !sql.contains("TIME_MS") && !sql.contains("performance_schema"));
         assert_eq!(parameters.len(), 3);
         assert_eq!(*limit, 2);
-        assert!(io.explains.is_empty());
+        assert!(io.live_plans().is_empty());
     });
 }
 
@@ -101,7 +101,7 @@ fn malformed_duplicate_and_own_session_points_are_terminal_without_an_alternativ
                 CollectionStop::InvalidPage
             );
             assert_eq!(io.queries.len(), 1);
-            assert!(io.explains.is_empty());
+            assert!(io.live_plans().is_empty());
         }
         let mut io = Read::with(vec![Ok(vec![session_point(&[("observed_at", "2021-01-01T00:00:00Z".into())])])]);
         let capture = read(&mut io, 7, &context, 16 * 1024).await.unwrap();

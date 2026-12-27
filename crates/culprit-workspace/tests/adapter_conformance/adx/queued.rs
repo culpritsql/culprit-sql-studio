@@ -62,12 +62,12 @@ fn dispatcher(origin: &str) -> QueuedDispatcher {
     )
     .unwrap()
 }
-struct Server {
-    origin: String,
+pub(super) struct Server {
+    pub(super) origin: String,
     requests: Arc<StdMutex<Vec<Vec<u8>>>>,
-    join: std::thread::JoinHandle<()>,
+    pub(super) join: std::thread::JoinHandle<()>,
 }
-fn server(replies: Vec<(u16, String)>) -> Server {
+pub(super) fn server(replies: Vec<(u16, String)>) -> Server {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let requests = Arc::new(StdMutex::new(vec![]));

@@ -19,6 +19,11 @@ pub fn monitoring_batch(sql: &str) -> String {
     let template = template_id(sql);
     tag_native_batch(sql, &format!("{OWN_QUERY_MARKER} {MONITORING_QUERY_MARKER} /* culprit:template:{template} */"))
 }
+/// The beginning of a statement that runs from a string. Query Store drops a comment in front of a statement, so the marks
+/// stand behind its first word. The server puts the rest together, so there is no hash of the whole statement.
+pub fn nested_beginning(sql: &str) -> String {
+    culprit_mssql_portable::mark_mssql_statements(sql, &format!("{OWN_QUERY_MARKER} {MONITORING_QUERY_MARKER}"))
+}
 fn tag_native_batch(sql: &str, marker: &str) -> String {
     let marked = culprit_mssql_portable::mark_mssql_statements(sql, marker);
     // Control and metadata commands such as SET, KILL and DBCC need a batch marker even when Query Store does

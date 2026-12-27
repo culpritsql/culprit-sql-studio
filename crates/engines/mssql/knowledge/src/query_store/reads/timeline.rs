@@ -27,11 +27,8 @@ pub async fn collect<R: crate::session::SqlServerSession>(
     window_end: Option<&str>,
     query_ids: &[String],
 ) -> culprit_model::Result<Option<(Timeline, HashMap<String, QueryTrend>)>> {
-    let interval = match reader.series_interval().await {
-        Ok(minutes) => minutes,
-        Err(error) if crate::session::stops_remaining_reads(&error) => return Err(error),
-        Err(_) => 60,
-    };
+    // A bucket that is narrower than an interval would show gaps that nobody measured, so there's no timeline without it.
+    let interval = reader.series_interval().await?;
     let minutes = bucket_minutes(history_hours.min(f64::from(window_minutes) / 60.0), interval);
     let (total_rows, query_rows) = reader.series_rows(window_minutes, minutes, query_ids).await?;
     let mut totals = Vec::new();

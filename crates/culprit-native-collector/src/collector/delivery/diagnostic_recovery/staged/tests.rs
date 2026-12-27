@@ -9,7 +9,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
     let fixture = investigation_fixture();
     let parent = fixture.episode.first.capture_ref();
     let mut description = DiagnosticCaptureDescription {
-        refusal: None,
+        refusals: Default::default(),
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         parent,
         step_id: digest(b"step"),
@@ -24,7 +24,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
     let mut references = ObservationReferences::default();
     let mut seen = BTreeSet::new();
     let mut check = |error: culprit_model::Error, expected| {
-        let rule = error.diagnostic().unwrap().locator().unwrap();
+        let rule = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
     };
@@ -45,12 +45,15 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
         input: description.parent.clone(),
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     };
     part.id = part.expected_id().unwrap();
     references.record(&TelemetryRecord::DiagnosticCheckpoint(part));
     assert!(validate_checkpoint(&references, &description, &source).is_ok());
-    description.parent.manifest_sha256 = digest(b"other parent");
+    description.parent.manifest_sha256 = digest(b"other parent").into();
     check(
         assemble_checkpoint(&references, &description).err().unwrap(),
         "delivery.staged_diagnostics.checkpoint_parent_matches",
@@ -72,11 +75,6 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
             ManifestUse::Recovery,
             "delivery.staged_diagnostics.recovery_manifest_capacity",
             "delivery.staged_diagnostics.recovery_manifest_present",
-        ),
-        (
-            ManifestUse::RecoveryParent,
-            "delivery.staged_diagnostics.recovery_parent_manifest_capacity",
-            "delivery.staged_diagnostics.recovery_parent_manifest_present",
         ),
         (
             ManifestUse::Reference,
@@ -147,14 +145,14 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
         ),
         (|revision| revision.episode.id.clear(), "delivery.staged_diagnostics.original_episode_id_matches"),
         (
-            |revision| revision.episode.first.manifest_sha256.clear(),
+            |revision| revision.episode.first.manifest_sha256 = Default::default(),
             "delivery.staged_diagnostics.original_first_reference_matches",
         ),
         (|revision| revision.episode.scope.source.clear(), "delivery.staged_diagnostics.original_scope_matches"),
         (
             |revision| {
                 let key = revision.episode.signal.activity_key().unwrap().clone();
-                revision.episode.signal = DiagnosticSignal::LockWait { key };
+                revision.episode.signal = DiagnosticSignal::LockWait { key, head: None };
             },
             "delivery.staged_diagnostics.original_signal_matches",
         ),
@@ -175,7 +173,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
 }
 
 fn assert_rule(error: culprit_model::Error, expected: &str) {
-    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()), Some(expected));
+    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()), Some(expected));
 }
 
 #[test]
@@ -232,20 +230,15 @@ fn original_history_cannot_advance_without_a_baseline_or_erase_an_enrolled_read(
 }
 
 #[test]
-fn shared_recovery_requires_its_episode_and_cross_target_references_require_every_owner() {
+fn cross_target_references_require_every_owner() {
     use crate::capture_fixtures::investigations::shared::shared_investigation_fixture;
 
     let fixture = shared_investigation_fixture();
     let (intent, episode) = (&fixture.investigation.intent, &fixture.investigation.episode);
-    assert!(validate_shared_recovery_intent(Some(intent), episode).is_ok());
     let mut other = episode.clone();
     other.id = digest(b"unrelated episode");
-    assert_rule(
-        validate_shared_recovery_intent(Some(intent), &other).err().unwrap(),
-        "delivery.staged_diagnostics.shared_recovery_intent_matches_episode",
-    );
 
-    let reference = intent.focus.parent().key().unwrap();
+    let reference = intent.focus.parent().proof().unwrap();
     let episodes = BTreeSet::from([episode.id.as_str(), other.id.as_str()]);
     let mut authorized = BTreeMap::from([(episode.id.clone(), BTreeSet::from([reference.clone()]))]);
     let remote = &fixture.owner_source.target;
@@ -257,6 +250,28 @@ fn shared_recovery_requires_its_episode_and_cross_target_references_require_ever
     );
     authorized.insert(other.id.clone(), BTreeSet::from([reference.clone()]));
     assert!(validate_reference_target(remote, target, &episodes, &authorized, &reference).is_ok());
+    let mut exchanged = intent.focus.parent().clone();
+    exchanged.payload_sha256 = digest(b"another hidden value").into();
+    assert_eq!(exchanged.key().unwrap(), intent.focus.parent().key().unwrap());
+    let exchanged = exchanged.proof().unwrap();
+    assert!(validate_reference_target(remote, target, &episodes, &authorized, &exchanged).is_err());
+}
+
+#[test]
+fn a_row_that_the_last_diagnosis_was_checked_with_counts_only_with_the_same_content() {
+    let fixture = crate::capture_fixtures::investigations::investigation_fixture();
+    let episode = fixture.episode;
+    let known = RevisionEvidence::episode_links(&episode).unwrap();
+    let known = known.into_iter().filter_map(|link| link.record().cloned()).collect::<Vec<_>>();
+    let accepted = AcceptedIncidents::of([episode.clone()]).unwrap();
+    assert!(!known.is_empty());
+    for row in known {
+        assert!(accepted.knows(&episode.id, &row.proof().unwrap()));
+        let mut exchanged = row.clone();
+        exchanged.payload_sha256 = digest(b"another hidden value").into();
+        assert_eq!(exchanged.key().unwrap(), row.key().unwrap());
+        assert!(!accepted.knows(&episode.id, &exchanged.proof().unwrap()));
+    }
 }
 
 #[tokio::test]
@@ -272,6 +287,9 @@ async fn recovery_proof_validation_returns_the_store_error_before_refusing_the_p
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.first.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![episode],
     };
     let references = ObservationReferences::default();

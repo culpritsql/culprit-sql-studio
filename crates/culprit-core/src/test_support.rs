@@ -1,4 +1,27 @@
-use culprit_model::{Engine, EngineId, Roster};
+use culprit_check_kit::{
+    own_reports::{Refused, ReportContext},
+    preparation::ordered,
+};
+use culprit_checks::{
+    ledger::{Ledger, hours_to_follow},
+    query_family::recorded::TEXT_RULES,
+};
+use culprit_model::{
+    Engine, EngineId, GenericSection, NativeQueryIdentity, Roster, UtcInstant,
+    derived_diagnosis::CollectedQueryPopulation,
+    engine_access::EngineAccess,
+    ledger::UtcHour,
+    workload::{
+        RuntimePopulationMembership,
+        family::{StatementId, WorkExtent},
+        heavy::{HeavyMeasure, HeavyStatement, HeavyWork},
+    },
+};
+use culprit_mssql::{
+    own_reports::{MssqlReport, MssqlReportKind},
+    resources::instance::report::InstanceResourceReport,
+};
+use culprit_protocol::{RecordedHour, runtime_population::NativeRuntimePopulationCatalog};
 
 pub(crate) mod captures;
 
@@ -101,4 +124,144 @@ pub(crate) fn plan_fixture(engine: culprit_model::EngineId) -> culprit_model::pl
         insights: None,
         view: None,
     }
+}
+
+/// Of a source whose statistics have no population dimension.
+pub(crate) fn unpartitioned() -> NativeRuntimePopulationCatalog {
+    NativeRuntimePopulationCatalog {
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
+        membership: RuntimePopulationMembership::NativeCatalog,
+        partitioned: false,
+        requires_selection: false,
+        populations: vec![],
+    }
+}
+
+/// The hour from 11:00 on in which every run of this query failed, and what was known of it before.
+pub(crate) fn failing_hour(query: NativeQueryIdentity) -> (RecordedHour, Ledger) {
+    let [from, until] = ["2020-01-01T11:00:00Z", "2020-01-01T12:00:00Z"].map(|time| UtcInstant::parse(time).unwrap());
+    let failures = HeavyWork {
+        measure: HeavyMeasure::FailedRuns,
+        own: 5,
+        whole: 5,
+        extent: WorkExtent::Exact,
+        highest_before: 0,
+        hours_read: 24,
+        last: None,
+        is_unusual: true,
+    };
+    let heavy = HeavyStatement {
+        statement: StatementId::HashOnly { hash: "0123456789ABCDEF".into(), schema: None },
+        text_rules: TEXT_RULES,
+        hour: from.clone(),
+        so_far: None,
+        queries: vec![query],
+        work: vec![failures],
+    };
+    let ledger = Ledger::of([], hours_to_follow(UtcHour::containing(&from)));
+    let hour = RecordedHour::new(CollectedQueryPopulation::Unpartitioned, from, until);
+    (RecordedHour { heavy: vec![heavy], ..hour }, ledger)
+}
+
+/// The report of this kind, where the scan has one.
+pub(crate) fn own_report(sections: &crate::SectionSet, kind: crate::EngineReportKind) -> Option<&crate::EngineReport> {
+    sections.engine_reports().find(|own| own.kind() == kind)
+}
+
+pub(crate) const DATABASE_PROPERTIES: crate::EngineReportKind =
+    crate::EngineReportKind::Mssql(MssqlReportKind::DatabaseProperties);
+
+/// What SQL Server says about the instance that a scan ran on.
+pub(crate) fn instance_resources(sections: &crate::SectionSet) -> Option<&InstanceResourceReport> {
+    let report = own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::InstanceResources))?;
+    let crate::EngineReport::Mssql(MssqlReport::InstanceResources(report)) = report else { panic!("another report") };
+    Some(report)
+}
+
+/// The same for the rows of a test, as if they came from a saved capture.
+pub(crate) fn instance_report<'a>(
+    source: &crate::telemetry::CollectionDescription,
+    rows: impl IntoIterator<Item = &'a crate::Observation>,
+    complete: bool,
+) -> culprit_model::Result<InstanceResourceReport> {
+    let kind = crate::EngineReportKind::Mssql(MssqlReportKind::InstanceResources);
+    match crate::retained_synthesis::operational_reports::explain_rows(kind, source, rows, complete)? {
+        crate::EngineReport::Mssql(MssqlReport::InstanceResources(report)) => Ok(*report),
+        _ => panic!("another report"),
+    }
+}
+
+/// What a scan says about the requests that failed because memory ran out.
+pub(crate) fn memory_failures(
+    sections: &crate::SectionSet,
+) -> Option<&culprit_mssql::own_reports::MemoryFailureReport> {
+    let report = own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::MemoryFailures))?;
+    let crate::EngineReport::Mssql(MssqlReport::MemoryFailures(report)) = report else { panic!("another report") };
+    Some(report)
+}
+
+/// What a scan says of the server's performance counters, and beside it of one database's.
+pub(crate) fn performance_counters(
+    sections: &crate::SectionSet,
+) -> &[culprit_mssql::resources::performance::report::PerformanceCounterReport] {
+    match own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters)) {
+        Some(crate::EngineReport::Mssql(MssqlReport::PerformanceCounters(reports))) => reports,
+        _ => &[],
+    }
+}
+
+/// A report that is only labels and values.
+pub(crate) fn labels(report: crate::EngineReport) -> GenericSection {
+    use culprit_check_kit::own_reports::OwnReport as _;
+
+    *report.into_labels().unwrap_or_else(|report| panic!("{} has a form of its own", report.id()))
+}
+
+/// Such a section of SQL Server, from a saved read that is checked like one that a scan is about to keep.
+pub(crate) fn captured_labels(
+    kind: MssqlReportKind,
+    read: &crate::telemetry::CapturedOperationalRead,
+) -> culprit_model::Result<GenericSection> {
+    let access = EngineAccess::admitted(crate::telemetry::fixture::fixture_engine(culprit_mssql::ID));
+    let kind = crate::EngineReportKind::Mssql(kind);
+    crate::retained_synthesis::operational_reports::explain_captured(kind, read, access).map(labels)
+}
+
+/// The same for the rows of a test, as if they came from a saved capture.
+pub(crate) fn recorded_labels<'a>(
+    kind: MssqlReportKind,
+    source: &crate::telemetry::CollectionDescription,
+    rows: impl IntoIterator<Item = &'a crate::Observation>,
+    complete: bool,
+) -> culprit_model::Result<GenericSection> {
+    let kind = crate::EngineReportKind::Mssql(kind);
+    crate::retained_synthesis::operational_reports::explain_rows(kind, source, rows, complete).map(labels)
+}
+
+/// The same from a scan, as its report shows it. `Err` is a read that doesn't hold up.
+pub(crate) fn scanned_labels(
+    kind: MssqlReportKind,
+    scan: &crate::SnapshotDraft,
+) -> std::result::Result<Option<GenericSection>, Refused> {
+    let context = ReportContext {
+        server: &scan.server,
+        identity: scan.identity.as_ref(),
+        taken_at: &scan.taken_at,
+        sources: &scan.sources,
+        access: EngineAccess::admitted(crate::telemetry::fixture::fixture_engine(culprit_mssql::ID)),
+    };
+    let is_asked = |report: &crate::EngineReport| report.kind() == crate::EngineReportKind::Mssql(kind);
+    let explained = ordered(crate::EngineReport::scanned(&culprit_mssql::ID))
+        .unwrap()
+        .iter()
+        .map(|explain| explain(&context, scan))
+        .find(|explained| explained.report.as_ref().is_some_and(is_asked));
+    let Some(mut explained) = explained else { return Ok(None) };
+    if let Some(refused) = explained.refused.pop() {
+        return Err(refused);
+    }
+    Ok(explained.report.map(|report| match report.bind(scan.section_origin().unwrap()).unwrap() {
+        crate::ReportSection::Generic(section) => *section,
+        _ => panic!("the report has a form of its own"),
+    }))
 }

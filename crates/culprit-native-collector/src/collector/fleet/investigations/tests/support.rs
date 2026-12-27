@@ -5,19 +5,19 @@ use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_mssql::request_work::page_waits::{
-    PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    PageReadOnce, PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
+use culprit_mssql::resources::pool::is_mssql_pool_shared_target;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
-use culprit_protocol::recipes::RecipeSubject;
+use culprit_protocol::activity::AskedChain;
+use culprit_protocol::recipes::{Asks, RecipeSubject, Trigger};
 
 use super::super::{
     RouteBindings,
-    planning::{PreparedInvestigation, prepare},
+    planning::{PreparedInvestigation, Questions, prepare},
 };
 use crate::capture_fixtures::investigations::{investigation_cost_record, investigation_fixture};
-use crate::collector::capture::CollectionAdmissionWindow;
-use crate::collector::capture::SourceFactory;
-use crate::collector::capture::collect;
+use crate::collector::capture::{ReadAdmission, SourceFactory, collect_diagnosed};
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::FleetBackend;
@@ -27,6 +27,7 @@ use crate::collector::fleet::FleetMetadataResult;
 use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
+use culprit_collector::failing::Stage;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::mutations::Fence;
@@ -44,17 +45,20 @@ use culprit_model::{
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_mysql_knowledge::{facts::MysqlFact, source_question::MysqlQuestion};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
-    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef,
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosisRefusal, DiagnosticEvidenceRef,
     EventHistoryDescription, OutboxLimits, SourcePartition, SourceShutdown, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
 use culprit_read::{FrozenSource, ObservationReader};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -71,17 +75,20 @@ pub(in crate::collector::fleet::investigations) struct NativeCalls {
     pub closed: AtomicUsize,
     pub captured: AtomicUsize,
 }
-struct Factory {
+struct Factory<'a> {
     frame: Frame,
-    admission: Option<CollectionAdmissionWindow>,
+    start: Option<&'a ReadAdmission<'a>>,
     intent: Option<DiagnosticInvestigationIntent>,
     calls: Arc<NativeCalls>,
     failure: Option<CollectionStop>,
     refusal: Option<culprit_model::ErrorCode>,
+    /// What happens after the admission was saved.
+    while_signing_in: Option<(&'a Backend, Meanwhile, &'a CancellationToken)>,
 }
-impl Factory {
+impl Factory<'_> {
     fn manual(frame: Frame) -> Self {
-        Self { frame, admission: None, intent: None, calls: Arc::default(), failure: None, refusal: None }
+        let while_signing_in = None;
+        Self { frame, start: None, intent: None, calls: Arc::default(), failure: None, refusal: None, while_signing_in }
     }
 }
 struct Reader {
@@ -91,7 +98,7 @@ struct Reader {
     failure: Option<CollectionStop>,
 }
 #[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_> {
     fn capture_admission(
         &self,
     ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
@@ -99,16 +106,23 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
         crate::collector::capture::test_capture_admission()
     }
 
-    fn admission_window(&self) -> Option<CollectionAdmissionWindow> {
-        self.admission
+    fn admission(&self) -> Option<&ReadAdmission<'_>> {
+        self.start
     }
     fn investigation_intent(&self) -> Option<&DiagnosticInvestigationIntent> {
         self.intent.as_ref()
     }
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+        if let Some((backend, meanwhile, cancellation)) = self.while_signing_in {
+            backend.happens(meanwhile, cancellation).await;
+        }
         self.calls.opened.fetch_add(1, Ordering::SeqCst);
+        if self.refusal == Some(culprit_model::ErrorCode::Unsupported) {
+            return Err(unapproved_release().into_error());
+        }
         if let Some(code) = self.refusal {
-            return Err(culprit_model::Error::new(code, "fixture refusal"));
+            let refused = culprit_model::Error::new(code, "fixture refusal");
+            return Err(culprit_read::name_missing_right(refused, FIXTURE_RIGHTS));
         }
         Ok(Box::new(FrozenSource::new(
             Reader { frame: self.frame.clone(), queries: 0, calls: self.calls.clone(), failure: self.failure },
@@ -122,7 +136,8 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
         self.queries += 1;
         self.calls.observed.fetch_add(1, Ordering::SeqCst);
         if let Some(failure) = self.failure {
-            return Err(failure.error());
+            let is_busy = failure == CollectionStop::Pressure;
+            return Err(if is_busy { too_busy().refusal() } else { failure.error() });
         }
         Ok(FrozenObservation { description: self.frame.source.clone(), records: self.frame.records.clone() })
     }
@@ -137,6 +152,9 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         None
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.calls.closed.fetch_add(1, Ordering::SeqCst);
         if self.failure == Some(CollectionStop::CancellationUnconfirmed) {
@@ -147,9 +165,39 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
     }
 }
 
+/// Without optimization, whoever builds a future keeps its room on the stack while it waits. Here the room is free again
+/// before that. The futures of many incidents together are too large for the stack of a test.
+pub(in crate::collector::fleet::investigations) fn boxed<F: Future>(
+    build: impl FnOnce() -> F,
+) -> std::pin::Pin<Box<F>> {
+    Box::pin(build())
+}
+
+/// Another saved connection to the same database. Its login may ask no question.
+pub(in crate::collector::fleet::investigations) const WITHOUT_RECIPES: &str = "without-recipes";
+
+/// What happens while a question is prepared, or between its admission and its first statement.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::collector::fleet::investigations) enum Meanwhile {
+    SecondsPass(u64),
+    RouteChanges,
+    PermissionEnds,
+    BudgetShrinks,
+    ShutdownBegins,
+}
+
 pub(in crate::collector::fleet::investigations) struct Backend {
+    /// Before the question asks for its admission.
+    pub(in crate::collector::fleet::investigations) meanwhile: Option<Meanwhile>,
+    pub(in crate::collector::fleet::investigations) while_signing_in: Option<Meanwhile>,
+    pub(in crate::collector::fleet::investigations) revoked: AtomicBool,
+    pub(in crate::collector::fleet::investigations) shrunk: AtomicBool,
     pub(in crate::collector::fleet::investigations) recipe: RecipeDescriptor,
     pub(in crate::collector::fleet::investigations) additional_recipes: Vec<RecipeDescriptor>,
+    /// The engine declares that nothing on the server says more about an incident.
+    pub(in crate::collector::fleet::investigations) is_whole_story: bool,
+    /// The catalog was valid when the run began, and isn't any more.
+    pub(in crate::collector::fleet::investigations) loses_catalog: Option<AtomicBool>,
     pub(in crate::collector::fleet::investigations) component: ComponentVersion,
     pub(in crate::collector::fleet::investigations) revision: String,
     pub(in crate::collector::fleet::investigations) verified: AtomicUsize,
@@ -161,6 +209,8 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) cancel: Option<CancellationToken>,
     pub(in crate::collector::fleet::investigations) changed: AtomicBool,
     pub(in crate::collector::fleet::investigations) route_error: Option<culprit_model::Error>,
+    /// The identity of the saved connection. Every poll is sealed with "saved-source".
+    pub(in crate::collector::fleet::investigations) saved_connection: Option<&'static str>,
     pub(in crate::collector::fleet::investigations) preflight_error: Option<culprit_model::Error>,
     pub(in crate::collector::fleet::investigations) activity: Frame,
     pub(in crate::collector::fleet::investigations) shared: Option<Frame>,
@@ -172,12 +222,72 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) focus_resolution: Option<PageWaitResolution>,
     pub(in crate::collector::fleet::investigations) focus_failure: Option<CollectionStop>,
     pub(in crate::collector::fleet::investigations) focus_refusal: Option<culprit_model::ErrorCode>,
+    /// What a faulty provider changes in what it returns for a question.
+    pub(in crate::collector::fleet::investigations) mixes_up: Option<fn(&mut CollectionManifest)>,
+    /// What turns out to be damaged as soon as such a read has ended.
+    pub(in crate::collector::fleet::investigations) spoils: Option<Spoiled>,
     pub(in crate::collector::fleet::investigations) calls: Arc<NativeCalls>,
+}
+/// The capture that goes into quarantine while the run still needs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::collector::fleet::investigations) enum Spoiled {
+    /// Each poll, before its diagnosis.
+    Poll,
+    /// The answer to a question, before its diagnosis.
+    Answer,
+    /// The poll that a question was asked about, once it is answered.
+    AskedAbout,
+}
+pub(in crate::collector::fleet::investigations) const SPOILED: &str = "fixture.capture.spoiled";
+
+impl Backend {
+    async fn spoil(
+        &self,
+        outbox: &Outbox,
+        own: &CaptureIdentity,
+        question: Option<&DiagnosticInvestigationIntent>,
+    ) -> Result<()> {
+        let spoiled = match (self.spoils, question) {
+            (Some(Spoiled::Poll), None) | (Some(Spoiled::Answer), Some(_)) => own,
+            (Some(Spoiled::AskedAbout), Some(question)) => &question.focus.parent().capture,
+            _ => return Ok(()),
+        };
+        let rule = serde_json::from_value(SPOILED.into()).unwrap();
+        outbox.delivery().quarantine_archive(&spoiled.observation_id, Some(rule)).await
+    }
+
+    async fn happens(&self, meanwhile: Meanwhile, cancellation: &CancellationToken) {
+        match meanwhile {
+            Meanwhile::SecondsPass(seconds) => tokio::time::sleep(Duration::from_secs(seconds)).await,
+            Meanwhile::RouteChanges => self.changed.store(true, Ordering::SeqCst),
+            Meanwhile::PermissionEnds => self.revoked.store(true, Ordering::SeqCst),
+            Meanwhile::BudgetShrinks => self.shrunk.store(true, Ordering::SeqCst),
+            Meanwhile::ShutdownBegins => cancellation.cancel(),
+        }
+    }
+}
+/// Nothing that happened to a question may be missing in its incident. A lost change only counts, so nothing else shows it.
+pub(in crate::collector::fleet::investigations) fn assert_no_lost_change(outbox: &Outbox) {
+    let is_lost = |(_, refusal): &(String, DiagnosisRefusal)| matches!(refusal, DiagnosisRefusal::Incident { .. });
+    let lost = outbox.delivery().newest_refusals().into_keys().filter(is_lost).collect::<Vec<_>>();
+    assert!(lost.is_empty(), "an incident couldn't take what happened to its question: {lost:?}");
+}
+/// The questions that failed since the last look, for a reason that nobody planned for. Each of them rests now.
+pub(in crate::collector::fleet::investigations) fn failed_questions(outbox: &Outbox) -> usize {
+    let told = outbox.records().take_untold();
+    assert!(told.iter().all(|failed| failed.stage == Stage::Questions && !failed.given_up), "{told:?}");
+    told.len()
 }
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(self.saved_connection.map(str::to_owned))
+    }
     async fn check_lost_read(&self, _: &str) -> culprit_protocol::lost_read::ReadEnd {
         culprit_protocol::lost_read::ReadEnd::Ended
+    }
+    async fn end_lost_read(&self, _: &str, _: &culprit_protocol::lost_read::RecordedSessions) -> bool {
+        true
     }
     async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
         Ok(UnsettledReads::default())
@@ -185,8 +295,24 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }
-    fn telemetry_recipes(&self, _: &str) -> Result<Vec<RecipeDescriptor>> {
-        Ok(std::iter::once(self.recipe.clone()).chain(self.additional_recipes.iter().cloned()).collect())
+    fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
+        if connection == WITHOUT_RECIPES {
+            return Ok(vec![]);
+        }
+        let mut recipe = self.recipe.clone();
+        if self.loses_catalog.as_ref().is_some_and(|began| began.swap(true, Ordering::SeqCst)) {
+            recipe.version = 0;
+        }
+        Ok(std::iter::once(recipe).chain(self.additional_recipes.iter().cloned()).collect())
+    }
+    /// These tests make up the names of their reads, so no engine declares them.
+    fn asks(&self, _: &str, _: Trigger) -> Result<Asks> {
+        if self.is_whole_story {
+            return Ok(Asks::OwnReport);
+        }
+        let recipes = std::iter::once(&self.recipe).chain(&self.additional_recipes);
+        let names: Vec<&str> = recipes.map(|recipe| &*recipe.id.clone().leak()).collect();
+        Ok(Asks::Reads(names.leak()))
     }
     fn route_revision(&self, _: &str) -> Result<Option<String>> {
         if let Some(error) = &self.route_error {
@@ -200,6 +326,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         _: &CollectionSubject,
         _: TelemetryCollection,
     ) -> Result<Option<CollectionBudget>> {
+        if self.shrunk.load(Ordering::SeqCst) {
+            let budget = CollectionBudget::default();
+            return Ok(Some(CollectionBudget { total_timeout_ms: budget.total_timeout_ms / 2, ..budget }));
+        }
         Ok(self.followup_budget.clone())
     }
     fn verify_builtin_safety(&self, _: &str, policy: &BuiltinRecipeSafety) -> Result<bool> {
@@ -211,6 +341,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             return Err(DeliveryProblem::Integrity.error());
         }
         Ok(self.accept
+            && !self.revoked.load(Ordering::SeqCst)
             && policy.matches_recipe(&self.recipe)
             && matches!(&self.recipe.admission, RecipeAdmission::BuiltinSafety(selected) if selected.as_ref() == policy))
     }
@@ -226,7 +357,11 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         row: &ExportedRecord,
     ) -> Result<bool> {
         self.verified.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(source.target, receipt.scope.target(), "cost proof belongs to the selected execution resource");
+        let measured_for = receipt.scope.target();
+        // The harness measures the question of a pool in a database.
+        if !is_mssql_pool_shared_target(&measured_for) {
+            assert_eq!(source.target, measured_for, "cost proof belongs to the selected execution resource");
+        }
         assert_eq!(
             DiagnosticEvidenceRef::from_export(
                 source,
@@ -242,13 +377,13 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         if self.fail {
             return Err(DeliveryProblem::Integrity.error());
         }
-        Ok(self.accept)
+        Ok(self.accept && !self.revoked.load(Ordering::SeqCst))
     }
     async fn discover(
         &self,
         _: &str,
         _: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         panic!("planning must never discover a native source")
     }
@@ -258,14 +393,14 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let gate = SourceGate::default();
         let mut source_work = SourceWorkState::NotStarted;
         let mut attempt = None;
+        let mut diagnostic = None;
         let result = async {
             assert_eq!(connection, "saved-source");
-            admission.window.check_start()?;
             assert_eq!(admission.route_revision.as_deref(), Some(self.revision.as_str()));
             if admission.investigation.is_some()
                 && let Some(error) = &self.preflight_error
@@ -273,11 +408,18 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 return Err(error.clone());
             }
             let frame = match &request.selection {
-                CollectionSelection::Activity { focus: None } => {
+                CollectionSelection::Activity { focus: None, .. } => {
                     assert!(admission.investigation.is_none());
                     self.activity.clone()
                 }
-                CollectionSelection::DeadlockHistory { from, until } => {
+                CollectionSelection::Activity { focus: Some(_), .. } => {
+                    let intent = admission.investigation.as_ref().expect("only an incident asks about a chain");
+                    assert_eq!(intent.selection().unwrap(), request.selection);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
+                    assert!(self.focus_failure.is_some(), "this server only plays a read that fails");
+                    self.activity.clone()
+                }
+                CollectionSelection::DeadlockHistory { from, until, .. } => {
                     let mut source = self.activity.source.clone();
                     source.observation = SourceObservation::event_history(EventHistoryDescription {
                         from: from.clone(),
@@ -285,29 +427,52 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                         observed_at: until.clone(),
                         retained_from: None,
                         history_complete: false,
+                        read_until: None,
+                        next: None,
                         unavailable_error: None,
                     });
                     Frame { source, records: Vec::new() }
                 }
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup, input: None }
-                    if self.activity.source.observation.collection() == request.collection() =>
+                CollectionSelection::Snapshot {
+                    dataset:
+                        SnapshotDataset::Cleanup
+                        | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
+                    input: None,
+                } if self.activity.source.observation.collection() == request.collection() =>
                 {
                     assert!(admission.investigation.is_none());
                     self.activity.clone()
                 }
                 CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BlockingStatements)),
+                    input: Some(SnapshotInput::Focused {
+                        focus: SnapshotSelectionFocus::RequestAmongOthers { focus, others },
+                        partition: None,
+                    }),
+                } => {
+                    let intent = admission.investigation.as_ref().expect("only a wait asks for participant statements");
+                    assert_eq!(intent.selection().unwrap(), request.selection);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
+                    super::chain::statements::answer(focus, others)
+                }
+                CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), partition: None }),
+                    input:
+                        Some(SnapshotInput::Focused {
+                            focus: SnapshotSelectionFocus::Wait { focus, waiters },
+                            partition: None,
+                        }),
                 } => {
                     let intent =
                         admission.investigation.as_ref().expect("automatic focus must retain its admitted intent");
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     assert_eq!(intent.qualification.budget(), &request.budget);
-                    if self.focus_resolution == Some(PageWaitResolution::ObservedAtBothBounds) {
+                    let frame = if self.focus_resolution == Some(PageWaitResolution::ObservedAtBothBounds) {
                         super::page_writers::mapped_frame(focus)
                     } else {
                         focused_frame(focus.as_ref().clone(), self.focus_request, self.focus_resolution)
-                    }
+                    };
+                    knows_no_text(frame, waiters.as_ref())
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
@@ -379,6 +544,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     if let Some(frame) = &self.source_read_result {
                         frame.clone()
+                    } else if self.focus_refusal.is_some() {
+                        // A refused read ends before its answer, so any frame will do.
+                        self.activity.clone()
                     } else {
                         match focus.question {
                             SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory) => {
@@ -392,14 +560,20 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                                 } else {
                                     super::source_reads::frame(
                                         focus,
-                                        execution.logical().expect("logical compilation owner"),
+                                        execution.local().expect("the server that the compiles are from"),
                                     )
                                 }
                             }
                             SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents) => {
                                 super::source_reads::log_rates::frame(
                                     focus,
-                                    execution.logical().expect("logical log owner"),
+                                    execution.local().expect("the server that the log is from"),
+                                )
+                            }
+                            SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions) => {
+                                super::source_reads::statement_plans::frame(
+                                    focus,
+                                    execution.local().expect("the server that has the plans"),
                                 )
                             }
                             SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)
@@ -409,6 +583,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                             | SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)
                             | SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) => {
                                 return Err(DeliveryProblem::Integrity.error());
+                            }
+                            SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog) => {
+                                super::source_reads::group_members::frame(focus, execution)
                             }
                             SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors) => {
                                 super::source_reads::temporary::frame(focus, execution)
@@ -421,8 +598,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
-                    input:
-                        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
+                    input: Some(SnapshotInput::Focused { focus, partition: None }),
                 } => {
                     let intent =
                         admission.investigation.as_ref().expect("automatic compiler question retains its intent");
@@ -432,8 +608,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-                    input:
-                        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
+                    input: Some(SnapshotInput::Focused { focus, partition: None }),
                 } => {
                     let intent = admission
                         .investigation
@@ -454,15 +629,16 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     assert_eq!(intent.qualification.budget(), &request.budget);
                     self.current_work.clone().unwrap_or_else(|| super::current_request_work::focused_frame(focus))
                 }
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational, input: None } => {
+                CollectionSelection::Snapshot { dataset, input: None } => {
                     assert!(admission.investigation.is_none());
-                    self.shared.clone().expect("the shared route must have an independently observed frame")
+                    let shared = self.shared.clone().filter(|frame| snapshot_of(frame) == *dataset);
+                    shared.expect("the shared route must have an independently observed frame")
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     input:
                         Some(SnapshotInput::Focused {
-                            focus: SnapshotSelectionFocus::Wait(focus),
+                            focus: SnapshotSelectionFocus::Wait { focus, waiters },
                             partition: Some(partition),
                         }),
                 } => {
@@ -471,9 +647,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     assert_eq!(intent.subject(), request.subject);
                     assert_eq!(intent.qualification.budget(), &request.budget);
                     let mut frame = focused_frame(focus.as_ref().clone(), self.focus_request, self.focus_resolution);
+                    frame = knows_no_text(frame, waiters.as_ref());
                     let CollectionSubject::Shared { resource } = &request.subject else { panic!() };
                     frame.source.target = CollectionTarget::Shared(resource.clone());
-                    frame.source.partition = partition.clone();
+                    frame.source.partition = partition.as_ref().clone();
                     frame
                 }
                 _ => panic!("runtime fixture only implements its declared activity and focused routes"),
@@ -482,11 +659,15 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             let investigation = admission.investigation.is_some();
             let factory = Factory {
                 frame,
-                admission: Some(admission.window),
-                intent: admission.investigation,
+                start: Some(&admission.start),
+                intent: admission.investigation.clone(),
                 calls: self.calls.clone(),
                 failure: investigation.then_some(self.focus_failure).flatten(),
                 refusal: investigation.then_some(self.focus_refusal).flatten(),
+                while_signing_in: self
+                    .while_signing_in
+                    .filter(|_| investigation)
+                    .map(|meanwhile| (self, meanwhile, cancellation)),
             };
             let mut lease = outbox
                 .reserve_saved(
@@ -499,16 +680,41 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             attempt = Some(DiagnosticAttemptReceipt { capture: capture.clone(), manifest_sha256: None });
             let owner = factory.intent.as_ref().map(DiagnosticInvestigationLineage::from_intent).transpose()?;
             let directory = lease.directory().to_owned();
-            let captured =
-                collect(&gate, &factory, request, &directory, capture.clone(), cancellation, Some(&mut lease)).await;
+            if let Some(meanwhile) = self.meanwhile.filter(|_| investigation) {
+                self.happens(meanwhile, cancellation).await;
+            }
+            let captured = collect_diagnosed(
+                &gate,
+                &factory,
+                request,
+                &directory,
+                capture.clone(),
+                cancellation,
+                Some(&mut lease),
+            )
+            .await;
             source_work = if gate.is_closed() { SourceWorkState::Unconfirmed } else { SourceWorkState::Quiescent };
+            if let Some(error) = admission.unsent(&captured, source_work) {
+                lease.withdraw().await?;
+                (source_work, attempt) = (SourceWorkState::NotStarted, None);
+                return Err(error);
+            }
+            // Like the real one, it says what the read met, for example a load that was too high.
+            let mut captured = captured.map(|captured| {
+                diagnostic = captured.diagnostic;
+                captured.manifest
+            });
+            if let (Ok(manifest), Some(mixes_up)) = (&mut captured, self.mixes_up.filter(|_| investigation)) {
+                mixes_up(manifest);
+            }
             let finished = lease.finish().await;
             attempt = Some(outbox.attempt_receipt(&capture, owner.as_ref()).await?);
             finished?;
+            self.spoil(outbox, &capture, factory.intent.as_ref()).await?;
             captured
         }
         .await;
-        FleetCaptureOutcome { result, diagnostic: None, source_work, attempt }
+        FleetCaptureOutcome { result, diagnostic, source_work, attempt }
     }
 }
 
@@ -526,6 +732,32 @@ enum FixtureRoutes {
     Progressive,
 }
 impl Harness {
+    /// From now on, the history refuses the changes that this picks.
+    pub(in crate::collector::fleet::investigations) async fn plant(
+        &mut self,
+        refuses: impl Fn(&DiagnosticRevision) -> bool + Clone + Send + Sync + 'static,
+    ) {
+        let plant = || {
+            let refuses = refuses.clone();
+            move |files: &mut crate::collector::outbox::Files| {
+                files.planted = Some(Box::new(refuses));
+                Ok(())
+            }
+        };
+        self.outbox.files.run(plant).await.unwrap();
+    }
+
+    /// From now on, no answer fits the record that its question was about.
+    pub(in crate::collector::fleet::investigations) async fn refuse_answers(&mut self) {
+        let plant = || {
+            |files: &mut crate::collector::outbox::Files| {
+                files.refuses_answers = true;
+                Ok(())
+            }
+        };
+        self.outbox.files.run(plant).await.unwrap();
+    }
+
     pub(in crate::collector::fleet::investigations) async fn new(rows: usize) -> Self {
         Self::with_recovery_store(rows, None).await
     }
@@ -535,6 +767,17 @@ impl Harness {
         fence: Option<&Fence>,
     ) -> Self {
         Self::build(rows, fence, FixtureRoutes::Database, None).await
+    }
+
+    /// As if it had been set up to read snapshots from the start. A saved journal refuses to change a read.
+    pub(in crate::collector::fleet::investigations) async fn that_reads_snapshots(mut self) -> Self {
+        self.inventory.targets[0].schedules[0].collection =
+            ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
+        let path = self._directory.path().join("fleet");
+        drop(self.journal);
+        std::fs::remove_dir_all(&path).unwrap();
+        let journal = FleetJournal::open(&path, &self.inventory, "one").await.unwrap();
+        Self { journal, ..self }
     }
 
     pub(in crate::collector::fleet::investigations) async fn with_query_history(source: Frame) -> Self {
@@ -548,6 +791,16 @@ impl Harness {
     ) -> Self {
         assert!(matches!(source.source.observation, SourceObservation::QueryHistory(_)));
         Self::build(0, Some(fence), FixtureRoutes::Database, Some(source)).await
+    }
+
+    /// Whether the poll sees a request that has run for long. Its case opens only in the second poll that sees it.
+    pub(in crate::collector::fleet::investigations) fn runs_long(&self) -> bool {
+        let limit = u64::from(culprit_protocol::collector_fleet::UNKNOWN_RUN_MS);
+        let runs_long = |record: &TelemetryRecord| {
+            let elapsed = record.activity_observation().and_then(|row| row.elapsed_ms);
+            elapsed.is_some_and(|elapsed| elapsed.get() >= limit)
+        };
+        self.backend.activity.records.iter().any(runs_long)
     }
 
     pub(in crate::collector::fleet::investigations) async fn with_activity(activity: Frame) -> Self {
@@ -564,6 +817,12 @@ impl Harness {
     pub(in crate::collector::fleet::investigations) async fn with_shared_original(original: Frame) -> Self {
         assert!(matches!(original.source.target, CollectionTarget::Shared(_)));
         Self::build(0, None, FixtureRoutes::Shared, Some(original)).await
+    }
+    /// Another read of the server, which came before the one that the runtime begins with.
+    pub(in crate::collector::fleet::investigations) async fn read_before(&mut self, frame: Frame) {
+        capture_frame(&mut self.outbox, frame).await;
+        let policies = DiagnosticPolicies::from_inventory(&self.inventory, "one").unwrap();
+        drain_pending(&mut self.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     }
     pub(in crate::collector::fleet::investigations) async fn shared() -> Self {
         Self::build(1, None, FixtureRoutes::Shared, None).await
@@ -625,7 +884,7 @@ impl Harness {
             frame.epoch = Some("native-database-generation".into());
             let target = &mut inventory.targets[0];
             target.subject = CollectionSubject::Shared { resource: member.clone() };
-            target.schedules[0].collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
+            target.schedules[0].collection = ScheduledCollection::Snapshot { dataset: snapshot_of(shared) };
             if matches!(routes, FixtureRoutes::Progressive) {
                 let mut database = target.clone();
                 database.id = "database-target".into();
@@ -639,15 +898,16 @@ impl Harness {
             let mut row = fixture.baseline_record.record.clone();
             let TelemetryRecord::Activity(original) = &mut row else { panic!() };
             original.key.session.id = (100 + index).to_string();
-            if shared.is_some() {
-                original.wait.as_mut().unwrap().identified_resources[0].native.id = "2:1:4144".into();
-            }
+            // Everybody who waits for the same page is in one incident, so each waits for a page of its own.
+            let database = if shared.is_some() { 2 } else { 7 };
+            original.wait.as_mut().unwrap().identified_resources[0].native.id =
+                format!("{database}:1:{}", 4144 + index);
             records.push(row);
         }
         let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
         frame.native_rows = rows as u32;
         frame.observations = rows as u32;
-        frame.coverage.records = rows as u32;
+        frame.coverage = StateSourceCoverage::collected(frame.coverage.source.clone(), rows as u32);
         let activity = supplied.unwrap_or_else(|| Frame { source: source.clone(), records });
         source = activity.source.clone();
         if let Some((snapshot, _)) = source.observation.local_resource_writable() {
@@ -659,9 +919,13 @@ impl Harness {
                 reconcile_seconds: schedule.every_seconds,
             };
         }
-        seal(&mut outbox, activity.clone()).await;
+        capture_frame(&mut outbox, activity.clone()).await;
         let mut cost_source = fixture.source.clone();
-        cost_source.target = shared.as_ref().map_or(&source.target, |frame| &frame.source.target).clone();
+        let measured_on = shared.as_ref().map_or(&source.target, |frame| &frame.source.target);
+        // A capture of a pool has to prove its pool, and a made-up cost can't. So its reads are measured in a database.
+        if !is_mssql_pool_shared_target(measured_on) {
+            cost_source.target = measured_on.clone();
+        }
         let cost_record = investigation_cost_record(&cost_source);
         let cost = seal(&mut outbox, Frame { source: cost_source, records: vec![cost_record] }).await;
         let policies = DiagnosticPolicies::from_inventory(&inventory, "one").unwrap();
@@ -708,8 +972,14 @@ impl Harness {
             journal,
             bindings,
             backend: Backend {
+                meanwhile: None,
+                while_signing_in: None,
+                revoked: AtomicBool::new(false),
+                shrunk: AtomicBool::new(false),
                 recipe,
                 additional_recipes,
+                is_whole_story: false,
+                loses_catalog: None,
                 component: fixture.intent.qualification.component().clone(),
                 revision,
                 verified: AtomicUsize::new(0),
@@ -721,6 +991,7 @@ impl Harness {
                 cancel: None,
                 changed: AtomicBool::new(false),
                 route_error: None,
+                saved_connection: None,
                 preflight_error: None,
                 activity,
                 shared,
@@ -732,6 +1003,8 @@ impl Harness {
                 focus_resolution: None,
                 focus_failure: None,
                 focus_refusal: None,
+                mixes_up: None,
+                spoils: None,
                 calls: Arc::default(),
             },
         }
@@ -740,17 +1013,17 @@ impl Harness {
         &mut self,
         cancellation: &CancellationToken,
     ) -> Result<Vec<PreparedInvestigation>> {
-        prepare(
-            &self.backend,
-            &self.journal,
-            &mut self.outbox,
-            None,
-            &self.inventory.targets,
-            &self.bindings,
-            cancellation,
-        )
-        .await
+        let round = self.bindings.search_time.begin(Duration::MAX);
+        let targets = &self.inventory.targets;
+        let (bindings, now) = (&self.bindings, Duration::ZERO);
+        let questions = Questions::new(&self.backend, &self.journal, None, targets, bindings, &round, now);
+        prepare(questions, &mut self.outbox, cancellation).await
     }
+}
+
+/// What a read of a whole server is a snapshot of.
+fn snapshot_of(shared: &Frame) -> SnapshotDataset {
+    shared.source.observation.snapshot().map_or(SnapshotDataset::Operational, |snapshot| snapshot.dataset)
 }
 
 fn shared_frame() -> Frame {
@@ -810,31 +1083,33 @@ fn focused_frame(
     let from = (at + chrono::Duration::seconds(1)).to_rfc3339();
     let until = (at + chrono::Duration::seconds(2)).to_rfc3339();
     let source = "fixture-focused-pages".to_owned();
+    // Nobody waited for the page any more when it was read.
+    let is_late = resolution == Some(PageWaitResolution::ReadOnce);
+    let wait = if is_late { PageWaitRelation::Unqualified } else { PageWaitRelation::OriginalObserved };
+    let seen_at = focus.participant().original_observed_at.clone();
     let records = resolution
         .map(|resolution| {
+            let address = if is_late {
+                PageWaitAddress::parse_sql_server_resource(&focus.resource.native.id).unwrap()
+            } else {
+                PageWaitAddress { database_id: 2, file_id: 1, page_id: 4144 }
+            };
             let page = PageWaitObservation {
                 source: source.clone(),
                 observed_from: from.clone(),
                 observed_until: until.clone(),
                 request: focus.participant().original.clone(),
                 task_wait: None,
-                before_check: Some(PageWaitRecheck {
-                    observed_at: from.clone(),
-                    request,
-                    wait: PageWaitRelation::OriginalObserved,
-                }),
-                after_check: Some(PageWaitRecheck {
-                    observed_at: until.clone(),
-                    request,
-                    wait: PageWaitRelation::OriginalObserved,
-                }),
+                before_check: Some(PageWaitRecheck { observed_at: from.clone(), request, wait }),
+                after_check: (!is_late).then(|| PageWaitRecheck { observed_at: until.clone(), request, wait }),
                 statement_identity: None,
                 plan_identity: None,
                 resource: focus.resource.clone(),
-                observed_address: Some(PageWaitAddress { database_id: 2, file_id: 1, page_id: 4144 }),
+                observed_address: Some(address),
                 resolution,
                 target: None,
                 index_operations: None,
+                read_once: is_late.then(|| PageReadOnce::new(address, seen_at, until.clone(), None)),
             };
             assert!(page.is_valid());
             TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -853,7 +1128,8 @@ fn focused_frame(
         observed_until: until.clone(),
         source: FocusSourceState::Matched,
         request,
-        wait: if records.is_empty() { PageWaitRelation::Unqualified } else { PageWaitRelation::OriginalObserved },
+        wait: if records.is_empty() { PageWaitRelation::Unqualified } else { wait },
+        waiters: None,
     };
     assert!(result.is_valid());
     Frame {
@@ -877,6 +1153,20 @@ fn focused_frame(
         },
         records,
     }
+}
+
+/// The server has forgotten what the others ran whom the question names.
+fn knows_no_text(mut frame: Frame, asked: Option<&AskedChain>) -> Frame {
+    let SourceObservation::Snapshot {
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
+        ..
+    } = &mut frame.source.observation
+    else {
+        panic!("a focused page read")
+    };
+    result.waiters = asked.map(|asked| result.focus.participant().take_answers(asked, vec![], vec![]));
+    frame
 }
 
 pub(in crate::collector::fleet::investigations) async fn seal(
@@ -932,7 +1222,7 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                 culprit_core::facts::mssql::page_wait_tasks_selection(
                     activity.clone(),
                     Box::new(frame.context().clone()),
-                    MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap(),
+                    MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits(),
                 )
             }
             SourceObservation::Snapshot {
@@ -947,7 +1237,12 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
             SourceObservation::Snapshot {
                 snapshot,
                 header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
-                scope: None,
+                scope:
+                    None
+                    | Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
+                        ..
+                    }))
+                    | Some(culprit_core::facts::EngineFact::Mysql(MysqlFact::GroupReplicationScope { .. })),
             } => CollectionSelection::plain_snapshot(snapshot.dataset),
             _ => panic!(),
         },
@@ -963,7 +1258,7 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
         .unwrap();
     let capture = lease.identity().clone();
     let directory = lease.directory().to_owned();
-    let manifest = collect(
+    let captured = collect_diagnosed(
         &SourceGate::default(),
         &Factory::manual(frame),
         request,
@@ -974,7 +1269,33 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
     )
     .await
     .unwrap();
-    assert_eq!(manifest.status, CollectionStatus::Complete);
+    let manifest = captured.manifest;
+    assert_eq!(manifest.status, CollectionStatus::Complete, "{:?}", captured.diagnostic);
     lease.finish().await.unwrap();
     (manifest, directory)
+}
+
+/// What the read of a fixture declares, for a server that answers with a missing right.
+const FIXTURE_RIGHTS: &[culprit_model::error::DeclaredRight] =
+    &[culprit_model::error::DeclaredRight::everywhere("VIEW FIXTURE STATE")];
+
+pub(in crate::collector::fleet::investigations) fn missing_right() -> culprit_model::error::SourceRefusal {
+    culprit_model::error::SourceRefusal::missing_right(FIXTURE_RIGHTS)
+}
+
+/// What a server's check of its load says if a question stops with [`CollectionStop::Pressure`].
+pub(in crate::collector::fleet::investigations) fn too_busy() -> culprit_model::error::PressureReading {
+    culprit_model::error::PressureReading {
+        scope: culprit_model::MeasurementScope::Server,
+        resource: Some(culprit_model::LimitedResource::Cpu),
+        metric: Some("avg_instance_cpu_percent".into()),
+        value: Some(92.0),
+        limit: Some(80.0),
+        sample_age_seconds: Some(12),
+    }
+}
+
+/// What a server answers with [`culprit_model::ErrorCode::Unsupported`] as its refusal.
+pub(in crate::collector::fleet::investigations) fn unapproved_release() -> culprit_model::error::SourceRefusal {
+    culprit_model::error::SourceRefusal::unapproved_release("SQL Server 2019", &["SQL Server 2022"])
 }

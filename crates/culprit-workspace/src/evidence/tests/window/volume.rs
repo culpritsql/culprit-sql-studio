@@ -1,6 +1,7 @@
 //! The normal published-answer view does not silently reconstruct a busy raw history. Same canonical archive/EOF.
 
 use super::*;
+use culprit_evidence::analytical::evidence::Originals;
 use culprit_model::{
     error::ErrorDetail,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -129,7 +130,7 @@ async fn published_pages_keep_fixed_namespace_window_cutoff_and_explicit_continu
         pages.push(report.published[0].context.capture.capture.clone());
         let Some(next) = report.next else { break };
         if let Some(previous) = &request.after {
-            assert!(next.position > previous.position);
+            assert_ne!(next.position, previous.position, "the worst case decides the order, and not the position");
         }
         request.after = Some(next);
     }
@@ -194,14 +195,20 @@ async fn selected_records_consume_the_same_action_rows_and_a_failed_allowance_ca
     let budget = EvidenceReadBudget { max_rows: 2, page_rows: 1, ..Default::default() };
     let mut session = fixture.service.session(budget, &token).unwrap();
     for _ in 0..2 {
-        assert!(session.read_records(std::slice::from_ref(&reference)).await.unwrap().is_selection_complete());
+        assert!(
+            session
+                .read_records(std::slice::from_ref(&reference), Originals::Every)
+                .await
+                .unwrap()
+                .is_selection_complete()
+        );
     }
     assert_eq!(session.completed_metrics().selected_rows, 2);
     let before = fixture.store.requests.load(Ordering::SeqCst);
-    let error = session.read_records(std::slice::from_ref(&reference)).await.unwrap_err();
+    let error = session.read_records(std::slice::from_ref(&reference), Originals::Every).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), before);
-    assert!(session.read_records(&[reference]).await.is_err());
+    assert!(session.read_records(&[reference], Originals::Every).await.is_err());
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), before);
 }
 
@@ -215,7 +222,7 @@ async fn cancellation_of_exact_row_metadata_settles_the_existing_reader_and_cann
         culprit_evidence::original_projection::references::from_record(&original, &original.records()[0]).unwrap();
     let mut session = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
     fixture.objects.stall.store(true, Ordering::SeqCst);
-    let (result, _) = tokio::join!(session.read_records(std::slice::from_ref(&reference)), async {
+    let (result, _) = tokio::join!(session.read_records(std::slice::from_ref(&reference), Originals::Every), async {
         while fixture.objects.active.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
@@ -224,7 +231,7 @@ async fn cancellation_of_exact_row_metadata_settles_the_existing_reader_and_cann
     assert_eq!(result.unwrap_err().detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
     assert_eq!(fixture.objects.active.load(Ordering::SeqCst), 0);
     let before = fixture.store.requests.load(Ordering::SeqCst);
-    assert!(session.read_records(&[reference]).await.is_err());
+    assert!(session.read_records(&[reference], Originals::Every).await.is_err());
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), before);
 }
 
@@ -237,7 +244,7 @@ async fn raw_only_history_is_not_reconstructed_or_presented_as_a_healthy_empty_p
         fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert!(matches!(report.workload, WindowWorkload::NotRequested));
     assert!(report.published.is_empty());
-    assert!(report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::NoPublishedAnalyses)));
+    assert!(report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::DataWithoutAnalysis)));
     assert_eq!(fixture.store.row_requests.lock().unwrap().len(), before);
     assert!(report.next.is_none());
 }

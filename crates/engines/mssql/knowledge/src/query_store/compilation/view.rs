@@ -14,6 +14,24 @@ const MIN_RECORDED_COMPILATIONS: u64 = 2;
 const MIN_AVERAGE_COMPILE_MICROSECONDS: f64 = 500_000.0;
 const MIN_TOTAL_COMPILE_MILLISECONDS: f64 = 5_000.0;
 
+/// What the compilations of this query took together since its entry began.
+fn lifetime_milliseconds(native: &MssqlQueryCompilation, count: u64) -> f64 {
+    native.average_duration_us / 1_000.0 * count as f64
+}
+
+/// These compilations cost enough to be judged, and nobody can tell whether the statement itself asked for them.
+pub(super) fn lacks_its_statement(native: &MssqlQueryCompilation) -> bool {
+    let count = native.compilations.get();
+    let known = match native.origin {
+        StatementOrigin::CulpritMonitoring | StatementOrigin::Culprit | StatementOrigin::EngineInternal => true,
+        StatementOrigin::Unknown => false,
+        StatementOrigin::Application => {
+            matches!(native.statement, DefinitionPayload::Available { recompile_on_execution: Some(_), .. })
+        }
+    };
+    !known && has_material_compile_cost(count, native.average_duration_us, lifetime_milliseconds(native, count))
+}
+
 pub(super) fn has_material_compile_cost(count: u64, average_microseconds: f64, total_milliseconds: f64) -> bool {
     count >= MIN_RECORDED_COMPILATIONS
         && average_microseconds >= MIN_AVERAGE_COMPILE_MICROSECONDS
@@ -83,7 +101,7 @@ pub(crate) fn repeated_recompile_with_statement<'a>(
     origin: StatementOrigin,
 ) -> Option<RepeatedRecompile<'a>> {
     let statement = recompile_statement(native, statement, origin)?;
-    let total_milliseconds = native.average_duration_us / 1_000.0 * count as f64;
+    let total_milliseconds = lifetime_milliseconds(native, count);
     has_material_compile_cost(count, native.average_duration_us, total_milliseconds)
         .then_some(RepeatedRecompile { total_milliseconds, statement })
 }

@@ -1,4 +1,4 @@
-use super::super::{CollectionDescription, SnapshotDataset};
+use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::Counter;
 use culprit_model::identity::DatabaseIdentity;

@@ -14,8 +14,8 @@ use culprit_protocol::{
     REPRESENTATION_VERSION, RetainedRecord, SourcePartition, TelemetryStream,
     activity::{
         ActivityBlockingFocusResult, ActivityCounters, ActivityFocusSource, ActivityFrameEvidence, ActivityFrameRow,
-        ActivityFrameSource, ActivityLock, ActivitySessionContext, ActivityWait, LockWait, NativeSessionDetails,
-        OriginalActivity, RequestPoint, RequestSession,
+        ActivityFrameSource, ActivityLock, ActivityRequestFocus, ActivitySessionContext, ActivityWait, LockWait,
+        NativeSessionDetails, OriginalActivity, RequestPoint, RequestSession, RunKey, RunningRequest,
     },
     batch_id,
     captured_snapshot::{CapturedSource, CapturedStreamRows},
@@ -30,18 +30,43 @@ const SOURCE: &str = "fixture-activity";
 #[engine_owners(api = culprit_model)]
 pub(super) struct Session {
     established: bool,
+    transaction: Option<String>,
 }
 
 impl NativeSessionDetails for Session {
     fn fits_engine(&self, engine: &EngineId) -> bool {
         *engine == ID
     }
-    fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
+    fn is_valid_in<Host>(&self, _: &ActivitySessionContext<Host>, _: &ActivityKey, _: bool) -> bool {
         true
     }
     fn has_established_generation(&self, _: &ActivityKey) -> bool {
         self.established
     }
+    fn open_transaction(&self) -> Option<&str> {
+        self.transaction.as_deref()
+    }
+    fn history_name(&self) -> Option<NativeIdentity> {
+        None
+    }
+    fn remembers_ended_work(&self) -> bool {
+        false
+    }
+
+    fn query_memory(&self) -> Option<&[culprit_protocol::activity::QueryMemory]> {
+        None
+    }
+
+    fn transaction_log(&self) -> Option<culprit_protocol::activity::TransactionLog> {
+        None
+    }
+    fn plan_id(&self) -> Option<&str> {
+        None
+    }
+    fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+        vec![]
+    }
+    fn hide_for_sharing(&mut self) {}
 }
 
 impl RequestSession for Session {
@@ -58,7 +83,7 @@ impl RequestSession for Session {
 pub(super) struct Lock;
 
 impl ActivityLock for Lock {
-    fn is_valid_for_lock(&self, _: &ActivityKey, _: &LockWait<Self>) -> bool {
+    fn is_valid_for_lock<Native>(&self, _: &ActivityKey, _: &LockWait<Native>) -> bool {
         true
     }
 }
@@ -146,7 +171,7 @@ impl CaptureExport for Record {
             representation_version: REPRESENTATION_VERSION,
             capture: capture.clone(),
             batch_id: batch_id(&capture.observation_id, record.stream())?,
-            record_id: Some(digest(record.0.key.session.id.as_bytes())),
+            record_id: Some(digest(record.0.key.session.id.as_bytes()).into()),
             record,
         })
     }
@@ -199,7 +224,7 @@ pub(super) fn request(session: &str, request: &str) -> Point {
         last_request_end_age_ms: None,
         client_library: None,
         client_process_id: None,
-        native: Some(Box::new(Session { established: true })),
+        native: Some(Box::new(Session { established: true, transaction: None })),
     };
     Point {
         session_context: Some(Box::new(context)),
@@ -220,8 +245,10 @@ pub(super) fn request(session: &str, request: &str) -> Point {
         wait: None,
         query_hash: None,
         statement_identity: Some(NativeIdentity::new(format!("statement-{session}-{request}"))),
+        code: None,
         client: None,
         statement: DefinitionPayload::sql_with_grammar("SELECT 1", PROFILE.grammar()),
+        previous: None,
         statement_maintenance: Some(StatementMaintenance::OtherStatement),
     }
 }
@@ -236,7 +263,13 @@ pub(super) fn quiet(session: &str) -> Point {
 
 /// A session the server no longer vouches for: another one may have taken its number.
 pub(super) fn replaced(mut point: Point) -> Point {
-    point.session_context.as_mut().unwrap().native = Some(Box::new(Session { established: false }));
+    point.session_context.as_mut().unwrap().native = Some(Box::new(Session { established: false, transaction: None }));
+    point
+}
+
+pub(super) fn in_transaction(mut point: Point, transaction: &str) -> Point {
+    let native = Session { established: true, transaction: Some(transaction.into()) };
+    point.session_context.as_mut().unwrap().native = Some(Box::new(native));
     point
 }
 
@@ -261,7 +294,7 @@ pub(super) fn waiting(mut point: Point, owners: Vec<ActivityWaitOwner>) -> Point
 
 /// A complete read of this many rows from one server process.
 pub(super) fn source(rows: usize) -> Source {
-    let native = |id: &str| NativeIdentity { id: id.into(), qualifiers: Default::default() };
+    let native = |id: &str| NativeIdentity::new(id);
     let member = SharedResourceIdentity {
         engine: ID,
         kind: SharedResourceKind::Instance,
@@ -280,6 +313,7 @@ pub(super) fn source(rows: usize) -> Source {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
             native_rows: rows as u32,
+            counted: Default::default(),
             observations: rows as u32,
             coverage: StateSourceCoverage::collected(SOURCE.into(), rows as u32),
         },
@@ -310,6 +344,22 @@ pub(super) fn receipts(source: &Source, rows: &[Point]) -> Vec<DiagnosticEvidenc
         DiagnosticEvidenceRef::from_export(source, &digest(b"manifest"), &record, ordinal).unwrap()
     };
     rows.iter().zip(0..).map(receipt).collect()
+}
+
+/// A later question about the first request of the read.
+pub(super) fn focus(source: &Source, rows: &[Point]) -> ActivityRequestFocus<Point> {
+    let original = rows[0].clone();
+    ActivityRequestFocus {
+        parent: receipts(source, rows).remove(0),
+        target: source.target.clone(),
+        partition: source.partition.clone(),
+        database_writable: Some(true),
+        source: SOURCE.into(),
+        epoch: "started".into(),
+        original_observed_at: source.snapshot.at.clone(),
+        statement_identity: original.statement_identity.clone(),
+        original,
+    }
 }
 
 /// The recorded read, with its rows bound to these receipts.

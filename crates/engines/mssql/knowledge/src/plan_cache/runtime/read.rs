@@ -1,16 +1,30 @@
 //! Per-entry cache reads keep their original native or captured owner, never a query-hash aggregate.
 use super::CachedStatementRuntime;
-use crate::facts::snapshot::SnapshotSample;
-use crate::plan_capture::cache::CacheRead;
+use crate::{
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, OwnRow, OwnSource, SnapshotSample},
+    },
+    plan_cache::definitions::scope::OriginalDefinitions,
+    plan_capture::cache::{CacheRead, CacheSource},
+};
 use culprit_model::{
-    CaptureIdentity, Error, Result, SourceContinuity, ids::valid_evidence_key as valid_key, plan::digest, valid_digest,
+    CaptureIdentity, DatabaseIdentity, Error, Result, ServerInfo, SourceContinuity,
+    ids::valid_evidence_key as valid_key,
+    plan::{DefinitionPayload, digest},
+    valid_digest,
 };
 use culprit_protocol::source_observation::CollectionSource;
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, StateSnapshotDescription, canonical_time,
-    captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotRead, CapturedSource, population},
+    CollectionStop, CollectionTarget, DatasetFields, DiagnosticEvidenceRef, ObservedSample, SourcePartition,
+    StateSnapshotDescription, canonical_time,
+    captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotRead, CapturedSource, HeaderSource, population},
+    own_cached_statements::{OwnCachedStatements, OwnDefinition, StatementRow},
+    own_rows::{HostSource, Lends},
+    redact::ShareRead,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 /// The snapshot keeps its tagged dataset for hashing. Only the engine projection
@@ -32,17 +46,49 @@ pub enum StatementRecord<'a, Sample> {
     Definition { source: &'a str, key: &'a str, statement: crate::plan_capture::StoredStatement<'a> },
 }
 
-pub trait StatementSource: CapturedSource + CollectionSource {
+/// The host's capture, as the reads of the cache take it.
+pub trait StatementSource: CapturedSource + CacheSource + ShareRead {
     type Dataset: Serialize;
     type Runtime: RuntimeSample;
     fn original_statement<'a>(&self, record: &'a Self::Record) -> Result<Option<StatementRecord<'a, Self::Runtime>>>;
     fn statement_snapshot(&self) -> Option<StatementSnapshot<'_, Self::Dataset>>;
-    /// The same native selection identifies both an open page and a completed snapshot.
-    fn cache_read(&self) -> Option<CacheRead>;
-    fn plain_cache_header(&self) -> bool;
 }
 
-impl<Request, Source, Row> crate::facts::MssqlFact<Request, Source, Row> {
+impl<Source> StatementSource for Source
+where
+    Source: OwnSource + OriginalDefinitions + ShareRead + 'static,
+    <Source as HeaderSource>::NativeDataset: Serialize,
+    <Source as CapturedSource>::Record:
+        StatementRow<Row = <Source as HostSource>::Row, Fact: Lends<FactIn<<Source as HostSource>::Row>>>,
+{
+    type Dataset = DatasetFields<<Source as HeaderSource>::NativeDataset>;
+    type Runtime = <Source as HostSource>::Row;
+
+    fn original_statement<'a>(&self, record: &'a Self::Record) -> Result<Option<StatementRecord<'a, Self::Runtime>>> {
+        if let Some(row) = record.measured() {
+            return Ok(Some(StatementRecord::Runtime(row)));
+        }
+        let Some(OwnDefinition { source, key, fact }) = record.own_definition() else { return Ok(None) };
+        let Some(own) = fact.lend() else { return Ok(None) };
+        let statement = own.cached_statement(self)?;
+        Ok(statement.map(|statement| StatementRecord::Definition { source, key, statement }))
+    }
+
+    fn statement_snapshot(&self) -> Option<StatementSnapshot<'_, Self::Dataset>> {
+        let (target, partition) = self.target_partition();
+        Some(StatementSnapshot {
+            selection: self.cache_read()?,
+            snapshot: self.operational_header()?,
+            target,
+            partition,
+            source: self.source_name(),
+            continuity: self.continuity(),
+            plain: self.is_plain(),
+        })
+    }
+}
+
+impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     pub(crate) fn cache_measurement(&self) -> Option<CacheRead> {
         match self {
             Self::MssqlCachedRuntime(_) => Some(CacheRead::Runtime),
@@ -65,26 +111,31 @@ impl CacheRead {
                         && original == self.source()
                         && matches!(partition, SourcePartition::InstanceLocal { .. })
                 }
-                Self::Definitions | Self::RetainedPlans => false,
+                Self::Definitions | Self::StatementDefinitions | Self::RetainedPlans => false,
             }
     }
 
     /// Check in both directions. A cache dataset cannot carry unrelated measurements,
     /// and a cache point cannot move to another stream with the same physical label.
-    pub fn accepts_operational<Request, Source, Row>(
-        source: &impl StatementSource,
-        fact: Option<&crate::facts::MssqlFact<Request, Source, Row>>,
-        sample: culprit_protocol::ObservedSample<'_>,
-    ) -> bool {
-        let Some(point) = fact.and_then(crate::facts::MssqlFact::cache_measurement) else {
-            return source.cache_read().is_none();
+    pub(crate) fn require_row<Request, Source, Row>(
+        source: &impl CacheSource,
+        own: Option<&MssqlFact<Request, Source, Row>>,
+        sample: ObservedSample<'_>,
+    ) -> Result<()> {
+        let fits = match own.and_then(MssqlFact::cache_measurement) {
+            Some(measured) => measured.accepts_sample(source, sample),
+            None => source.cache_read().is_none(),
         };
-        point.accepts_sample(source, sample)
+        if fits {
+            Ok(())
+        } else {
+            Err(culprit_model::locate_error!(invalid(), "telemetry.export.cached_sample_matches"))
+        }
     }
 
-    fn accepts_sample(self, source: &impl StatementSource, sample: culprit_protocol::ObservedSample<'_>) -> bool {
+    fn accepts_sample(self, source: &impl CacheSource, sample: ObservedSample<'_>) -> bool {
         source.cache_read() == Some(self)
-            && source.plain_cache_header()
+            && source.is_plain()
             && sample.is_plain_at(culprit_model::MeasurementScope::Database)
             && self.accepts_point_source(source, sample.source.as_str())
     }
@@ -94,10 +145,17 @@ pub trait RuntimeSample: SnapshotSample {
     fn cached_runtime(&self) -> Option<&CachedStatementRuntime>;
 }
 
+impl<Row: OwnRow> RuntimeSample for Row {
+    fn cached_runtime(&self) -> Option<&CachedStatementRuntime> {
+        let MssqlFact::MssqlCachedRuntime(sample) = self.native_fact()? else { return None };
+        Some(sample)
+    }
+}
+
 /// A statement owns its identity, clock and source coverage. A direct native
 /// read must reject the same competing envelope claims as an exported read.
 pub(super) fn runtime_point<'a>(
-    source: &impl StatementSource,
+    source: &impl CacheSource,
     row: &'a impl RuntimeSample,
 ) -> Option<&'a CachedStatementRuntime> {
     if !row.is_valid() || !CacheRead::Runtime.accepts_sample(source, row.sample_identity()) {
@@ -140,6 +198,10 @@ pub struct CachedRuntimeRead<Source, Row> {
     pub observations: Vec<Row>,
     /// Whether this carrier reconstructed every selected original row; native scope remains in the descriptor.
     pub read_complete: bool,
+    /// The texts of these statements by their query hash, where another read had them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, DefinitionPayload>>")]
+    pub statements: BTreeMap<String, DefinitionPayload>,
 }
 
 impl<Source, Row> CachedRuntimeRead<Source, Row> {
@@ -151,6 +213,7 @@ impl<Source, Row> CachedRuntimeRead<Source, Row> {
             description: read.description,
             observations: read.observations,
             read_complete: read.read_complete,
+            statements: BTreeMap::new(),
         }
     }
 
@@ -160,6 +223,20 @@ impl<Source, Row> CachedRuntimeRead<Source, Row> {
 
     pub fn read_id(&self) -> Result<String> {
         self.origin.read_id()
+    }
+}
+
+impl<Source: CollectionSource, Row> CachedRuntimeRead<Source, Row> {
+    /// Whether nobody knows if the read is about the scanned database. `None` if it's known to be about another
+    /// database, server or start of the server.
+    ///
+    /// A saved entry may be shown although the scan doesn't know its own identity, and the report says so.
+    pub fn unknown_database(&self, server: &ServerInfo, scanned: Option<&DatabaseIdentity>) -> Option<bool> {
+        let (target, _) = self.description.target_partition();
+        match self.is_captured() {
+            true => target.is_scanned_database(server, scanned).then_some(false),
+            false => target.compare_with_scan(server, scanned).unknown_unless_refused(),
+        }
     }
 }
 
@@ -232,7 +309,7 @@ impl<D> StatementSnapshot<'_, D> {
         valid_cache_target(self.target) && valid_key(self.source) && self.snapshot.is_valid()
     }
 
-    /// Cache evidence accepts a plain snapshot only. It carries no database role claim.
+    /// The report of spills compares this with the capture of the definitions, which doesn't say its database's role.
     pub(in crate::plan_cache) fn read_context(&self) -> Result<culprit_protocol::NativeReadContext> {
         let context = self.snapshot.read_context(self.target, self.partition, None);
         (self.plain && context.is_valid()).then_some(context).ok_or_else(|| culprit_model::locate_error!(invalid()))
@@ -260,7 +337,7 @@ impl StatementInput {
         match read {
             CacheRead::Runtime => Some(Self::Runtime),
             CacheRead::Definitions | CacheRead::RetainedPlans => Some(Self::Definitions),
-            CacheRead::StatementGrants => None,
+            CacheRead::StatementGrants | CacheRead::StatementDefinitions => None,
         }
     }
 
@@ -282,7 +359,7 @@ pub fn cached_statement_read_key<S: StatementSource>(read_id: &str, description:
         return Err(culprit_model::locate_error!(invalid()));
     }
     let (from, until) = read.canonical_interval()?;
-    serde_json::to_vec(&(
+    culprit_protocol::capture_id(&(
         "native-cached-statement-read-v1",
         read_id,
         read.target,
@@ -294,8 +371,6 @@ pub fn cached_statement_read_key<S: StatementSource>(read_id: &str, description:
         until,
         &snapshot.sources,
     ))
-    .map(|bytes| digest(&bytes))
-    .map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
 /// The completed source owner supplies its actual identity. Hashing it neither authenticates a capture nor
@@ -320,3 +395,6 @@ pub(in crate::plan_cache) fn valid_cache_capture(capture: &CaptureIdentity) -> b
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests;

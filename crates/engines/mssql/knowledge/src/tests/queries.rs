@@ -1,16 +1,20 @@
+use std::collections::BTreeMap;
+
 use culprit_check_kit::{
     counter_period::CounterWindow,
     engine_policy::AnalysisPolicies,
+    index_findings::write_cost::IndexWriteCost,
     index_remedy::{IndexCatalog, IndexFix, IndexShape},
+    statement_handle::{admitted_plans, app_statements},
     test_support::{
         FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, plan_of, run, severity, step,
     },
 };
 use culprit_model::Counter;
 use culprit_model::{
-    DatabaseIdentity, Fix, MeasurementScope, NativeQueryIdentity, ResetMarker, ResolvedServer, Severity, SnapshotBase,
-    SqlIdent, WorkloadKind,
-    catalog::{IndexStat, MissingIndex},
+    Fix, MeasurementScope, NativePlanIdentity, NativeQueryIdentity, ResetMarker, ResolvedServer, Severity,
+    SnapshotBase, SqlIdent, WorkloadKind,
+    catalog::{ForeignKey, IndexStat, MissingIndex},
     finding::{Finding, FixActionKind},
     format,
     plan::{DefinitionPayload, NodeKind, PlanNode},
@@ -22,19 +26,17 @@ use culprit_model::{
     },
 };
 use culprit_mssql_portable::plan::MssqlPlanFacts;
-use culprit_protocol::{ObservedSample, ObservedSourceId};
 
 use super::healthy;
 use crate::{
     config_check::MssqlConfigDiagnosis,
-    facts::snapshot::SnapshotSample,
     last_actual_plans::LastActualPlans,
     optimizer_index_check::OptimizerIndexes,
     optimizer_requests::observations::OptimizerInputs,
     pressure_checks::compilations,
     query_store::compilation::{
         MssqlQueryCompilation,
-        capture::{CompilationSample, CompilationSnapshot},
+        capture::{CompilationSnapshot, tests::Compiled},
     },
     read_sources::query_store::QUERY_COMPILATION,
     workload_advice::{
@@ -42,34 +44,6 @@ use crate::{
         plan_regression::PlanRegression, tuning::TuningCheck,
     },
 };
-
-/// What Query Store recorded about compiling one statement.
-struct Compiled {
-    source: ObservedSourceId,
-    native: MssqlQueryCompilation,
-}
-
-impl SnapshotSample for Compiled {
-    type NativeFact = MssqlQueryCompilation;
-
-    fn native_fact(&self) -> Option<&MssqlQueryCompilation> {
-        Some(&self.native)
-    }
-
-    fn sample_identity(&self) -> ObservedSample<'_> {
-        ObservedSample::plain(&self.source, "orders", MeasurementScope::Database)
-    }
-
-    fn is_valid(&self) -> bool {
-        self.native.is_valid()
-    }
-}
-
-impl CompilationSample for Compiled {
-    fn compilation(&self) -> Option<&MssqlQueryCompilation> {
-        Some(&self.native)
-    }
-}
 
 /// A statement that asks to be recompiled at every run was compiled this often, for `average_ms` each.
 fn recompiles(compilations: u64, average_ms: f64) -> Vec<Finding> {
@@ -102,10 +76,11 @@ fn recompiles(compilations: u64, average_ms: f64) -> Vec<Finding> {
         context: None,
         observed_from: ScanFixture::TAKEN_AT.into(),
         observed_until: ScanFixture::TAKEN_AT.into(),
-        observations: vec![Compiled { source: source.into(), native }],
+        observations: vec![Compiled::new(native)],
     };
-    let scan = fixture.scan();
-    let (_, policy) = compilations::bind(fixture.origin(), Some(&read), &database(), &scan, fixture.plans());
+    let (scan, native) = (fixture.scan(), fixture.native_queries::<MssqlPlanFacts>());
+    let statements = app_statements(fixture.base(), &native, fixture.plans(), Some).unwrap();
+    let (_, policy) = compilations::bind(fixture.origin(), Some(&read), &scan, &statements);
     findings(&fixture, &policy)
 }
 
@@ -114,18 +89,15 @@ fn waiting_to_compile(requests: f64) -> Vec<Finding> {
     let mut signal = Signal::new(signal_id::COMPILATION_WAITING, "", requests, SignalUnit::Count, SignalScope::Now);
     signal.measurement_scope = Some(MeasurementScope::Database);
     let fixture = healthy().pressure(|pressure| pressure.signals.push(signal)).admit();
-    let scan = fixture.scan();
+    let (scan, native) = (fixture.scan(), fixture.native_queries::<MssqlPlanFacts>());
+    let statements = app_statements(fixture.base(), &native, fixture.plans(), Some).unwrap();
     let unread: Option<&CompilationSnapshot<Compiled>> = None;
-    let (queue, _) = compilations::bind(fixture.origin(), unread, &database(), &scan, fixture.plans());
+    let (queue, _) = compilations::bind(fixture.origin(), unread, &scan, &statements);
     findings(&fixture, &queue)
 }
 
-fn database() -> DatabaseIdentity {
-    DatabaseIdentity::server(crate::ID, "orders", "fixture.invalid", 1433, None)
-}
-
 /// A catalog of at most one index that a filter on its columns can use, and none that duplicates another.
-struct OneIndex<'a>(&'a FixtureScan);
+pub(super) struct OneIndex<'a>(pub(super) &'a FixtureScan);
 
 impl<'a> IndexCatalog<'a> for OneIndex<'a> {
     fn base(&self) -> &'a SnapshotBase {
@@ -142,6 +114,10 @@ impl<'a> IndexCatalog<'a> for OneIndex<'a> {
 
     fn covered_drop(&self, _: usize) -> Option<bool> {
         Some(false)
+    }
+
+    fn serves_foreign_key(&self, key: &ForeignKey) -> bool {
+        self.0.base().indexes_on(&key.schema, &key.table).any(|index| index.columns.starts_with(&key.columns))
     }
 
     fn scan_rows(&self, _: &PlanNode, schema: &str, table: &str) -> Option<f64> {
@@ -162,8 +138,29 @@ impl<'a> IndexCatalog<'a> for OneIndex<'a> {
         IndexFix { fix, widens: None, rebuilt_row: None }
     }
 
-    fn new_index_cost(&self, _: &str, _: &str) -> Option<String> {
-        None
+    fn remedy_costing(
+        &self,
+        shape: IndexShape<'_>,
+        linked: &[&QueryStat],
+        policies: &AnalysisPolicies,
+        _: Option<IndexWriteCost>,
+    ) -> IndexFix {
+        self.remedy(shape, linked, policies)
+    }
+
+    /// This catalog counted the writes of a table for one day only.
+    fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
+        let row = self.0.base().table(schema, table).filter(|row| row.inserts > Some(0.0))?;
+        let window = CounterWindow { days: Some(1.0), ..self.reading() };
+        IndexWriteCost::measure(
+            schema,
+            table,
+            window,
+            false,
+            Some(row),
+            std::iter::empty(),
+            self.0.base().fields().taken_at.as_str(),
+        )
     }
 }
 
@@ -182,8 +179,9 @@ fn tuned(
     };
     findings_prepared(fixture, |fixture| {
         let queries = fixture.native_queries::<MssqlPlanFacts>();
-        let (catalog, origin) = (OneIndex(fixture), fixture.origin());
-        let inputs = OptimizerInputs::bind(catalog, origin, None, Some(&advice), &queries, fixture.plans());
+        let (catalog, origin) = (Box::new(OneIndex(fixture)), fixture.origin());
+        let plans = || admitted_plans(fixture.base(), &queries, fixture.plans());
+        let inputs = OptimizerInputs::bind(catalog, origin, None, Some(&advice), plans);
         run(fixture, &TuningCheck::bind(inputs.unwrap()))
     })
 }
@@ -304,7 +302,8 @@ fn requested_beside(fixture: ScanFixture, rows: f64, seeks: f64, percent: f64) -
         .admit();
     findings_prepared(&fixture, |fixture| {
         let queries = fixture.native_queries::<MssqlPlanFacts>();
-        let inputs = OptimizerInputs::bind(OneIndex(fixture), fixture.origin(), None, None, &queries, fixture.plans());
+        let plans = || admitted_plans(fixture.base(), &queries, fixture.plans());
+        let inputs = OptimizerInputs::bind(Box::new(OneIndex(fixture)), fixture.origin(), None, None, plans);
         let server = ResolvedServer::open(&fixture.base().fields().server, fixture.engine()).unwrap();
         run(fixture, &OptimizerIndexes::bind(inputs.unwrap(), server, fixture.policies()))
     })
@@ -326,7 +325,30 @@ fn replaced_plan(slower: f64, total_ms: f64) -> Vec<Finding> {
         })
         .workload(|workload| workload.total_time_ms = total_ms)
         .admit();
-    findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base())))
+    findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base(), false)))
+}
+
+/// For most of the day, the same statement ran with a faster plan. The scan is about an hour in which it ran this often
+/// with the plan that replaced it, for ten seconds each, and that took this part of the time.
+fn replaced_before(runs: f64, share: f64) -> Vec<Finding> {
+    let numbered = |plan: PlanVariant, number: &str| {
+        let query = NativeQueryIdentity { query_id: "42".into(), qualifiers: BTreeMap::new() };
+        let identity = NativePlanIdentity { plan_id: number.into(), query, qualifiers: BTreeMap::new() };
+        PlanVariant { native_identity: Some(identity), ..plan }
+    };
+    let fast = PlanVariant { last_seen: Some("2026-10-11T09:00:00Z".into()), ..variant("fast", 1_000.0, 1_000.0) };
+    let slow =
+        |runs| PlanVariant { first_seen: Some("2026-10-11T09:30:00Z".into()), ..variant("slow", runs, 10_000.0) };
+    let fixture = healthy()
+        .query("orders", "SELECT total FROM app.orders WHERE customer_id = @p0", |query| {
+            query.executions = runs;
+            query.total_time_ms = runs * 10_000.0;
+            query.plans = if runs > 0.0 { vec![numbered(slow(runs), "47")] } else { vec![] };
+        })
+        .workload(|workload| workload.total_time_ms = runs.max(100.0) * 10_000.0 / share)
+        .admit()
+        .with_plans_of_day("orders", vec![numbered(fast, "8"), numbered(slow(runs + 100.0), "47")]);
+    findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base(), false)))
 }
 
 fn setting_off(queries: bool) -> Vec<Finding> {
@@ -338,13 +360,18 @@ fn setting_off(queries: bool) -> Vec<Finding> {
 /// SQL Server's own cost threshold lets small queries run in parallel, where any may.
 fn parallel_from(cost: &str, maxdop: &str) -> Vec<Finding> {
     let fixture =
-        healthy().setting("cost threshold for parallelism", cost).setting("max degree of parallelism", maxdop).admit();
-    findings(&fixture, &MssqlConfigDiagnosis)
+        healthy().setting("cost threshold for parallelism", cost).setting("max degree of parallelism", maxdop);
+    findings(&fixture.setting("MAXDOP", "0").admit(), &MssqlConfigDiagnosis)
 }
 
 #[test]
 fn query_checks_report() {
-    assert_reports("compilation-policy:orders", Severity::Low, recompiles(1_000, 1_000.0));
+    // The digest of the query's own identity. A finding keeps its ID only as long as this stays the same.
+    assert_reports(
+        "compilation-policy:25d0d1f11f85472f45c99933c168348c16f344414361191527dda7a737f61bb2",
+        Severity::Low,
+        recompiles(1_000, 1_000.0),
+    );
     assert_reports("compile-queue:server", Severity::Low, waiting_to_compile(3.0));
     assert_reports("tuning-advice:forced-failing:42", Severity::Medium, forcing_fails(1_000.0));
     assert_reports("missing-index:app.orders(status)", Severity::Medium, requested_index(1_000_000.0, 100_000.0, 95.0));
@@ -393,6 +420,23 @@ fn query_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(replaced_plan(3.0, 200_000_000.0)), Some(High), "15% of the time");
 
     assert_eq!(severity(setting_off(false)), None, "without statements there is nothing to show");
+}
+
+#[test]
+fn the_plans_of_a_day_are_compared_and_a_share_is_one_of_the_hour() {
+    let found = replaced_before(100.0, 0.5);
+    let [finding] = found.as_slice() else { panic!("{found:?}") };
+    assert_eq!(finding.id, "plan-regression:orders");
+    let said = "run with plan 8 at 1.0 s on average until";
+    assert!(finding.summary.contains(said) && finding.summary.contains("(200 runs)"), "{}", finding.summary);
+    let change = finding.facts.plan_change.as_ref().unwrap();
+    assert_eq!((change.from.as_str(), change.to.as_str()), ("fast", "slow"));
+    let live = "Scan the primary replica now";
+    assert!(finding.fix.as_ref().unwrap().sql.is_none() && finding.caveats.iter().any(|said| said.contains(live)));
+    // It cost under 1% of this hour.
+    assert_eq!(severity(replaced_before(100.0, 0.011)), None);
+    assert!(severity(replaced_before(100.0, 0.012)).is_some());
+    assert_eq!(severity(replaced_before(0.0, 0.5)), None, "the slower plan didn't run in this hour");
 }
 
 #[test]
@@ -491,4 +535,17 @@ fn dropping_an_index_is_an_action_only_where_the_table_was_read() {
     };
     assert_eq!(action(healthy().table("orders", |_| {})), Some(FixActionKind::AlterIndex));
     assert_eq!(action(healthy()), None);
+}
+
+/// Azure recommends from what it saw before somebody began to bring the index back.
+#[test]
+fn an_index_that_may_be_rebuilt_right_now_isnt_one_to_drop() {
+    use culprit_model::IndexState::{Disabled, MaybeBuilding};
+    let advised = |state| {
+        let fixture = healthy().table("orders", |_| {}).index("orders", "ix_orders_status", &["status"], |index| {
+            (index.is_disabled, index.state) = (true, Some(state));
+        });
+        recommended(fixture, "DropIndex", "ix_orders_status", &["status"], 50.0).len()
+    };
+    assert_eq!([Disabled, MaybeBuilding].map(advised), [1, 0]);
 }

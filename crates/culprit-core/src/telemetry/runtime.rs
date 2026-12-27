@@ -2,6 +2,6 @@
 
 #[cfg(test)]
 mod page_server_reads;
-use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
+use crate::engines::remote_reads::RemoteReadStatistics;
 
-pub type RuntimeMeasurement = culprit_model::runtime_measurement::RuntimeMeasurement<PageServerReadStatistics>;
+pub type RuntimeMeasurement = culprit_model::runtime_measurement::RuntimeMeasurement<RemoteReadStatistics>;

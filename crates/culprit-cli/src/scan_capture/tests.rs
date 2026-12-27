@@ -29,7 +29,7 @@ use std::sync::{
 use tokio::sync::Notify;
 
 fn clerk_original(observation_id: &str) -> CapturedOriginal<'_> {
-    CapturedOriginal { observation_id, attachment: ScanAttachment::section(LabelledSection::MemoryClerks) }
+    CapturedOriginal { observation_id, attachment: ScanAttachment::MEMORY_CLERKS }
 }
 
 fn args(values: &[&str]) -> std::result::Result<crate::ScanArgs, clap::Error> {
@@ -58,7 +58,7 @@ fn attaching_originals_requires_both_explicit_flags_and_preserves_independent_sc
     ])
     .unwrap();
     assert_eq!(parsed.captured.evidence_outbox, Some(PathBuf::from("outbox")));
-    assert_eq!(parsed.captured.original().unwrap().map(|original| original.observation_id), Some("observation"));
+    assert_eq!(parsed.captured.original().map(|original| original.observation_id), Some("observation"));
     assert_eq!(parsed.snapshot_options().window_in_minutes(), 360);
     assert_eq!(parsed.snapshot_options().top_queries, 12);
     assert_eq!(parsed.snapshot_options().plans, 3);
@@ -66,7 +66,34 @@ fn attaching_originals_requires_both_explicit_flags_and_preserves_independent_sc
     assert!(!parsed.snapshot_options().collect_shared_resources, "attachment is not a collection opt-in");
     let ordinary = args(&[]).unwrap();
     assert!(ordinary.captured.evidence_outbox.is_none());
-    assert!(ordinary.captured.original().unwrap().is_none());
+    assert!(ordinary.captured.original().is_none());
+}
+
+/// Each engine lists its own. Here they are together, as a person sees them.
+#[test]
+fn each_saved_capture_that_a_scan_can_carry_has_its_own_option() {
+    let names: Vec<_> = ScanAttachment::options().map(|option| option.name).collect();
+    let expected = [
+        "source-overhead-capture",
+        "numa-nodes-capture",
+        "cdc-capture",
+        "change-feed-capture",
+        "managed-instance-resources-capture",
+        "hyperscale-log-components-capture",
+        "memory-clerks-capture",
+        "tempdb-metadata-memory-capture",
+        "pool-settings-capture",
+    ];
+    assert_eq!(names, expected);
+    for option in ScanAttachment::options() {
+        let flag = format!("--{}", option.name);
+        let parsed = args(&["--evidence-outbox", "outbox", &flag, "observation"]).unwrap();
+        let original = parsed.captured.original().unwrap();
+        assert_eq!(
+            (original.observation_id, original.attachment.analysis()),
+            ("observation", option.attachment.analysis())
+        );
+    }
 }
 
 #[derive(Default)]
@@ -204,7 +231,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(report.snapshot.options.as_ref().unwrap().window_in_minutes(), 360);
     assert_eq!(report.snapshot.options.as_ref().unwrap().plans, 0);
-    let original = culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::MemoryClerks).unwrap();
+    let original = culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::MemoryClerks).unwrap();
     assert_eq!(original.description, source);
     assert_eq!(original.observations.len(), 3, "unrelated source body is retained too");
     assert_eq!(original.origin.capture.capture, fixture.manifest.capture);
@@ -229,7 +256,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     .unwrap();
     let reopened = no_source.reports().analyze_file(&path).unwrap();
     assert_eq!(
-        culprit_core::facts::mssql::saved_section(&reopened.snapshot, LabelledSection::MemoryClerks),
+        culprit_mssql::facts::scan::saved_section(&reopened.snapshot, LabelledSection::MemoryClerks),
         Some(original)
     );
     assert_eq!(reopened.sections.section("memory_clerks"), Some(clerks));
@@ -254,7 +281,7 @@ async fn a_corrupt_local_capture_refuses_the_cli_action_before_the_normal_scan()
     .unwrap();
     assert!(observed_scan(&workspace, &parsed).await.is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().reports.is_empty());
 }
 
 struct AwaitedReader {
@@ -284,8 +311,7 @@ async fn local_cli_cancellation_awaits_the_same_reader_and_preserves_unconfirmed
     let fixture = snapshot_on(&workspace, source, rows).await;
     let reader = AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) };
     let cancellation = CancellationToken::new();
-    let route =
-        workspace.capture_local_scan("local-evidence", ScanAttachment::section(LabelledSection::MemoryClerks)).unwrap();
+    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
     let reading = read(&route, &reader, &fixture.manifest.capture.observation_id, &cancellation);
     let signal = async {
         reader.started.notified().await;
@@ -325,8 +351,7 @@ async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> Local
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let route =
-        workspace.capture_local_scan("local-evidence", ScanAttachment::section(LabelledSection::MemoryClerks)).unwrap();
+    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
     read(&route, &reader, &fixture.manifest.capture.observation_id, &CancellationToken::new()).await.unwrap()
 }
 
@@ -352,7 +377,7 @@ async fn simultaneous_local_success_and_cancellation_cannot_enter_the_scan_facto
     .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
     assert_eq!(pending.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().reports.is_empty());
 }
 
 #[tokio::test]
@@ -363,8 +388,7 @@ async fn cancellation_between_the_local_read_and_dispatch_does_not_construct_the
     let fixture = snapshot_on(&workspace, source, rows).await;
     let captured = original(&workspace, &fixture).await;
     assert!(matches!(captured.analysis(), LocalCapturedAnalysis::Snapshot(_)));
-    let route =
-        workspace.capture_local_scan("local-evidence", ScanAttachment::section(LabelledSection::MemoryClerks)).unwrap();
+    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
     let cancellation = CancellationToken::new();
     cancellation.cancel();
     let mut constructed = false;
@@ -450,7 +474,7 @@ async fn one_signal_owner_retires_the_same_pending_scan_and_keeps_durable_native
         .is_err()
     );
     assert_eq!(pending.factories.load(Ordering::SeqCst), 1, "retirement must not authorize replacement native work");
-    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().reports.is_empty());
 }
 
 #[tokio::test]
@@ -557,7 +581,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
     .await;
     assert!(result.is_err());
     assert_eq!(starts.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
+    assert!(workspace.reports().history("local-evidence").unwrap().reports.is_empty());
 }
 
 #[tokio::test]
@@ -575,8 +599,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let route =
-        workspace.capture_local_scan("renamed", ScanAttachment::section(LabelledSection::MemoryClerks)).unwrap();
+    let route = workspace.capture_local_scan("renamed", ScanAttachment::MEMORY_CLERKS).unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let mut request = route.request(&fixture.manifest.capture.observation_id, guard.handle());
     request.generation = None;
@@ -599,7 +622,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
     .await;
     assert!(result.is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("renamed").unwrap().is_empty());
+    assert!(workspace.reports().history("renamed").unwrap().reports.is_empty());
 }
 
 #[tokio::test]
@@ -620,7 +643,7 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
         })
         .unwrap();
     let captured = original(&workspace, &fixture).await;
-    let other = workspace.capture_local_scan("other", ScanAttachment::section(LabelledSection::MemoryClerks)).unwrap();
+    let other = workspace.capture_local_scan("other", ScanAttachment::MEMORY_CLERKS).unwrap();
     assert_ne!(other.saved_id(), captured.saved_id());
     let options = SnapshotOptions::default();
     let attached = observe(&workspace, async |operation| other.attach(&options, None, captured, operation).await);

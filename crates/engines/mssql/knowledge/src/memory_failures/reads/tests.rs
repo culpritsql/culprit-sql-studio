@@ -106,6 +106,11 @@ async fn permission_cancellation_and_timeout_remain_original_failures_without_fa
         Ok(vec![platform(8)]),
         Err(Error::new(ErrorCode::PermissionDenied, "native OOM view denied").into()),
     ]);
-    assert_eq!(read(&mut reader, 10).await.unwrap_err().code, ErrorCode::PermissionDenied);
+    let denied = read(&mut reader, 10).await.unwrap_err();
+    assert_eq!(denied.code, ErrorCode::PermissionDenied);
+    // In a pool a right on the database isn't enough for this view.
+    assert!(denied.hint.unwrap().contains(
+        "elastic pool, use the server or Microsoft Entra administrator, or ##MS_ServerPerformanceStateReader##"
+    ));
     assert_eq!(reader.calls.len(), 2);
 }

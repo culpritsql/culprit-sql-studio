@@ -1,14 +1,11 @@
-use super::{
-    ActivityKey, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult, NativeIdentity,
-    StateSourceCoverage, bind_mysql_request_work,
-};
+use super::{CurrentRequestWorkSnapshot, FocusedRequestResult, StateSourceCoverage};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
     SnapshotSelectionFocus, SourceObservation, TelemetryRecord,
 };
 use crate::telemetry::{SnapshotDataset, SnapshotInput, StateSnapshotDescription};
-use culprit_model::Counter;
 use culprit_model::identity::DatabaseIdentity;
+use culprit_model::{ActivityKey, Counter, NativeIdentity};
 use culprit_model::{ActivityScopeBasis, plan::DefinitionPayload};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity};
 use culprit_model::{
@@ -45,17 +42,16 @@ fn empty_mssql_request_work_requires_its_declared_source_on_replay() {
 }
 
 fn require_declared_work_source(mut source: CollectionDescription) {
-    let (profile, mut header, mut result) = {
-        let (profile, header, result) = source.observation.current_request_work_result().unwrap();
-        (profile, header.clone(), result.clone())
+    let (mut header, mut result) = {
+        let (header, result) = source.observation.current_request_work_result().unwrap();
+        (header.clone(), result.clone())
     };
     header.records = 0;
     header.sources = vec![StateSourceCoverage::collected(source.source.clone(), 0)];
     result.membership = FocusedRequestMembership::NotObserved;
-    source.observation = SourceObservation::current_request_work(profile, header.clone(), Box::new(result.clone()));
+    source.observation = SourceObservation::focused_request(header.clone(), Box::new(result.clone()));
     assert!(result.is_valid_source(&source, &header));
     let mut read = CurrentRequestWorkSnapshot {
-        profile,
         source: source.source.clone(),
         context: result.read_context(&source, &header),
         coverage: header.sources[0].clone(),
@@ -66,8 +62,12 @@ fn require_declared_work_source(mut source: CollectionDescription) {
 
     source.source = "unrelated-source".into();
     header.sources[0].source.clone_from(&source.source);
-    source.observation = SourceObservation::current_request_work(profile, header.clone(), Box::new(result.clone()));
-    assert!(!result.is_valid_source(&source, &header), "{profile:?} accepted a foreign source for an empty answer");
+    source.observation = SourceObservation::focused_request(header.clone(), Box::new(result.clone()));
+    assert!(
+        !result.is_valid_source(&source, &header),
+        "{} accepted a foreign source for an empty answer",
+        source.target.engine()
+    );
     read.source = source.source;
     read.coverage = header.sources.remove(0);
     assert!(!read.is_valid());
@@ -119,7 +119,7 @@ fn mysql_point() -> MysqlCurrentRequestWorkObservation {
 fn mysql_row(input: &CurrentRequestWorkSnapshot) -> &MysqlCurrentRequestWorkObservation {
     match &input.observations[0].body {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-            crate::facts::MysqlFact::CurrentRequestWork(point),
+            culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
         )) => point,
         _ => panic!(),
     }
@@ -127,9 +127,9 @@ fn mysql_row(input: &CurrentRequestWorkSnapshot) -> &MysqlCurrentRequestWorkObse
 
 fn edit_mysql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut MysqlCurrentRequestWorkObservation)) {
     let row = &mut input.observations[0];
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
-        point,
-    ))) = &mut row.body
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+        culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -147,7 +147,6 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { panic!() };
     member.engine = culprit_portable_roster::engine_ids::MYSQL;
     CurrentRequestWorkSnapshot {
-        profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: "mysql-current-request-work".into(),
         context,
         coverage: StateSourceCoverage::observed("mysql-current-request-work".into(), 1, false),
@@ -157,8 +156,16 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![bind_mysql_request_work(mysql_point(), "mysql-current-request-work").unwrap()],
+        observations: vec![mysql_sample(mysql_point(), "mysql-current-request-work".into()).unwrap()],
     }
+}
+
+fn mysql_sample(
+    point: MysqlCurrentRequestWorkObservation,
+    source: culprit_protocol::ObservedSourceId,
+) -> culprit_model::Result<crate::Observation> {
+    let fact = culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(Box::new(point.clone()));
+    Ok(crate::Observation::engine_sample(source, point.key()?, fact.into()))
 }
 
 fn source(input: &CurrentRequestWorkSnapshot) -> CollectionDescription {
@@ -167,8 +174,7 @@ fn source(input: &CurrentRequestWorkSnapshot) -> CollectionDescription {
         partition: input.context.partition.clone(),
         source: input.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::current_request_work(
-            input.profile,
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: input.context.observed_from.clone(),
@@ -188,13 +194,13 @@ pub(in crate::telemetry) fn focus(
     let roster = culprit_portable_roster::builtin_roster();
     let (actor, scope, statement_identity, statement) = match &input.observations[0].body {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-            crate::facts::MysqlFact::CurrentRequestWork(p),
+            culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::CurrentRequestWork(p),
+            culprit_postgres_knowledge::facts::PostgresFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
         _ => panic!(),
     };
@@ -218,6 +224,7 @@ pub(in crate::telemetry) fn focus(
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed(crate::source_id::SESSIONS.into(), 1, false),
         }),
@@ -264,7 +271,7 @@ fn exact_request_counters_and_untimed_linked_stages_roundtrip_without_inventing_
     assert_eq!(event.timer_start_ps, None);
     assert_eq!(event.work_completed, Some(Counter::new(0)));
     assert_eq!(point.work.created_tmp_disk_tables, Some(Counter::new(0)));
-    assert!(input.observations[0].fits_current_request_work_source(&source(&input)));
+    assert!(input.observations[0].fits_request_read(&source(&input)));
 }
 
 #[test]
@@ -283,14 +290,17 @@ fn current_request_work_requires_database_scope_on_the_snapshot_export_and_reope
     let wrong = crate::telemetry::TelemetryRecord::Operational(input.observations.remove(0));
     let export = wrong.clone().into_export(&source, profile).err().unwrap();
     let reopened = wrong.validate_retained_native_row(&source).unwrap_err();
-    assert_eq!(export.diagnostic().unwrap().locator(), Some("telemetry.export.current_request_work_matches_source"));
-    assert_eq!(reopened.diagnostic().unwrap().locator(), export.diagnostic().unwrap().locator());
+    assert_eq!(
+        export.diagnostic().unwrap().locator_in_test(),
+        Some("telemetry.export.followed_request_matches_source")
+    );
+    assert_eq!(reopened.diagnostic().unwrap().locator_in_test(), export.diagnostic().unwrap().locator_in_test());
 }
 
 #[test]
 fn current_work_cannot_substitute_a_valid_result_or_clock_from_another_capture() {
     let source = source(&snapshot());
-    let (_, header, result) = source.observation.current_request_work_result().unwrap();
+    let (header, result) = source.observation.current_request_work_result().unwrap();
     assert!(result.is_valid_source(&source, header));
 
     let mut other = result.clone();
@@ -427,13 +437,14 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
             sha256: culprit_model::Digest::sha256(private.as_bytes()),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            is_cut: false,
         };
     });
     let point = mysql_row(&input).clone();
     let exported = ExportedRecord::new_in(
         &source(&input),
         &CaptureIdentity { observation_id: "current-work".into(), revision: None },
-        TelemetryRecord::Operational(bind_mysql_request_work(point.clone(), input.source.clone()).unwrap()),
+        TelemetryRecord::Operational(mysql_sample(point.clone(), input.source.as_str().into()).unwrap()),
         crate::test_support::engine(&roster, &source(&input).target.engine()),
     )
     .unwrap();
@@ -441,9 +452,9 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
     assert!(!encoded.contains("private-literal"));
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
-                observed,
-            ))),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+                culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(observed),
+            )),
         ..
     }) = exported.record
     else {
@@ -481,17 +492,10 @@ fn the_current_work_receipt_and_wire_rows_keep_the_original_request_and_populati
         outcome: original.result.outcome(),
         observations: vec![mysql_point()],
     };
-    let bind = |read| {
-        CurrentRequestWorkSnapshot::from_read(
-            original.profile,
-            read,
-            original.result.focus.clone(),
-            bind_mysql_request_work,
-        )
-    };
+    let bind = |read| crate::adapter_capture::current_work_snapshot(read, original.result.focus.clone(), mysql_sample);
     let snapshot = bind(read.clone()).unwrap();
     assert_eq!(snapshot, original);
-    let frame = crate::read_adapter::current_work_frame(snapshot);
+    let frame = crate::adapter_capture::current_work_frame(snapshot);
     assert_eq!(serde_json::to_vec(&frame.description).unwrap(), serde_json::to_vec(&source(&original)).unwrap());
     assert_eq!(frame.records, vec![TelemetryRecord::Operational(original.observations[0].clone())]);
 
@@ -519,12 +523,10 @@ fn the_database_request_focus_belongs_to_one_dataset_and_partition() {
 }
 
 #[test]
-fn current_work_export_reports_source_admission_fact_kind_and_owner_separately() {
+fn current_work_export_reports_source_admission_shape_and_foreign_points_separately() {
     let roster = culprit_portable_roster::builtin_roster();
-    use crate::{
-        Observation, ObservationBody,
-        facts::{EngineFact, PostgresFact},
-    };
+    use crate::{Observation, ObservationBody, facts::EngineFact};
+    use culprit_postgres_knowledge::facts::PostgresFact;
     let mut input = snapshot();
     let source = source(&input);
     let valid = TelemetryRecord::Operational(input.observations[0].clone());
@@ -536,7 +538,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
         budget: CollectionBudget::default(),
     };
     let error = source.matches_request(&request).unwrap_err();
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.history_request_bounds"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.request.history_request_bounds"));
 
     let (focused_source, mut focused_request) = focused_snapshot_request_fixture();
     assert!(focused_source.matches_request(&focused_request).is_ok());
@@ -547,9 +549,9 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     else {
         unreachable!()
     };
-    focus.parent.manifest_sha256 = digest(b"another admitted original");
+    focus.parent.manifest_sha256 = digest(b"another admitted original").into();
     let error = focused_source.matches_request(&focused_request).unwrap_err();
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.focused_snapshot_focus_matches"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.request.focused_snapshot_focus_matches"));
 
     let mut wrong_label = input.observations[0].clone();
     wrong_label.source = "unlisted".into();
@@ -572,20 +574,17 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     );
     edit_mysql_row(&mut input, |point| point.database = "foreign".into());
     let other_owner = input.observations.remove(0);
-    let mut seen = std::collections::BTreeSet::new();
     for (row, expected) in [
         (wrong_label, "telemetry.export.operational_stream_and_source_match"),
-        (wrong_shape, "telemetry.export.current_request_work_row_shape"),
-        (wrong_kind, "telemetry.export.current_request_work_fact_kind"),
-        (other_owner, "telemetry.export.current_request_work_matches_source"),
+        (wrong_shape, "telemetry.export.followed_request_row_shape"),
+        (other_owner, "telemetry.export.followed_request_matches_source"),
+        (wrong_kind, "telemetry.export.followed_request_matches_source"),
     ] {
         let error = TelemetryRecord::Operational(row)
             .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
-        let rule = error.diagnostic().unwrap().locator().unwrap();
-        assert_eq!(rule, expected);
-        assert!(seen.insert(rule.to_owned()), "{rule}");
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some(expected));
     }
 }
 
@@ -596,7 +595,7 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
     use culprit_model::Counter;
 
     let source = crate::test_support::captures::clickhouse_source();
-    let (profile, header, result) = source.observation.current_request_work_result().unwrap();
+    let (header, result) = source.observation.current_request_work_result().unwrap();
     let focus = result.focus.as_deref().unwrap();
     let point = CurrentRequestWork {
         observed_at: "2020-01-01T12:00:01.5Z".into(),
@@ -613,17 +612,24 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
             written_bytes: Counter::new(0),
             memory_bytes: None,
             cpu_us: None,
+            slept_us: None,
         },
         interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
     };
     let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
     CurrentRequestWorkSnapshot {
-        profile,
         source: source.source.clone(),
         context: result.read_context(&source, header),
         coverage: header.sources[0].clone(),
         result: result.clone(),
-        observations: vec![crate::facts::clickhouse::capture_observation(&source.source, fact).unwrap()],
+        observations: vec![
+            crate::adapter_capture::engine_sample(
+                source.source.as_str(),
+                fact.capture_key(&source.source).unwrap(),
+                fact,
+            )
+            .unwrap(),
+        ],
     }
 }
 
@@ -637,6 +643,7 @@ fn every_engine_binds_its_running_request_and_masks_the_statement_it_shows() {
         sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        is_cut: false,
     };
     let roster = culprit_portable_roster::builtin_roster();
     for input in [snapshot(), postgres::copy_snapshot(), mssql::input(), clickhouse_snapshot()] {

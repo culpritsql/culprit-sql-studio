@@ -5,6 +5,9 @@ use serde_json::{Map, json};
 
 const PUBLICATION_ID: &str = "PublicationId";
 
+/// One row for each publication that arrived. A repeated delivery gives another row with the same content.
+pub const PUBLICATIONS: &str = "CulpritPublishedRangesV1";
+
 pub fn publication_id(row: &ProjectedRow) -> Result<&str> {
     row.get(PUBLICATION_ID)
         .and_then(Value::as_str)
@@ -50,11 +53,23 @@ columns! {
         source_queries => "SourceQueries": required Long,
         read_metrics => "ReadMetrics": optional JsonContainer,
         batches => "Batches": required JsonContainer,
+        delivered_rows => "DeliveredRows": required Long,
+        connection_alias => "ConnectionAlias": optional String,
+        database_name => "DatabaseName": optional String,
+        environment => "Environment": optional String,
+        judged_source_id => "JudgedSourceId": optional String,
+        judged_read_until => "JudgedReadUntil": optional Timestamp,
+        output_coverage => "OutputCoverage": optional JsonContainer,
+        analysis_id => "AnalysisId": optional String,
+        recorded_at => "RecordedAt": optional Timestamp,
+        analyzer => "Analyzer": optional JsonContainer,
+        rules_version => "RulesVersion": optional String,
+        conclusive_checks => "ConclusiveChecks": optional JsonContainer,
     }
 }
 
 pub fn published_ranges() -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritPublishedRangesV1", PublishedRange::FIELDS.iter().copied())
+    LogicalSchema::new(PUBLICATIONS, PublishedRange::FIELDS.iter().copied())
 }
 
 columns! {

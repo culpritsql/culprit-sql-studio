@@ -1,14 +1,77 @@
 //! Status of the durable synthesis queue, independent of evidence payloads.
+use crate::failing::rule_of;
+use culprit_evidence::original_projection::references::RefusedOriginal;
 use culprit_model::time::canonical_time;
-use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{DiagnosticCaptureRef, RefusedEvidence};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug)]
 pub enum SynthesisTurn {
     Idle,
-    Deferred { reason: SynthesisDeferral },
-    Committed { primary: DiagnosticCaptureRef, output: DiagnosticCaptureRef, queue_retired: bool },
-    Failed { primary: DiagnosticCaptureRef, code: culprit_model::ErrorCode },
+    Deferred {
+        reason: SynthesisDeferral,
+    },
+    Committed {
+        primary: DiagnosticCaptureRef,
+        output: DiagnosticCaptureRef,
+        queue_retired: bool,
+        /// What later analyses will miss of it. An analysis that stays queued tries to save it again.
+        lost: Option<LostMemory>,
+        /// The incidents that had to go without their evidence. The analysis itself went well.
+        refused: Vec<RefusedIncident>,
+        /// The captures that it would have read and that nobody can use, also those that no incident refers to.
+        refused_captures: Vec<RefusedCapture>,
+    },
+    Failed {
+        primary: DiagnosticCaptureRef,
+        code: culprit_model::ErrorCode,
+        rule: String,
+    },
+    /// Its incidents went on without anything that a reader doesn't know yet. The archive has their steps all the same.
+    NothingNew {
+        primary: DiagnosticCaptureRef,
+    },
+}
+impl SynthesisTurn {
+    /// The capture that doesn't wait for an analysis any more. Its room can be used again.
+    pub fn ended(&self) -> Option<&DiagnosticCaptureRef> {
+        match self {
+            Self::Committed { primary, .. } | Self::Failed { primary, .. } | Self::NothingNew { primary } => {
+                Some(primary)
+            }
+            Self::Idle | Self::Deferred { .. } => None,
+        }
+    }
+}
+/// An incident whose evidence belongs to something else, which is a fault in Culprit, and the rule that found it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RefusedIncident {
+    pub incident: String,
+    pub rule: String,
+}
+impl From<RefusedEvidence> for RefusedIncident {
+    fn from(refused: RefusedEvidence) -> Self {
+        Self { incident: refused.incident, rule: rule_of(&refused.error) }
+    }
+}
+/// A capture that an analysis goes without, and the rule that found it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RefusedCapture {
+    pub capture: DiagnosticCaptureRef,
+    pub rule: String,
+}
+impl From<&RefusedOriginal> for RefusedCapture {
+    fn from(refused: &RefusedOriginal) -> Self {
+        Self { capture: refused.capture.clone(), rule: rule_of(&refused.why) }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LostMemory {
+    /// The numbers of its hour, which later hours are compared with.
+    Hours,
+    /// Its answers, which are all that is left of an incident when its originals are gone.
+    IncidentAnswers,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SynthesisDeferral {

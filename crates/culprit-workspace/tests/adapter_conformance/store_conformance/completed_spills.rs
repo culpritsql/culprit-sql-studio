@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -58,7 +57,6 @@ pub async fn changing_completed_spill_totals_or_native_incarnation_fails_the_ori
             .find(|case| case.name == "recorded_spills")
             .unwrap();
         let fixture = Fixture::new::<H>(case.runtime.0, case.runtime.1).await;
-        let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
         let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -70,14 +68,7 @@ pub async fn changing_completed_spill_totals_or_native_incarnation_fails_the_ori
             _ => details["context"]["identity"]["created_without_offset"] = json!("2020-01-01T11:00:01.003"),
         }
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }
 

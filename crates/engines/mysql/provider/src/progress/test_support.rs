@@ -55,6 +55,7 @@ pub(super) fn original_focus_in(partition: SourcePartition) -> NativeRequestOrig
         actor: &point.key,
         observed_at: POINT,
         statement_identity: point.statement_identity.as_ref(),
+        code: None,
     }
     .into_owned()
 }
@@ -76,6 +77,7 @@ pub async fn acquire_current_request_fixture() -> Result<(
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(source_native::activity::SOURCE.into(), 1),
         },

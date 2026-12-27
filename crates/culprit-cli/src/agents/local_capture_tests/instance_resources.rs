@@ -1,6 +1,5 @@
 use super::*;
 use culprit_protocol::SourcePartition;
-use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::InstanceResourceCase;
 use culprit_workspace::fixture_admission::recorded::instance_resource_evidence;
 
@@ -18,18 +17,15 @@ async fn processor_cpu_original_reaches_compact_mcp_without_private_epoch_or_ano
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
-            ),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::InstanceResources)).await;
         assert!(!error, "{case:?}:{value}");
         let cpu = &value["instance_resources"]["process_cpu"];
         assert!(!cpu.is_null());
-        assert_eq!(cpu["native_source"]["source"], json!(culprit_core::source_id::PROCESSOR_TOPOLOGY));
+        assert_eq!(
+            cpu["native_source"]["source"],
+            json!(culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE)
+        );
         assert!(cpu["fields"].as_array().unwrap().len() <= 5);
         assert!(!cpu.to_string().contains(&epoch));
         assert!(!cpu.to_string().contains("manifest_sha256"));
@@ -46,14 +42,8 @@ async fn exact_shared_instance_reports_reach_mcp_with_bounded_fields_original_cl
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
-            ),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::InstanceResources)).await;
         assert!(!error, "{case:?}:{value}");
         assert_eq!(value["independent_shared_scope"], true);
         assert_eq!(value["historical_context"], true);
@@ -94,17 +84,11 @@ async fn individual_scheduler_originals_reach_compact_mcp_with_native_null_units
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
-            ),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::InstanceResources)).await;
         assert!(!error, "{case:?}:{value}");
         let schedulers = &value["instance_resources"]["schedulers"];
-        assert_eq!(schedulers["native_source"]["source"], culprit_core::source_id::SCHEDULERS);
+        assert_eq!(schedulers["native_source"]["source"], culprit_mssql::read_sources::resources::SCHEDULERS.id);
         assert_eq!(schedulers["read_complete"], true);
         assert!(schedulers["entries"].as_array().unwrap().len() <= 5);
         for entry in schedulers["entries"].as_array().unwrap() {
@@ -149,14 +133,8 @@ async fn retained_scheduler_cpu_remainder_reaches_compact_mcp_from_original_inpu
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
-            ),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::InstanceResources)).await;
         assert!(!error, "{case:?}: {value}");
         let cpu = &value["instance_resources"]["process_cpu"];
         let history = &cpu["populations"][1];

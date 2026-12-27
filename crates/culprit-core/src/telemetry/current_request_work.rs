@@ -2,24 +2,15 @@
 #[cfg(test)]
 export_bindings!(CurrentRequestWorkSnapshot,);
 
-use super::{Deserialize, FocusedRequestResult, Serialize, TS};
-use culprit_model::EngineId;
-use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::NativeIdentity};
+use super::{Deserialize, FocusedRequestResult, Serialize, SnapshotDataset, TS};
+use crate::facts::RequestWorkRules;
+use culprit_model::{EngineId, coverage::StateSourceCoverage};
 use culprit_protocol::NativeReadContext;
 
-mod mssql;
-mod mysql;
-mod native;
-pub use mssql::mssql_request_work_observation;
-pub use mysql::bind_mysql_request_work;
-mod postgres;
-pub use native::CurrentRequestWorkProfile;
-pub use postgres::bind_postgres_copy;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 pub struct CurrentRequestWorkSnapshot {
-    pub profile: CurrentRequestWorkProfile,
     pub source: String,
     pub context: NativeReadContext,
     pub coverage: StateSourceCoverage,
@@ -27,32 +18,32 @@ pub struct CurrentRequestWorkSnapshot {
     pub observations: Vec<crate::Observation>,
 }
 
-impl CurrentRequestWorkProfile {
-    pub(super) fn accepts_receipt(
-        self,
-        engine: EngineId,
-        source: &str,
-        sources: &[StateSourceCoverage],
-        result: &FocusedRequestResult,
-    ) -> bool {
-        engine == self.engine()
-            && source == self.source()
+/// Whether the engine's own read of a request recorded this.
+pub(super) fn accepts_receipt(
+    engine: &EngineId,
+    source: &str,
+    sources: &[StateSourceCoverage],
+    result: &FocusedRequestResult,
+) -> bool {
+    RequestWorkRules::of(engine).is_some_and(|rules| {
+        source == rules.source()
             && matches!(sources, [coverage] if coverage.source == source)
-            && result.focus.as_deref().is_none_or(|focus| self.accepts_focus(focus))
-    }
+            && result.focus.as_deref().is_none_or(|focus| rules.accepts_focus(focus))
+    })
+}
 
-    pub(crate) fn accepts_read(
-        self,
-        context: &NativeReadContext,
-        coverage: &StateSourceCoverage,
-        result: &FocusedRequestResult,
-        rows: &[crate::Observation],
-        read_complete: bool,
-    ) -> bool {
-        self.accepts_receipt(context.target.engine(), &coverage.source, std::slice::from_ref(coverage), result)
-            && result.accepts_readback(context, coverage, rows.len(), read_complete)
-            && rows.iter().all(|row| row.matches_request_point(context, &coverage.source, Some(self), result))
-    }
+pub(crate) fn accepts_read(
+    context: &NativeReadContext,
+    coverage: &StateSourceCoverage,
+    result: &FocusedRequestResult,
+    rows: &[crate::Observation],
+    read_complete: bool,
+) -> bool {
+    accepts_receipt(&context.target.engine(), &coverage.source, std::slice::from_ref(coverage), result)
+        && result.accepts_readback(context, coverage, rows.len(), read_complete)
+        && rows.iter().all(|row| {
+            row.matches_request_point(context, SnapshotDataset::CurrentRequestWork, &coverage.source, result)
+        })
 }
 
 impl CurrentRequestWorkSnapshot {
@@ -62,7 +53,7 @@ impl CurrentRequestWorkSnapshot {
 
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
         self.source == self.coverage.source
-            && self.profile.accepts_read(&self.context, &self.coverage, &self.result, &self.observations, read_complete)
+            && accepts_read(&self.context, &self.coverage, &self.result, &self.observations, read_complete)
     }
 }
 

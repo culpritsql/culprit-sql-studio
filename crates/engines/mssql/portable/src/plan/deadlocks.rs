@@ -1,7 +1,10 @@
 //! Parse saved SQL Server graphs and native event envelopes without I/O.
 use culprit_model::{
-    ClientName, Error, Result,
-    deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for},
+    ClientName, Error, QueryHash, Result,
+    deadlock::{
+        Deadlock, DeadlockIdentity, DeadlockParticipant, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder,
+        classify_for,
+    },
     message,
     plan::deadlock::redact_for_policy,
     t,
@@ -124,6 +127,69 @@ fn attr(node: Node, name: &str) -> Option<String> {
     node.attribute(name).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
+/// What a graph says about the statement with which a process waited.
+struct Ran {
+    text: Option<String>,
+    query_hash: Option<QueryHash>,
+    is_only_batch: bool,
+    procedure: Option<String>,
+}
+
+impl Ran {
+    /// The first frame is the statement that waited, and the next ones called it. Azure SQL Database often gives a frame only
+    /// its hash. Then what the session sent is the only text, and it can hold more than that statement.
+    fn of(process: Node) -> Self {
+        let stack = child(process, "executionStack");
+        let mut frames =
+            stack.into_iter().flat_map(|stack| stack.children().filter(|frame| frame.has_tag_name("frame")));
+        let waited = frames.clone().next();
+        let shown = frames.find_map(|frame| text_of(frame).map(|text| (frame, text)));
+        let procedure = shown
+            .as_ref()
+            .and_then(|(frame, _)| attr(*frame, "procname"))
+            .filter(|name| !matches!(name.to_ascii_lowercase().as_str(), "adhoc" | "unknown"))
+            .and_then(|name| object_of(&name));
+        let is_its_own = shown.as_ref().map(|(frame, _)| *frame) == waited;
+        let text = shown.map(|(_, text)| text).or_else(|| child(process, "inputbuf").and_then(text_of));
+        Self {
+            is_only_batch: !is_its_own && text.is_some(),
+            text,
+            query_hash: waited.and_then(|frame| QueryHash::read(&attr(frame, "queryhash")?)),
+            procedure,
+        }
+    }
+}
+
+/// The times at which a session began its transaction and its batch, on the server's clock.
+const CLOCKS: [&str; 2] = ["lasttranstarted", "lastbatchstarted"];
+/// What else SQL Server says of a process that names it and nothing that somebody typed or stored. The time that it waited
+/// tells two deadlocks of one parallel query apart.
+const NUMBERS: [&str; 6] = ["id", "spid", "ecid", "xactid", "logused", "waittime"];
+
+/// SQL Server writes all of this into the graph itself, so a saved .xdl without its event has the same ID as the event in
+/// the files or the ring buffer. A `waitresource` isn't taken, because it has the hash of a key's values. Only a graph
+/// without any clock needs the time of its event.
+fn identity(node: Node, victims: &[String], at: Option<&str>) -> DeadlockIdentity {
+    let children = |list: &str| child(node, list).into_iter().flat_map(|list| list.children()).filter(Node::is_element);
+    let processes = || children("process-list").filter(|child| child.has_tag_name("process"));
+    let numbers = |process: Node| {
+        CLOCKS.iter().chain(&NUMBERS).filter_map(|name| Some((*name, attr(process, name)?))).collect::<Vec<_>>()
+    };
+    let has_clock = processes().any(|process| CLOCKS.iter().any(|clock| attr(process, clock).is_some()));
+    DeadlockIdentity {
+        at: at.filter(|_| !has_clock).map(str::to_owned),
+        participants: processes()
+            .map(|process| DeadlockParticipant {
+                victim: attr(process, "id").is_some_and(|id| victims.contains(&id)),
+                numbers: numbers(process),
+            })
+            .collect(),
+        locks: children("resource-list")
+            .filter_map(|lock| Some(format!("{} {}", lock.tag_name().name(), attr(lock, "id")?)))
+            .collect(),
+    }
+}
+
 /// Decode one supplied graph. Native adapters validate their event clock and position before calling this parser.
 pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Option<Deadlock> {
     let mut victims: Vec<String> = child(node, "victim-list")
@@ -137,19 +203,15 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
         .filter(|c| c.has_tag_name("process"))
         .map(|p| {
             let id = attr(p, "id").unwrap_or_default();
-            let frame = child(p, "executionStack").and_then(|s| {
-                s.children().filter(|f| f.has_tag_name("frame")).find_map(|f| text_of(f).map(|t| (f, t)))
-            });
-            let procedure = frame
-                .as_ref()
-                .and_then(|(f, _)| attr(*f, "procname"))
-                .filter(|n| !matches!(n.to_ascii_lowercase().as_str(), "adhoc" | "unknown"))
-                .and_then(|n| object_of(&n));
+            let ran = Ran::of(p);
             DeadlockProcess {
                 victim: victims.contains(&id),
                 session: attr(p, "spid"),
-                statement: frame.map(|(_, t)| t).or_else(|| child(p, "inputbuf").and_then(text_of)),
-                procedure,
+                statement: ran.text,
+                statement_is_cut: false,
+                query_hash: ran.query_hash,
+                is_only_batch: ran.is_only_batch,
+                procedure: ran.procedure,
                 login: attr(p, "loginname").map(ClientName::from),
                 host: attr(p, "hostname").map(ClientName::from),
                 application: attr(p, "clientapp").map(ClientName::from),
@@ -192,7 +254,8 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
                 .collect()
         })
         .unwrap_or_default();
-    let mut d = Deadlock::new(source, at, processes, resources);
+    let id = identity(node, &victims, at.as_deref()).id();
+    let mut d = Deadlock::with_id(id, source, at, processes, resources);
     classify(&mut d);
     Some(d)
 }
@@ -202,7 +265,7 @@ fn deadlock_policy() -> DeadlockPolicy {
     let syntax = &crate::advice_fragments::ADVICE_SYNTAX;
     DeadlockPolicy {
         owner: Some(crate::ID),
-        key_lookup_uses_rcsi: policy.deadlock_key_lookup_uses_rcsi,
+        key_lookup_avoided_by_row_versions: policy.deadlock_key_lookup_avoided_by_row_versions,
         write_lock_hint_sql: syntax.deadlock_write_lock_hint,
         rcsi_sql: syntax.deadlock_rcsi,
         retry_detail: policy.deadlock_retry_detail.as_ref().map(culprit_model::TextSpec::to_message),

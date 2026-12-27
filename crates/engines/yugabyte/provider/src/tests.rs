@@ -21,6 +21,16 @@ fn provider_rejects_foreign_engines_and_cloud_bearer_credentials() {
     assert!(YugabyteProvider::new(&spec).is_err());
 }
 
+/// A debug build holds it several times in each function between the caller and the read.
+#[test]
+fn a_scan_takes_little_room_on_the_stack_of_its_caller() {
+    let spec = ConnectionSpec { host: "db.example.com".into(), engine: Some(ID), ..Default::default() };
+    let provider = YugabyteProvider::new(&spec).unwrap();
+    let options = SnapshotOptions::default();
+    let bytes = std::mem::size_of_val(&provider.acquire("shop", &options));
+    assert!(bytes <= 24 * 1024, "{bytes} bytes");
+}
+
 #[test]
 fn token_authentication_refuses_non_verifying_tls_modes() {
     let custom = AuthKind::parse("custom-idp").unwrap();

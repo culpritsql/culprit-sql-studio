@@ -5,7 +5,10 @@ use culprit_model::{
 };
 use culprit_protocol::text_query::Row;
 
-use crate::fixtures::statement_rows::*;
+use crate::{
+    family::statement_selection::Selection, fixtures::statement_rows::*, instance::StatementCatalog,
+    statements::shipped_catalog,
+};
 #[test]
 fn native_and_scan_projection_share_exact_temporary_counts_units_and_timers() {
     let native = counters(&row(), &metadata(170_000)).unwrap();
@@ -83,7 +86,7 @@ fn extension_columns_qualify_timers_independently_of_server_version() {
     let projection = temporary_projection(&layout);
     assert!(projection.contains("sum(temp_blk_read_time) AS temp_blk_read_time"));
     assert!(projection.contains("NULL::float8 AS temp_blk_write_time"));
-    let sql = query(&meta, false, 101, 1024, crate::reads::fixture_owner().spec()).unwrap();
+    let sql = query(&meta, false, None, 101, 1024, crate::reads::fixture_owner().spec()).unwrap();
     assert!(sql.contains("s.temp_blk_read_time::text AS temp_blk_read_time"));
     assert!(!sql.contains("s.temp_blk_write_time"));
     let old = temporary_projection(&Layout::for_version(140_000));
@@ -109,7 +112,7 @@ fn scan_adds_native_columns_to_the_existing_database_aggregate_without_extra_rea
 
 #[test]
 fn native_capture_omits_text_and_keeps_database_bound_and_limit_with_typed_temp_metrics() {
-    let sql = query(&metadata(170_000), false, 101, 1024, crate::reads::fixture_owner().spec()).unwrap();
+    let sql = query(&metadata(170_000), false, None, 101, 1024, crate::reads::fixture_owner().spec()).unwrap();
     assert!(sql.contains("\"public\".\"pg_stat_statements\"(false) s WHERE s.dbid=16384 LIMIT 101"));
     assert!(!sql.contains("s.query AS") && !sql.contains("octet_length"));
     for name in ["temp_blks_read", "temp_blks_written", "temp_blk_read_time", "temp_blk_write_time"] {
@@ -168,33 +171,85 @@ fn invalid_native_temp_values_fail_instead_of_disappearing_or_becoming_zero() {
     }
 }
 
+/// The versions 1.9 to 1.12 of the extension, each on a server that brings it, with the number of their columns.
+const EXTENSIONS: [(u32, &str, usize); 4] =
+    [(140_000, "1.9", 33), (160_000, "1.10", 43), (170_000, "1.11", 49), (180_006, "1.12", 52)];
+
 #[test]
-fn guarded_counters_require_a_known_native_entry_bound_and_complete_supported_extension_layout() {
+fn guarded_counters_require_a_known_native_entry_bound_and_the_complete_layout_of_the_extension() {
+    for (version, extension, columns) in EXTENSIONS {
+        let mut meta = metadata(version);
+        meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..shipped_catalog(version) });
+        assert!(validate_guarded_counters(&meta, 5000).is_ok(), "{extension}");
+        let known = guarded_columns(extension).unwrap();
+        assert_eq!(known.len(), columns, "{extension}");
+        for max in [None, Some(0), Some(5001), Some(u32::MAX)] {
+            let mut invalid = meta.clone();
+            invalid.statements.as_mut().unwrap().max_entries = max;
+            assert_eq!(validate_guarded_counters(&invalid, 5000).unwrap_err().code, ErrorCode::Unsupported);
+        }
+        for missing in known {
+            let mut invalid = meta.clone();
+            invalid.statements.as_mut().unwrap().columns.remove(missing);
+            assert!(validate_guarded_counters(&invalid, 5000).is_err(), "{extension} {missing}");
+        }
+        for other in [None, Some("1.8"), Some("1.13"), Some("2.12"), Some("1.x")] {
+            let mut invalid = meta.clone();
+            invalid.statements.as_mut().unwrap().extension_version = other.map(str::to_owned);
+            assert_eq!(validate_guarded_counters(&invalid, 5000).unwrap_err().code, ErrorCode::Unsupported);
+        }
+        meta.full_visibility = false;
+        assert_eq!(validate_guarded_counters(&meta, 5000).unwrap_err().code, ErrorCode::PermissionDenied);
+    }
+}
+
+/// The documentation of each release lists the columns: 23 in 12, and 32 in 13.
+#[test]
+fn a_server_before_14_has_a_layout_that_no_profile_admits() {
+    for (version, extension, columns, total) in
+        [(120_000, "1.7", 23, "total_time"), (130_000, "1.8", 32, "total_exec_time")]
+    {
+        let shipped = shipped_catalog(version);
+        assert_eq!((shipped.extension_version.as_deref(), shipped.columns.len()), (Some(extension), columns));
+        assert!(shipped.columns.contains(total) && !shipped.columns.contains("toplevel"));
+        let mut meta = metadata(version);
+        meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..shipped });
+        assert_eq!(validate_guarded_counters(&meta, 5000).unwrap_err().code, ErrorCode::Unsupported);
+    }
+}
+
+/// An upgraded server keeps the old version of the extension until somebody updates it.
+#[test]
+fn a_newer_server_with_an_older_version_of_the_extension_still_has_its_counters_read() {
     let mut meta = metadata(180_006);
-    meta.statements.as_mut().unwrap().columns = GUARDED_COLUMNS.iter().map(|column| (*column).into()).collect();
+    meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..shipped_catalog(140_000) });
     assert!(validate_guarded_counters(&meta, 5000).is_ok());
-    for max in [None, Some(0), Some(5001), Some(u32::MAX)] {
-        let mut invalid = meta.clone();
-        invalid.statements.as_mut().unwrap().max_entries = max;
-        assert_eq!(validate_guarded_counters(&invalid, 5000).unwrap_err().code, ErrorCode::Unsupported);
+}
+
+#[test]
+fn an_entry_says_that_its_start_is_unknown_if_and_only_if_the_extension_has_none() {
+    let [older, newer] = [160_000, 180_006].map(metadata);
+    let without = fields(
+        &["userid", "dbid", "queryid", "toplevel", "observed_at", "calls", "rows", "total_exec_time", "mean_exec_time"]
+            .map(|name| (name, row().text(name)))
+            .each_ref()
+            .map(|(name, value)| (*name, value.as_deref())),
+    );
+    let unknown = counters(&without, &older).unwrap();
+    let known = counters(&row(), &newer).unwrap();
+    assert_eq!((&unknown.reset, unknown.distributions.len()), (&ResetMarker::Unknown, 1));
+    assert!(validate_guarded_sample(&unknown, &older).is_ok());
+    assert!(validate_guarded_sample(&unknown, &newer).is_err(), "this server names the start of every entry");
+    assert!(validate_guarded_sample(&known, &newer).is_ok());
+    assert!(validate_guarded_sample(&known, &older).is_err());
+    for reset in [ResetMarker::At("2020-01-01T12:00:00.000000000Z".into()), ResetMarker::Generation("1".into())] {
+        let mut invented = unknown.clone();
+        invented.reset = reset.clone();
+        assert!(validate_guarded_sample(&invented, &older).is_err(), "{reset:?}");
     }
-    for version in [None, Some("1.11"), Some("1.13")] {
-        let mut invalid = meta.clone();
-        invalid.statements.as_mut().unwrap().extension_version = version.map(str::to_owned);
-        assert_eq!(validate_guarded_counters(&invalid, 5000).unwrap_err().code, ErrorCode::Unsupported);
-    }
-    for missing in GUARDED_COLUMNS {
-        let mut invalid = meta.clone();
-        invalid.statements.as_mut().unwrap().columns.remove(*missing);
-        assert!(validate_guarded_counters(&invalid, 5000).is_err(), "{missing}");
-    }
-    for version in [170_009, 190_000] {
-        let mut invalid = meta.clone();
-        invalid.version = version;
-        assert!(validate_guarded_counters(&invalid, 5000).is_err());
-    }
-    meta.full_visibility = false;
-    assert_eq!(validate_guarded_counters(&meta, 5000).unwrap_err().code, ErrorCode::PermissionDenied);
+    let mut invented = unknown;
+    invented.distributions[0].extrema_reset = ResetMarker::Generation("1".into());
+    assert!(validate_guarded_sample(&invented, &older).is_err());
 }
 
 #[test]
@@ -235,6 +290,20 @@ fn guarded_entries_preserve_saved_native_stats_since_and_independent_extrema_ins
         }
         assert!(validate_guarded_sample(&sample, &meta).is_err(), "{change}");
     }
+}
+
+/// The counters of an entry say themselves when it began. A text has only its identity.
+#[test]
+fn a_text_belongs_to_an_entry_that_began_before_it_was_read() {
+    let meta = metadata(180_000);
+    let accepted = |since: &str| {
+        let mut identity = counters(&row(), &meta).unwrap().identity;
+        identity.qualifiers.insert("stats_since".into(), since.into());
+        validate_guarded_definition(&identity, &meta.at, &meta, None).is_ok()
+    };
+    assert!(accepted("2020-01-01T12:00:00.000000000Z"));
+    assert!(!accepted("2020-01-03T00:00:00.000000000Z"), "it began after the read");
+    assert!(!accepted("2020-01-01T13:00:00+01:00"), "the same time in other words would be another entry");
 }
 
 fn identity_scan_row(row: &Row, started_at: &str) -> Row {
@@ -305,7 +374,64 @@ fn native_scan_identity_sql_retains_the_same_fractional_epoch_and_reset_columns_
     );
     assert!(scan.contains(&format!("{} AS stats_since", super::super::iso("stats_since"))));
     assert!(!scan.contains(&crate::family::iso_seconds("pg_postmaster_start_time()")));
-    let captured = query(&meta, false, 10, 1024, crate::reads::fixture_owner().spec()).unwrap();
+    let captured = query(&meta, false, None, 10, 1024, crate::reads::fixture_owner().spec()).unwrap();
     assert!(captured.contains(&format!("{} AS stats_since", super::super::iso("s.stats_since"))));
     assert!(captured.contains(&format!("{} AS minmax_stats_since", super::super::iso("s.minmax_stats_since"))));
+}
+
+#[test]
+fn only_a_server_that_can_have_more_statements_than_a_read_lists_is_surveyed() {
+    let exceeds = |entries, listed| {
+        let mut meta = metadata(170_000);
+        meta.statements.as_mut().unwrap().max_entries = entries;
+        may_exceed(&meta, listed).unwrap()
+    };
+    assert!(!exceeds(Some(5_000), 5_000));
+    assert!(exceeds(Some(5_001), 5_000) && exceeds(Some(5_000), 4_999));
+    assert!(exceeds(None, 5_000), "nobody knows how many it can have");
+}
+
+#[test]
+fn a_selection_uses_the_columns_that_this_server_has() {
+    let survey = |statements| {
+        fields(&[
+            ("statements", Some(statements)),
+            ("w0", Some("7.5")),
+            ("w1", Some("3")),
+            ("w2", Some("0")),
+            ("w3", Some("0")),
+            ("w4", Some("64")),
+            ("calls", Some("9007199254740993")),
+            ("total_exec_time", Some("250.5")),
+        ])
+    };
+    let mut meta = metadata(180_000);
+    let profile = crate::reads::fixture_owner().spec();
+    let old = survey_sql(&meta, 5_000, profile).unwrap();
+    assert!(old.contains("(s.total_exec_time)::float8 AS w0") && old.contains("(0)::float8 AS w2,(0)::float8 AS w3"));
+    assert!(old.contains("(s.temp_blks_read+s.temp_blks_written)::float8 AS w4"));
+    assert!(!old.contains("wal_bytes") && !old.contains("plan_time"));
+
+    meta.statements = Some(shipped_catalog(meta.version));
+    let sql = survey_sql(&meta, 5_000, profile).unwrap();
+    assert!(sql.contains("(s.total_exec_time+s.total_plan_time)::float8 AS w0"));
+    assert!(sql.contains("(s.wal_bytes)::float8 AS w3"));
+    for summed in ["calls", "rows", "total_exec_time", "wal_bytes", "shared_blks_read", "temp_blks_written"] {
+        assert!(sql.contains(&format!("sum(k.{summed})::text AS {summed}")), "{summed}");
+    }
+
+    assert!(selection(&survey("5000"), &meta, 5_000).unwrap().is_none(), "all of them have a place");
+    let Selection { condition, all } = selection(&survey("5001"), &meta, 5_000).unwrap().unwrap();
+    assert!(condition.starts_with("((s.total_exec_time+s.total_plan_time)::float8>7.5::float8 OR (s.calls)::float8>3"));
+    assert_eq!(all.statements, 5_001);
+    let totals: Vec<_> = all.totals.iter().map(|total| (total.key.clone(), total.total.clone())).collect();
+    use culprit_model::runtime_measurement::MeasurementValue;
+    assert_eq!(
+        totals,
+        [
+            (RuntimeMetricKey::Executions, MeasurementValue::count(9_007_199_254_740_993)),
+            (RuntimeMetricKey::Duration, MeasurementValue::Real(250.5)),
+        ]
+    );
+    assert!(selection(&survey("-1"), &meta, 5_000).is_err());
 }

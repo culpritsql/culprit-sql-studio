@@ -1,4 +1,4 @@
-import { nativeSection, removeDetail } from "../test/health-report";
+import { ownSection, removeDetail } from "../test/health-report";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Report } from "../gen/Report";
@@ -44,7 +44,7 @@ test("the selected table cannot borrow another schema or a duplicate catalog exp
   table.native = { engine: "mssql", facts: { full_text: { availability: "available", index: { unique_index_id: 1, catalog_id: 3, enabled: true, change_tracking: "manual", last_crawl_completed: null } } } };
   const catalog = details(); catalog.entries[0]!.schema = table.schema; catalog.entries[0]!.table = table.name;
   removeDetail(report, "table_full_text");
-  report.sections.push(nativeSection({ kind: "table_full_text", body: catalog }));
+  report.sections.push(ownSection({ engine: "mssql", report: { kind: "table_full_text", body: catalog } }));
   expect(renderToStaticMarkup(<Header report={report} table={table} findings={[]} />)).toContain(catalog.entries[0]!.summary);
   catalog.entries[0]!.schema = "unrelated_catalog_schema";
   expect(renderToStaticMarkup(<Header report={report} table={table} findings={[]} />)).not.toContain(catalog.entries[0]!.summary);

@@ -1,58 +1,99 @@
-//! Operator-facing format names and file associations for the local log importers.
-use super::NativeLogFormat;
+//! The log formats that a person can choose. The engines' own lists are the only place that names them.
+use culprit_core::supplied_logs::{LogInput, inputs};
+use culprit_model::EngineId;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use std::{fmt, path::PathBuf};
 
+/// A format that one of the engines reads. A saved name that no engine lists is refused.
 #[derive(Clone, Copy)]
-pub struct InputFormat {
-    pub name: &'static str,
-    pub format: NativeLogFormat,
-    /// The engine this importer is registered for.
-    pub engine: &'static culprit_model::EngineId,
-    event_extension: Option<&'static str>,
+pub struct NativeLogFormat(&'static LogInput);
+
+impl NativeLogFormat {
+    pub fn all() -> impl Iterator<Item = Self> {
+        inputs().iter().map(Self)
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::all().find(|format| format.name() == name)
+    }
+
+    /// The one format whose files have this extension.
+    pub fn for_extension(extension: &str) -> Option<Self> {
+        Self::all().find(|format| format.0.names.extension.is_some_and(|own| own.eq_ignore_ascii_case(extension)))
+    }
+
+    pub fn extensions() -> impl Iterator<Item = &'static str> {
+        inputs().iter().filter_map(|input| input.names.extension)
+    }
+
+    pub fn name(self) -> &'static str {
+        self.0.names.format
+    }
+
+    /// What a person types to choose it.
+    pub fn option(self) -> &'static str {
+        self.0.names.option
+    }
+
+    pub fn engine(self) -> &'static EngineId {
+        &self.0.engine
+    }
+
+    pub(super) fn input(self) -> &'static LogInput {
+        self.0
+    }
 }
 
-pub const EVENT_XML: InputFormat = InputFormat {
-    name: "mssql-xe-xml",
-    format: NativeLogFormat::MssqlExtendedEventsXml,
-    engine: &culprit_portable_roster::engine_ids::MSSQL,
-    event_extension: Some("xml"),
-};
-pub const EVENT_XEL: InputFormat = InputFormat {
-    name: "mssql-xe-xel",
-    format: NativeLogFormat::MssqlExtendedEventsXel,
-    engine: &culprit_portable_roster::engine_ids::MSSQL,
-    event_extension: Some("xel"),
-};
-
-pub const INPUTS: &[InputFormat] = &[
-    InputFormat {
-        name: "json",
-        format: NativeLogFormat::PostgresJson,
-        engine: &culprit_portable_roster::engine_ids::POSTGRES,
-        event_extension: None,
-    },
-    InputFormat {
-        name: "csv13",
-        format: NativeLogFormat::PostgresCsv13,
-        engine: &culprit_portable_roster::engine_ids::POSTGRES,
-        event_extension: None,
-    },
-    InputFormat {
-        name: "csv",
-        format: NativeLogFormat::PostgresCsv,
-        engine: &culprit_portable_roster::engine_ids::POSTGRES,
-        event_extension: None,
-    },
-    EVENT_XEL,
-    EVENT_XML,
-];
-
-pub fn event_extensions() -> impl Iterator<Item = &'static str> {
-    INPUTS.iter().filter_map(|input| input.event_extension)
+impl fmt::Debug for NativeLogFormat {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.name())
+    }
 }
 
-pub fn event_format(extension: &str) -> Option<NativeLogFormat> {
-    INPUTS
-        .iter()
-        .find(|input| input.event_extension.is_some_and(|ext| ext.eq_ignore_ascii_case(extension)))
-        .map(|input| input.format)
+impl PartialEq for NativeLogFormat {
+    fn eq(&self, other: &Self) -> bool {
+        self.name() == other.name()
+    }
+}
+
+impl Eq for NativeLogFormat {}
+
+impl Serialize for NativeLogFormat {
+    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for NativeLogFormat {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(input)?;
+        Self::named(&name)
+            .ok_or_else(|| de::Error::invalid_value(de::Unexpected::Str(&name), &"a log format that an engine reads"))
+    }
+}
+
+impl ts_rs::TS for NativeLogFormat {
+    type WithoutGenerics = Self;
+    type OptionInnerType = Self;
+    const IS_ENUM: bool = true;
+
+    fn name(_: &ts_rs::Config) -> String {
+        "NativeLogFormat".into()
+    }
+
+    fn inline(_: &ts_rs::Config) -> String {
+        Self::all().map(|format| format!("{:?}", format.name())).collect::<Vec<_>>().join(" | ")
+    }
+
+    fn decl(config: &ts_rs::Config) -> String {
+        format!("type NativeLogFormat = {};", Self::inline(config))
+    }
+
+    fn decl_concrete(config: &ts_rs::Config) -> String {
+        Self::decl(config)
+    }
+
+    fn output_path() -> Option<PathBuf> {
+        Some("NativeLogFormat.ts".into())
+    }
 }

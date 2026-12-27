@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -43,7 +43,6 @@ pub async fn page_server_body_native_population_clock_and_namespace_tampering_fa
 >() {
     let case = crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(case.source.clone(), case.records.clone()).await;
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::QueryRuntime).unwrap();
     for (name, pointer, changed) in [
         ("PageServerReads", "/last_pages", json!("0")),
@@ -65,23 +64,7 @@ pub async fn page_server_body_native_population_clock_and_namespace_tampering_fa
             *body.pointer_mut(pointer).unwrap() = changed;
             rows[0][column] = json!(serde_json::to_string(&body).unwrap());
         }
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[EvidenceFamily::QueryRuntime],
-                EvidenceReadBudget { page_rows: 1, ..budget() },
-                None,
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{name}{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::QueryRuntime], &rows).await;
     }
 }
 

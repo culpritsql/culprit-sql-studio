@@ -1,16 +1,13 @@
 //! Evidence shared by the SQL Server participant and its published activity observation.
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity, dialect::GrammarProfile, plan::DefinitionPayload,
+    ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, dialect::GrammarProfile, plan::DefinitionPayload,
 };
 
 use culprit_model::ObservationBounds;
 use culprit_protocol::activity::{
-    ActivityLock, ActivityRequestFocus, NativeSessionDetails, RequestPoint, RequestSession,
+    ActivityLock, ActivityRequestFocus, NativeSessionDetails, RequestCode, RequestPoint, RequestSession, RequestWork,
 };
-use culprit_protocol::derived_diagnosis::{
-    CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
-};
-use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeReadContext};
+use culprit_protocol::{ActivityWaitClass, NativeReadContext};
 
 /// The database and native observation interval come from the same measured request read.
 /// Keep the checked interval when inspecting a population so every point uses the same bounds.
@@ -33,34 +30,6 @@ impl<'a> RequestCapture<'a> {
     }
 }
 
-/// A current statement and a native relationship are separate facts. The latter
-/// identifies a request at this point, never the SQL that acquired the resource.
-pub enum RequestParticipant<'a, Request> {
-    Statement { request: &'a Request, sql: DefinitionPayload },
-    Actor { request: &'a Request, role: culprit_model::derived_diagnosis::DerivedCausalRoleKind },
-}
-
-impl<N: Clone, L> RequestParticipant<'_, RequestPoint<N, L>> {
-    /// Bind an already qualified relationship to its enclosing native observation.
-    /// No current request text is attributed to the act of acquiring a resource.
-    pub fn bind<Cached: CachedStatementEvidence>(
-        self,
-        receipt: &DiagnosticEvidenceRef,
-    ) -> culprit_model::Result<DerivedIncidentQuery<N, Cached>> {
-        match self {
-            Self::Statement { request, sql } => {
-                Ok(DerivedIncidentQuery::from_qualified_statement(request, sql, receipt.clone()))
-            }
-            Self::Actor { request, role } => DerivedIncidentQuery::actor(
-                vec![receipt.clone()],
-                DerivedQueryIdentity::Activity { actor: request.key.clone(), statement: None },
-                role,
-                DerivedCaller::from_qualified_request(request, receipt),
-            ),
-        }
-    }
-}
-
 pub trait RequestObservation {
     fn is_valid(&self) -> bool;
     fn key(&self) -> &ActivityKey;
@@ -71,9 +40,15 @@ pub trait RequestObservation {
         self.statement().is_available()
     }
     fn statement_identity(&self) -> Option<&NativeIdentity>;
+    fn code(&self) -> Option<&RequestCode>;
+    fn work(&self) -> RequestWork<'_> {
+        RequestWork::new(self.statement_identity(), self.code().map(|code| &code.identity))
+    }
     fn fits_database(&self, database: &str) -> bool;
     fn redact_for_grammar(&mut self, grammar: &GrammarProfile);
     fn has_established_session(&self) -> bool;
+    /// How long it has waited by now. `None` if it doesn't wait, or if the engine didn't say.
+    fn waited_ms(&self) -> Option<u64>;
 }
 
 impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoint<N, L> {
@@ -92,6 +67,9 @@ impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoi
     fn statement_identity(&self) -> Option<&NativeIdentity> {
         self.statement_identity.as_ref()
     }
+    fn code(&self) -> Option<&RequestCode> {
+        self.code.as_ref()
+    }
     fn fits_database(&self, database: &str) -> bool {
         self.database_context_is_consistent(database)
     }
@@ -101,6 +79,26 @@ impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoi
     fn has_established_session(&self) -> bool {
         self.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE)
     }
+    fn waited_ms(&self) -> Option<u64> {
+        self.wait.as_ref()?.elapsed_ms.map(Counter::get)
+    }
+}
+
+/// Whether a question that was asked later is about the request in the row that opened the incident: the same request at
+/// the same statement, seen by the same source on a server that hasn't restarted or changed its role.
+pub(crate) fn is_about_original<N: RequestSession, L: ActivityLock>(
+    asked: &ActivityRequestFocus<RequestPoint<N, L>>,
+    source: &str,
+    context: &NativeReadContext,
+    actor: &RequestPoint<N, L>,
+) -> bool {
+    asked.source == source
+        && asked.partition == context.partition
+        && asked.database_writable == context.database_writable
+        && asked.original.key == actor.key
+        && asked.original.work().goes_on_as(actor.work())
+        && context.has_qualified_local_owner()
+        && asked.target.same_resource(&context.target)
 }
 
 /// Native work must qualify the original request before issuing a bounded follow-up.
@@ -109,6 +107,8 @@ pub trait MssqlRequestFocus {
     fn is_compilation_admission_focus(&self) -> bool;
     fn is_request_memory_focus(&self) -> bool;
     fn output_memory_wait(&self) -> Option<&str>;
+    /// Its client takes the result too slowly.
+    fn waits_for_its_client(&self) -> bool;
 }
 
 impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFocus<RequestPoint<N, L>> {
@@ -142,6 +142,10 @@ impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFo
     fn output_memory_wait(&self) -> Option<&str> {
         local_wait(self)?.native_type.as_deref().filter(|wait| !wait.is_empty())
     }
+
+    fn waits_for_its_client(&self) -> bool {
+        self.output_memory_wait().is_some_and(is_result_output)
+    }
 }
 
 fn local_wait<N: RequestSession, L: ActivityLock>(
@@ -149,13 +153,20 @@ fn local_wait<N: RequestSession, L: ActivityLock>(
 ) -> Option<&culprit_protocol::activity::ActivityWait<L>> {
     if focus.target.engine() != crate::ID
         || !focus.is_valid()
-        || focus.statement_identity.is_none()
+        || focus.original.work() == RequestWork::Unnamed
         || focus.original.scope != ActivityScopeBasis::RequestDatabase
         || focus.partition.native_epoch().is_none()
     {
         return None;
     }
     focus.original.wait.as_ref()
+}
+
+/// The coordinator of a parallel plan waits here for its worker tasks. A page that one of them waits for shows only in
+/// the tasks. Any other wait, or none, doesn't say that the request is serial.
+pub fn waits_for_its_workers<N, L>(request: &RequestPoint<N, L>) -> bool {
+    let wait = request.wait.as_ref().and_then(|wait| wait.native_type.as_deref());
+    wait.and_then(crate::activity::waits::native_class) == Some(culprit_model::waits::WaitClass::Parallelism)
 }
 
 pub(super) fn is_result_output(native: &str) -> bool {

@@ -175,6 +175,24 @@ async fn changed_saved_route_or_selected_component_cannot_borrow_another_native_
 }
 
 #[tokio::test]
+async fn a_connection_whose_engine_is_not_installed_ends_no_restore() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
+    let ws = workspace(root.path(), &fixture, true);
+    saved(&ws, "measured");
+    let mut outbox =
+        Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
+    install(&ws, &mut outbox, &fixture).await;
+    let without = Workspace::open_in(root.path(), Arc::new(culprit_model::Roster::new([], &[]).unwrap()));
+    without.store.get("measured").unwrap();
+    let (delivery, going) = (outbox.delivery(), CancellationToken::new());
+    let restored = without.read_qualification_bindings(&delivery, Default::default(), &going);
+    assert!(restored.await.unwrap().is_empty());
+    let restored = ws.read_qualification_bindings(&delivery, Default::default(), &going);
+    assert_eq!(restored.await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn removed_or_renamed_connections_still_allow_inspection_and_revoke_without_permanent_pins() {
     let root = tempfile::tempdir().unwrap();
     let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);

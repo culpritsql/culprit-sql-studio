@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "check.unindexed_fk.summary.uuid_text_cost.yugabyte": "0e135d4a7bc7d1b86332a98b34778e45b9623f0a76550dff939799cb317e0619",
       "check.untrusted_constraint.fix.cost_ysql": "c368407db572680fffa71152c9a58a93ff3ebbcb3cc50e587b4b29566d7e468d",
       "check.untrusted_constraint.fix.validate_ysql": "6dcd5c99525ef848908962926516ebf5b7209014024d05492a2f4f3efd5f14e0",
       "check.untrusted_constraint.summary.deferred": "4ed1c7845131d9a150caf17ef88260fee38a1fb2b1d538773ffcdbeecd2e213f",
@@ -10,6 +11,7 @@
       "core.engines.yugabyte.change_setting": "ee520608e466f1a28a4bbcfdef0d411eeb7399ac40532b02237b41d856281d61",
       "core.engines.yugabyte.database_setting": "96c266ab662040452f480fe7571b79bebeb38da62abc20142475fe943cacffd1",
       "core.engines.yugabyte.deadlocks": "059b023dc59d0071cdf28d6e213131d2ec3c4a31a74c4d7473623a51d39a8db0",
+      "core.engines.yugabyte.drop_index": "b4057dbfa67d8dca54f30415a0c2734703aa1690d6cd4a36e82b4b1ca7e8037e",
       "core.engines.yugabyte.index_advice_sources.no_workload": "3b0663fe1324508215314cf6c45e2b8965ff3b6d6a1db47398c82021d57b1ed3",
       "core.engines.yugabyte.index_advice_sources.workload": "06bcb2da93cb842cbe7d82ade6770c279864955c568fdd83059be7fd10af8228",
       "core.engines.yugabyte.limitation.generic_plans": "0762aff121edbb906c929d3fef3e116ef11f2f63038897237fb017af97ee6aaf",
@@ -48,6 +50,7 @@
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
     }
   },
+  "check.unindexed_fk.summary.uuid_text_cost.yugabyte": "Guardar UUID como cadenas hexadecimales de 36 caracteres con guiones ocupa más del doble de espacio de clave que el tipo `uuid` nativo de 16 bytes de YSQL, lo que agranda cada índice B-tree y cada referencia de clave foránea sobre ella y reduce la densidad del grupo de búferes.",
   "check.untrusted_constraint.fix.cost_ysql": "Recorridos distribuidos de tablas y bloqueos de validación",
   "check.untrusted_constraint.fix.validate_ysql": "Valida las filas existentes en una ventana de mantenimiento planificada, tras comprobar qué admite esta versión de YugabyteDB para la validación. La validación puede lanzar recorridos distribuidos y obtener bloqueos. Falla si una fila incumple una restricción; corrige antes esas filas. No des por hechas las garantías de PostgreSQL sobre bloqueos o escrituras concurrentes.",
   "check.untrusted_constraint.summary.deferred": "{names} {n, plural, one {se añadió} other {se añadieron}} como NOT VALID. YugabyteDB comprueba las filas nuevas y cambiadas, pero no ha comprobado las filas que existían cuando se añadieron estas restricciones. Algunas filas antiguas pueden incumplirlas. Aplazar la validación puede ser deliberado durante una migración; este estado del catálogo no establece una regresión en los planes de consulta.",
@@ -57,6 +60,7 @@
   "core.engines.yugabyte.change_setting": "Configura el parámetro compatible de YSQL o DocDB {name} con las herramientas de administración de YugabyteDB; revisa su ámbito y si requiere reinicio.",
   "core.engines.yugabyte.database_setting": "Establece {name} para las nuevas conexiones de YSQL a esta base de datos.",
   "core.engines.yugabyte.deadlocks": "La detección distribuida de interbloqueos de DocDB no es la contabilidad de bloqueos del heap de PostgreSQL. Un contador de interbloqueos de PostgreSQL no establece los interbloqueos distribuidos de esta base de datos.",
+  "core.engines.yugabyte.drop_index": "YugabyteDB no espera a los demás cuando elimina un índice: una transacción que ha escrito en la tabla y sigue abierta falla, y sus cambios se pierden. Elimínalo cuando nadie escriba en la tabla en una transacción larga.",
   "core.engines.yugabyte.index_advice_sources.no_workload": "Sin estadísticas de instrucciones, los candidatos salen de las claves foráneas y del catálogo de índices.",
   "core.engines.yugabyte.index_advice_sources.workload": "Los candidatos salen de los planes de YSQL, del catálogo de índices y de las claves foráneas; DocDB no publica solicitudes de índices que faltan.",
   "core.engines.yugabyte.limitation.generic_plans": "Los planes genéricos capturados usan el rol y los ajustes actuales de este inicio de sesión. Las RPC reales de DocDB y las filas recorridas requieren EXPLAIN ANALYZE con DIST.",

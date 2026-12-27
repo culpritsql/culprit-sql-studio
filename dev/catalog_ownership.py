@@ -4,7 +4,6 @@ import argparse
 import json
 import re
 import tomllib
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -49,7 +48,6 @@ class Ownership:
     prefixes: dict[str, str]
     exact: dict[str, str]
     browser_owners: frozenset[str]
-    browser_limits: dict[str, int]
 
     @classmethod
     def read(cls, path):
@@ -60,11 +58,10 @@ class Ownership:
         fragments, prefixes, exact = {}, {}, {}
         paths = {metadata: "locale metadata"}
         browser_owners = set()
-        browser_limits = {}
         for owner, entry in data["owners"].items():
             if not OWNER_ID.fullmatch(owner) or not isinstance(entry, dict):
                 raise ValueError(f"invalid owner {owner!r}")
-            if set(entry) - {"fragment", "prefixes", "keys", "browser", "browser_limit"}:
+            if set(entry) - {"fragment", "prefixes", "keys", "browser"}:
                 raise ValueError(f"unknown ownership fields for {owner}")
             fragment = relative_directory(entry.get("fragment"), f"{owner}.fragment")
             insert_unique(paths, fragment, owner)
@@ -75,11 +72,6 @@ class Ownership:
             if (linked or owner == "model" or owner.startswith("family.")
                     or owner.startswith("engine.") and owner.endswith(".portable")):
                 browser_owners.add(owner)
-            if "browser_limit" in entry:
-                limit = entry["browser_limit"]
-                if type(limit) is not int or limit < 0 or owner in browser_owners:
-                    raise ValueError(f"{owner}.browser_limit must be a nonnegative integer for an owner outside the browser")
-                browser_limits[owner] = limit
             for field, rules in (("prefixes", prefixes), ("keys", exact)):
                 values = entry.get(field, [])
                 if not isinstance(values, list):
@@ -99,7 +91,7 @@ class Ownership:
         for key, owner in exact.items():
             if inherited := prefix_owner(prefixes, key):
                 raise ValueError(f"{key!r} has an exact rule ({owner}) and a prefix rule ({inherited})")
-        return cls(metadata, fragments, prefixes, exact, frozenset(browser_owners), browser_limits)
+        return cls(metadata, fragments, prefixes, exact, frozenset(browser_owners))
 
     def resolve(self, english, map_path):
         keys = set(english) - {"_meta"}
@@ -110,22 +102,6 @@ class Ownership:
             raise ValueError(f"unowned English keys: {', '.join(missing)}\n"
                              f"Add a namespace prefix or exact key under its owner in {map_path}.")
         return owners
-
-    def browser_findings(self, keys, owners):
-        if unknown := set(keys) - owners.keys():
-            raise ValueError("browser manifest names keys absent from English: " + ", ".join(sorted(unknown)))
-        return [(key, owners[key]) for key in keys if owners[key] not in self.browser_owners]
-
-    def check_browser_limits(self, findings, map_path):
-        counts = Counter(owner for _, owner in findings)
-        exceeded = []
-        for owner, count in sorted(counts.items()):
-            limit = self.browser_limits.get(owner, 0)
-            if count > limit:
-                exceeded.append(f"{owner}: {count} (limit {limit})")
-        if exceeded:
-            raise ValueError("browser ownership budget exceeded\n  " + "\n  ".join(exceeded)
-                             + f"\nSee browser_limit in {map_path}.")
 
 
 @dataclass
@@ -253,12 +229,12 @@ def read_locale(root, ownership, language):
     return merge(metadata, fragments)
 
 
-def bundle_index(ownership, browser_keys, owners, languages):
+def bundle_index(ownership, languages):
     return {
         "metadata": ownership.metadata,
         "fragments": ownership.fragments,
         "languages": languages,
-        "browser_owners": sorted({owners[key] for key in browser_keys}),
+        "browser_owners": sorted(ownership.browser_owners),
     }
 
 
@@ -295,18 +271,12 @@ def output_file(path, expected, write):
     path.write_bytes(expected)
 
 
-def check(locales, map_path, browser_manifest, *, root=None, write=False, check_inputs=False):
+def check(locales, map_path, *, root=None, write=False, check_inputs=False):
     root = root if root is not None else map_path.parent.parent
     ownership = Ownership.read(map_path)
     english = read_locale(root, ownership, "en")
     owners = ownership.resolve(english, map_path)
     codes = locale_codes(root, ownership)
-
-    keys = browser_manifest.read_text(encoding="utf-8").splitlines()
-    if not keys or keys != sorted(set(keys)):
-        raise ValueError(f"{browser_manifest}: expected a nonempty sorted list of unique keys")
-    findings = ownership.browser_findings(keys, owners)
-    ownership.check_browser_limits(findings, map_path)
 
     assembled, fragment_files = {}, {}
     for language in codes:
@@ -335,12 +305,9 @@ def check(locales, map_path, browser_manifest, *, root=None, write=False, check_
         else:
             output_file(path, data, write)
     if check_inputs:
-        sync_inputs(root, bundle_index(ownership, keys, owners, codes), write=write)
+        sync_inputs(root, bundle_index(ownership, codes), write=write)
     print(f"Catalog ownership: {len(owners):,} keys, {len(ownership.fragments)} owners. "
           f"Byte-for-byte round trip verified for {len(codes)} locale files.")
-    print(f"Browser ownership: {len(keys):,} keys checked, {len(findings)} outside portable ownership")
-    for key, owner in findings:
-        print(f"  {key} -> {owner} ({ownership.fragments[owner]})")
 
 
 if __name__ == "__main__":
@@ -351,7 +318,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     try:
-        check(root / "locales", root / "dev/catalog-owners.toml",
-              root / "crates/culprit-model/browser-catalog.keys", write=args.write, check_inputs=True)
+        check(root / "locales", root / "dev/catalog-owners.toml", write=args.write, check_inputs=True)
     except (OSError, ValueError) as error:
         parser.exit(1, f"catalog ownership: {error}\n")

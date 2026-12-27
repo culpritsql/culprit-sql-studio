@@ -4,4 +4,12 @@ import type { ClickHouseExecution } from "./ClickHouseExecution";
 /**
  * Distributions and examples belong to the terminal requests in one exact family window.
  */
-export type ClickHouseQueryResources = { bytes_read: bigint, max_memory_bytes: bigint, total_cpu_us: bigint, cpu_samples: bigint, latency_samples: bigint, p95_ms: number | null, examples: Array<ClickHouseExecution>, };
+export type ClickHouseQueryResources = { bytes_read: bigint, max_memory_bytes: bigint, total_cpu_us: bigint, cpu_samples: bigint, latency_samples: bigint, p95_ms: number | null, 
+/**
+ * Population deviation over the same terminal requests as elapsed time and execution count.
+ */
+stddev_ms: number, 
+/**
+ * Sum over all threads, available only when every request recorded its profile.
+ */
+network_send_us: bigint | null, examples: Array<ClickHouseExecution>, };

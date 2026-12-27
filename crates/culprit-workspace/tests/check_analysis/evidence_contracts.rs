@@ -9,6 +9,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     finding::{Category, CheckInfo},
 };
+use culprit_mssql::facts::scan::edit_statement_grants;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -78,7 +79,7 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
             )
         };
         let actual = match result {
-            CheckEvidence::Available => "available",
+            CheckEvidence::Available | CheckEvidence::OfWholeServer(_) => "available",
             CheckEvidence::Insufficient(_) | CheckEvidence::Queries { .. } | CheckEvidence::AllBut { .. } => {
                 "insufficient"
             }
@@ -143,6 +144,10 @@ struct Policy {
     calls: Arc<AtomicUsize>,
 }
 impl Check for Policy {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse(self.id).unwrap(),
@@ -960,7 +965,9 @@ fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
 #[test]
 fn complete_settings_and_catalogs_are_assessed_without_overriding_the_report() {
     let mut s = snapshot();
-    crate::check_analysis::record(&mut s, "settings", SourceState::Collected, None);
+    for source in ["settings", "advice settings"] {
+        crate::check_analysis::record(&mut s, source, SourceState::Collected, None);
+    }
     assert!(matches!(
         {
             let snapshot: &culprit_core::SnapshotDraft = &s;
@@ -995,7 +1002,7 @@ fn complete_settings_and_catalogs_are_assessed_without_overriding_the_report() {
     complete.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::ConnectedMember));
     complete.server.started_at = Some("2026-10-01T12:00:00Z".into());
     complete.taken_at = "2026-10-11T12:00:00Z".into();
-    complete.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut complete, 240.0);
     let report = {
         let snapshot = complete;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1193,6 +1200,7 @@ fn a_finding_keeps_its_id_in_a_loose_file_and_in_a_saved_report() {
 fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
     for check in ["jit-overhead", "log-volume"] {
         let mut s = snapshot();
+        crate::check_analysis::record(&mut s, "query costs", SourceState::Collected, None);
         let w = s.workload.as_mut().unwrap();
         w.queries.truncate(1);
         let q = &mut w.queries[0];
@@ -1429,11 +1437,13 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
     let verify = |after: &culprit_core::Report| {
         culprit_core::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
     };
-    let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.last_grant_kibibytes = Some(Counter::new(0));
-    row.last_used_kibibytes = Some(Counter::new(0));
-    row.min_grant_kibibytes = Some(Counter::new(0));
-    row.min_used_kibibytes = Some(Counter::new(0));
+    edit_statement_grants(&mut snapshot, |reads| {
+        let row = &mut reads[0].observations[0];
+        row.last_grant_kibibytes = Some(Counter::new(0));
+        row.last_used_kibibytes = Some(Counter::new(0));
+        row.min_grant_kibibytes = Some(Counter::new(0));
+        row.min_used_kibibytes = Some(Counter::new(0));
+    });
     assert_eq!(
         verify(&{
             let snapshot = snapshot.clone();
@@ -1445,11 +1455,13 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         VerifyStatus::StillPresent,
         "one balanced last execution cannot erase native lifetime imbalance"
     );
-    let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.total_grant_kibibytes = Some(Counter::new(0));
-    row.total_used_kibibytes = Some(Counter::new(0));
-    row.max_grant_kibibytes = Some(Counter::new(0));
-    row.max_used_kibibytes = Some(Counter::new(0));
+    edit_statement_grants(&mut snapshot, |reads| {
+        let row = &mut reads[0].observations[0];
+        row.total_grant_kibibytes = Some(Counter::new(0));
+        row.total_used_kibibytes = Some(Counter::new(0));
+        row.max_grant_kibibytes = Some(Counter::new(0));
+        row.max_used_kibibytes = Some(Counter::new(0));
+    });
     let after = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1480,7 +1492,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         .iter()
         .any(|entry| entry.id == finding.id.as_str())
     );
-    snapshot.pressure.as_mut().unwrap().native.grants.clear();
+    edit_statement_grants(&mut snapshot, Vec::clear);
     let after = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();

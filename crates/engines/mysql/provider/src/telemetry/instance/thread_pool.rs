@@ -92,4 +92,5 @@ async fn resource_cap_permission_and_inactive_pool_preserve_native_coverage() {
         panic!("thread-pool capture")
     };
     assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
+    assert_eq!(coverage.missing_right, Some(culprit_model::MissingRight::Named { rights: vec!["PROCESS".into()] }));
 }

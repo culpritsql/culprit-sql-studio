@@ -1,7 +1,10 @@
 //! One log rotation and the route that may publish it, shared with the tests of a real host.
 use super::*;
 pub use crate::collector::analytical::test_support::CurrentRoute;
-use crate::collector::{capture::CollectionAdmissionWindow, outbox::Outbox};
+use crate::collector::{
+    capture::{CollectionAdmissionWindow, ReadAdmission},
+    outbox::Outbox,
+};
 use culprit_model::identity::NativeIdentity;
 use culprit_protocol::{CollectionStatus, FileFeedPosition, OutboxLimits};
 use serde_json::json;
@@ -58,7 +61,7 @@ impl Fixture {
             target: "primary".into(),
             stream: "server-log".into(),
             inventory: dir.path().join("rotation.json"),
-            decoder: Decoder::Postgres(postgres::Format::Json),
+            decoder: Decoder::named(&culprit_portable_roster::engine_ids::POSTGRES, "json").unwrap(),
         };
         let feed = BoundFeed {
             config,
@@ -85,11 +88,15 @@ impl Fixture {
     }
     pub async fn capture(&self, outbox: &mut Outbox) -> Result<CollectionManifest> {
         let admission = FleetSourceAdmission {
-            window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &self.request.budget)?,
+            start: ReadAdmission::granted(CollectionAdmissionWindow::new(
+                tokio::time::Instant::now(),
+                &self.request.budget,
+            )?),
             route_revision: Some(self.feed.route.revision.clone()),
             investigation: None,
             profile: None,
             definitions: None,
+            statements: None,
         };
         let mut work = SourceWorkState::NotStarted;
         self.feed
@@ -122,10 +129,19 @@ impl Fixture {
     }
 }
 
+/// The error is long over, so it opens no incident.
 pub fn line(code: &str) -> String {
+    line_at(code, "2026-11-28 02:00:00 UTC")
+}
+
+pub fn line_of_today(code: &str) -> String {
+    line_at(code, &chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string())
+}
+
+fn line_at(code: &str, at: &str) -> String {
     format!(
         "{}\n",
-        json!({"timestamp":"2026-11-28 02:00:00 UTC","error_severity":"ERROR","pid":77,"state_code":code,
+        json!({"timestamp":at,"error_severity":"ERROR","pid":77,"state_code":code,
         "message":"private-canary","statement":"SELECT payroll_secret FROM hidden_table","detail":"private-canary"})
     )
 }

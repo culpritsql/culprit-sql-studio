@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
+use crate::engines::remote_reads::RemoteReadSummary;
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan};
 use culprit_protocol::runtime_population::RuntimePopulationProperties;
 
@@ -22,7 +22,7 @@ pub struct QueryNative {
     pub history_plan: Option<PlanAttachment>,
     pub costs: Option<crate::NativeQueryCosts>,
     pub wait_categories: BTreeMap<usize, String>,
-    pub variant_page_server_reads: BTreeMap<usize, Box<PageServerReadSummary>>,
+    pub variant_page_server_reads: BTreeMap<usize, Box<RemoteReadSummary>>,
 }
 
 /// A native companion cannot be swapped between the captured plan slots of a query.
@@ -98,6 +98,18 @@ pub enum WorkloadPlanSlot {
 }
 
 impl WorkloadNative {
+    /// What one engine measures about the statements of this workload, by their positions in it.
+    pub fn of_costs<Costs: Into<crate::NativeQueryCosts>>(
+        workload: &Workload,
+        costs: Vec<(usize, Costs)>,
+    ) -> culprit_model::error::Result<Self> {
+        let of_one = |costs: Costs| QueryNative { costs: Some(costs.into()), ..Default::default() };
+        let queries = costs.into_iter().map(|(position, costs)| (position, of_one(costs))).collect();
+        let native = Self { queries, ..Default::default() };
+        native.validate(workload)?;
+        Ok(native)
+    }
+
     /// Pair an owned plan with the attachment for its exact query position and slot.
     pub fn plan_at(
         &self,
@@ -162,6 +174,17 @@ fn invalid_slot() -> culprit_model::error::Error {
 }
 
 impl QueryNative {
+    /// Keep what a storage server read for each plan variant, at the position of that variant.
+    pub fn keep_remote_reads(&mut self, plans: Vec<crate::PlanVariant>) -> Vec<culprit_model::workload::PlanVariant> {
+        let keep = |(position, plan): (usize, crate::PlanVariant)| {
+            plan.map_remote_reads(|reads| {
+                self.variant_page_server_reads.extend(reads.map(|reads| (position, reads)));
+                None
+            })
+        };
+        plans.into_iter().enumerate().map(keep).collect()
+    }
+
     pub(crate) fn into_evidence(self) -> Option<Self> {
         let has_evidence = self.direct_plan.is_some()
             || self.history_plan.is_some()

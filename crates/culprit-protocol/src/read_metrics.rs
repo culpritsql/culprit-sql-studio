@@ -1,9 +1,11 @@
 //! Client-observed work for live and saved reads. Native cost evidence is independent.
 use crate::{ReadConnectionWork, ReadQueryMetrics, SourceWorkState, valid_read_templates};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::{MeasuredLoad, Result, error::PressureReading, error_detail::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+pub mod session_work;
 
 /// Settlement state of a source-session cost measurement, independent of interval availability.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,7 +18,7 @@ pub enum NativeReadSettlement {
     Unconfirmed,
 }
 
-/// A settled operation's observed work, used only to extend background scheduling delays.
+/// A settled operation's observed work, charged once to its physical resource group.
 /// Missing counters cannot establish a zero-cost read or grant a native approval.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct ReadCost {
@@ -26,12 +28,63 @@ pub struct ReadCost {
     pub logical_reads: Option<u64>,
 }
 
+/// A live admission check can find a shortage even if this read uses none of that resource.
+/// These observations never grant admission. Each new read must still check its own load.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct ReadLoads {
+    pub passed: Vec<MeasuredLoad>,
+    pub high: Vec<PressureReading>,
+}
+
+impl ReadLoads {
+    pub fn passed(passed: Vec<MeasuredLoad>) -> Self {
+        Self { passed, high: Vec::new() }
+    }
+
+    /// Keep a single result per scope and resource across pages. A high sample on any page
+    /// prevents this read from claiming that resource had room throughout.
+    pub fn record(&mut self, measured: Self) {
+        for high in measured.high {
+            let Some(load) = high.load() else { continue };
+            self.passed.retain(|low| *low != load);
+            if let Some(previous) = self.high.iter_mut().find(|earlier| earlier.load() == Some(load)) {
+                *previous = high;
+            } else {
+                self.high.push(high);
+            }
+        }
+        for low in measured.passed {
+            if !self.passed.contains(&low) && !self.high.iter().any(|high| high.load() == Some(low)) {
+                self.passed.push(low);
+            }
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let distinct = self.passed.iter().enumerate().all(|(at, load)| !self.passed[..at].contains(load));
+        distinct
+            && self.high.iter().enumerate().all(|(at, high)| {
+                let Some(load) = high.load() else { return false };
+                high.is_known()
+                    && high.sample_age_seconds.is_some()
+                    && high.value.is_some_and(|value| {
+                        value.is_finite() && high.limit.map_or(value > 0.0, |limit| value >= limit)
+                    })
+                    && !self.passed.contains(&load)
+                    && self.high[..at].iter().all(|earlier| earlier.load() != Some(load))
+            })
+    }
+}
+
 /// Client observations from the reader. A host can attach independent native session measurements.
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct ClientReadMetrics {
     pub connection_work: Option<Box<ReadConnectionWork>>,
     pub active_tasks: u32,
     pub untracked_tasks: u32,
+    pub measured_loads: ReadLoads,
     pub templates: Vec<ReadQueryMetrics>,
 }
 impl ClientReadMetrics {
@@ -39,7 +92,7 @@ impl ClientReadMetrics {
         has_unconfirmed_client_work(self.connection_work.as_deref(), self.active_tasks, &self.templates)
     }
     pub fn is_valid(&self) -> bool {
-        valid_client_work(self.connection_work.as_deref(), &self.templates)
+        self.measured_loads.is_valid() && valid_client_work(self.connection_work.as_deref(), &self.templates)
     }
     pub fn task_count(&self) -> u64 {
         client_task_count(self.active_tasks, self.untracked_tasks, &self.templates)
@@ -58,6 +111,7 @@ impl ClientReadMetrics {
             connection_work: self.connection_work.clone(),
             active_tasks: self.active_tasks,
             untracked_tasks: self.untracked_tasks,
+            measured_loads: self.measured_loads.clone(),
             templates: restrict_read_templates(&self.templates),
         })
     }
@@ -154,6 +208,7 @@ pub struct ReadWorkMetrics<Native> {
     pub connection_work: Option<Box<ReadConnectionWork>>,
     pub active_tasks: u32,
     pub untracked_tasks: u32,
+    pub measured_loads: ReadLoads,
     pub templates: Vec<ReadQueryMetrics>,
     /// Original source-issued native proof stays private in immutable capture/recovery metadata.
     pub native_session_work: Option<Box<Native>>,
@@ -182,6 +237,7 @@ impl<Native> From<ClientReadMetrics> for ReadWorkMetrics<Native> {
             connection_work: metrics.connection_work,
             active_tasks: metrics.active_tasks,
             untracked_tasks: metrics.untracked_tasks,
+            measured_loads: metrics.measured_loads,
             templates: metrics.templates,
             native_session_work: None,
         }
@@ -248,7 +304,8 @@ impl<Native: NativeWork> ReadWorkMetrics<Native> {
         })
     }
     pub fn is_valid(&self) -> bool {
-        valid_client_work(self.connection_work.as_deref(), &self.templates)
+        self.measured_loads.is_valid()
+            && valid_client_work(self.connection_work.as_deref(), &self.templates)
             && self.native_session_work.as_ref().is_none_or(|work| work.is_valid())
     }
 }

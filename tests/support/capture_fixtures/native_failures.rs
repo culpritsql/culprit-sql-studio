@@ -35,7 +35,7 @@ fn mysql() -> (CollectionDescription, Vec<TelemetryRecord>) {
             (
                 row.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::MysqlErrorLog(Box::new(row)),
+                    culprit_mysql_knowledge::facts::MysqlFact::MysqlErrorLog(Box::new(row)),
                 )),
             )
         })
@@ -79,6 +79,7 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
     deadlock.sql_state = "40P01".into();
     let DefinitionPayload::Available { text, .. } = &deadlock.statement else { unreachable!() };
     deadlock.deadlock = Some(PostgresLogDeadlock {
+        id: culprit_model::Digest::sha256(b"deadlock"),
         processes: vec![
             PostgresLogDeadlockProcess {
                 process_id: "539".into(),
@@ -121,13 +122,13 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
             (
                 allocation.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::PostgresLog(Box::new(allocation)),
+                    culprit_postgres_knowledge::facts::PostgresFact::PostgresLog(Box::new(allocation)),
                 )),
             ),
             (
                 deadlock.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::PostgresLog(Box::new(deadlock)),
+                    culprit_postgres_knowledge::facts::PostgresFact::PostgresLog(Box::new(deadlock)),
                 )),
             ),
         ],

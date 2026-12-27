@@ -3,7 +3,6 @@ import type { ActivityBlockingFocusResult } from "./ActivityBlockingFocusResult"
 import type { ActivityPoint } from "./ActivityPoint";
 import type { ActivitySessionContext } from "./ActivitySessionContext";
 import type { CollectionTarget } from "./CollectionTarget";
-import type { CurrentRequestWorkProfile } from "./CurrentRequestWorkProfile";
 import type { DiagnosticScope } from "./DiagnosticScope";
 import type { DiagnosticSourceKind } from "./DiagnosticSourceKind";
 import type { EngineFact } from "./EngineFact";
@@ -17,4 +16,4 @@ import type { SourceObservation } from "./SourceObservation";
 import type { SourcePartition } from "./SourcePartition";
 import type { Dataset } from "./protocol/Dataset";
 
-export type CollectionDescription = { target: CollectionTarget, partition: SourcePartition, source: string, observation: SourceObservation<Dataset<NativeDataset>, NativeSettingsContext, CurrentRequestWorkProfile, FocusedRequestResult<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, ActivityBlockingFocusResult<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, DiagnosticScope<DiagnosticSourceKind>, EngineFact>, continuity: SourceContinuity, };
+export type CollectionDescription = { target: CollectionTarget, partition: SourcePartition, source: string, observation: SourceObservation<Dataset<NativeDataset>, NativeSettingsContext, FocusedRequestResult<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, ActivityBlockingFocusResult<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, DiagnosticScope<DiagnosticSourceKind>, EngineFact>, continuity: SourceContinuity, };

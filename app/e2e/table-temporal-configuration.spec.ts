@@ -17,7 +17,7 @@ function configuration(infinite: boolean): MssqlTableTemporalConfiguration {
 
 async function setConfiguration(page: Page, configuration: MssqlTableTemporalConfiguration | null) {
   await page.evaluate(async ({ path, configuration, words }) => {
-    const { getState, openSchema, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
+    const { getState, openSchema, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The demo report must be ready");
     const report = structuredClone(current.report);
@@ -32,7 +32,7 @@ async function setConfiguration(page: Page, configuration: MssqlTableTemporalCon
       ["view.table_temporal.field.retention_unit_desc", configuration?.history_retention_period_unit_desc ?? ""],
     ] as const;
     removeDetail(report, "table_temporal");
-    if (configuration) setNative(report, { kind: "table_temporal", body: {
+    if (configuration) setOwn(report, { engine: "mssql", report: { kind: "table_temporal", body: {
       title: words["view.table_temporal.title"], summary: "One captured table configuration",
       source_state: report.snapshot.sources?.find((source) => source.source === "tables")?.state ?? null,
       source_reason: null, observed_from: null, observed_until: null, native_rows: null,
@@ -41,7 +41,7 @@ async function setConfiguration(page: Page, configuration: MssqlTableTemporalCon
       entries: [{ schema: table.schema, table: table.name, observation_key: null,
         fields: fields.map(([key, text]) => ({ key, label: words[key], text, availability: "available" })),
       }],
-    } });
+    } } });
     setState({ report: { ...current, report } });
     openSchema({ kind: "table", key: `${table.schema}.${table.name}` });
   }, { path: "/e2e/report-store.ts", configuration, words: english });

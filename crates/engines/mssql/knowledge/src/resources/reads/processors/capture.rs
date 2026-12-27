@@ -48,6 +48,13 @@ impl Family {
             ProcessorRead::NumaNodes => &[Self::Nodes(MssqlNumaNodeKind::Cpu), Self::Nodes(MssqlNumaNodeKind::Memory)],
         }
     }
+    /// What a login needs for this one source.
+    fn rights(self) -> &'static [culprit_model::error::DeclaredRight] {
+        match self {
+            Self::Topology | Self::Pools | Self::History => crate::rights::BOXED_STATE,
+            Self::Nodes(_) => crate::rights::INSTANCE_STATE,
+        }
+    }
     fn source(self) -> &'static str {
         match self {
             Self::Topology => PROCESSOR_TOPOLOGY_SOURCE,
@@ -112,7 +119,7 @@ impl crate::session::FrozenDeclaration for Capture {
                     populations.push(population);
                     StateSourceCoverage::observed(source, crate::row::narrow::<u32>(count)?, true)
                 }
-                Err(error) => source_failure(source, error)?,
+                Err(error) => source_failure(source, error, family.rights())?,
             };
             sources.push(coverage);
         }

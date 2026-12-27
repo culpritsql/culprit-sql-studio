@@ -7,7 +7,6 @@ use crate::capture_fixtures::{
     table_storage::{TableStorageCase, table_storage_evidence},
     table_temporal::{TableTemporalCase, table_temporal_evidence},
 };
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn original_full_text_catalog_states_round_trip_without_recovery_or_current_metadata<
@@ -41,10 +40,7 @@ pub async fn changed_enabled_flag_cannot_borrow_an_original_table_row_receipt<H:
     let mut details: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
     details["full_text"]["index"]["enabled"] = json!(false);
     rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-    fixture.replies(vec![rows]);
-    let error =
-        fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }
 
 pub async fn a_changed_durability_pair_cannot_borrow_the_original_native_table_receipt<H: StoreEvidenceHarness>() {
@@ -57,13 +53,7 @@ pub async fn a_changed_durability_pair_cannot_borrow_the_original_native_table_r
     details["storage_configuration"]["durability"] = json!(0);
     details["storage_configuration"]["durability_desc"] = json!("SCHEMA_AND_DATA");
     rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-    fixture.replies(vec![rows]);
-    let error = fixture
-        .reader()
-        .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }
 
 pub async fn changed_temporal_retention_cannot_borrow_the_original_table_receipt<H: StoreEvidenceHarness>() {
@@ -75,13 +65,7 @@ pub async fn changed_temporal_retention_cannot_borrow_the_original_table_receipt
     let mut details: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
     details["temporal_configuration"]["history_retention_period"] = json!(12);
     rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-    fixture.replies(vec![rows]);
-    let error = fixture
-        .reader()
-        .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }
 
 pub async fn changed_partition_compression_cannot_borrow_the_original_index_receipt<H: StoreEvidenceHarness>() {
@@ -94,13 +78,7 @@ pub async fn changed_partition_compression_cannot_borrow_the_original_index_rece
     details["configuration"]["partitions"][0]["data_compression"] = json!(2);
     details["configuration"]["partitions"][0]["data_compression_description"] = json!("PAGE");
     rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-    fixture.replies(vec![rows]);
-    let error = fixture
-        .reader()
-        .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }
 
 pub async fn changed_native_view_parent_kind_cannot_borrow_the_original_index_receipt<H: StoreEvidenceHarness>() {
@@ -114,8 +92,5 @@ pub async fn changed_native_view_parent_kind_cannot_borrow_the_original_index_re
     details["parent_memory_optimized"] = json!(false);
     details["configuration"]["parent_kind"] = json!("table");
     rows[1][column] = json!(serde_json::to_string(&details).unwrap());
-    fixture.replies(vec![rows]);
-    let error =
-        fixture.reader().read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }

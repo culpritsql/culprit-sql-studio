@@ -1,0 +1,72 @@
+//! The native decoder is only asked about observations whose scope supports the requested use.
+use super::*;
+use crate::original_projection::settings::projection::{SettingSource, SettingUse, project};
+use culprit_model::{MeasurementScope, catalog::Setting, derived_diagnosis::DerivedContextIssue as Issue};
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
+
+impl SettingSource for Read<'_> {
+    fn has_settings_acquisition(&self) -> bool {
+        self.header.dataset == Dataset::Settings && self.acquired.is_some()
+    }
+
+    fn project_setting(&self, value: &SettingObservation, _: SettingUse) -> Result<Option<Setting>, Issue> {
+        Ok(value.value.as_ref().map(|configured| Setting {
+            name: value.name.clone(),
+            value: configured.clone(),
+            default_value: value.default_value.clone(),
+            scope: format!("{:?}", value.scope),
+        }))
+    }
+}
+
+fn observation(scope: MeasurementScope) -> SettingObservation {
+    SettingObservation {
+        source: "settings".into(),
+        namespace: "configuration".into(),
+        name: "parallelism".into(),
+        scope,
+        nature: SettingNature::Configuration,
+        value: Some("4".into()),
+        value_in_use: None,
+        value_for_secondary: None,
+        unit: None,
+        native_context: None,
+        native_source: None,
+        pending_restart: None,
+        native_is_default: None,
+        default_value: None,
+        default_source: SettingDefaultSource::Unknown,
+    }
+}
+
+#[test]
+fn a_session_value_can_record_a_change_but_cannot_justify_server_advice() {
+    use MeasurementScope::{Database, Server, Session, Unknown};
+    use SettingUse::{Advice, History};
+    let read = context(1, 2);
+    let source = Read::of(Dataset::Settings, &read);
+    let assess = |scope, purpose| project(&source, &observation(scope), &read.target.engine(), purpose);
+    assert_eq!(assess(Session, Advice), Err(Issue::PartialCatalog));
+    assert_eq!(assess(Session, History).unwrap().unwrap().value, "4");
+    for purpose in [History, Advice] {
+        assert_eq!(assess(Unknown, purpose), Err(Issue::PartialCatalog));
+        for scope in [Database, Server] {
+            assert_eq!(assess(scope, purpose).unwrap().unwrap().value, "4");
+        }
+    }
+}
+
+#[test]
+fn a_named_server_setting_still_needs_its_physical_owner_and_a_known_nature() {
+    let read = context(1, 2);
+    let source = Read::of(Dataset::Settings, &read).database_wide();
+    let mut value = observation(MeasurementScope::Server);
+    let assess = |source: &Read<'_>, value: &SettingObservation| {
+        project(source, value, &read.target.engine(), SettingUse::Advice)
+    };
+    assert!(assess(&source, &value).unwrap().is_some());
+    value.nature = SettingNature::Unknown;
+    assert_eq!(assess(&source, &value), Err(Issue::PartialCatalog));
+    value.nature = SettingNature::Configuration;
+    assert_eq!(assess(&source.without_owner(), &value), Err(Issue::UnqualifiedCatalogScope));
+}

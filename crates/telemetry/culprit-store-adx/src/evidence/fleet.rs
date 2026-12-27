@@ -39,11 +39,23 @@ pub(super) async fn read(
     } else {
         String::new()
     };
+    let named = if let Some(name) = &request.name {
+        declarations.push("pName:string");
+        parameters.insert("pName".into(), json!(name));
+        format!(
+            "| extend CulpritDisplay = parse_json(SourceDescription).observation.data.display\n| where {} == 'derived-diagnosis' and (tostring(CulpritDisplay.connection_alias) == pName or tostring(CulpritDisplay.database_name) == pName)\n",
+            super::OBSERVATION_KIND
+        )
+    } else {
+        String::new()
+    };
+    let columns = schema.columns().iter().map(|column| column.name.as_str()).collect::<Vec<_>>().join(", ");
+    // The newest one is chosen by small columns. To parse the source of every publication would take longer with every
+    // week of the archive.
     let text = format!(
-        "declare query_parameters({});\n{}\n| where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database'\n| where CollectedUntil <= pAsOf\n{window}{after}| extend CulpritIsDerived = iff({} == 'derived-diagnosis', 1, 0)\n| order by ResourceId asc, CulpritIsDerived desc, CollectedUntil desc, SourceId desc, RangeId desc\n| extend CulpritFleetRow = row_number()\n| extend CulpritFleetStart = CulpritFleetRow == 1 or ResourceId != prev(ResourceId)\n| extend CulpritFleetOrd = row_number(1, CulpritFleetStart)\n| where CulpritFleetOrd == 1\n| project {}\n| take {}",
+        "declare query_parameters({});\nlet CulpritPublished = {}\n| where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database'\n| where CollectedUntil <= pAsOf\n{window}{after};\nlet CulpritNewest = CulpritPublished\n| extend CulpritOrder = strcat(iff(SourceDescription has '\"kind\":\"derived-diagnosis\"', '1', '0'), format_datetime(CollectedUntil, 'yyyyMMddHHmmssfffffff'), SourceId, RangeId)\n| summarize arg_max(CulpritOrder, RangeId) by ResourceId\n| project RangeId;\nCulpritPublished\n| where RangeId in (CulpritNewest)\n{named}| project {}\n| distinct {columns}\n| order by ResourceId asc\n| take {}",
         declarations.join(","),
         schema.table(),
-        super::OBSERVATION_KIND,
         schema.verification_projection(),
         request.selection.page_rows + 1,
     );

@@ -85,7 +85,7 @@ fn native_wait(
         key,
         category: category.into(),
         unit,
-        total,
+        total: Some(total),
         average: None,
         minimum: None,
         maximum: None,
@@ -513,7 +513,7 @@ async fn a_positive_wait_fragment_cannot_vanish_into_a_complete_total_in_either_
             .records
             .iter()
             .filter_map(|record| match &record.row.record {
-                TelemetryRecord::QueryWaits(wait) => wait.total.exact_real(),
+                TelemetryRecord::QueryWaits(wait) => wait.total.as_ref()?.exact_real(),
                 _ => None,
             })
             .collect::<Vec<_>>();

@@ -1,7 +1,9 @@
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::completed_spills::tests::fixture;
+use crate::analysis::views::mssql::completed_spills::tests::{explain_snapshot, fixture};
 use culprit_model::coverage::SourceState;
-use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
+use culprit_mssql::{
+    plan_cache::runtime::spills_report::CompletedSpillReport, plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+};
 use culprit_protocol::CollectionTarget;
 
 fn snapshot() -> Snapshot {
@@ -9,15 +11,22 @@ fn snapshot() -> Snapshot {
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut read = fixture::Evidence::runtime(Some(9_007_199_254_740_993)).runtime_read();
     read.description.target = snapshot.database_identity().into();
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read))).unwrap();
+    culprit_mssql::facts::scan::set_cached_runtime(&mut snapshot, Some(Box::new(read))).unwrap();
     snapshot
+}
+
+/// The section as Core's preparation makes it, together with what it says about the read.
+fn section_of(snapshot: &mut Snapshot) -> Option<CompletedSpillReport> {
+    let access = crate::analysis::test_engine_access(snapshot);
+    let sections = crate::analysis::pipeline::operational_reports::explain(snapshot, access).unwrap();
+    sections.completed_spills().cloned()
 }
 
 #[test]
 fn pipeline_explains_exact_entries_without_replacing_or_lending_the_aggregate_population() {
     let original = snapshot();
     let aggregate = serde_json::to_value(&original.workload).unwrap();
-    let expected = crate::analysis::completed_spills::explain_snapshot(&original).unwrap().unwrap();
+    let expected = explain_snapshot(&original).unwrap().unwrap();
     let report = {
         let snapshot = original;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -31,14 +40,14 @@ fn pipeline_explains_exact_entries_without_replacing_or_lending_the_aggregate_po
         serde_json::to_value(&expected.entries[0].metrics).unwrap()
     );
     assert_eq!(serde_json::to_value(&report.evidence.as_ref().unwrap().input.workload).unwrap(), aggregate);
-    assert!(crate::facts::mssql::cached_runtime(&report.snapshot).is_some());
+    assert!(culprit_mssql::facts::scan::cached_runtime(&report.snapshot).is_some());
 }
 
 #[test]
 fn ordinary_aggregate_snapshots_do_not_manufacture_entry_evidence() {
     let mut snapshot = snapshot();
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, None).unwrap();
-    assert!(crate::analysis::completed_spills::explain_snapshot(&snapshot).unwrap().is_none());
+    culprit_mssql::facts::scan::set_cached_runtime(&mut snapshot, None).unwrap();
+    assert!(explain_snapshot(&snapshot).unwrap().is_none());
     assert!(
         {
             let snapshot = snapshot;
@@ -57,7 +66,7 @@ fn ordinary_aggregate_snapshots_do_not_manufacture_entry_evidence() {
 fn known_foreign_namespaces_are_withheld_while_unknown_scan_identity_remains_explicit() {
     for change in ["engine", "database", "endpoint", "incarnation"] {
         let mut snapshot = snapshot();
-        let read = crate::facts::mssql::cached_runtime_mut(&mut snapshot).unwrap();
+        let read = culprit_mssql::facts::scan::cached_runtime_mut(&mut snapshot).unwrap();
         let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
         match change {
             "engine" => database.engine = culprit_portable_roster::engine_ids::POSTGRES,
@@ -77,8 +86,8 @@ fn known_foreign_namespaces_are_withheld_while_unknown_scan_identity_remains_exp
             }
             _ => unreachable!(),
         }
-        assert!(crate::analysis::completed_spills::explain_snapshot(&snapshot).is_err(), "{change}");
-        assert!(super::explain(&mut snapshot).is_none());
+        assert!(explain_snapshot(&snapshot).is_err(), "{change}");
+        assert!(section_of(&mut snapshot).is_none());
         assert!(
             snapshot
                 .sources
@@ -88,7 +97,7 @@ fn known_foreign_namespaces_are_withheld_while_unknown_scan_identity_remains_exp
     }
     let mut snapshot = snapshot();
     snapshot.identity = None;
-    let explained = crate::analysis::completed_spills::explain_snapshot(&snapshot).unwrap().unwrap();
+    let explained = explain_snapshot(&snapshot).unwrap().unwrap();
     assert!(explained.limitations.contains(&culprit_model::t!("view.observations.limit.namespace")));
     assert_eq!(explained.entries.len(), 1);
 }
@@ -96,16 +105,22 @@ fn known_foreign_namespaces_are_withheld_while_unknown_scan_identity_remains_exp
 #[test]
 fn a_partial_body_preserves_original_native_scope_and_never_disappears_into_an_empty_healthy_report() {
     let mut snapshot = snapshot();
-    let read = crate::facts::mssql::cached_runtime_mut(&mut snapshot).unwrap();
+    let read = culprit_mssql::facts::scan::cached_runtime_mut(&mut snapshot).unwrap();
     read.observations.clear();
     read.read_complete = false;
-    let report = super::explain(&mut snapshot).unwrap();
+    let report = section_of(&mut snapshot).unwrap();
     assert_eq!((report.native_rows, report.observed_rows), (1, 0));
     assert!(!report.read_complete);
     assert_eq!(report.sources[0].state, SourceState::Partial);
     assert!(report.entries.is_empty());
     assert!(
-        crate::facts::mssql::cached_runtime(&snapshot).unwrap().description.observation.snapshot().unwrap().sources[0]
+        culprit_mssql::facts::scan::cached_runtime(&snapshot)
+            .unwrap()
+            .description
+            .observation
+            .snapshot()
+            .unwrap()
+            .sources[0]
             .complete_scope
     );
 }

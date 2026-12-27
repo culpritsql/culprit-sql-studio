@@ -86,10 +86,7 @@ fn driver_and_server_errors() {
     use tiberius::error::Error as T;
     let mapped = |e: T| said(&crate::conn::map_error(e));
     assert_eq!(
-        mapped(T::Io {
-            kind: std::io::ErrorKind::TimedOut,
-            message: crate::conn::connect_timed_out("db.example.com:1433")
-        }),
+        mapped(T::Io { kind: std::io::ErrorKind::TimedOut, message: "timed out".into() }),
         "SQL Server did not respond in time | Check the host, port and \
          firewall, or whether the server is under heavy load."
     );
@@ -131,8 +128,8 @@ fn driver_and_server_errors() {
     );
     assert_eq!(
         server(1222, "Lock request time out period exceeded."),
-        "Database operation failed: Timed out (code 1222) | A lock wait exceeded Culprit's 2 second limit; the server is busy \
-         or something is blocking."
+        "Database operation failed: Timed out (code 1222) | Another session has locked something that this statement \
+         needs, for example to change a table or a procedure. Culprit waits only a short time for a lock. Try again later."
     );
     assert_eq!(
         server(300, "VIEW SERVER STATE permission was denied"),
@@ -254,7 +251,7 @@ fn probe() -> Probe {
         can_view_definition: Some(false),
         login: "reader".into(),
         user: "reader".into(),
-        started_at: None,
+        started_at: Ok(None),
         query_store: QueryStoreProbe::Present(QueryStoreState {
             actual: "READ_WRITE".into(),
             options: Default::default(),
@@ -289,12 +286,12 @@ fn what_a_login_can_read() {
     let (_, missing) = crate::probe::expected_capabilities(&probe());
     assert_eq!(
         reasons(&missing),
-        "IntervalHistory: This login cannot read Query Store views. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-TableStats: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-IndexUsage: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-MissingIndexes: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-WaitStats: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-Sessions: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+        "IntervalHistory: Reading Query Store in full needs VIEW DATABASE PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+TableStats: Reading table statistics in full needs VIEW DATABASE PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+IndexUsage: Reading index usage counters in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+MissingIndexes: Reading missing-index requests in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+WaitStats: Reading wait statistics in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+Sessions: Reading the connected sessions and what they run in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
 EstimatedPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader];"
     );
     let off = Probe {
@@ -303,6 +300,7 @@ EstimatedPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [
             options: Default::default(),
         }),
         can_view_database_state: Some(true),
+        can_view_server_state: Some(true),
         can_showplan: Some(true),
         can_view_definition: Some(true),
         ..probe()
@@ -318,6 +316,7 @@ EstimatedPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [
             culprit_model::message!("provider.mssql.capability.query_store_options"),
         )),
         can_view_database_state: Some(true),
+        can_view_server_state: Some(true),
         can_showplan: Some(true),
         ..probe()
     };
@@ -362,16 +361,27 @@ IntervalHistory: Query Store is off on this database, so workload history is lim
     assert_eq!(unparsed_plans(3).render(), "3 Query Store plans could not be parsed");
     assert_eq!(unparsed_plans(1).render(), "1 Query Store plan could not be parsed");
     let mut c = Coverage::default();
-    plan_cache_unreadable(&mut c, &probe());
+    server_state_unreadable(&mut c, &probe());
+    let read = c.outcomes().len();
+    let closed = c.on_platforms(&["SQL Server 2022+"]).closed();
+    let words: Vec<_> = closed.iter().map(|closed| closed.message().render()).collect();
+    assert_eq!(closed.iter().map(|closed| closed.sources.len()).sum::<usize>(), read);
+    let [server, database] = &words[..] else { panic!("one sentence for each right: {words:?}") };
+    assert!(server.starts_with("This login lacks VIEW SERVER PERFORMANCE STATE. Without it, these can't be read"));
+    assert!(database.starts_with("This login lacks VIEW DATABASE PERFORMANCE STATE. Without it, these can't be read"));
+
+    let mut c = Coverage::default();
+    not_asked(&mut c, &probe(), &culprit_mssql_knowledge::sources::PLAN_CACHE);
     index_usage_unreadable(&mut c, &probe());
     server_state_unreadable(&mut c, &probe());
-    assert_eq!(c.outcomes()[0].reason_text(), Some("This login cannot read plan cache statistics."));
+    let reason = "Reading plan cache statistics in full needs VIEW SERVER PERFORMANCE STATE (SQL Server 2022+)";
+    assert!(c.outcomes()[0].reason_text().unwrap().starts_with(reason), "this part doesn't know its server");
     assert_eq!(
-        reasons(&c.finish().1),
-        "PlanCache: This login cannot read plan cache statistics. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-IndexUsage: Index usage counters are not readable with this login, so unused-index checks are off. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-MissingIndexes: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-WaitStats: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];"
+        reasons(&c.on_platforms(&["SQL Server 2022+"]).finish().1),
+        "PlanCache: Reading plan cache statistics in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+IndexUsage: Reading index usage counters in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+MissingIndexes: Reading missing-index requests in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+WaitStats: Reading wait statistics in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];"
     );
     assert_eq!(
         crate::workload::waits_grant(),
@@ -399,7 +409,7 @@ fn deadlock_sources() {
     );
     assert_eq!(
         culprit_model::t!("provider.mssql.deadlocks.configured_file_unavailable"),
-        "Shared deadlock collection needs one readable absolute native event-file configuration. The available metadata does not establish that path."
+        "Culprit couldn't read the event file of SQL Server's system_health session. It needs one file that the session names by its file name alone or by its full path."
     );
     let unreadable = said(&parse_deadlock_xml("not xml", "pasted").unwrap_err());
     assert!(unreadable.starts_with("This isn't a deadlock graph Culprit can read: "), "{unreadable}");
@@ -469,16 +479,17 @@ fn server_signals() {
     .map(|(k, v)| (k.to_string(), v))
     .collect();
     assert_eq!(
-        signals(&counter_signals(&counters, false)),
+        signals(&counter_signals(&counters, false, None)),
         "Plans compiled: The counter lifetime is unknown, so this ratio does not establish compilation pressure.
 Plans recompiled: -
 Page life expectancy: how long a page stays in memory once read: five minutes or more is healthy; under a minute means pages leave memory soon after they're read, often because of large scans"
     );
     let shared = "covers every database on the server behind this one (its elastic pool's, if it has one), so it isn't graded here";
     assert_eq!(
-        signals(&counter_signals(&counters, true)),
+        signals(&counter_signals(&counters, true, Some(36_000.0))),
         format!(
-            "Plans compiled (whole server): {shared}
+            "Batch requests (whole server): {shared}
+Plans compiled (whole server): {shared}
 Plans recompiled (whole server): {shared}
 Page life expectancy (whole server): {shared}"
         )

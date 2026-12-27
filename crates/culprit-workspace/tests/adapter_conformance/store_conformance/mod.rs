@@ -1,8 +1,12 @@
 //! Shared store-agnostic `EvidenceReader` conformance suite executed against every analytical warehouse backend.
 
 use culprit_core::evidence::CommittedRange;
+use culprit_model::UtcInstant;
 use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{
+    IncidentDatabaseSelector, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest,
+    PublishedResourceWindow, TelemetryStream, WarehouseFleetRequest, derived_diagnosis::RankedAnswer,
+};
 
 use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
@@ -12,11 +16,99 @@ use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::publication;
+use culprit_evidence::analytical::ranked_answers::AnalysisRules;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
-use culprit_evidence::delivery::recovery::reopen;
+use culprit_evidence::delivery::recovery::{RangeProof, reopen};
+use damaged::{assert_broken_originals_give_nothing, assert_changes_cost_only_themselves};
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+/// What an analysis tells, in the order of every list. The stores have to return their rows in the same one.
+pub fn worst_first(output: &culprit_core::DerivedDiagnosis) -> Vec<Value> {
+    let description = &output.description;
+    let seen = [&description.observed_from, &description.observed_until].map(|at| UtcInstant::parse(at).unwrap());
+    let findings = output.findings.iter().map(|finding| finding.ranked(&description.analysis_id, seen.clone()));
+    let mut answers: Vec<_> = output.incidents.iter().map(|incident| incident.ranked()).chain(findings).collect();
+    answers.sort_by(RankedAnswer::compare);
+    let cases = answers.len();
+    answers.iter().map(|answer| json!([answer.kind, answer.case_id, "complete", cases, true, true])).collect()
+}
+
+/// Which analyses a window's read opens first, asked on a server that has one published analysis. They hold the cases of
+/// its answer view in the same order, and the database is found by the name that a person sees.
+pub async fn assert_the_read_begins_with_the_worst(
+    reader: &EvidenceReader,
+    range: &CommittedRange,
+    output: &culprit_core::DerivedDiagnosis,
+) {
+    let (contract, budget) = (&range.manifest().contract, EvidenceReadBudget::default());
+    let as_of = String::from("2030-01-01T00:00:00Z");
+    let database = range.manifest().source.target.database().unwrap();
+    let made = &output.description;
+    let rules = AnalysisRules { analyzer: made.analyzer.clone(), version: made.rules_version.clone() };
+    let mut asked = PublishedResourceQuery {
+        selection: PublishedResourceRequest {
+            as_of: as_of.clone(),
+            window: Some(PublishedResourceWindow { from: "2019-01-01T00:00:00Z".into(), until: as_of.clone() }),
+            after: None,
+            page_rows: 8,
+        },
+        recovery_store_id: range.store_id().into(),
+        database: Some(IncidentDatabaseSelector::from_route(database).unwrap()),
+        clock: PublishedResourceClock::NativeWindowCandidates,
+        content: PublishedResourceContent::DerivedDiagnosis,
+        rules: rules.clone(),
+    };
+    let page = reader.window_analyses(contract, &asked, budget).await.unwrap();
+    let told: Vec<_> = worst_first(output).iter().map(|row| json!([row[0], row[1]])).collect();
+    let cases = u32::try_from(told.len()).unwrap();
+    assert_eq!(page.counted, CountedWindow { cases, analyses: 1, unread: 0 });
+    let [listed] = page.listed.as_slice() else { panic!("one analysis: {:?}", page.listed) };
+    assert_eq!((listed.range_id.as_str(), listed.cases_until, page.has_more), (range.range_id(), cases, false));
+    let held: Vec<_> = listed.cases.iter().map(|case| json!([case.kind, case.case_id])).collect();
+    assert_eq!(held, told);
+    asked.selection.after = Some(PublishedResourceCursor {
+        selection_key: asked.key(contract).unwrap(),
+        position: PublishedResourcePosition {
+            resource_id: range.range_id().into(),
+            source_id: range.range_id().into(),
+            range_id: range.range_id().into(),
+        },
+    });
+    let next = reader.window_analyses(contract, &asked, budget).await.unwrap();
+    assert!(next.listed.is_empty() && !next.has_more, "nothing follows the last one");
+
+    let display = &output.description.display;
+    let alias = &display.connection_alias;
+    let mut names = vec![(None, 1), (Some(alias.clone()), 1), (Some(format!("{alias}?")), 0)];
+    names.extend(display.database_name.clone().map(|database| (Some(database), 1)));
+    for (name, found) in names {
+        let asked = FleetResourceQuery {
+            selection: WarehouseFleetRequest { as_of: as_of.clone(), ..Default::default() },
+            recovery_store_id: range.store_id().into(),
+            name: name.clone(),
+            rules: rules.clone(),
+        };
+        let page = reader.fleet_candidates(contract, &asked, budget).await.unwrap();
+        assert_eq!(page.candidates.len(), found, "{name:?}");
+    }
+}
+
+/// A statement that answers with the columns of this table can't give one of their names a second meaning. The store would
+/// answer with that one, and then every answer is refused, because the column has another type.
+pub fn assert_no_alias_hides_a_column(text: &str, aliases: &[&str], table: &dyn RowProjection) {
+    let columns = table.columns().iter().map(|column| column.name.as_str());
+    let hidden = columns.filter(|column| aliases.contains(column)).collect::<Vec<_>>();
+    assert!(hidden.is_empty(), "{hidden:?} mean something else in: {text}");
+}
+/// The name that a text begins or ends with.
+pub fn name_at_the_start(text: &str) -> &str {
+    text.split(|letter: char| !letter.is_alphanumeric() && letter != '_').next().unwrap_or_default()
+}
+pub fn name_at_the_end(text: &str) -> &str {
+    text.rsplit(|letter: char| !letter.is_alphanumeric() && letter != '_').next().unwrap_or_default()
+}
 
 pub trait StoreMockReplies: Send + Sync {
     fn push(&self, publication: Vec<Value>, pages: Vec<Vec<Vec<Value>>>);
@@ -61,7 +153,9 @@ pub struct ConformanceFixture {
     pub recovery: Arc<Recovery>,
     pub range: CommittedRange,
     pub rows: Vec<Vec<Value>>,
+    /// The row of completion that the archive serves. A test may change it.
     pub publication: Vec<Value>,
+    written_publication: Vec<Value>,
     reader: EvidenceReader,
     replies: Box<dyn StoreMockReplies>,
 }
@@ -102,7 +196,7 @@ impl ConformanceFixture {
         let publication = H::returned(pub_schema, &encoded_pub);
         *recovery.fault.lock().unwrap() = Fault::Stall;
         let (replies, reader) = H::new_reader(indexes.reader());
-        Self { catalog, recovery, range, rows, publication, reader, replies }
+        Self { catalog, recovery, range, rows, written_publication: publication.clone(), publication, reader, replies }
     }
 
     pub fn reader(&self) -> &EvidenceReader {
@@ -132,6 +226,27 @@ impl ConformanceFixture {
     }
 }
 
+impl damaged::Archive for ConformanceFixture {
+    fn written(&self) -> damaged::Written<'_> {
+        damaged::Written {
+            range: &self.range,
+            recovery: &self.recovery,
+            catalog: self.catalog.inner().as_ref(),
+            rows: &self.rows,
+            completion: &self.written_publication,
+        }
+    }
+    fn completion(&self) -> &[Value] {
+        &self.publication
+    }
+    fn serve(&self, completion: &[Value], pages: Vec<Vec<Vec<Value>>>) {
+        self.replies.push(completion.to_vec(), pages);
+    }
+    fn reader(&self) -> impl std::ops::Deref<Target = EvidenceReader> {
+        &self.reader
+    }
+}
+
 pub fn budget() -> EvidenceReadBudget {
     EvidenceReadBudget { timeout_ms: 1000, ..Default::default() }
 }
@@ -152,6 +267,7 @@ pub mod completed_spills;
 pub mod configured_log_rates;
 pub mod connection_outcomes;
 pub mod current_request_work;
+pub mod damaged;
 pub mod database_properties;
 pub mod derived_outputs;
 pub mod diagnostics;
@@ -410,8 +526,8 @@ macro_rules! analytical_store_conformance_tests {
                 $crate::adapter_conformance::store_conformance::current_request_work::copy_native_kind_and_exact_counters_cannot_be_replaced_before_authenticated_recovery::<$harness>().await;
             }
             #[tokio::test]
-            async fn public_copy_profile_is_explicit_authenticated_semantics_even_without_a_retained_native_body() {
-                $crate::adapter_conformance::store_conformance::current_request_work::public_copy_profile_is_explicit_authenticated_semantics_even_without_a_retained_native_body::<$harness>().await;
+            async fn what_a_published_read_asked_is_authenticated_even_without_a_retained_native_body() {
+                $crate::adapter_conformance::store_conformance::current_request_work::what_a_published_read_asked_is_authenticated_even_without_a_retained_native_body::<$harness>().await;
             }
             #[tokio::test]
             async fn mssql_current_request_and_cache_generation_share_the_canonical_reader_without_public_repair() {
@@ -422,8 +538,8 @@ macro_rules! analytical_store_conformance_tests {
                 $crate::adapter_conformance::store_conformance::current_request_work::current_execution_profile_uses_same_canonical_eof_reader_and_preserves_unknowns_without_public_authority::<$harness>().await;
             }
             #[tokio::test]
-            async fn public_profile_counter_plan_or_focus_tamper_refuses_before_recovery_and_never_repairs_originals() {
-                $crate::adapter_conformance::store_conformance::current_request_work::public_profile_counter_plan_or_focus_tamper_refuses_before_recovery_and_never_repairs_originals::<$harness>().await;
+            async fn public_profile_counter_plan_or_focus_tamper_never_passes_and_never_replaces_the_originals() {
+                $crate::adapter_conformance::store_conformance::current_request_work::public_profile_counter_plan_or_focus_tamper_never_passes_and_never_replaces_the_originals::<$harness>().await;
             }
             #[tokio::test]
             async fn clickhouse_process_work_keeps_its_original_request_and_exact_counters() {
@@ -470,6 +586,10 @@ macro_rules! analytical_store_conformance_tests {
             #[tokio::test]
             async fn selected_incident_revisions_survive_recovery_even_when_resolved_episodes_leave_working_set() {
                 $crate::adapter_conformance::store_conformance::diagnostics::selected_incident_revisions_survive_recovery_even_when_resolved_episodes_leave_working_set::<$harness>().await;
+            }
+            #[tokio::test]
+            async fn a_revision_is_read_from_its_row_alone_until_somebody_asks_for_its_original() {
+                $crate::adapter_conformance::store_conformance::diagnostics::a_revision_is_read_from_its_row_alone_until_somebody_asks_for_its_original::<$harness>().await;
             }
             #[tokio::test]
             async fn automatic_query_compilation_answers_require_original_recovery_and_preserve_context() {
@@ -635,8 +755,8 @@ macro_rules! analytical_store_conformance_tests {
         mod object_definitions {
             mod tvp_loops {
                 #[tokio::test]
-                async fn changed_tvp_proof_or_module_metadata_cannot_be_repaired_by_a_native_payload() {
-                    $crate::adapter_conformance::store_conformance::object_definitions::tvp_loops::changed_tvp_proof_or_module_metadata_cannot_be_repaired_by_a_native_payload::<$harness>().await;
+                async fn changed_tvp_proof_or_module_metadata_never_passes_and_a_native_payload_brings_the_original() {
+                    $crate::adapter_conformance::store_conformance::object_definitions::tvp_loops::changed_tvp_proof_or_module_metadata_never_passes_and_a_native_payload_brings_the_original::<$harness>().await;
                 }
                 #[tokio::test]
                 async fn a_missing_tvp_definition_stays_an_explicit_gap_without_native_fallback_or_coverage_rewrite() {
@@ -660,8 +780,8 @@ macro_rules! analytical_store_conformance_tests {
                 $crate::adapter_conformance::store_conformance::object_definitions::explicit_recovery_hydrates_large_native_plans_from_one_exact_batch_without_changing_source_coverage::<$harness>().await;
             }
             #[tokio::test]
-            async fn recovery_hydration_cannot_repair_a_changed_native_definition_receipt() {
-                $crate::adapter_conformance::store_conformance::object_definitions::recovery_hydration_cannot_repair_a_changed_native_definition_receipt::<$harness>().await;
+            async fn a_changed_native_definition_never_passes_and_recovery_brings_the_original() {
+                $crate::adapter_conformance::store_conformance::object_definitions::a_changed_native_definition_never_passes_and_recovery_brings_the_original::<$harness>().await;
             }
             #[tokio::test]
             async fn missing_warehouse_definition_rows_do_not_become_native_empty_or_complete_read() {

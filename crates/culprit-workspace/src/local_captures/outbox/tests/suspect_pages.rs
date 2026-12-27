@@ -19,23 +19,13 @@ async fn original_suspect_history_analysis_preserves_nullable_and_unavailable_st
                 route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                        culprit_mssql_portable::capture::LabelledSection::SuspectPages,
-                    ),
-                ),
+                analysis: crate::capture_fixtures::own_reports::suspect_pages::ANALYSIS,
                 operation: guard.handle(),
             })
             .await
             .unwrap();
         let LocalCapturedAnalysis::Snapshot(result) = result else { panic!() };
-        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
-            section: culprit_mssql_portable::capture::LabelledSection::SuspectPages,
-            report,
-        }) = result.report()
-        else {
-            panic!()
-        };
+        let report = section(&result);
         assert_eq!(result.original().read().description, source);
         assert!(result.original().read().is_valid());
         assert_eq!(report.header.sources[0].state, Some(source.observation.snapshot().unwrap().sources[0].state));

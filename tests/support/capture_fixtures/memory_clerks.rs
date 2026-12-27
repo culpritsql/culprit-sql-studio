@@ -38,7 +38,8 @@ fn clerk_evidence(case: MemoryClerkCase, target: ClerkTarget) -> (CollectionDesc
         .into_iter()
         .map(|set| {
             TelemetryRecord::Operational(
-                culprit_core::Observation::from_counters(culprit_core::source_id::MEMORY_CLERKS, set).unwrap(),
+                culprit_core::Observation::from_counters(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id, set)
+                    .unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -68,12 +69,16 @@ fn clerk_evidence(case: MemoryClerkCase, target: ClerkTarget) -> (CollectionDesc
     let complete_scope = identified && case != MemoryClerkCase::NativePartial;
     let coverage = if case == MemoryClerkCase::Denied {
         StateSourceCoverage::unavailable(
-            culprit_core::source_id::MEMORY_CLERKS.into(),
+            culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
             culprit_model::ErrorCode::PermissionDenied,
             None,
         )
     } else {
-        StateSourceCoverage::observed(culprit_core::source_id::MEMORY_CLERKS.into(), native_rows, complete_scope)
+        StateSourceCoverage::observed(
+            culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
+            native_rows,
+            complete_scope,
+        )
     };
     let member = SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MSSQL,

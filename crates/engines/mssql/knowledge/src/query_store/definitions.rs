@@ -1,19 +1,28 @@
 //! Original Query Store identities and already-redacted payloads, before a host names their definitions.
 use culprit_model::{
-    NativePlanIdentity, NativeQueryIdentity,
-    plan::DefinitionPayload,
+    NativePlanIdentity, NativeQueryIdentity, NativeValue,
+    plan::{DefinitionPayload, PayloadUnavailable},
     workload::{QueryVariantFamily, StatementOrigin},
 };
 use std::collections::BTreeMap;
 
 pub mod binding;
 
+/// The handle of one statement. sys.dm_exec_requests shows the same one while the statement runs.
+pub const STATEMENT_HANDLE: &str = "statement_sql_handle";
+/// Query Store records it only for a statement that uses temporary tables or table variables. It isn't the handle of a
+/// statement, and it can't stand in for one.
+pub const BATCH_HANDLE: &str = "batch_sql_handle";
+/// The procedure, function or trigger that has the statement, with its schema. It's missing when the object is gone.
+pub const OBJECT_NAME: &str = "object_name";
+
 pub struct StoredQuery {
     pub identity: NativeQueryIdentity,
     pub origin: StatementOrigin,
     pub monitoring_template_id: Option<String>,
     pub variant_family: Option<QueryVariantFamily>,
-    pub context: BTreeMap<String, String>,
+    /// The handles and the name above, and the native settings that it was compiled with.
+    pub context: BTreeMap<String, NativeValue>,
     pub context_available: bool,
     pub source_text_bytes: Option<usize>,
     pub sql: DefinitionPayload,
@@ -23,17 +32,24 @@ const COMPATIBILITY_LEVEL_PROPERTY: &str = "compatibility_level";
 
 pub struct StoredPlan {
     pub identity: NativePlanIdentity,
-    pub compatibility_level: u16,
-    pub engine_version: String,
+    /// `None` for a plan that Query Store removed after the counters had named it.
+    pub compiled_with: Option<CompiledWith>,
     pub source_text_bytes: Option<usize>,
     pub plan: DefinitionPayload,
 }
 
-impl StoredPlan {
-    pub fn native_properties(&self) -> BTreeMap<String, String> {
+pub struct CompiledWith {
+    pub engine_version: String,
+    pub compatibility_level: u16,
+}
+
+impl CompiledWith {
+    fn native_properties(&self) -> BTreeMap<String, String> {
         [(COMPATIBILITY_LEVEL_PROPERTY.into(), self.compatibility_level.to_string())].into()
     }
 }
+
+const REMOVED: DefinitionPayload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
 
 pub enum StoredDefinition {
     Query(StoredQuery),
@@ -41,6 +57,26 @@ pub enum StoredDefinition {
 }
 
 impl StoredDefinition {
+    /// Query Store removes plans and queries while it is read. The counters have named this one, so the hour keeps its
+    /// work under that name, and says that the text is missing.
+    pub(crate) fn removed_query(identity: NativeQueryIdentity) -> Self {
+        Self::Query(StoredQuery {
+            identity,
+            origin: StatementOrigin::Unknown,
+            monitoring_template_id: None,
+            variant_family: None,
+            context: BTreeMap::new(),
+            context_available: false,
+            source_text_bytes: None,
+            sql: REMOVED,
+        })
+    }
+
+    /// The same for a plan.
+    pub(crate) fn removed_plan(identity: NativePlanIdentity) -> Self {
+        Self::Plan(StoredPlan { identity, compiled_with: None, source_text_bytes: None, plan: REMOVED })
+    }
+
     pub fn into_protocol_definition<
         S: culprit_protocol::source_observation::CollectionSource + culprit_protocol::query_definitions::DefinitionSource,
     >(
@@ -66,12 +102,13 @@ impl StoredDefinition {
                 sql: query.sql,
             }),
             Self::Plan(plan) => {
-                let native_properties = plan.native_properties();
+                let native_properties =
+                    plan.compiled_with.as_ref().map(CompiledWith::native_properties).unwrap_or_default();
                 Err(PlanDefinition {
                     id: plan.identity.definition_id(source)?,
                     query_definition_id: Some(plan.identity.query.definition_id(source)?),
                     identity: plan.identity,
-                    engine_version: Some(plan.engine_version),
+                    engine_version: plan.compiled_with.map(|compiled| compiled.engine_version),
                     native_properties,
                     source_text_bytes: plan.source_text_bytes.map(|n| n.to_string()),
                     plan: plan.plan,

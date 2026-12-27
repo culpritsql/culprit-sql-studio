@@ -1,19 +1,30 @@
 //! One selected projection over the existing lock layouts/decoder. No sys TEMPTABLE or formatted-query work.
 pub use crate::lock_capture::{
-    METADATA_INSTRUMENT_SQL, SelectedLockEdge as Edge, SelectedLockFamily as Family, decode_instrument_enabled,
-    decode_selected_edge, selected_lock_query,
+    InFront, METADATA_INSTRUMENT_SQL, Proof, SelectedLockEdge as Edge, SelectedLockFamily as Family,
+    decode_instrument_enabled, decode_selected_edge, has_edge, proofs, selected_lock_query,
 };
 use crate::reads::session::Value;
 use crate::{
-    reads::Flavor,
-    reads::native::{self, metadata::Metadata},
+    application_locks::{AwaitedLock, in_front_query},
+    innodb_transactions::gaps::ListGap,
+    reads::native::{self, activity::payload, metadata::Metadata},
     reads::session::QueryRead,
 };
-use culprit_model::Result;
+use culprit_model::{GrammarProfile, Result};
 
+/// The server keeps the first 1,024 bytes of a statement unless somebody raised that.
+const MAX_STATEMENT_BYTES: usize = 8 * 1024;
+
+#[derive(Default)]
 pub struct Edges {
     pub edges: Vec<Edge>,
     pub limited: bool,
+    /// Whether the list has a lock that somebody waits for, and not who has it.
+    pub unnamed: bool,
+    /// Whether the session waits for a row, whoever has it.
+    pub has_row_wait: bool,
+    /// Whether InnoDB's list of the transactions lacks some of them.
+    pub gap: Option<ListGap>,
 }
 
 pub async fn instrumented<R: QueryRead>(reader: &mut R) -> Result<bool> {
@@ -21,28 +32,75 @@ pub async fn instrumented<R: QueryRead>(reader: &mut R) -> Result<bool> {
     decode_instrument_enabled(&row)
 }
 
-pub async fn read<R: QueryRead>(
+/// Who has the row for which this session waits.
+pub async fn rows<R: QueryRead>(reader: &mut R, meta: &Metadata, waiter: u64, limit: usize) -> Result<Edges> {
+    read(reader, meta, Family::Data, &[waiter], limit).await
+}
+
+/// Who is in front of these threads that wait for a metadata lock.
+pub async fn metadata<R: QueryRead>(reader: &mut R, meta: &Metadata, threads: &[u64], limit: usize) -> Result<Edges> {
+    read(reader, meta, Family::Metadata { waiters: threads.len() }, threads, limit).await
+}
+
+/// Who has the lock for which each of these threads waits in `GET_LOCK()`, on a server that doesn't list these locks. A
+/// thread whose statement doesn't say the name of its lock isn't in the answer.
+pub async fn by_name<R: QueryRead>(
+    reader: &mut R,
+    meta: &Metadata,
+    threads: &[u64],
+    grammar: &GrammarProfile,
+) -> Result<Edges> {
+    let parameters = [MAX_STATEMENT_BYTES as u64].iter().chain(threads).copied().map(Value::UInt).collect();
+    let texts = reader.read(&payload::texts_query(threads.len())?, parameters, threads.len() + 1).await?;
+    let mut awaited = Vec::new();
+    for text in &texts {
+        let thread = native::integer(text, "thread_id")?;
+        let (_, sql) = payload::decode(text, MAX_STATEMENT_BYTES, grammar)?;
+        awaited.extend(sql.and_then(|sql| AwaitedLock::of(&sql, grammar)).map(|lock| (thread, lock)));
+    }
+    if awaited.is_empty() {
+        return Ok(Edges::default());
+    }
+    let parameters = awaited.iter().flat_map(|(thread, lock)| [Value::UInt(*thread), lock.name().into()]).collect();
+    let rows = reader.read(&in_front_query(awaited.len())?, parameters, awaited.len()).await?;
+    let family = Family::Metadata { waiters: awaited.len() };
+    let mut edges = Vec::new();
+    for row in &rows {
+        let edge = decode_selected_edge(row, meta.connection.flavor, &meta.connection.version, family)?;
+        edges.extend(edge.map(|mut edge| {
+            if !awaited.iter().any(|(thread, lock)| *thread == edge.waiter_thread && lock.is_only_one) {
+                edge.proof = Proof::OnlyCandidate;
+            }
+            edge
+        }));
+    }
+    let unnamed = edges.len() < rows.len();
+    Ok(Edges { edges, unnamed, ..Edges::default() })
+}
+
+async fn read<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     family: Family,
-    waiter: u64,
-    waiter_thread: u64,
+    selectors: &[u64],
     limit: usize,
 ) -> Result<Edges> {
-    let sql = selected_lock_query(meta.connection.flavor, &meta.connection.version, family, limit + 1)?;
-    let selector = match family {
-        Family::Data if meta.connection.flavor == Flavor::Mariadb => waiter,
-        Family::Data | Family::Metadata => waiter_thread,
-    };
-    let rows = reader.read(&sql, vec![Value::UInt(selector)], limit + 1).await?;
+    let (flavor, version) = (meta.connection.flavor, &meta.connection.version);
+    let sql = selected_lock_query(flavor, version, family, limit + 1)?;
+    let rows = reader.read(&sql, selectors.iter().copied().map(Value::UInt).collect(), limit + 1).await?;
     if rows.len() > limit + 1 {
         return Err(native::invalid());
     }
     let limited = rows.len() > limit;
-    let edges = rows
-        .iter()
-        .take(limit)
-        .map(|row| decode_selected_edge(row, meta.connection.flavor, family))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Edges { edges, limited })
+    let (mut edges, mut unnamed, mut has_row_wait) = (Vec::new(), false, false);
+    for row in rows.iter().take(limit) {
+        if has_edge(row)? {
+            let edge = decode_selected_edge(row, flavor, version, family)?;
+            unnamed |= edge.is_none();
+            has_row_wait |= matches!(family, Family::Data);
+            edges.extend(edge);
+        }
+    }
+    let gap = rows.first().map(ListGap::of).transpose()?.flatten();
+    Ok(Edges { edges, limited, unnamed, has_row_wait, gap })
 }

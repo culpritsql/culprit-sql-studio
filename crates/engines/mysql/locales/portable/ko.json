@@ -1,8 +1,10 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.blocking.advice.prepared.mysql": "9dafcf5cd28e194f545821d1e342f874d191e86c1a6484f17601e19962548bba",
       "core.blocking.advice.prevent.mysql": "57c1eeed0af3f0237e1364ae9b9e2b538511c27a45b1980cc122879e06aadec8",
       "core.engines.mysql.accepts": "09d465121cc824a709d0828e5c094c194b49f8855b4348337a749856c2729d18",
+      "core.engines.mysql.buffer_pool_hit": "0ce1694907d89135b655d96f99585c24d455185790f91762c6f891d1526693e8",
       "core.engines.mysql.change_setting.global": "c8e59f0aea839bd5eb63e38278c0038fe1a9974226e37247d1ed391283614721",
       "core.engines.mysql.change_setting.persist": "09bd0b17912589f673caa93740714c6ae6f1934e7b3d6465815be5d0a9aaa8d0",
       "core.engines.mysql.index_advice_sources.logged": "2fbdde352c4140b72224335562f44acb0b6726641508f2b861507ac8fa6fd120",
@@ -10,6 +12,7 @@
       "core.engines.mysql.limitation.digests": "7f90aa6a01c69411b50cfbcbdfe415f846ea8e676ee6d2023d61c550e2300e0f",
       "core.engines.mysql.limitation.innodb_status": "1676a29155975b5d2c0ec41c4ca24a62fdc29acb66c9f05fd89e8ee88f15362b",
       "core.engines.mysql.limitation.products": "b8f6e5413b3f8af0b48edcabeb61d87e666bc070ee899c567a4b04b45157bc62",
+      "core.engines.mysql.look_before_a_create": "dd0345c8ca563b7e185aeca35da713ce4a94ea7345f5b20d022be39c771468bd",
       "core.engines.mysql.mariadb_plan_format": "451c3879a517a5501f28ffbcf68d1cbab15570260611e3ec097822ee103f17d1",
       "core.engines.mysql.missing_costs_note": "81128a4825b1aa586a3fe1b45ad7de1e38c52a78268ee0be012a6802db3b1e96",
       "core.engines.mysql.plan_format": "dbf428259381d2879a52347540e641eec91d753b49f574668ae656eee78862a7",
@@ -39,8 +42,10 @@
       "view.dashboard.storage.no_performance_schema": "1a3eea27edb915d961522b1cdcd617611582dbb2f6bcac9dcb15354560f62a4d"
     }
   },
+  "core.blocking.advice.prepared.mysql": "종료할 세션이 없습니다. 이 트랜잭션은 2단계 커밋(XA)을 위해 준비된 것입니다. 누군가 끝낼 때까지, 재시작한 뒤에도 잠금을 계속 보유합니다. XA RECOVER로 목록을 볼 수 있습니다. 이 트랜잭션을 준비한 애플리케이션에서 어떻게 끝날 예정이었는지 확인한 다음 해당 XID로 XA COMMIT 또는 XA ROLLBACK을 실행하세요.",
   "core.blocking.advice.prevent.mysql": "트랜잭션을 짧게 유지하세요. 대기 중인 세션은 innodb_lock_wait_timeout(기본값 50초)이 지나면 대기를 포기합니다.",
   "core.engines.mysql.accepts": "mysql://, mariadb:// 또는 JDBC URL, .NET 연결 문자열(Server=…;Uid=…), 또는 host:port/database 형식을 지원합니다.",
+  "core.engines.mysql.buffer_pool_hit": "전체 서버에서 InnoDB 버퍼 풀이 처리한 읽기 비중입니다. 미스 비율만으로는 이 데이터베이스의 메모리 부족을 단정할 수 없습니다.",
   "core.engines.mysql.change_setting.global": "지금 {setting} 항목을 {value} 값으로 설정하고, 재시작 후에도 유지되도록 서버 옵션 파일(my.cnf)에도 반영하세요.",
   "core.engines.mysql.change_setting.persist": "{setting} 항목을 {value} 값으로 설정하세요. SET PERSIST를 사용하면 재시작 후에도 유지됩니다.",
   "core.engines.mysql.index_advice_sources.logged": "{server}에서는 누락 인덱스 요청을 기록하지 않습니다. 로그에 남은 구문의 실행 계획과 외래 키에서 후보를 도출하며, performance_schema를 켜면 인덱스 없이 읽은 행 수도 함께 반영됩니다.",
@@ -48,6 +53,7 @@
   "core.engines.mysql.limitation.digests": "구문 다이제스트는 집계 합계만 보관하며, 애플리케이션 요청 추적이나 트랜잭션 경계, 과거 개별 실행의 계획은 보관하지 않습니다. Culprit은 자체 스캔이나 슬로우 로그에 기록된 구간만 비교합니다.",
   "core.engines.mysql.limitation.innodb_status": "InnoDB 상태는 가장 최근의 교착 상태만 보관합니다. 전체 발생 이력을 확인하려면 오류 로그가 필요하며, 최근 보고가 비어 있거나 오래되었다고 해서 다른 교착 상태가 없었음을 뜻하지는 않습니다.",
   "core.engines.mysql.limitation.products": "MySQL과 MariaDB는 실행 계획 세부 정보, 계측 방식, 구문이 서로 다릅니다. 런타임 측정값, 메타데이터 잠금 가시성 및 복제 진단은 제품, 버전 및 권한에 따라 달라집니다.",
+  "core.engines.mysql.look_before_a_create": "{server}는 빌드 중인 인덱스를 목록에 표시하지 않습니다. 이 인덱스를 만들기 직전에 SHOW FULL PROCESSLIST에서 같은 테이블에 대한 ALTER TABLE 또는 CREATE INDEX를 찾아보세요. PROCESS 권한이 필요하며, 권한이 없으면 {server}는 자신의 세션만 표시합니다.",
   "core.engines.mysql.mariadb_plan_format": "EXPLAIN FORMAT=JSON 또는 ANALYZE FORMAT=JSON",
   "core.engines.mysql.missing_costs_note": "{engine}에서는 구문별 계획 수립 시간이나 리두 바이트 수를 기록하지 않습니다.",
   "core.engines.mysql.plan_format": "EXPLAIN FORMAT=JSON, EXPLAIN ANALYZE 또는 FORMAT=TREE",

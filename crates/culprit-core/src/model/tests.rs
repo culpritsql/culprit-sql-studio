@@ -21,6 +21,12 @@ fn blocking_completeness_uses_the_native_wait_fact() {
     assert!(!live.blocking_incomplete());
     live.sessions[0].blocked_by = Some("7".into());
     assert!(live.blocking_incomplete(), "a session that waits for itself has no chain");
+    live.sessions[0].blocked_by = None;
+    live.sessions[0].waiting_on_lock = Some(false);
+    live.sessions[0].blocking_status = Some(culprit_protocol::ActivityBlockingStatus::OnlyCandidate);
+    assert!(!live.blocking_incomplete());
+    live.sessions[0].blocking_status = Some(culprit_protocol::ActivityBlockingStatus::Unknown);
+    assert!(live.blocking_incomplete(), "it waits for somebody whom the read doesn't name");
 }
 
 #[test]
@@ -45,6 +51,39 @@ fn a_finished_live_read_publishes_whether_someone_who_waits_may_be_missing() {
     let session = serde_json::json!({"id": "7", "state": "active", "waiting_on_lock": true});
     live.sessions = vec![serde_json::from_value(session).unwrap()];
     assert_eq!(published(&mut live), true, "nobody is named for this wait");
+}
+
+/// The server names nobody for such a wait, so no chain is about it. The rows of the read show who has the memory.
+#[test]
+fn a_finished_live_read_names_who_has_the_memory_that_others_wait_for() {
+    use super::live_fixture::{HAS_MEMORY, waits_for_query_memory};
+    let roster = culprit_portable_roster::builtin_roster();
+    let profile = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();
+    let finished = |census: crate::telemetry::ActivityCensusRead| {
+        let mut live: LiveState = serde_json::from_value(serde_json::json!({
+            "taken_at": "2020-01-01T12:00:00Z", "notes": [], "waits": [], "session_actions": [],
+            "session_actions_note": null, "blocking": null, "sessions": [], "activity_census": census
+        }))
+        .unwrap();
+        live.finish_read(profile);
+        live
+    };
+    let read = waits_for_query_memory("SELECT 1");
+    let live = finished(read.clone());
+    let [shortage] = &live.finished.shortages[..] else { panic!("{:?} {:?}", live.finished.shortages, live.notes) };
+    assert_eq!((shortage.waited_for, shortage.waiters), (culprit_protocol::ActivityWaitClass::ExecutionGrant, 1));
+    assert!(shortage.case.headline.as_ref().unwrap().text().contains(HAS_MEMORY), "{:?}", shortage.case.headline);
+    assert!(live.notes.is_empty(), "nothing went wrong: {:?}", live.notes);
+
+    let mut served = read.clone();
+    served.observations[1].wait = None;
+    assert!(finished(served).finished.shortages.is_empty(), "nobody waits");
+
+    // Rows that don't belong together answer nothing, and the view says so.
+    let mut damaged = read;
+    damaged.observations[1].key = damaged.observations[0].key.clone();
+    let damaged = finished(damaged);
+    assert_eq!((damaged.finished.shortages.len(), damaged.notes.len()), (0, 1));
 }
 
 #[test]
@@ -202,6 +241,8 @@ fn how_often_never_extrapolates_a_short_window() {
         window_hours: hours,
         total_time_ms: 0.0,
         total_cpu_ms: None,
+        recorded_totals: None,
+        contributors: None,
         total_executions: 0.0,
         query_count: 0.0,
         queries: vec![],

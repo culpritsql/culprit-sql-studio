@@ -1,0 +1,216 @@
+//! What SQL Server refuses to show costs only that part of the answer about a running plan.
+use super::super::current_execution_profile_fixture::{native_focus, replies};
+use super::super::current_request_work_fixture::{Io, io, without_finished_run};
+use super::super::{ActivityReader, IdentityDetail, ReadOptions};
+use crate::activity::reads::held::telemetry::HeldRequest;
+use crate::request_work::execution_profile::{
+    CurrentExecutionProfileEvidence, ExecutionTaskContext, MssqlExecutionOperators, MssqlExecutionProfiles,
+    MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionPoint, ParallelOperatorContext,
+    ParallelOperatorContextGap,
+};
+use crate::request_work::{MssqlCurrentPlanUnavailable, original::MssqlCurrentRequestPlan};
+use crate::row::{NativeRow, Val, lacks, replace};
+use crate::session::ReadResult;
+use crate::session::scripted::refusal;
+use culprit_model::{Counter, Error, ErrorCode, Result, t};
+use culprit_protocol::CollectionBudget;
+use std::sync::atomic::Ordering;
+
+const REQUEST: usize = 3;
+const WORKERS_BEFORE: usize = 4;
+const CACHE_BEFORE: usize = 6;
+const PROFILE: usize = 7;
+const WORKERS_AFTER: usize = 8;
+const CACHE_AFTER: usize = 9;
+const MODULE: usize = 11;
+
+/// SQL Server's answer to a login without the right on the server.
+fn denied() -> ReadResult<Vec<NativeRow>> {
+    Err(refusal(ErrorCode::PermissionDenied, 300))
+}
+
+fn reader(io: Io) -> ActivityReader<Io> {
+    let options = ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint };
+    ActivityReader::new(io, options, "fixture.invalid".into(), 1433)
+}
+
+/// The refused statements, and those that the read then has no reason to send.
+async fn read(refused: &[usize], unasked: &[usize]) -> (NativeExecutionPoint, u32) {
+    let mut native = replies();
+    for index in refused {
+        native[*index] = denied();
+    }
+    for index in unasked.iter().rev() {
+        assert!(native.remove(*index).is_ok());
+    }
+    let mut reader = reader(io(native));
+    let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+    assert_eq!(reader.session().trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
+    (*point, reader.query_count())
+}
+
+fn profiled_rows(point: &NativeExecutionPoint) -> usize {
+    let MssqlExecutionProfiles::Observed { rows, operators, .. } = &point.profiles else { panic!() };
+    assert!(matches!(operators, MssqlExecutionOperators::Observed { .. }));
+    rows.len()
+}
+
+fn requests_own_reads(point: &NativeExecutionPoint) -> Option<Counter> {
+    point.work.as_ref().unwrap().reads
+}
+
+#[tokio::test]
+async fn a_login_that_cannot_see_workers_still_gets_the_running_plan() {
+    for (refused, unasked, queries) in [(WORKERS_BEFORE, &[WORKERS_AFTER][..], 14), (WORKERS_AFTER, &[], 15)] {
+        let (point, asked) = read(&[refused], unasked).await;
+        assert_eq!(asked, queries, "workers that are hidden once aren't asked for again");
+        assert_eq!(point.workers, MssqlSelectedWorkers::PermissionDenied);
+        assert_eq!(profiled_rows(&point), 2);
+        assert_eq!(requests_own_reads(&point), Some(Counter::new(9_007_199_254_740_993)));
+
+        let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
+        assert!(evidence.is_valid() && evidence.workers_hidden && !evidence.tasks_limited);
+        for thread in &evidence.nodes[0].threads {
+            assert_eq!(thread.task_context, ExecutionTaskContext::Unavailable);
+            assert!(thread.endpoint_wait.is_none() && thread.preemptive.is_none());
+        }
+        let operators = ParallelOperatorContext::from_point(&point).unwrap();
+        assert!(operators.observations.is_empty());
+        assert_eq!(operators.gaps, [ParallelOperatorContextGap::UnverifiedTask]);
+    }
+}
+
+#[tokio::test]
+async fn a_login_that_cannot_see_the_profile_keeps_the_request_its_plan_and_its_workers() {
+    let (point, asked) = read(&[PROFILE], &[]).await;
+    assert_eq!(asked, 15);
+    assert_eq!(
+        point.profiles,
+        MssqlExecutionProfiles::Unavailable { reason: MssqlExecutionProfilesUnavailable::PermissionDenied }
+    );
+    assert!(point.statement.is_available());
+    assert!(matches!(point.work.as_ref().unwrap().current_plan, MssqlCurrentRequestPlan::Observed { .. }));
+    let (before, after) = point.workers.points().unwrap();
+    assert_eq!((before.tasks.len(), after.tasks.len()), (2, 2));
+    assert!(!CurrentExecutionProfileEvidence::from_point(&point).unwrap().workers_hidden);
+}
+
+#[tokio::test]
+async fn a_login_that_sees_only_the_request_keeps_its_counters() {
+    let (point, asked) = read(&[WORKERS_BEFORE, CACHE_BEFORE, PROFILE], &[WORKERS_AFTER, CACHE_AFTER, MODULE]).await;
+    assert_eq!(asked, 12, "nothing that was refused is asked twice");
+    assert_eq!(requests_own_reads(&point), Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(
+        point.work.as_ref().unwrap().current_plan,
+        MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::PermissionDenied }
+    );
+    assert!(CurrentExecutionProfileEvidence::from_point(&point).unwrap().workers_hidden);
+}
+
+#[tokio::test]
+async fn a_refusal_that_cost_the_connection_ends_the_read() {
+    let mut native = replies();
+    native[WORKERS_BEFORE] = denied();
+    let mut lost = io(native);
+    lost.change_at = Some(WORKERS_BEFORE as u32 + 1);
+    let mut reader = reader(lost);
+    let error = reader.read_current_execution_profile(&native_focus().await).await.err().unwrap();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(reader.query_count(), WORKERS_BEFORE as u32 + 1);
+}
+
+#[test]
+fn only_a_refusal_on_the_same_known_connection_is_part_of_an_answer() {
+    let refused = |code| -> Result<u8> { Err(Error::new(code, t!("provider.mssql.workers.visibility"))) };
+    let on = |generation| {
+        let mut io = io(vec![]);
+        io.generation = generation;
+        reader(io)
+    };
+    let held = on(Some(1));
+    assert_eq!(held.unless_refused(Some(1), Ok(7)).unwrap(), Some(7));
+    assert_eq!(held.unless_refused(Some(1), refused(ErrorCode::PermissionDenied)).unwrap(), None);
+    assert!(held.unless_refused(Some(2), refused(ErrorCode::PermissionDenied)).is_err());
+    assert!(held.unless_refused(Some(1), refused(ErrorCode::QueryFailed)).is_err());
+    assert!(on(None).unless_refused(None, refused(ErrorCode::PermissionDenied)).is_err());
+}
+
+#[tokio::test]
+async fn a_profile_needs_workers_around_it_or_the_reason_why_there_are_none() {
+    let (point, _) = read(&[], &[]).await;
+    assert!(point.is_valid());
+    let with = |workers| NativeExecutionPoint { workers, ..point.clone() }.is_valid();
+    assert!(with(MssqlSelectedWorkers::PermissionDenied));
+    assert!(!with(MssqlSelectedWorkers::NotCollected), "a profile without workers has to say why");
+
+    let (before, after) = point.workers.points().unwrap();
+    let MssqlExecutionProfiles::Observed { observed_from, observed_until, .. } = &point.profiles else { panic!() };
+    let read_at = |first: &str, last: &str| {
+        let (mut before, mut after) = (before.clone(), after.clone());
+        before.observed_at = first.into();
+        after.observed_at = last.into();
+        with(MssqlSelectedWorkers::Observed { before, after })
+    };
+    assert!(read_at(observed_from, observed_until));
+    assert!(!read_at(&after.observed_at, &after.observed_at));
+    assert!(!read_at(&before.observed_at, &before.observed_at));
+    assert!(!read_at("2020-01-01T05:59:59Z", &after.observed_at), "the workers were read before the request");
+}
+
+/// The live numbers of a first run are there before SQL Server has counted a run of this plan.
+#[tokio::test]
+async fn a_first_run_gets_its_operators_and_says_that_nothing_can_be_compared() {
+    let mut native = replies();
+    for index in [CACHE_BEFORE, CACHE_AFTER] {
+        let row = native[index].as_ref().unwrap()[0].clone();
+        native[index] = Ok(vec![without_finished_run(&row)]);
+    }
+    // Without a finished run, nothing asks where the parameters came from.
+    assert!(native.remove(MODULE).is_ok());
+    let mut reader = reader(io(native));
+    let point = *reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+    assert_eq!(reader.query_count(), 14);
+    assert!(matches!(point.work.as_ref().unwrap().current_plan, MssqlCurrentRequestPlan::NoFinishedRun { .. }));
+    assert_eq!(profiled_rows(&point), 2);
+    let MssqlExecutionProfiles::Observed {
+        operators: MssqlExecutionOperators::Observed { context, nodes, .. }, ..
+    } = &point.profiles
+    else {
+        panic!()
+    };
+    assert!(context.is_none());
+    assert_eq!(nodes[0].object.as_deref(), Some("dbo.items"));
+    assert_eq!(point.relational_inputs, None);
+
+    let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
+    assert!(evidence.is_valid() && evidence.no_finished_run);
+    let (counted, _) = read(&[], &[]).await;
+    assert!(!CurrentExecutionProfileEvidence::from_point(&counted).unwrap().no_finished_run);
+
+    let MssqlCurrentRequestPlan::Observed { context, .. } = counted.work.unwrap().current_plan else { panic!() };
+    let mut claimed = point.clone();
+    let MssqlExecutionProfiles::Observed { operators: MssqlExecutionOperators::Observed { context: said, .. }, .. } =
+        &mut claimed.profiles
+    else {
+        panic!()
+    };
+    *said = Some(context);
+    assert!(!claimed.is_valid(), "its operators can't name a run that the plan doesn't have");
+}
+
+#[tokio::test]
+async fn a_number_that_the_request_or_a_worker_lacks_does_not_end_the_question() {
+    let bad = |native: &mut Vec<ReadResult<Vec<NativeRow>>>, answer: usize, column| {
+        let rows = native[answer].as_ref().unwrap();
+        native[answer] = Ok(rows.iter().map(|row| replace(row, &[(column, Val::Int(-1))])).collect());
+    };
+    let mut native = replies();
+    bad(&mut native, REQUEST, "work_reads");
+    bad(&mut native, WORKERS_BEFORE, "worker_scheduler_queue_count");
+    bad(&mut native, WORKERS_AFTER, "worker_scheduler_queue_count");
+    let (read, ()) = native_focus().await.observe(&mut reader(io(native))).await.unwrap();
+    assert_eq!(requests_own_reads(&read.point), None);
+    let coverage = read.coverage();
+    assert_eq!(coverage.unread_counts, [lacks("work_reads", 1), lacks("worker_scheduler_queue_count", 1)]);
+    assert!(coverage.is_valid());
+}

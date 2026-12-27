@@ -1,16 +1,69 @@
 //! Operational health reads used by both scan and scheduled capture.
-use culprit_model::Result;
+use std::collections::BTreeSet;
+
+use culprit_model::{
+    Result, StateSourceCoverage,
+    coverage::{FailureKindsPart, SourcePart, UnreadLog},
+};
 use serde::de::DeserializeOwned;
 
 use super::{
-    DeclaredRead, Identity, NodeMinutes, Read, Session, Window, WorkerPool, decode_response, invalid_response,
-    query_rows,
+    Availability, DeclaredRead, Effort, FailureRow, Identity, NodeMinutes, Read, Session, Window, WorkerPool,
+    decode_response, invalid_response, query_rows,
 };
 use crate::evidence::{ClickHouseNodePressure, ClickHouseObservation, ClickHouseWorkerPoolWindow};
 
 pub struct CapturedRows {
     pub rows: Vec<ClickHouseObservation>,
     pub complete: bool,
+    /// What the server itself says about the rows that aren't here.
+    pub part: Option<SourcePart>,
+    /// Set when the log had too much for the whole time. The rows are all that there are since then.
+    pub unread_log: Option<UnreadLog>,
+}
+
+impl CapturedRows {
+    pub fn new(rows: Vec<ClickHouseObservation>, complete: bool) -> Self {
+        Self { rows, complete, part: None, unread_log: None }
+    }
+
+    pub(super) fn coverage(&self, read: &Read) -> StateSourceCoverage {
+        let observed = Availability::Observed { records: self.rows.len() as u32, complete: self.complete };
+        observed.coverage(read).with_part(self.part.clone()).with_unread_log(self.unread_log.clone())
+    }
+}
+
+/// A row of a health read as the server sends it.
+pub(super) trait HealthRow: DeserializeOwned {
+    fn part(_: &[Self], _: usize) -> Option<SourcePart>;
+    fn observation(self) -> ClickHouseObservation;
+}
+
+impl<R: Into<ClickHouseObservation> + DeserializeOwned> HealthRow for R {
+    fn part(_: &[Self], _: usize) -> Option<SourcePart> {
+        None
+    }
+
+    fn observation(self) -> ClickHouseObservation {
+        self.into()
+    }
+}
+
+/// The read gives the newest failure of each kind first, and those that are enough for an incident before the others.
+impl HealthRow for FailureRow {
+    fn part(rows: &[Self], limit: usize) -> Option<SourcePart> {
+        let &Self { kinds, enough_kinds, .. } = rows.first()?;
+        let shown = rows.iter().take(limit).map(|row| (&row.failure.family, row.failure.exception_code));
+        let read = shown.collect::<BTreeSet<_>>().len() as u64;
+        (read < kinds).then(|| {
+            let enough_left_out = enough_kinds.saturating_sub(read);
+            SourcePart::FailureKinds(FailureKindsPart { read, of: kinds, enough_left_out })
+        })
+    }
+
+    fn observation(self) -> ClickHouseObservation {
+        ClickHouseObservation::Failure(self.failure)
+    }
 }
 
 pub(super) type HealthDecoder = fn(&Read, &[u8], &Identity, u32) -> Result<CapturedRows>;
@@ -22,20 +75,26 @@ impl Read {
         owner: &Identity,
         window: &Window,
         limit: u32,
+        effort: &mut Effort,
     ) -> Result<CapturedRows> {
         let decode = self.decode_health.ok_or_else(invalid_response)?;
-        let parameters = self.health_parameters(window, limit).ok_or_else(invalid_response)?;
-        let body = session.query(self.statements[0], parameters).await?;
-        decode(self, &body, owner, limit)
+        let wanted = self.health_window(window);
+        let (body, read) = effort.read(session, self, &wanted, |window| self.health_parameters(window, limit)).await?;
+        Ok(CapturedRows { unread_log: read.unread_of(&wanted), ..decode(self, &body, owner, limit)? })
     }
 }
 
 /// Check the whole returned roster, including the lookahead row, before publishing any observations.
-pub(super) fn decode_health<R>(read: &Read, bytes: &[u8], owner: &Identity, limit: u32) -> Result<CapturedRows>
-where
-    R: Into<ClickHouseObservation> + DeserializeOwned,
-{
-    let mut rows: Vec<ClickHouseObservation> = decode_response::<R>(bytes)?.into_iter().map(Into::into).collect();
+pub(super) fn decode_health<R: HealthRow>(
+    read: &Read,
+    bytes: &[u8],
+    owner: &Identity,
+    limit: u32,
+) -> Result<CapturedRows> {
+    let limit = limit.min(read.row_limit) as usize;
+    let rows = decode_response::<R>(bytes)?;
+    let part = R::part(&rows, limit);
+    let mut rows: Vec<_> = rows.into_iter().map(R::observation).collect();
     if rows.iter().any(|point| {
         let key = point.identity();
         point.source_name() != read.source.name
@@ -45,10 +104,9 @@ where
     }) {
         return Err(invalid_response());
     }
-    let limit = limit.min(read.row_limit) as usize;
     let complete = rows.len() <= limit;
     rows.truncate(limit);
-    Ok(CapturedRows { rows, complete })
+    Ok(CapturedRows { part, ..CapturedRows::new(rows, complete) })
 }
 
 impl NodeMinutes {
@@ -57,13 +115,14 @@ impl NodeMinutes {
         owner: &Identity,
         window: &Window,
         limit: u32,
+        effort: &mut Effort,
     ) -> Result<CapturedRows> {
-        let capture = Self::READ.capture_health(session, owner, window, limit).await?;
+        let capture = Self::READ.capture_health(session, owner, window, limit, effort).await?;
         let mut rows = ClickHouseNodePressure::latest(&capture.rows, window.end.timestamp(), owner.uptime_s);
         rows.extend(capture.rows);
         let complete = capture.complete && rows.len() <= limit as usize;
         rows.truncate(limit as usize);
-        Ok(CapturedRows { rows, complete })
+        Ok(CapturedRows::new(rows, complete))
     }
 }
 
@@ -78,10 +137,10 @@ impl WorkerPoolRead<'_> {
     pub async fn capture(self, session: &impl Session) -> Result<CapturedRows> {
         let minutes = query_rows::<WorkerPool>(session, WorkerPool::READ.statements[0], self.parameters).await?;
         if minutes.is_empty() {
-            return Ok(CapturedRows { rows: vec![], complete: false });
+            return Ok(CapturedRows::new(vec![], false));
         }
         let point = ClickHouseWorkerPoolWindow { node: self.node.into(), until_minute: self.until_minute, minutes };
         let complete = point.complete();
-        Ok(CapturedRows { rows: vec![ClickHouseObservation::WorkerPoolWindow(point)], complete })
+        Ok(CapturedRows::new(vec![ClickHouseObservation::WorkerPoolWindow(point)], complete))
     }
 }

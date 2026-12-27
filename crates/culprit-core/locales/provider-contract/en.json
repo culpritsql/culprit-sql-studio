@@ -11,6 +11,5 @@
   "provider.request_memory.unsupported": "{engine} does not provide current query memory observations through this profile.",
   "provider.shared_resources.details": "detailed shared-resource evidence",
   "provider.shared_resources.unsupported": "Detailed shared-resource collection is not implemented by this {engine} provider.",
-  "provider.virtual_index.hint": "Virtual index planning is supported on PostgreSQL when the `hypopg` extension is installed.",
   "provider.virtual_index.unsupported": "{engine} does not support virtual index planning (--with-index)"
 }

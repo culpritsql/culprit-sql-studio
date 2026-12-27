@@ -1,6 +1,6 @@
 //! A qualified native inventory describes recovery for every episode observed by the same collection.
 //! Event and history timestamps alone never prove that a current condition cleared.
-use super::{EpisodeHistory, RecoveryBasis, RevisionSignal};
+use super::{Comparison, EpisodeHistory, ReadLacks, RecoveryBasis, RevisionSignal};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticRecoveryProof, NativeRecordIdentity,
     StateSnapshotDescription,
@@ -8,10 +8,11 @@ use crate::{
     invalid_page,
     replication_pressure::{ReplicationPressurePoint, ReplicationPressureTrigger},
 };
-use culprit_model::{Result, UtcInstant, coverage::SourceState};
-use std::collections::{BTreeMap, HashMap};
+use culprit_model::{Result, StateSourceCoverage, UtcInstant, coverage::SourceState};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Event history may carry an acquisition time but cannot establish a current population.
+#[expect(clippy::large_enum_variant, reason = "a read has one")]
 pub enum OriginalAcquisition {
     Point(Option<UtcInstant>),
     Snapshot(RecoveryInventory),
@@ -25,12 +26,31 @@ impl OriginalAcquisition {
         }
     }
 
+    /// Whether the read shows everything that `source` has.
+    pub(super) fn has_all_of(&self, source: &str) -> bool {
+        matches!(self, Self::Snapshot(inventory) if inventory.complete.contains_key(source))
+    }
+
     pub(super) fn observe_healthy(&mut self, reference: &DiagnosticEvidenceRef) -> Result<()> {
         let Self::Snapshot(inventory) = self else { return Err(invalid_page()) };
         if inventory.healthy.insert(reference.native_key.clone(), reference.clone()).is_some() {
             return Err(invalid_page());
         }
         Ok(())
+    }
+
+    /// The row shows a trouble, which can be another one than before.
+    pub(super) fn observe_trouble(&mut self, reference: &DiagnosticEvidenceRef) {
+        if let Self::Snapshot(inventory) = self {
+            inventory.troubled.insert(reference.native_key.clone());
+        }
+    }
+
+    /// The row shows neither a trouble nor that one is over.
+    pub(super) fn observe_undecided(&mut self, reference: &DiagnosticEvidenceRef) {
+        if let Self::Snapshot(inventory) = self {
+            inventory.undecided.insert(reference.native_key.clone());
+        }
     }
 }
 
@@ -40,9 +60,16 @@ pub struct RecoveryInventory {
     from: UtcInstant,
     until: UtcInstant,
     complete: BTreeMap<String, SourceState>,
+    /// What the others lack that were read at all.
+    partial: BTreeMap<String, ReadLacks>,
     declared: usize,
     healthy: HashMap<NativeRecordIdentity, DiagnosticEvidenceRef>,
+    troubled: HashSet<NativeRecordIdentity>,
+    /// What still has a row, but none that can tell.
+    undecided: HashSet<NativeRecordIdentity>,
     cleared_source: Option<String>,
+    /// When the server that was read started, if it said it.
+    pub(super) server_started_at: Option<UtcInstant>,
 }
 
 impl RecoveryInventory {
@@ -56,17 +83,24 @@ impl RecoveryInventory {
             .filter(|coverage| coverage.fully_observed())
             .map(|coverage| (coverage.source.clone(), coverage.state))
             .collect();
+        let lacks = |coverage: &StateSourceCoverage| Some((coverage.source.clone(), ReadLacks::of_source(coverage)?));
+        let partial = snapshot.sources.iter().filter_map(lacks).collect();
         Ok(Self {
             from: UtcInstant::parse(&snapshot.observed_from)?,
             until: UtcInstant::parse(&snapshot.observed_until)?,
             complete,
+            partial,
             declared: snapshot.sources.len(),
             healthy: HashMap::new(),
+            troubled: HashSet::new(),
+            undecided: HashSet::new(),
             cleared_source: None,
+            server_started_at: snapshot.server_started_at().cloned(),
         })
     }
 
-    /// A native owner observed its single boundary in a cleared state. Mere absence cannot supply this fact.
+    /// The owner of this source saw in its rows that nobody holds or waits for anything there any more. That rows are
+    /// missing doesn't show it.
     pub fn with_cleared_source(mut self, source: Option<&str>) -> Self {
         self.cleared_source = source.filter(|source| self.complete.contains_key(*source)).map(str::to_owned);
         self
@@ -78,6 +112,7 @@ impl RecoveryInventory {
         scope: &DiagnosticScope<Source>,
         history: &EpisodeHistory<Source, Signal, Report, Stages>,
         recovered: impl FnOnce(&ReplicationPressureTrigger<Signal::Gauge>) -> Option<ReplicationPressurePoint>,
+        improved: Option<&Comparison>,
     ) -> Option<DiagnosticRecoveryProof> {
         let key = history.signal.original_identity()?;
         let proof = match history.signal.recovery_basis() {
@@ -86,12 +121,21 @@ impl RecoveryInventory {
                 observed_at: self.until.clone(),
                 point: Box::new(recovered(trigger)?),
             },
-            RecoveryBasis::Subject(subject) => DiagnosticRecoveryProof::ObservedHealthySubject {
-                observation: Box::new(self.healthy.get(subject)?.clone()),
-                capture: input.clone(),
-                observed_at: self.until.clone(),
-            },
-            RecoveryBasis::Population if self.population_recovered(key) => {
+            RecoveryBasis::Compared => {
+                let Comparison { observation, compared_with } = improved?.clone();
+                DiagnosticRecoveryProof::ObservedHealthySubject {
+                    observation: Box::new(observation),
+                    compared_with: Some(Box::new(compared_with)),
+                    capture: input.clone(),
+                    observed_at: self.until.clone(),
+                }
+            }
+            RecoveryBasis::Subject(subject) => self.shown_healthy(input, subject)?,
+            RecoveryBasis::Listed(subject) if self.undecided.contains(subject) => return None,
+            RecoveryBasis::Listed(subject) => self
+                .shown_healthy(input, subject)
+                .unwrap_or_else(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }),
+            RecoveryBasis::Population { whole_at, .. } if self.population_recovered(key, whole_at) => {
                 DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }
             }
             _ => return None,
@@ -99,10 +143,71 @@ impl RecoveryInventory {
         self.supports(scope, history, &proof).then_some(proof)
     }
 
-    fn population_recovered(&self, key: &NativeRecordIdentity) -> bool {
-        self.healthy.contains_key(key)
-            || matches!(key, NativeRecordIdentity::Operational { source, .. }
-                if self.cleared_source.as_ref() == Some(source))
+    fn shown_healthy(
+        &self,
+        input: &DiagnosticCaptureRef,
+        subject: &NativeRecordIdentity,
+    ) -> Option<DiagnosticRecoveryProof> {
+        Some(DiagnosticRecoveryProof::ObservedHealthySubject {
+            observation: Box::new(self.healthy.get(subject)?.clone()),
+            compared_with: None,
+            capture: input.clone(),
+            observed_at: self.until.clone(),
+        })
+    }
+
+    fn population_recovered(&self, key: &NativeRecordIdentity, whole_at: Option<u32>) -> bool {
+        if self.healthy.contains_key(key) {
+            return true;
+        }
+        let NativeRecordIdentity::Operational { source, .. } = key else { return false };
+        let of_source = |row: &&NativeRecordIdentity| row.is_operational_from(source);
+        self.cleared_source.as_ref() == Some(source)
+            || whole_at.is_some_and(|whole| self.healthy.keys().filter(of_source).count() >= whole as usize)
+    }
+
+    /// Without one and the same run of the server, nothing but the time says which of two reads was the later one.
+    fn was_read_after<Source: DiagnosticSource, Signal, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+    ) -> bool {
+        let is_same_run = scope.native_epoch.is_some() && history.scope.native_epoch == scope.native_epoch;
+        let last_seen = history.last_seen_at.datetime();
+        last_seen <= self.until.datetime() && (is_same_run || last_seen <= self.from.datetime())
+    }
+
+    /// Why this read can't show whether a trouble is over that it doesn't show. `None` if it didn't look for it, or if
+    /// its row is still there and only doesn't say enough. `is_compared` says whether the read before was at hand.
+    pub(super) fn lacks<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+        is_compared: bool,
+    ) -> Option<ReadLacks> {
+        let key = history.signal.original_identity()?;
+        let (NativeRecordIdentity::Operational { source, .. } | NativeRecordIdentity::Replication { source, .. }) = key
+        else {
+            return None;
+        };
+        if !self.was_read_after(scope, history) {
+            return None;
+        }
+        if let Some(lacks) = self.partial.get(source) {
+            return Some(lacks.clone());
+        }
+        self.complete.get(source)?;
+        let has_row = [&self.undecided, &self.troubled].iter().any(|rows| rows.contains(key))
+            || self.healthy.contains_key(key)
+            || self.cleared_source.as_ref() == Some(source);
+        match history.signal.recovery_basis() {
+            RecoveryBasis::Compared => is_compared.then_some(ReadLacks::Comparison),
+            RecoveryBasis::Population { .. } | RecoveryBasis::Subject(_) | RecoveryBasis::Replication(_) => {
+                (!has_row).then_some(ReadLacks::Row)
+            }
+            // The missing row of a list shows that it's over, and the other two end in ways of their own.
+            RecoveryBasis::Listed(_) | RecoveryBasis::PointOnly | RecoveryBasis::QuietHours => None,
+        }
     }
 
     /// The episode checks the recovery basis, epoch and evidence receipts. The inventory
@@ -113,7 +218,7 @@ impl RecoveryInventory {
         history: &EpisodeHistory<Source, Signal, Report, Stages>,
         proof: &DiagnosticRecoveryProof,
     ) -> bool {
-        if !history.scope.same_scope(scope) || !history.accepts_recovery(proof) {
+        if !history.is_known_in(scope) || !history.accepts_recovery(proof) {
             return false;
         }
         let Some(NativeRecordIdentity::Operational { source, .. } | NativeRecordIdentity::Replication { source, .. }) =
@@ -121,22 +226,39 @@ impl RecoveryInventory {
         else {
             return false;
         };
-        let Some(state) = self.complete.get(source) else { return false };
         let last_seen = history.last_seen_at.datetime();
         if last_seen > self.until.datetime() {
             return false;
         }
-        match proof {
-            DiagnosticRecoveryProof::CompleteScope { .. } => true,
-            DiagnosticRecoveryProof::ObservedHealthySubject { observed_at, .. } => {
-                *state == SourceState::Collected
-                    && observed_at == &self.until
-                    && (scope.native_epoch.is_some() || last_seen <= self.from.datetime())
+        let read_afterwards = || self.was_read_after(scope, history);
+        // The counters of one subject are exact, whatever the read had no room for.
+        if let DiagnosticRecoveryProof::ObservedHealthySubject { compared_with: Some(_), observed_at, .. } = proof {
+            return observed_at == &self.until && read_afterwards();
+        }
+        let Some(state) = self.complete.get(source) else { return false };
+        match (proof, history.signal.recovery_basis()) {
+            (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Population { quiet_for, .. }) => {
+                read_afterwards() && (self.until.datetime() - last_seen).to_std().unwrap_or_default() >= quiet_for
             }
-            DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. } => {
+            (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Listed(_)) => read_afterwards(),
+            (DiagnosticRecoveryProof::CompleteScope { .. }, _) => false,
+            (DiagnosticRecoveryProof::ObservedHealthySubject { observed_at, .. }, _) => {
+                *state == SourceState::Collected && observed_at == &self.until && read_afterwards()
+            }
+            (DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. }, _) => {
                 self.complete.len() == self.declared && observed_at == &self.until && last_seen <= self.from.datetime()
             }
-            DiagnosticRecoveryProof::FocusedParticipantGone { .. } => false,
+            // Hours come from a history, never from what a source has now. A new process needs no inventory.
+            (
+                DiagnosticRecoveryProof::QuietHours { .. }
+                | DiagnosticRecoveryProof::HistoryReplaced { .. }
+                | DiagnosticRecoveryProof::ServerRestarted { .. }
+                | DiagnosticRecoveryProof::AnotherCopyTookOver { .. },
+                _,
+            ) => false,
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

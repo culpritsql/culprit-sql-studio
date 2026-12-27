@@ -11,15 +11,9 @@ use culprit_model::native_counters::NativeCounterSet;
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 fn select_sql(kind: MssqlNumaNodeKind, columns: &NativeFieldLayout) -> String {
-    format!(
-        "SELECT /* culprit */ TOP (@P1) {} FROM {} ORDER BY [{}] OPTION(MAXDOP 1)",
-        columns.projection(),
-        kind.object(),
-        kind.identity_column()
-    )
+    format!("SELECT /* culprit */ TOP (@P1) {} FROM {} OPTION(MAXDOP 1)", columns.projection(), kind.object())
 }
 
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates() -> Vec<String> {
     use crate::catalog::reads::native_counter_fields::inventory_sql;
     let of_kind = |kind: MssqlNumaNodeKind| {
@@ -47,7 +41,8 @@ pub async fn read<R: SqlServerSession>(
         return Err(CollectionStop::RowLimit.error());
     }
     let mut identities = BTreeSet::new();
-    rows.iter()
+    let nodes = rows
+        .iter()
         .map(|row| {
             let sample = fields.decode(row)?;
             let point = MssqlNumaNodePoint::from_sample(&sample)?;
@@ -56,7 +51,11 @@ pub async fn read<R: SqlServerSession>(
             }
             Ok(sample)
         })
-        .collect()
+        .collect::<Result<Vec<_>>>();
+    // This read explains a lack of memory, so the server doesn't reserve any to sort the nodes.
+    let mut nodes = nodes?;
+    nodes.sort_by_key(|node| node.identity.id.parse::<i16>().ok());
+    Ok(nodes)
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

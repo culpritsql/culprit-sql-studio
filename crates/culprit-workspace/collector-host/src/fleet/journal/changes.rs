@@ -1,6 +1,6 @@
 //! Connections that lead to another database than before. Somebody can accept the new one while a collector runs.
 
-use super::{Files, JOURNAL_VERSION, ScheduleDomain, ScheduleJournal, definitions, encode_state, state_failed};
+use super::{Files, ScheduleDomain, ScheduleJournal, check_version, encode_state, forget_progress, state_failed};
 use crate::durable_fs;
 use crate::failure::{io_failure_at, journal_failure};
 use crate::journal_open::{SCHEDULE_JOURNAL_FILENAME, open_writer};
@@ -48,8 +48,7 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
         self.files.run(|| |files| files.accepted_changes()).await
     }
 
-    /// Forget how far the reads of the old database got, and the texts of its queries. Its recorded gaps stay, and so
-    /// does everything in the archive.
+    /// The new database is read from the start.
     pub async fn start_over(&self, target: &str, jobs: Vec<String>) -> Result<()> {
         self.files
             .run(|| {
@@ -80,8 +79,7 @@ impl<D: ScheduleDomain> Files<D> {
     fn start_over(&mut self, target: &str, jobs: &[String]) -> Result<()> {
         let transaction = self.connection.transaction().map_err(failed)?;
         for job in jobs {
-            transaction.execute("DELETE FROM jobs WHERE id=?1", [job]).map_err(failed)?;
-            definitions::forget(&transaction, job)?;
+            forget_progress(&transaction, job)?;
         }
         transaction.execute("DELETE FROM changed_databases WHERE target=?1", [target]).map_err(failed)?;
         transaction.commit().map_err(failed)
@@ -96,10 +94,7 @@ pub fn accept_database(directory: &Path, connection: &str) -> Result<ChangedData
     let mut journal = open_writer(&path, state_failed)?;
     journal.busy_timeout(WAIT_FOR_COLLECTOR).map_err(failed)?;
     let transaction = journal.transaction_with_behavior(TransactionBehavior::Immediate).map_err(failed)?;
-    let version: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0)).map_err(failed)?;
-    if version != JOURNAL_VERSION {
-        return Err(locate_error!(state_failed()));
-    }
+    check_version(&transaction, &path)?;
     let change: Option<String> = transaction
         .query_row("SELECT change_json FROM changed_databases WHERE connection=?1", [connection], |row| row.get(0))
         .optional()

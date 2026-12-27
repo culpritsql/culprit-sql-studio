@@ -72,6 +72,11 @@ pub struct PlanFacts {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
     #[ts(as = "Option<f64>")]
     pub memory_desired_kb: Option<f64>,
+    /// The engine gives a run more memory than its plan names, so the desired amount is only a part of it. A measured
+    /// grant always has the whole.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub memory_desired_is_partial: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
     #[ts(as = "Option<f64>")]
     pub memory_requested_kb: Option<f64>,
@@ -151,6 +156,8 @@ pub struct PlanFacts {
     pub query_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query_identifier: Option<String>,
+    /// When the last completed run started. The rows can come from a newer run that hasn't completed: SQL Server
+    /// sometimes keeps the plan of a run that is still going or was stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_run_at: Option<crate::UtcInstant>,
@@ -670,12 +677,16 @@ pub enum PlanSampleSource {
 }
 
 impl PlanSampleSource {
-    pub fn sentence(self) -> String {
+    pub fn message(self) -> crate::i18n::Message {
         match self {
-            Self::Digest => crate::t!("core.plan.sample.digest"),
-            Self::History => crate::t!("core.plan.sample.history"),
-            Self::SlowLog => crate::t!("core.plan.sample.slow_log"),
+            Self::Digest => crate::message!("core.plan.sample.digest"),
+            Self::History => crate::message!("core.plan.sample.history"),
+            Self::SlowLog => crate::message!("core.plan.sample.slow_log"),
         }
+    }
+
+    pub fn sentence(self) -> String {
+        self.message().render()
     }
 }
 

@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod full_text;
 pub use full_text::*;
+mod index_operations;
+pub use index_operations::MssqlTableIndexOperation;
 mod storage_configuration;
 pub use storage_configuration::*;
 mod temporal_configuration;
@@ -61,6 +63,7 @@ pub struct MssqlTableSnapshot {
     /// Current native table enrollment only, not CDC processing progress or retained change history.
     #[serde(deserialize_with = "required_nullable")]
     pub tracked_by_cdc: Option<bool>,
+    pub index_operation: MssqlTableIndexOperation,
 }
 
 fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -83,6 +86,7 @@ impl MssqlTableSnapshot {
             && self.heap_configuration.as_ref().is_none_or(|configuration| configuration.is_valid_for_heap(self))
             && self.storage_configuration.is_valid()
             && self.temporal_configuration.is_valid()
+            && self.index_operation.is_valid()
             && self.temporal_configuration.history_table_id != Some(self.identity.object_id)
             && (self.storage_configuration.memory_optimized != Some(true)
                 || self.estimated_rows.is_none() && sizes.iter().all(Option::is_none))

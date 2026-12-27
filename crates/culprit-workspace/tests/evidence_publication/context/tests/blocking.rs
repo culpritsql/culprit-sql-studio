@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::facts::EngineFact;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 
 #[tokio::test]
@@ -61,7 +62,8 @@ async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounde
     );
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
-    let Some((_, header, result)) = source.metadata_lock_context() else { panic!() };
+    let Some((_, header, EngineFact::Mysql(own))) = source.asked_sessions() else { panic!() };
+    let result = own.metadata_lock_context().unwrap();
     let public = published_observation(&published);
     assert_eq!(public["kind"], "metadata-lock-context");
     assert_eq!(public["data"]["focus_key"], header.focus_key);

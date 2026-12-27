@@ -20,12 +20,14 @@ pub fn lookup(row: &NativeRow) -> PageWaitLookup {
             observed_at: &context.at,
             actor: &original.key,
             statement_identity: original.statement_identity.as_ref(),
+            code: original.code.as_ref().map(|code| &code.identity),
         }
         .into_owned(),
         epoch: context.epoch.unwrap(),
         query_hash: original.query_hash.clone(),
         wait_type: wait.native_type.clone().unwrap(),
         resource,
+        ran: None,
     }
 }
 
@@ -49,11 +51,13 @@ pub fn lookup_with(
             observed_at: origin.observed_at,
             actor: origin.actor,
             statement_identity,
+            code: None,
         }
         .into_owned(),
         epoch: epoch.unwrap_or_else(|| base.epoch.clone()),
         query_hash: base.query_hash.clone(),
         wait_type: base.wait_type.clone(),
         resource: base.resource.clone(),
+        ran: base.ran.clone(),
     }
 }

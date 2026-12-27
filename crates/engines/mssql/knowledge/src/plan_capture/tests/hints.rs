@@ -15,6 +15,7 @@ const PREFIX: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
 fn context(sql: &str) -> CachedStatementContext {
     CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x0102".into(),
             sql_handle: "0x0304".into(),
             statement_start_bytes: (PREFIX.encode_utf16().count() * 2).try_into().unwrap(),
@@ -93,7 +94,7 @@ fn accepted_hint_syntax_cannot_replace_native_readonly_namespace_alias_or_comple
 fn malformed_plan_text_takes_precedence_over_an_invalid_relational_proof() {
     let statement = context(SQL);
     let invalid =
-        MssqlRelationalInputProof { source_scope: String::new(), input_sha256: String::new(), bindings: vec![] };
+        MssqlRelationalInputProof { source_scope: String::new(), input_sha256: Default::default(), bindings: vec![] };
     let parse = |plan, proof| {
         parse_cached_statement(
             plan,

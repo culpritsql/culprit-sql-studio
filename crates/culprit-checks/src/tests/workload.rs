@@ -6,6 +6,7 @@ use culprit_check_kit::{
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
     query_health::{FailureSource, StatementPolicy},
     recorded_waits::IntervalHistoryPolicy,
+    replication::LagAdvice,
     statistics::{StaleStatistics, StatisticsAssessment},
     test_support::{FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, run, severity},
 };
@@ -20,15 +21,9 @@ use culprit_model::{
 
 use super::admitted_catalog;
 use crate::{
-    big_result::BigResultDiagnosis,
-    chatty_query::ChattyDiagnosis,
-    failing_query::FailureDiagnosis,
-    log_volume::LogVolumeDiagnosis,
-    planning_time::PlanningTimeDiagnosis,
-    replica_lag::{NativeAdvice, ReplicaLagDiagnosis},
-    stale_statistics::StaleStatsDiagnosis,
-    summary::workload::assess,
-    temporary_work::TemporaryWorkDiagnosis,
+    big_result::BigResultDiagnosis, chatty_query::ChattyDiagnosis, failing_query::FailureDiagnosis,
+    log_volume::LogVolumeDiagnosis, planning_time::PlanningTimeDiagnosis, replica_lag::ReplicaLagDiagnosis,
+    stale_statistics::StaleStatsDiagnosis, summary::workload::assess, temporary_work::TemporaryWorkDiagnosis,
 };
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -89,7 +84,7 @@ fn planning(plan_ms: f64, run_ms: f64) -> Vec<Finding> {
             query.costs = Some(QueryCosts { plan_ms: Some(plan_ms), plans: Some(1_000.0), ..Default::default() });
         })
         .admit();
-    let check = PlanningTimeDiagnosis::bind(fixture.contributed(BTreeMap::new()), IntervalHistoryPolicy::NONE);
+    let check = PlanningTimeDiagnosis::bind(fixture.contributed(BTreeMap::new()), None);
     findings(&fixture, &check)
 }
 
@@ -203,7 +198,7 @@ fn replica(change: impl FnOnce(&mut Replica)) -> Vec<Finding> {
             pressure.replicas.push(replica);
         })
         .admit();
-    findings(&fixture, &ReplicaLagDiagnosis::bind(fixture.engine(), NativeAdvice::default()))
+    findings(&fixture, &ReplicaLagDiagnosis::bind(fixture.engine(), LagAdvice::default()))
 }
 
 #[test]

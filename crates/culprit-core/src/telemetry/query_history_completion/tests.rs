@@ -17,7 +17,7 @@ use culprit_protocol::QueryHistoryPopulationBindingEntry;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_protocol::{
-    NativeSourceReadScope, QueryHistoryPopulationBinding,
+    QueryHistoryPopulationBinding,
     wait_semantics::{NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitDisposition},
 };
 
@@ -51,6 +51,8 @@ fn source() -> CollectionDescription {
                 from: "2026-11-19T13:00:00.000000000Z".into(),
                 until: "2026-11-19T14:00:00.000000000Z".into(),
             },
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: Some(Box::new(owner)),
             population_catalog: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,
@@ -75,7 +77,7 @@ fn observed(before: &CollectionDescription) -> QueryHistoryDescription {
         native_properties: [("replica_group_id".into(), "7".into())].into(),
     };
     after.population_catalog = Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
-        source: crate::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         membership: RuntimePopulationMembership::ObservedWindow {
             from: culprit_model::UtcInstant::parse(&after.interval.from.clone()).unwrap(),
             until: culprit_model::UtcInstant::parse(&after.interval.until).unwrap(),
@@ -112,7 +114,7 @@ fn history_owner_completion_keeps_native_data_namespace_and_independent_clock_do
     assert_eq!(read.database_writable, Some(false), "updateability is not a primary/secondary label");
     assert!(read.completes_read(history(&before).acquisition_owner.as_ref().unwrap()));
     assert!(
-        NativeSourceReadScope::from_context(read).is_err(),
+        !SourcePartition::Target.identifies_database(&read.target),
         "history acquisition grants no global-incarnation cost authority"
     );
     assert_eq!(
@@ -327,6 +329,7 @@ fn native_record_ids_payload_hashes_and_original_canonical_rows_survive_only_hea
         executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Microseconds, 1.25)],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: Some("2026-11-19T13:00:00.123456789Z".into()),
         last_execution_at: Some("2026-11-19T13:59:59.123456789Z".into()),
     });

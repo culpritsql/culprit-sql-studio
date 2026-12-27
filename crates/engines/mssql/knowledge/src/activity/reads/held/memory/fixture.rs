@@ -15,6 +15,13 @@ pub fn columns() -> Vec<NativeRow> {
     fields::columns()
 }
 
+/// The same as an answer. None if this statement doesn't ask which columns the server has.
+pub fn asked_columns(sql: &str) -> Option<Vec<NativeRow>> {
+    let asks = |shared_scope, workload_groups| sql == fields::inventory_sql(shared_scope, workload_groups);
+    let asks_for_it = asks(false, false) || asks(true, false) || asks(true, true);
+    asks_for_it.then(columns)
+}
+
 pub fn row() -> NativeRow {
     let mut values = metadata(42).columns().map(|(key, value)| (key.to_owned(), value.clone())).collect::<Vec<_>>();
     for (name, value) in [
@@ -22,11 +29,13 @@ pub fn row() -> NativeRow {
         ("grant_request_id", Val::Int(0)),
         ("grant_requested_without_offset", Val::Text("2020-01-01T07:58:01".into())),
         ("grant_granted_without_offset", Val::Text("2020-01-01T07:58:01.003".into())),
+        ("grant_observed_without_offset", Val::Text("2020-01-01T08:00:00".into())),
         ("grant_sql_handle", Val::Text("AB".repeat(64))),
         ("grant_plan_handle", Val::Text("CD".repeat(64))),
         ("request_plan_handle", Val::Text("CD".repeat(64))),
         ("grant_pool_id", Val::Int(2)),
         ("grant_group_id", Val::Int(7)),
+        ("request_group_id", Val::Int(7)),
         ("grant_semaphore_id", Val::Int(0)),
         ("grant_requested_memory_kb", Val::Int(9_007_199_254_740_993)),
         ("grant_required_memory_kb", Val::Int(64)),
@@ -78,7 +87,7 @@ pub fn successful() -> ActivityReader<FakeRead> {
         Ok(vec![context()]),
         Ok(columns()),
         Ok(vec![row()]),
-        Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+        Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
         Ok(vec![context()]),
     ])
 }

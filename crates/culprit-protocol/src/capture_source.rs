@@ -3,11 +3,13 @@ use crate::{
     CollectionBudget, CollectionReadFields, CollectionStop, NativeReadContext, PagedSnapshotDescription, RecipePurpose,
     RetainedRecord, SnapshotRecord, SnapshotStreams, SourceShutdown, StateSnapshotDescription, TelemetryStream,
     recipes::{RecipeCostScope, RecipeDiagnostic, RecipeSelection},
-    source_read::SharedReadAuthority,
 };
 use async_trait::async_trait;
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result, t};
-use serde::Serialize;
+use culprit_model::{
+    EngineId, Error, ErrorCode, ErrorDetail, Result,
+    error::{ReadInterval, StoppedRead},
+    t,
+};
 
 pub fn invalid_source() -> Error {
     Error::new(ErrorCode::QueryFailed, t!("collection.invalid_source"))
@@ -25,6 +27,8 @@ pub trait SourceDomain: Sized + 'static {
     fn budget(request: &Self::Request) -> &CollectionBudget;
     fn validate_request(request: &Self::Request) -> Result<()>;
     fn source_streams(request: &Self::Request) -> &'static [TelemetryStream];
+    /// The retained history that the request asks for, if it asks for any.
+    fn interval(request: &Self::Request) -> Option<ReadInterval>;
     fn describe(request: &Self::Request, description: &Self::Description) -> Result<()>;
 }
 
@@ -49,6 +53,9 @@ pub trait CaptureSource<D: SourceDomain>: Send {
     fn read_metrics(&self) -> Option<D::ReadMetrics> {
         None
     }
+    /// Where a read that ended early was, asked after `close`. A source that keeps no account of its read says None
+    /// itself: a default would hide that nobody ever answered.
+    fn stopped_read(&self) -> Option<StoppedRead>;
     fn query_count(&self) -> u32;
 }
 
@@ -114,6 +121,18 @@ pub trait PageBinding<D: SnapshotDomain, Header, Row>: Send {
     fn record(&self, row: Row, header: &Header, description: &D::Description) -> Result<SnapshotRecord<D::Row>>;
 }
 
+/// Turn the settings a native read reports at its end into the installed ones.
+pub trait SettingsBinding<Native, Settings> {
+    fn settings(&self, native: Native) -> Settings;
+}
+
+/// A read that reports no settings needs no binding for them.
+impl<B, Settings> SettingsBinding<std::convert::Infallible, Settings> for B {
+    fn settings(&self, never: std::convert::Infallible) -> Settings {
+        match never {}
+    }
+}
+
 pub trait HistoryBinding<D: SourceDomain, Header, Row, Completion>: Send {
     fn source_streams(&self) -> &'static [TelemetryStream];
     fn describe(&self, header: Header) -> Result<D::Description>;
@@ -144,14 +163,13 @@ pub trait ProfileDomain: SourceDomain {
 
 /// The host supplies the installed native selection. Authority, budget and lifetime stay with the reader.
 pub trait ProfileSelection:
-    RecipeSelection<Scope = RecipeCostScope<Self::Diagnostic, Self::Shared>, Work: Send + Sync + 'static>
-    + Send
-    + Sync
-    + 'static
+    RecipeSelection<Scope = RecipeCostScope<Self::Diagnostic>, Work: Send + Sync + 'static> + Send + Sync + 'static
 {
     type Diagnostic: RecipeDiagnostic<Selector = Self> + Send + Sync + 'static;
-    type Shared: SharedReadAuthority + Serialize + Clone + Send + Sync + 'static;
 
     fn validated_budget(request: &Self::Request) -> Option<&CollectionBudget>;
     fn accepts_native_selection(request: &Self::Request, purpose: RecipePurpose, scope: Option<&Self::Scope>) -> bool;
+    /// Whether a server of this engine can hold a copy of the database that nobody may write to. A read then has to say
+    /// whether it did. The nodes of some engines have no such role, and a read of one can only name the node.
+    fn servers_have_role(engine: &EngineId) -> bool;
 }

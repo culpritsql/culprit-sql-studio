@@ -4,6 +4,7 @@ use super::{CapturedSnapshotOrigin, CapturedSnapshotPosition, CapturedSource};
 use crate::{
     DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, StateSnapshotDescription,
     capture_history::OperationalReceipt, custody::canonical::CanonicalRecord, invalid_page,
+    source_observation::StateRead,
 };
 use culprit_model::{CaptureIdentity, Result, StateSourceCoverage};
 use serde::{Deserialize, Serialize};
@@ -26,12 +27,19 @@ pub trait CapturedPopulation<Row>: CapturedSource {
         Row: 'a;
 }
 
-/// Operational coverage is defined only for the operational sample stream.
-pub trait OperationalSource<Row>: CapturedPopulation<Row> {
-    type NativeDataset;
+/// What a capture says about itself, whatever rows follow.
+pub trait HeaderSource {
+    type NativeDataset: 'static;
     fn operational_header(&self) -> Option<&StateSnapshotDescription<DatasetFields<Self::NativeDataset>>>;
+    /// What was read, also while pages are still to come. `None` if the capture isn't the state of something at one time.
+    fn state_read(&self) -> Option<StateRead<'_, DatasetFields<Self::NativeDataset>>>;
     fn operational_context(&self) -> Result<NativeReadContext>;
+    /// Where the read itself ran, if the capture recorded that apart from the place that its rows are about.
+    fn execution_context(&self) -> Option<&NativeReadContext>;
 }
+
+/// Operational coverage is defined only for the operational sample stream.
+pub trait OperationalSource<Row>: CapturedPopulation<Row> + HeaderSource {}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -151,7 +159,7 @@ where
             if hide(row) {
                 let record: Source::Record = row.clone().into();
                 let changed = CanonicalRecord::reconstruct(&self.description, capture, &record)?;
-                position.payload_sha256 = changed.payload_sha256().to_owned();
+                position.payload_sha256 = changed.payload_sha256().into();
                 self.origin.shared_copy = true;
             }
         }

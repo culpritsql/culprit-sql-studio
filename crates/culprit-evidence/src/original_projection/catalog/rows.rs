@@ -5,7 +5,7 @@ use culprit_model::{
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting, StatisticsInfo},
     resources::SequenceCapacity,
 };
-use culprit_protocol::ProjectedCatalogRow;
+use culprit_protocol::{ProjectedCatalog, ProjectedCatalogRow};
 
 /// One native row may contribute several objects. A constraint name contributes
 /// only a reference, never a claim that the engine distrusts the constraint.
@@ -37,10 +37,17 @@ impl<Table, Index> Default for CatalogRows<Table, Index> {
 }
 
 impl<Table, Index> CatalogRows<Table, Index> {
+    /// For whoever only shows them. The checks also have to say where each object comes from.
+    pub fn show<T: Into<Table>, I: Into<Index>>(&mut self, projected: ProjectedCatalog<T, I>) {
+        projected.rows.into_iter().for_each(|(_, row)| self.insert(row));
+    }
+
     pub(super) fn insert<T: Into<Table>, I: Into<Index>>(&mut self, row: ProjectedCatalogRow<T, I>) {
         match row {
             ProjectedCatalogRow::Table(table) => self.tables.push((*table).into()),
-            ProjectedCatalogRow::Index(index) => self.indexes.push((*index).into()),
+            ProjectedCatalogRow::Index(index) | ProjectedCatalogRow::IndexWithoutNames(index) => {
+                self.indexes.push((*index).into());
+            }
             ProjectedCatalogRow::Column(column) => self.columns.push(column),
             ProjectedCatalogRow::ForeignKey(key) => self.foreign_keys.push(key),
             ProjectedCatalogRow::Constraint(issue) => self.record_issue(issue),

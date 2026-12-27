@@ -1,12 +1,14 @@
-use super::{CollectionDescription, Result, change_feed_from_original, test_context};
+use super::{CollectionDescription, Result, test_context};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::{EngineReport, EngineReportKind, retained_synthesis::operational_reports::explain_rows};
 use culprit_model::t;
 use culprit_model::{
     ErrorCode, SourceContinuity, SourceState, StateSourceCoverage, sections::change_capture::ChangeCaptureEntryKind,
 };
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
 use culprit_mssql::operations::change_feed::{ChangeFeedReport, MssqlChangeFeedData, MssqlChangeFeedObservation};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionTarget;
@@ -59,7 +61,9 @@ pub(super) fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     (source, rows)
 }
 fn report(source: &CollectionDescription, rows: &[crate::Observation], complete: bool) -> Result<ChangeFeedReport> {
-    change_feed_from_original(source, rows, complete)
+    let report = explain_rows(EngineReportKind::Mssql(MssqlReportKind::ChangeFeed), source, rows, complete)?;
+    let EngineReport::Mssql(MssqlReport::ChangeFeed(mut reports)) = report else { panic!("another report") };
+    Ok(reports.pop().unwrap())
 }
 #[test]
 fn native_aggregate_unknown_task_and_snapshot_nulls_keep_meaning_without_event_or_current_lag_claims() {

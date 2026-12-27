@@ -24,14 +24,22 @@ pub(crate) const EPOCH: &str = "SELECT /* culprit */ sqlserver_start_time_ms_tic
 #[cfg(any(test, feature = "native-test-support"))]
 pub const AUTHORITY_CHECKS: [&str; 2] = [IDENTITY, EPOCH];
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Context {
     pub identity: SharedResourceIdentity,
     pub major: u32,
     edition: i64,
     process_id: u64,
     started_at_ticks: u64,
+    /// For how long the process has run. It isn't a part of its identity, because every read of it finds another one.
+    ran_for_ms: u64,
 }
+impl PartialEq for Context {
+    fn eq(&self, other: &Self) -> bool {
+        self.process() == other.process()
+    }
+}
+impl Eq for Context {}
 
 /// Unsupported products still expose their observed platform; they never acquire invented instance facts.
 pub struct Observation {
@@ -61,8 +69,8 @@ impl Observation {
 
     pub fn context_from_epoch(&self, epoch: &crate::row::NativeRow) -> Result<Option<Context>> {
         let Some((identity, process_id)) = &self.native else { return Ok(None) };
-        let started_at_ticks = crate::row::narrow::<u64>(integer(epoch, "started_at_ticks")?)?;
-        let now_ticks = crate::row::narrow::<u64>(integer(epoch, "ms_ticks")?)?;
+        let started_at_ticks = crate::row::code::<u64>(epoch, "started_at_ticks")?;
+        let now_ticks = crate::row::code::<u64>(epoch, "ms_ticks")?;
         if started_at_ticks > now_ticks {
             return Err(invalid_data());
         }
@@ -72,6 +80,7 @@ impl Observation {
             edition: self.edition,
             process_id: *process_id,
             started_at_ticks,
+            ran_for_ms: now_ticks - started_at_ticks,
         }))
     }
 }
@@ -84,11 +93,17 @@ impl Context {
         self.edition
     }
 
+    fn process(&self) -> (&SharedResourceIdentity, i64, u32, u64, u64) {
+        (&self.identity, self.edition, self.major, self.process_id, self.started_at_ticks)
+    }
+
+    pub(crate) fn ran_for_ms(&self) -> u64 {
+        self.ran_for_ms
+    }
+
     /// A local capture guard, not a resource ID or a global host/database identity.
     pub fn capture_epoch(&self) -> Result<String> {
-        serde_json::to_vec(&(&self.identity, self.edition, self.major, self.process_id, self.started_at_ticks))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid_data())
+        serde_json::to_vec(&self.process()).map(|bytes| digest(&bytes)).map_err(|_| invalid_data())
     }
 }
 
@@ -121,7 +136,7 @@ pub fn observation(row: &crate::row::NativeRow) -> Result<Observation> {
         namespace: NativeIdentity::new(text(row, "machine_name")?).qualified("kind", "sql-server-network-machine"),
         native: NativeIdentity::new(text(row, "server_name")?).qualified("kind", "sql-server-instance"),
     };
-    let process_id = crate::row::narrow::<u64>(integer(row, "process_id")?)?;
+    let process_id = crate::row::code::<u64>(row, "process_id")?;
     if !identity.is_valid() || process_id == 0 {
         return Err(invalid_data());
     }

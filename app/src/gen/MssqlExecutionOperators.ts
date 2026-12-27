@@ -3,4 +3,8 @@ import type { CachedStatementContext } from "./CachedStatementContext";
 import type { MssqlExecutionOperator } from "./MssqlExecutionOperator";
 import type { MssqlExecutionOperatorsUnavailable } from "./MssqlExecutionOperatorsUnavailable";
 
-export type MssqlExecutionOperators = { "state": "observed", context: CachedStatementContext, plan_sha256: string, nodes: Array<MssqlExecutionOperator>, } | { "state": "unavailable", reason: MssqlExecutionOperatorsUnavailable, };
+export type MssqlExecutionOperators = { "state": "observed", 
+/**
+ * None if SQL Server hasn't recorded a finished run of this plan. The request itself names it then.
+ */
+context: CachedStatementContext | null, plan_sha256: string, nodes: Array<MssqlExecutionOperator>, } | { "state": "unavailable", reason: MssqlExecutionOperatorsUnavailable, };

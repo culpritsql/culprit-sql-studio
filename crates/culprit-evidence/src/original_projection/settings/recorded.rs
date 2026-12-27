@@ -14,10 +14,29 @@ use crate::{
 };
 use culprit_model::{Result, locate_error, time::canonical_time};
 use culprit_protocol::{
-    DatasetFields, NativeReadContext, RetainedRecord, TelemetryStream,
+    CollectionTarget, DatasetFields, NativeReadContext, RetainedRecord, StateSnapshotDescription, TelemetryStream,
     settings::{RecordedConfiguration, RecordedConfigurationCoverage, SettingObservation},
 };
 use std::collections::BTreeSet;
+
+/// The rows come from one complete read of the settings. Its server or its database is known, and so is whether the
+/// database accepted changes.
+fn is_one_read<Dataset: PartialEq>(
+    header: &StateSnapshotDescription<DatasetFields<Dataset>>,
+    acquisition: &NativeReadContext,
+    target: &CollectionTarget,
+    rows: usize,
+) -> Result<bool> {
+    let owner_is_known = acquisition.has_qualified_local_owner() || acquisition.names_only_its_database();
+    Ok(owner_is_known
+        && header.dataset == DatasetFields::Settings
+        && header.is_valid()
+        && acquisition.database_writable.is_some()
+        && &acquisition.target == target
+        && canonical_time(&header.observed_from)? == canonical_time(&acquisition.observed_from)?
+        && canonical_time(&header.observed_until)? == canonical_time(&acquisition.observed_until)?
+        && rows <= header.records as usize)
+}
 
 pub struct RecordedSettings<'a, Row: RetainedRecord> {
     original: &'a OriginalProjection<'a, Row>,
@@ -37,22 +56,15 @@ where
         D: EvidenceDomain<Row = Row, Source = Row::Source>,
     {
         let source = original.source();
-        let header = SnapshotEnvelope::snapshot(source).ok_or_else(|| locate_error!(invalid()))?;
+        let header = SnapshotEnvelope::snapshot(source)
+            .filter(|_| source.has_settings_acquisition())
+            .ok_or_else(|| locate_error!(invalid()))?;
         let Some(ReadOwner::CatalogAcquisition(acquisition)) =
             CatalogSource::catalog_scope(source).and_then(|scope| scope.owner)
         else {
             return Err(locate_error!(invalid()));
         };
-        if header.dataset != DatasetFields::Settings
-            || !header.is_valid()
-            || !source.has_settings_acquisition()
-            || !acquisition.has_qualified_local_owner()
-            || acquisition.database_writable.is_none()
-            || &acquisition.target != source.target()
-            || canonical_time(&header.observed_from)? != canonical_time(&acquisition.observed_from)?
-            || canonical_time(&header.observed_until)? != canonical_time(&acquisition.observed_until)?
-            || original.records().len() > header.records as usize
-        {
+        if !is_one_read(header, acquisition, source.target(), original.records().len())? {
             return Err(locate_error!(invalid()));
         }
         validate_native_records(source, original.records().iter().map(|row| row.row()))?;
@@ -116,3 +128,6 @@ where
         self.complete
     }
 }
+
+#[cfg(test)]
+mod tests;

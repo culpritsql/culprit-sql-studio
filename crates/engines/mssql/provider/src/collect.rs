@@ -6,13 +6,12 @@ use culprit_mssql_knowledge::scan::{MssqlAcquisition, acquisition::ScanRequest};
 
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::scan::coverage::{
-    index_usage_unreadable, plan_cache_unreadable, query_store_account, server_state_unreadable, unparsed_plans,
+    index_usage_unreadable, not_asked, query_store_account, server_state_unreadable, unparsed_plans,
 };
 #[cfg(test)]
 use culprit_mssql_knowledge::{
     catalog::reads::database_properties::collect_posture,
     scan::{
-        catalog::restrict_catalog_scope,
         fixtures::{WorkloadPart, collect_workload},
         resources::resource_part,
     },
@@ -72,7 +71,10 @@ mod tests {
         use crate::resources::test_support::{FakeRead, replace};
         use crate::{query_store::Reader, sources, value::Val};
         use culprit_model::{SourceState, snapshot_options::SnapshotOptions};
-        use culprit_mssql_knowledge::catalog::reads::settings::fixture::{assert_outcome, options, probe_coverage};
+        use culprit_mssql_knowledge::{
+            catalog::reads::settings::fixture::{assert_outcome, options, probe_coverage},
+            query_store::reads::workload::history::fixture::interval_row,
+        };
 
         let options_row = replace(
             &options(),
@@ -90,9 +92,9 @@ mod tests {
         let mut native = FakeRead::new(vec![
             Ok(vec![layout]),
             Ok(vec![window.clone()]),
-            Ok(vec![]),       // Runtime statistics.
-            Ok(vec![]),       // Missing-index askers.
-            Ok(vec![]),       // Timeline interval layout.
+            Ok(vec![]), // Runtime statistics.
+            Ok(vec![]), // Missing-index askers.
+            Ok(vec![interval_row(60)]),
             Ok(vec![]),       // Timeline points.
             Ok(vec![window]), // Final window verification.
         ]);
@@ -202,18 +204,25 @@ mod tests {
             .find(|outcome| outcome.source == crate::sources::INDEXES.name)
             .unwrap()
             .reason;
-        super::restrict_catalog_scope(&mut coverage, super::probe::permission_unknown("VIEW DEFINITION"));
+        let coverage = coverage.seen_with(|right| {
+            assert_eq!(right, "VIEW DEFINITION");
+            culprit_model::error::Held::No
+        });
         for outcome in coverage.outcomes() {
             assert_eq!(outcome.state, culprit_model::SourceState::Partial, "{}", outcome.source);
+            let said = outcome.reason_text().unwrap();
+            assert!(
+                said.contains("in full needs VIEW DEFINITION, which this login lacks."),
+                "{}: {said}",
+                outcome.source
+            );
             if outcome.source == crate::sources::INDEXES.name {
-                assert_eq!(outcome.reason, failed_reason, "limited visibility cannot replace a recorded failure");
-            } else {
-                assert_eq!(
-                    outcome.reason.as_ref().and_then(culprit_model::LocalizedText::source),
-                    Some(&super::probe::permission_unknown("VIEW DEFINITION"))
-                );
+                let failure = failed_reason.as_ref().unwrap().text();
+                assert!(said.contains(failure), "limited visibility cannot replace a recorded failure");
             }
         }
+        let sources: Vec<_> = coverage.closed().into_iter().flat_map(|closed| closed.sources).collect();
+        assert_eq!(sources.len(), crate::sources::SCHEMA.len(), "one right for all of them");
     }
 
     #[tokio::test]
@@ -224,6 +233,7 @@ mod tests {
         };
         let mut probe = crate::probe::tests::probe(3, false);
         let row = |value| Rec::of(&[("unencrypted_sessions", value)]);
+        let audits = |kept, all| Rec::of(&[("is_kept", Val::Bool(kept)), ("sees_all", Val::Bool(all))]);
         let zero = row(Val::Int(0));
         for (rows, expected) in [
             (vec![zero.clone()], Some(0)),
@@ -232,24 +242,28 @@ mod tests {
             (vec![row(Val::Int(-1))], None),
             (vec![row(Val::Null)], None),
         ] {
-            let mut reader = FakeRead::new(vec![Ok(rows)]);
+            let mut reader = FakeRead::new(vec![Ok(rows), Ok(vec![audits(false, true)])]);
             let mut coverage = culprit_model::Coverage::default();
-            let observed = super::collect_posture(&mut reader, &probe, None, &mut coverage).await;
-            assert_eq!(observed.and_then(|posture| posture.unencrypted_sessions), expected);
+            let observed = super::collect_posture(&mut reader, &probe, None, &mut coverage).await.unwrap();
+            assert_eq!((observed.unencrypted_sessions, observed.auditing_enabled), (expected, Some(false)));
             let source = culprit_mssql_knowledge::sources::UNENCRYPTED_SESSIONS.name;
             let outcomes = coverage.outcomes();
-            let [outcome] = &outcomes[..] else { panic!("one read, one outcome: {outcomes:?}") };
+            let [outcome, _] = &outcomes[..] else { panic!("two reads, two outcomes: {outcomes:?}") };
             assert!(
                 outcome.source == source
                     && (outcome.state == culprit_model::SourceState::Collected) == expected.is_some()
             );
-            assert_eq!(reader.calls.len(), 1);
+            assert_eq!(reader.calls.len(), 2);
         }
         probe.can_view_database_state = Some(false);
-        let mut reader = FakeRead::new(vec![]);
+        // It may not count the sessions. Whether the server audits anything stays open, and the scan names the right.
+        let mut reader = FakeRead::new(vec![Ok(vec![audits(false, false)])]);
         let mut coverage = culprit_model::Coverage::default();
         assert!(super::collect_posture(&mut reader, &probe, None, &mut coverage).await.is_none());
-        assert!(reader.calls.is_empty() && coverage.outcomes().is_empty());
+        let outcomes = coverage.outcomes();
+        let [outcome] = &outcomes[..] else { panic!("one read, one outcome: {outcomes:?}") };
+        assert_eq!(outcome.source, culprit_mssql_knowledge::sources::AUDIT_TRAIL.name);
+        assert!(outcome.reason_text().unwrap().contains("VIEW ANY DEFINITION"), "{outcome:?}");
     }
 
     #[tokio::test]
@@ -286,7 +300,7 @@ mod tests {
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].capability, culprit_model::Capability::ResourceUsage);
         assert_eq!(missing[0].fix.as_ref().map(culprit_model::LocalizedText::text), Some(grant));
-        assert_eq!(notes.len(), 2);
+        assert!(notes.is_empty(), "the refusal is said with its right");
     }
 }
 

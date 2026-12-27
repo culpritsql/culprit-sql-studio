@@ -1,10 +1,9 @@
 //! Bind the host's scheduler to native schedules, admitted intents and the cost a native capture reports.
 use super::{
-    admission_state::FocusedJob,
+    admission_state::{FocusedJob, LiveRequest},
     journal::{NativeSchedule, ScheduleDomain},
     scheduler,
 };
-use chrono::{DateTime, Utc};
 use culprit_core::telemetry::{CollectionManifest, DiagnosticInvestigationIntent, FleetTarget, NativeDataset};
 use culprit_model::Result;
 use culprit_protocol::read_metrics::ReadCost;
@@ -17,9 +16,9 @@ pub(super) fn focused_job(
     intent: &DiagnosticInvestigationIntent,
     target: &FleetTarget,
     cooldown_seconds: u32,
-    first_seen_at: Option<DateTime<Utc>>,
+    live: Option<LiveRequest>,
 ) -> Result<FocusedJob> {
-    scheduler::focused_job(NativeSchedule::identity(intent)?, target, cooldown_seconds, first_seen_at)
+    scheduler::focused_job(NativeSchedule::identity(intent)?, target, cooldown_seconds, live)
 }
 
 pub(super) fn matches_intent(job: &FocusedJob, intent: &DiagnosticInvestigationIntent) -> bool {

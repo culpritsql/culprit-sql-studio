@@ -1,5 +1,6 @@
 //! Project parser diagnostics before Clap writes to either stream. Flags, usage and valid choices
-//! come from our command definitions. Rejected tokens, free-form suggestions and parser sources do not.
+//! come from our command definitions. Rejected tokens, free-form suggestions and parser sources do not. Only a mistyped
+//! time span is shown again: without it nobody sees what was wrong.
 use clap::{
     CommandFactory,
     builder::{PossibleValue, PossibleValuesParser, TypedValueParser},
@@ -59,6 +60,17 @@ impl std::fmt::Display for ValidationMessage {
 }
 impl Error for ValidationMessage {}
 
+/// Says which time span was typed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TimeSpanMessage(String);
+
+impl std::fmt::Display for TimeSpanMessage {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&self.0)
+    }
+}
+impl Error for TimeSpanMessage {}
+
 pub(crate) fn public_error(mut error: clap::Error) -> clap::Error {
     use ContextKind as Context;
     let kind = error.kind();
@@ -66,6 +78,9 @@ pub(crate) fn public_error(mut error: clap::Error) -> clap::Error {
         kind,
         ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand | ErrorKind::DisplayVersion
     ) {
+        return error;
+    }
+    if kind == ErrorKind::ValueValidation && error.source().is_some_and(|source| source.is::<TimeSpanMessage>()) {
         return error;
     }
     let hidden = || ContextValue::String(REDACTED_PLACEHOLDER.into());
@@ -109,16 +124,14 @@ pub(crate) fn public_error(mut error: clap::Error) -> clap::Error {
     public
 }
 
-pub(crate) fn parse_window_arg(text: &str) -> Result<u32, ValidationMessage> {
-    WindowMinutes::parse(text).map(WindowMinutes::minutes).map_err(ValidationMessage)
+pub(crate) fn parse_window_arg(text: &str) -> Result<u32, TimeSpanMessage> {
+    WindowMinutes::typed(text).map(WindowMinutes::minutes).map_err(TimeSpanMessage)
 }
 
-pub(crate) fn parse_window_days_arg(text: &str) -> Result<u32, ValidationMessage> {
-    let days = text
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| ValidationMessage(t!("model.window_input.invalid", text = REDACTED_PLACEHOLDER)))?;
-    WindowMinutes::from_days(days).map_err(ValidationMessage)?;
+pub(crate) fn parse_window_days_arg(text: &str) -> Result<u32, TimeSpanMessage> {
+    let days =
+        text.trim().parse::<u32>().map_err(|_| TimeSpanMessage(t!("cli.window_days.unreadable", text = text)))?;
+    WindowMinutes::from_days(days).map_err(TimeSpanMessage)?;
     Ok(days)
 }
 
@@ -129,9 +142,9 @@ pub(crate) fn parse_workload_population(
     if identity.is_valid() { Ok(identity) } else { Err(ValidationMessage(t!("cli.scan.workload_population_invalid"))) }
 }
 
-pub(crate) fn parse_hours(text: &str) -> Result<f64, ValidationMessage> {
+pub(crate) fn parse_hours(text: &str) -> Result<f64, TimeSpanMessage> {
     crate::locks::parse_since(text).map_err(|error| {
-        ValidationMessage(match error.hint {
+        TimeSpanMessage(match error.hint {
             Some(hint) => format!("{}. {hint}", error.message),
             None => error.message,
         })
@@ -153,7 +166,7 @@ pub(crate) fn parse_cursor(value: &str) -> Result<PublishedResourceCursor, Valid
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::{Environment, Severity, t};
+    use culprit_model::{Environment, Severity};
 
     use super::*;
     use clap::Parser;
@@ -234,12 +247,24 @@ mod tests {
     }
 
     #[test]
-    fn invalid_ranges_preserve_their_specific_guidance_and_do_not_repeat_the_input() {
-        let input = "929292929d";
-        let error = parse_window_arg(input).unwrap_err();
-        assert_eq!(error.to_string(), t!("model.window_input.too_long", text = REDACTED_PLACEHOLDER));
-        assert!(!error.to_string().contains(input));
-        let error = parse_window_days_arg("0").unwrap_err();
-        assert_eq!(error.to_string(), t!("model.window_input.empty", text = REDACTED_PLACEHOLDER));
+    fn a_mistyped_time_span_is_shown_and_any_other_rejected_value_is_not() {
+        let said = |args: &[&str]| public_error(Cli::try_parse_from(args).err().unwrap()).to_string();
+        for (option, typed, message) in [
+            ("--recent", "soon", "'soon' for '--recent <RECENT>': Can't read `soon` as a time span. Use"),
+            ("--window", "soon", "'soon' for '--window <DURATION>': \"soon\" isn't a window: write it as 6h"),
+            ("--window", "929d", "'929d' for '--window <DURATION>': \"929d\" is longer than the 90 days"),
+            (
+                "--window-days",
+                "2h",
+                "'2h' for '--window-days <WINDOW_DAYS>': \"2h\" isn't a number of whole days. Write it as 7",
+            ),
+            ("--window-days", "0", "'0' for '--window-days <WINDOW_DAYS>': \"0d\" is an empty window"),
+        ] {
+            let command = if option == "--recent" { "changes" } else { "scan" };
+            let error = said(&["culprit", command, "shop", option, typed]);
+            assert!(error.contains(message), "{error}");
+        }
+        let error = said(&["culprit", "changes", "shop", "--min-runs", "soon"]);
+        assert!(error.contains("--min-runs") && !error.contains("soon"), "{error}");
     }
 }

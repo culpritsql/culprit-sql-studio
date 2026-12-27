@@ -154,15 +154,15 @@ fn compilation_directive_requires_compiling_history_and_visible_sql() {
     assert!(crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &ysql).is_empty());
 }
 
-/// R49b-L6: redacting the statement cuts `OPTION (RECOMPILE)`, and the investigation must still come from the fact
-/// recorded before that cut.
+/// The masking cuts a list of hints where it stops knowing them, here at a number that no hint takes. The investigation
+/// must still come from the fact that was recorded before that cut.
 #[test]
 fn a_redacted_statement_keeps_the_recompile_investigation() {
     let roster = culprit_portable_roster::builtin_roster();
     let original = measured(
         culprit_portable_roster::engine_ids::MSSQL,
         Some(10.0),
-        "SELECT id FROM dbo.orders WHERE status = @status OPTION (RECOMPILE)",
+        "SELECT id FROM dbo.orders WHERE status = @status OPTION (MAXDOP 91234, RECOMPILE)",
     );
     assert!(diagnose(&original).fix.as_ref().unwrap().summary.contains("keep the hint if"));
 

@@ -221,6 +221,7 @@ fn known_retained_fixture() -> (inputs::Case, PlanReader, culprit_model::identit
         },
         statement: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x0102".into(),
                 sql_handle: "0x0304".into(),
                 statement_start_bytes: 0,

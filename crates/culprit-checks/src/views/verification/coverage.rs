@@ -1,6 +1,7 @@
 //! Evidence a check must have before a missing finding can count as a fix.
+use culprit_check_kit::own_history::PlanRecovery;
 use culprit_model::{
-    Capability,
+    Profile,
     check_evidence::{CheckAssessment, CheckStatus},
     finding::LockedCheck,
     refinement::{RefinementDecision, RefinementOutcome},
@@ -8,18 +9,12 @@ use culprit_model::{
     t,
 };
 
-/// Only an engine that understands the retained baseline may confirm recovery.
-pub enum PlanRecovery {
-    Unsupported,
-    Unproven(String),
-    Confirmed,
-}
-
 pub struct Coverage<'a> {
     pub locked: &'a [LockedCheck],
     pub assessments: &'a [CheckAssessment],
     pub refinement: &'a [RefinementDecision],
-    pub capability_label: fn(Capability) -> String,
+    /// The profile of the scan's engine, which has its own names for some of its sources.
+    pub profile: Option<&'a Profile>,
 }
 
 impl Coverage<'_> {
@@ -31,7 +26,7 @@ impl Coverage<'_> {
 
     fn query_coverage_problem(&self, check: &str, queries: &[&str]) -> Option<String> {
         if let Some(lock) = self.locked.iter().find(|l| l.check.id.as_str() == check) {
-            let names: Vec<_> = lock.missing.iter().copied().map(self.capability_label).collect();
+            let names: Vec<_> = lock.missing.iter().map(|source| source.label_for_profile(self.profile)).collect();
             return Some(if names.is_empty() {
                 t!("model.absence.capability_missing")
             } else {

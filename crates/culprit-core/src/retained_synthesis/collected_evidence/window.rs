@@ -4,8 +4,32 @@
 use super::{AnalysisPolicy, EvidenceCapture, Result, RetainedAccess, Roster, catalogs, finish_population};
 use crate::CollectedQueryWindowAnalysis;
 use crate::evidence::{NativeProjection, NativeRange};
-use culprit_evidence::original_projection::window::{WindowCatalog, WindowRequest, identity::catalog_input};
+use culprit_checks::query_ranking::{rank_window, recognize_statements};
+use culprit_evidence::original_projection::window::{
+    StatementRanking, WindowCatalog, WindowRequest, identity::catalog_input,
+};
+use culprit_model::{
+    Engine,
+    workload::{
+        family::RecordedInterval,
+        share::{RankedStatements, RecognizedStatements},
+    },
+};
 use culprit_protocol::PublishedResourceWindow;
+
+struct Ranking<'a> {
+    pipeline: &'a dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+}
+
+impl StatementRanking for Ranking<'_> {
+    fn recognize(&self, owner: Engine, interval: RecordedInterval<'_>) -> Option<RecognizedStatements> {
+        self.pipeline.recorded_statements(owner).map(|engine| recognize_statements(engine, interval))
+    }
+
+    fn rank(&self, intervals: Vec<RankedStatements>) -> Result<Option<RankedStatements>> {
+        rank_window(intervals)
+    }
+}
 
 /// No source or archive I/O. The caller authenticates every capture using its one cumulative EvidenceSession.
 /// This entry point never constructs a native capture/header or repairs a missing native identity.
@@ -76,6 +100,7 @@ fn analyze_admitted(
             Ok(WindowCatalog { engine: engine.owner(), context, inputs })
         },
         RetainedAccess::plan_parser(roster),
+        &Ranking { pipeline },
         |history, catalogs, analysis_key, prepared| {
             let engine = RetainedAccess::resolve(roster, history.database().engine.clone())?;
             let policy = AnalysisPolicy {
@@ -83,9 +108,10 @@ fn analyze_admitted(
                 pipeline,
                 origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
                 catalogs,
+                earlier: None,
             };
             let analysis =
-                finish_population(history.original(), history.database(), prepared, &policy, engine, &mut |_| Ok(()))?;
+                finish_population(history.original(), history.source(), prepared, &policy, engine, &mut |_| Ok(()))?;
             Ok((analysis, catalogs.issues().to_vec()))
         },
     )

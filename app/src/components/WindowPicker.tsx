@@ -21,10 +21,8 @@ const SHORT: Record<WindowMinutes, () => string> = {
   43200: () => t("ui.window_picker.short_30d"),
 };
 
-/** Workload window for history-keeping sources (Query Store, the slow query log). `coveredHours` is what the source
- *  actually had; `source` names it. */
-export function WindowPicker({ coveredHours, source }: { coveredHours: number | null; source: string | null }) {
-  const from = source ?? t("ui.window_picker.default_source");
+/** Workload window for sources that keep a history. `coveredHours` is what the source actually had; `source` names it. */
+export function WindowPicker({ coveredHours, source }: { coveredHours: number | null; source: string }) {
   const minutes = useStore((s) => s.windowMinutes);
   const { anchor, trigger, open, setOpen } = usePickerMenu();
 
@@ -47,7 +45,7 @@ export function WindowPicker({ coveredHours, source }: { coveredHours: number | 
   return (
     <div className="menu-anchor" ref={anchor}>
       <button ref={trigger} type="button" className="picker" aria-haspopup="listbox" aria-expanded={open}
-        title={short ? t("ui.window_picker.short_history_title", { source: from, held }) : t("ui.window_picker.title")} onClick={() => setOpen((o) => !o)}>
+        title={short ? t("ui.window_picker.short_history_title", { source, held }) : t("ui.window_picker.title")} onClick={() => setOpen((o) => !o)}>
         <CalendarClock size={13} aria-hidden />
         {short ? t("ui.window_picker.effective", { held }) : LABEL[minutes]()}
         <ChevronDown size={13} className="muted" aria-hidden />
@@ -63,7 +61,7 @@ export function WindowPicker({ coveredHours, source }: { coveredHours: number | 
               <span className="menu-key">{d === minutes ? <Check size={13} /> : SHORT[d]()}</span>
             </button>
           ))}
-          <div className="menu-hint">{t("ui.window_picker.hint", { source: from })}</div>
+          <div className="menu-hint">{t("ui.window_picker.hint", { source })}</div>
         </div>
       )}
     </div>

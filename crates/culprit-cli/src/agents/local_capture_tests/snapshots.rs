@@ -31,14 +31,8 @@ async fn original_governor_context_reaches_bounded_mcp_without_native_labels_new
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::PerformanceCounters)).await;
         assert!(!error, "{case:?}: {value}");
         let report = &value["performance_counters"];
         assert_eq!(report["population"], "shared-server");
@@ -148,21 +142,13 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         assert_eq!(value["original_read_bounds"], json!({"from":native.observed_from,"until":native.observed_until}));
         assert_eq!(value["native_sources"].as_array().unwrap().len(), native.sources.len());
         let title_key = match kind {
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
-            ) => "view.database_properties.title",
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::SuspectPages,
-            )) => "view.suspect_pages.title",
+            kind if kind == own(MssqlReportKind::DatabaseProperties) => "view.database_properties.title",
+            kind if kind == own(MssqlReportKind::SuspectPages) => "view.suspect_pages.title",
             LocalCaptureAnalysisKind::Mssql(
                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation,
             ) => "view.compilation.title",
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ) => "view.performance_counters.title",
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
-            )) => "view.tempdb_metadata_memory.title",
+            kind if kind == own(MssqlReportKind::PerformanceCounters) => "view.performance_counters.title",
+            kind if kind == own(MssqlReportKind::TempdbMetadataMemory) => "view.tempdb_metadata_memory.title",
             _ => "",
         };
         if !title_key.is_empty() {
@@ -219,11 +205,14 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
 /// These sections hold no value from a table or a statement, so an agent sees them before it may see queries.
 #[tokio::test]
 async fn labels_and_values_reach_an_agent_without_the_query_grant() {
-    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-    let mut seen = std::collections::HashSet::new();
+    let sections = culprit_mssql::own_reports::MssqlReport::LABELS;
+    let mut seen = std::collections::BTreeSet::new();
     for case in local_snapshot_evidence_cases() {
-        let kind: LocalCaptureAnalysisKind = serde_json::from_value(json!(case.analysis)).unwrap();
-        let LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(section)) = kind else { continue };
+        if sections.iter().all(|section| section.id != case.analysis) {
+            continue;
+        }
+        let section = case.analysis;
+        let kind: LocalCaptureAnalysisKind = serde_json::from_value(json!(section)).unwrap();
         seen.insert(section);
         let mut fixture = LocalCaptureFixture::snapshot(case.source, case.records).await;
         drop(fixture.outbox.take());
@@ -238,36 +227,19 @@ async fn labels_and_values_reach_an_agent_without_the_query_grant() {
         }
         assert_eq!(answers[0], answers[1], "{section:?}: the grant for queries adds nothing here");
     }
-    assert_eq!(seen, culprit_mssql_portable::capture::LabelledSection::ALL.iter().copied().collect());
+    assert_eq!(seen, sections.iter().map(|section| section.id).collect());
 }
 
 #[tokio::test]
 async fn compact_performance_and_property_reports_keep_native_unavailable_and_partial_states() {
     for (kind, (source, rows)) in [
+        (own(MssqlReportKind::PerformanceCounters), performance_counter_evidence(PerformanceCounterCase::Denied)),
         (
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
-            performance_counter_evidence(PerformanceCounterCase::Denied),
-        ),
-        (
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
+            own(MssqlReportKind::PerformanceCounters),
             performance_counter_evidence(PerformanceCounterCase::NativePartial),
         ),
-        (
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
-            ),
-            database_properties_evidence(DatabasePropertiesCase::Denied),
-        ),
-        (
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
-            ),
-            database_properties_evidence(DatabasePropertiesCase::NativePartial),
-        ),
+        (own(MssqlReportKind::DatabaseProperties), database_properties_evidence(DatabasePropertiesCase::Denied)),
+        (own(MssqlReportKind::DatabaseProperties), database_properties_evidence(DatabasePropertiesCase::NativePartial)),
     ] {
         let expected = source.observation.snapshot().unwrap().sources[0].state;
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
@@ -339,7 +311,8 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
             let CollectionTarget::Database(database) = &mut source.target else { panic!() };
             database.incarnation = None;
         }
-        let namespace = source.query_store_namespace();
+        let namespace =
+            culprit_mssql::query_store::identity::query_store_database_namespace(&source.target, &source.partition);
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
@@ -418,14 +391,8 @@ async fn failed_or_unconfirmed_completed_snapshots_never_fall_back_to_a_saved_de
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::PerformanceCounters)).await;
         assert!(error, "{failure}: {value}");
         assert!(value.get("performance_counters").is_none());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -441,7 +408,7 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
         let last_started = rows.first().map(|row| {
             let TelemetryRecord::Operational(row) = row else { panic!() };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                culprit_core::facts::MysqlFact::MysqlScheduledEvent(event),
+                culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(event),
             )) = &row.body
             else {
                 panic!()
@@ -551,14 +518,8 @@ async fn selected_database_counters_reach_the_existing_mcp_analysis_without_nati
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::PerformanceCounters)).await;
         assert!(!error, "{value}");
         let report = &value["performance_counters"];
         assert_eq!(report["database"], "shop");
@@ -582,14 +543,8 @@ async fn selected_database_counters_reach_the_existing_mcp_analysis_without_nati
             assert!(!public.contains(private), "{private}");
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        let (error, again) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
-            ),
-        )
-        .await;
+        let (error, again) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::PerformanceCounters)).await;
         assert!(!error);
         assert_eq!(again, value);
     }
@@ -615,13 +570,13 @@ async fn canonical_file_census_summary_reaches_bounded_local_mcp_with_no_native_
             true,
         )
         .unwrap();
-        let expected = culprit_core::analysis::storage::explain(&read).unwrap();
+        let expected = culprit_mssql::resources::space::report::explain(&read).unwrap();
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
         let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::Storage).await;
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::Storage)).await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["storage"]["file_summary"], serde_json::to_value(&expected.file_summary).unwrap());
         assert!(value["storage"]["entries"].as_array().unwrap().len() <= 5);
@@ -674,7 +629,9 @@ async fn check_job_history(access: AgentAccess) {
     let receipt = fixture.original_reference();
     let raw_reference = format!(
         "local-snapshot-entry:{}:{}:{}:{history_key}",
-        receipt.manifest_sha256, receipt.source_scope_id, receipt.capture.observation_id,
+        receipt.manifest_sha256.as_str(),
+        receipt.source_scope_id,
+        receipt.capture.observation_id,
     );
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let native_calls = Arc::new(AtomicUsize::new(0));

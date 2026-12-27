@@ -2,6 +2,7 @@ use culprit_check_kit::test_support::profile;
 use culprit_model::{
     DatabaseIdentity, MeasurementContext, MeasurementScope, ResetMarker,
     changes::{ChangeStatus, compare_queries},
+    i18n::ReportText,
     time::{MeasurementPeriod, MeasurementSource},
 };
 
@@ -280,6 +281,9 @@ fn scans_give_the_same_judgement_as_query_store() {
     assert_eq!(switch.what.as_deref(), Some("Index Scan on orders → Seq Scan on orders"));
     assert_eq!((switch.from.as_str(), switch.to.as_str()), ("1", "2"));
     assert!(a.headline.contains("when the plan Culprit captured for it changed"), "{}", a.headline);
+    let shared = |text: &ReportText| text.message().shared(profile::PROFILE.grammar).unwrap().render();
+    assert_eq!(shared(switch.what.as_ref().unwrap()), "Index Scan on orders → Seq Scan on orders");
+    assert_eq!(shared(&a.headline), a.headline.as_str());
     // b vanished from the heaviest queries: can't tell it stopped. c appeared without a first-seen time, so how much
     // of it ran recently is unknown: it isn't listed rather than guessed.
     let status = |id: &str| changes.queries.iter().find(|q| q.query_id == id).map(|q| q.status);
@@ -448,4 +452,20 @@ fn period_history_retains_one_native_population_without_borrowing_neighbor_count
     let changes: Changes = compare_queries("shop", profile::engine(), None, data, &CompareOptions::default());
     assert_eq!(changes.population, Some(NativeIdentity::new("7")));
     assert_eq!(changes.queries.len(), 1);
+}
+
+/// The step is the engine's word and the object a name. A value in one of them stays hidden without access.
+#[test]
+fn a_plans_hottest_step_can_be_shared() {
+    let shared = |operator: &str, object: Option<&str>| {
+        let label = trends::PlanHotspot { operator: operator.into(), object: object.map(Into::into) }.label();
+        (label.to_string(), label.message().shared(profile::PROFILE.grammar).unwrap().render())
+    };
+    let same = |text: &str| (text.to_owned(), text.to_owned());
+    assert_eq!(shared("Seq Scan", Some("orders")), same("Seq Scan on orders"));
+    assert_eq!(shared("Sort", None), same("Sort"));
+    for (operator, object) in [("Scan of 'lost'", None), ("Seq Scan", Some("of 'lost'"))] {
+        let (own, shared) = shared(operator, object);
+        assert!(own.contains("lost") && !shared.contains("lost"), "{shared}");
+    }
 }

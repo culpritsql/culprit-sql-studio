@@ -2,7 +2,9 @@
 
 use crate::telemetry::*;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream};
+use culprit_protocol::{
+    DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream, own_intervals::OwnInterval as _,
+};
 use serde_json::{Map, Value, json};
 
 use culprit_evidence::analytical::{
@@ -12,7 +14,7 @@ use culprit_evidence::analytical::{
         control::Connection,
         definitions::{PlanDefinition, QueryDefinition},
         derived::Diagnosis,
-        facts::NativeFact,
+        facts::{Deadlock, NativeFact},
         queries::{Runtime, Waits},
         samples::{Resource, Setting, WaitCounter},
     },
@@ -61,7 +63,10 @@ pub fn decode_record(
         TelemetryStream::QueryWaits => Waits::decode(values)?.map(TelemetryRecord::QueryWaits),
         TelemetryStream::QueryDefinitions => QueryDefinition::decode(&payloads)?.map(TelemetryRecord::QueryDefinition),
         TelemetryStream::PlanDefinitions => PlanDefinition::decode(&payloads)?.map(TelemetryRecord::PlanDefinition),
-        _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
+        TelemetryStream::DeadlockEvents => Deadlock::decode(values)?.map(TelemetryRecord::Deadlock),
+        TelemetryStream::DiagnosticCheckpoints => {
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
+        }
     };
     let record = match native {
         Decoded::Record(record) => *record,
@@ -72,22 +77,7 @@ pub fn decode_record(
 }
 
 fn restore_observation(source: &CollectionDescription, kind: &str, details: &mut Value) -> Result<()> {
-    if kind == "diagnostic-revision" {
-        let scope = details.pointer_mut("/episode/scope").ok_or_else(|| locate_error!(invalid()))?;
-        let reference = scope.as_object().ok_or_else(|| locate_error!(invalid()))?;
-        if reference.len() != 1 {
-            return Err(locate_error!(invalid()));
-        }
-        let key = reference.get("key").and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))?;
-        let SourceObservation::Diagnostics(description) = &source.observation else {
-            return Err(locate_error!(invalid()));
-        };
-        let original = description.scope_bindings.get(key).ok_or_else(|| locate_error!(invalid()))?;
-        if original.key().map_err(|_| locate_error!(invalid()))? != key {
-            return Err(locate_error!(invalid()));
-        }
-        *scope = serde_json::to_value(original).map_err(|_| locate_error!(invalid()))?;
-    }
+    super::revisions::restore(source, kind, details)?;
     crate::engines::native_spec_for_id(&source.target.engine()).publication().restore(source, kind, details)?;
     Ok(())
 }
@@ -117,13 +107,13 @@ fn resources(source: &CollectionDescription, values: &Map<String, Value>) -> Res
     let Some(row) = native else {
         return Ok(TelemetryRecord::from(projected));
     };
-    let ResourceSampleRecord::ManagedInstance(sample) = &row else {
+    let ResourceSampleRecord::Engine(interval) = &row else {
         return Err(locate_error!(invalid()));
     };
-    if !sample.is_valid() {
+    if !interval.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    if sample.analytical_measurement() != projected {
+    if interval.measurement() != projected {
         return Err(locate_error!(invalid(), "evidence.resource_sample.projection_matches_original"));
     }
     Ok(TelemetryRecord::ResourceSample(row))

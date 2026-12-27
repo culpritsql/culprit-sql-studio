@@ -2,8 +2,8 @@
 use crate::{
     activity::MssqlActivityPoint,
     request_work::page_waits::{
-        PageWaitAddress, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState,
-        PageWaitResolution,
+        PageReadOnce, PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation,
+        PageWaitRequestState, PageWaitResolution,
         report::{explain_observations, unresolved_message},
     },
 };
@@ -60,8 +60,10 @@ fn unresolved_scope_permissions_and_reuse_preserve_original_waiter_without_a_cur
         }),
         query_hash: None,
         statement_identity: None,
+        code: None,
         client: Some(ActivityClient { application: Some("private-app-label".into()), user: None, host: None }),
         statement,
+        previous: None,
         statement_maintenance: None,
     };
     let source = SourceOutcome {
@@ -98,6 +100,7 @@ fn unresolved_scope_permissions_and_reuse_preserve_original_waiter_without_a_cur
             statement_identity: None,
             plan_identity: None,
             index_operations: None,
+            read_once: None,
             resource: resource.clone(),
             observed_address: Some(PageWaitAddress { database_id: 7, file_id: 1, page_id: 4144 }),
             resolution,
@@ -111,4 +114,45 @@ fn unresolved_scope_permissions_and_reuse_preserve_original_waiter_without_a_cur
         assert!(!report.entries[0].explanation.contains("app.orders"));
         assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.unresolved"));
     }
+}
+
+#[test]
+fn a_page_that_was_read_after_its_wait_says_when_and_what_it_belonged_to() {
+    let told = |table: Option<(&str, &str)>, wait_goes_on: bool| {
+        let (database_id, page_id) = (if wait_goes_on { 2 } else { 5 }, 42);
+        let mut row = crate::test_support::page_waits::observation();
+        row.resource.native.id = format!("{database_id}:1:{page_id}");
+        row.request.wait.as_mut().unwrap().identified_resources = vec![row.resource.clone()];
+        row.observed_address = Some(PageWaitAddress { database_id, file_id: 1, page_id });
+        if !wait_goes_on {
+            let check = row.before_check.as_mut().unwrap();
+            (check.request, check.wait) = (PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
+        }
+        (row.after_check, row.statement_identity, row.plan_identity, row.target) = (None, None, None, None);
+        row.resolution = PageWaitResolution::ReadOnce;
+        let object = table.map(|(native, name)| PageWaitObject {
+            native: NativeIdentity::new(native),
+            schema: "sys".into(),
+            name: name.into(),
+            index_name: None,
+        });
+        let page = row.observed_address.unwrap();
+        let (seen_at, read_at) = ("2026-11-13T09:59:30Z".into(), "2026-11-13T10:00:00.5Z".into());
+        row.read_once = Some(PageReadOnce::new(page, seen_at, read_at, object));
+        assert!(row.is_valid());
+        let mut report = explain_observations::<_, _, ()>(&[&row], None, None).unwrap();
+        let entry = report.entries.remove(0);
+        (entry.explanation.to_string(), entry.investigation.to_string())
+    };
+    let next = t!("view.page_waits.unexplained.action").to_string();
+
+    let (ended, action) = told(Some(("128", "orders")), false);
+    assert!(ended.contains("sys.orders") && ended.contains("another table"), "{ended}");
+    assert_eq!(action, next);
+    let (free, action) = told(None, false);
+    assert!(!free.contains("another table"), "{free}");
+    assert_eq!(action, next);
+    let (tempdb, action) = told(Some(("34", "sysschobjs")), true);
+    assert!(tempdb.contains("sysschobjs") && !tempdb.contains("another table"), "{tempdb}");
+    assert_ne!(action, next, "a system table of tempdb has its own advice");
 }

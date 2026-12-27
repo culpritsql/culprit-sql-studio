@@ -1,7 +1,6 @@
-use super::RequestMemoryEvidence;
 use crate::telemetry::ExecutionGrantObservation;
 use culprit_mssql::{
-    request_work::memory::ExecutionGrantState,
+    request_work::memory::{ExecutionGrantState, report::RequestMemoryEvidence},
     test_support::request_memory::{associated, context, observation},
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
@@ -10,8 +9,8 @@ use culprit_protocol::{CollectionTarget, SourcePartition};
 fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
     let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
-        crate::native_spec(crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved())
-            .wait_rules()
+        crate::own_policies(&crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved().id())
+            .wait_rules
             .mechanism("ASYNC_NETWORK_IO"),
         Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
     );
@@ -20,7 +19,7 @@ fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
     {
         let access = crate::analysis::test_access(&engine);
         assert_eq!(
-            crate::native_spec(access.resolved()).wait_rules().mechanism("ASYNC_NETWORK_IO"),
+            crate::own_policies(&access.resolved().id()).wait_rules.mechanism("ASYNC_NETWORK_IO"),
             None,
             "{engine:?}"
         );

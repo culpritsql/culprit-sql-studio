@@ -8,16 +8,10 @@ use culprit_model::{
     message,
 };
 
-pub(super) fn misestimate(cx: &Cx) -> Vec<Draft> {
+pub(super) fn misestimate(cx: &Cx) -> Vec<InsightDraft> {
     if !cx.node_ids_unique {
         return Vec::new();
     }
-    let mut concerns = output_misestimates(cx);
-    concerns.extend(relational_inputs::access_misestimates(cx, &concerns));
-    concerns
-}
-
-fn output_misestimates(cx: &Cx) -> Vec<Draft> {
     // The plan's misestimates by the one shared rule (`PlanNode::misestimates`), judged here again so a plan saved
     // before that rule reads the same as a fresh one.
     let found: HashMap<u32, f64> = cx.plan.root.misestimates().into_iter().collect();
@@ -35,7 +29,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
         .collect();
     let mut causes = causes;
     causes.sort_by(|a, b| {
-        let w = |n: &PlanNode| found[&n.id].abs() * rows_out(n).max(n.est_rows_for_runs()).log10().max(1.0);
+        let w = |n: &PlanNode| found[&n.id].abs() * n.rows_out().max(n.est_rows_for_runs()).log10().max(1.0);
         w(b).total_cmp(&w(a))
     });
     causes
@@ -44,7 +38,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
         .map(|n| {
             let factor = found[&n.id];
             let est = n.est_rows_for_runs();
-            let act = rows_out(n);
+            let act = n.rows_out();
             // MySQL's EXPLAIN ANALYZE estimates the filter in a Filter node above the table it reads.
             let subject_node = if n.names.relation.is_some() || n.object.is_some() {
                 Some(n)
@@ -71,7 +65,8 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                     || p.facts().hash_build_input.is_some();
             }
             let impact = (cx.subtree(n) + above).min(1.0);
-            let mut d = Draft::new(PortablePlanRule::Misestimate.id(), InsightArea::Statistics, impact, vec![n.id]);
+            let mut d =
+                InsightDraft::new(PortablePlanRule::Misestimate.id(), InsightArea::Statistics, impact, vec![n.id]);
             d.floor = if factor.abs() >= 100.0 { Severity::Medium } else { Severity::Low };
             if !consumers {
                 // Nothing in this plan was sized from it; the statistics still decide other plans on the table.
@@ -110,24 +105,16 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 || matches!(wrapping, Ok(Some(_)));
             let unclassified_cast = wrapping.is_err() && !on_expression;
             let cols: Vec<String> = if on_expression || unclassified_cast { Vec::new() } else { filter_columns(&cond) };
-            let input = relational_input_kind(n);
-            let access = input.and_then(|_| relational_inputs::AccessComparison::from_node(cx, n));
-            let mut detail = vec![if let Some(input) = input {
-                message!("insight.misestimate.detail.relational_input", kind = MessageValue::keyword(input_key(input)))
-            } else if !consumers {
+            let mut detail = vec![if !consumers {
                 message!("insight.misestimate.detail.unused")
             } else if spill_above {
                 message!("insight.misestimate.detail.planned_spilled")
             } else {
                 message!("insight.misestimate.detail.planned")
             }];
-            if let Some(access) = &access {
-                detail.push(access.detail());
-                detail.extend(access.root_output_detail(cx, n));
-            }
-            if input.is_none() && cols.len() >= 2 {
+            if cols.len() >= 2 {
                 detail.push(message!("insight.misestimate.detail.correlated", columns = MessageValue::list(&cols)));
-            } else if input.is_none() && on_expression {
+            } else if on_expression {
                 detail.push(message!("insight.misestimate.detail.expression"));
             }
             d.detail = Message::paragraph(detail);
@@ -136,10 +123,8 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                     .then(|| first_object_node(n).and_then(|node| node.advice_relation(cx.input.policy().plan)))
                     .flatten()
             });
-            let (fix, sql) = match (input, target) {
-                (None, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None),
-                (Some(kind), _) => (relational_input_advice_message(kind, &subject_leaf), None),
-                (None, Some(target)) if !unclassified_cast => {
+            (d.fix, d.fix_sql) = match target {
+                Some(target) if !unclassified_cast => {
                     let qualified = target.qualified_parts();
                     let columns = cols
                         .iter()
@@ -147,7 +132,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                         .collect::<Result<Vec<_>, _>>()
                         .unwrap_or_default();
                     let facts = cx.plan.facts();
-                    let (fix, sql) = cx.input.policy().statistics_advice(culprit_model::StatisticsAdviceInput {
+                    cx.input.policy().statistics_advice(culprit_model::StatisticsAdviceInput {
                         dialect: cx.input.dialect(),
                         grammar: cx.input.policy().grammar(),
                         table_leaf: target.relation.as_str(),
@@ -156,47 +141,12 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                         on_expression,
                         flavor: facts.flavor.as_deref(),
                         server_version: facts.server_version.as_deref(),
-                    });
-                    (fix, sql)
+                    })
                 }
-                (None, _) => (message!("insight.misestimate.fix.below"), None),
+                _ => (message!("insight.misestimate.fix.below"), None),
             };
-            d.fix = match access {
-                Some(access) => Message::prepend_paragraph(access.investigation_message(), fix),
-                None => fix,
-            };
-            d.fix_sql = sql;
-            d.verify = if input.is_some() {
-                message!("insight.relational_input.verify")
-            } else {
-                message!("insight.misestimate.verify")
-            };
+            d.verify = message!("insight.misestimate.verify");
             d
         })
         .collect()
-}
-
-fn input_key(kind: culprit_model::plan::RelationalInputKind) -> &'static str {
-    use culprit_model::plan::RelationalInputKind::*;
-    match kind {
-        TableValuedParameter => "tvp",
-        LocalTableVariable => "local",
-        TemporaryTable => "temporary",
-        TableValuedFunction => "tvf",
-        Unknown => "other",
-    }
-}
-
-pub(super) fn relational_input_advice_message(
-    kind: culprit_model::plan::RelationalInputKind,
-    table: &str,
-) -> culprit_model::i18n::Message {
-    use culprit_model::plan::RelationalInputKind::*;
-    match kind {
-        TableValuedParameter => culprit_model::message!("insight.misestimate.fix.tvp", table = table),
-        LocalTableVariable => culprit_model::message!("insight.misestimate.fix.local_table_variable", table = table),
-        TemporaryTable => culprit_model::message!("insight.misestimate.fix.temporary_table", table = table),
-        TableValuedFunction => culprit_model::message!("insight.misestimate.fix.tvf", table = table),
-        Unknown => culprit_model::message!("insight.misestimate.fix.unknown_relational_input", table = table),
-    }
 }

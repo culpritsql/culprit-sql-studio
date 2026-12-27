@@ -1,8 +1,7 @@
 use super::{CacheAuthority, CacheRecipe};
 use crate::plan_cache::reads::grants::{Layout, decode, select_sql};
-use crate::plan_cache::runtime::CachedStatementContext;
 use crate::plan_capture::PlanInputOrigin;
-use crate::plan_capture::cache::{CacheRead, CacheRow};
+use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -18,7 +17,7 @@ impl CacheRecipe for Grants {
         &self,
         reader: &mut R,
         _: &CollectionBudget,
-        _: Option<&CachedStatementContext>,
+        _: Option<&CacheSelection>,
     ) -> Result<Option<Layout>> {
         Layout::read(reader).await
     }

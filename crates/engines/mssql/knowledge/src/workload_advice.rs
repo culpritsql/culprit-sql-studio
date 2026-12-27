@@ -24,10 +24,11 @@ pub(crate) fn handle(query: &culprit_model::workload::QueryStat) -> culprit_chec
 fn declaration(
     check: crate::MssqlCheck,
     role: FindingRole,
+    responsible: culprit_protocol::derived_diagnosis::responsibility::Responsibility,
     requires: &'static [culprit_check_kit::evidence::requirements::Requirement<'static>],
     text: fn() -> culprit_check_kit::CheckText,
 ) -> CheckDecl {
-    let mut declaration = CheckDecl::new(check, Category::Queries, requires, text);
+    let mut declaration = CheckDecl::new(check, Category::Queries, responsible, requires, text);
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::IntervalHistory];
     declaration.refine_role = Some(role);

@@ -24,6 +24,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::HeapTable,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Tables(TableMeasure::Heap)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.heap_table.info.title"),
@@ -55,7 +56,9 @@ impl Diagnosis for HeapTableDiagnosis {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         scan.require_origin(&self.origin)?;
-        Ok(heap_tables(&scan.base().fields().tables, CounterWindow::on_scan(scan)).into_iter().map(decision).collect())
+        let fields = scan.base().fields();
+        let heaps = heap_tables(&fields.tables, CounterWindow::on_scan(scan), fields.taken_at.as_str());
+        Ok(heaps.into_iter().map(decision).collect())
     }
 
     fn verdict(&self, case: &HeapTable<'_>) -> Verdict {
@@ -84,10 +87,11 @@ pub struct HeapTable<'s> {
 }
 
 /// The heaps worth a finding: 100K rows or more.
-fn heap_tables(tables: &[TableStat], window: CounterWindow) -> Vec<HeapTable<'_>> {
+fn heap_tables<'s>(tables: &'s [TableStat], window: CounterWindow, taken_at: &str) -> Vec<HeapTable<'s>> {
     tables
         .iter()
         .filter_map(|table| {
+            let window = window.of_table(Some(table), taken_at);
             let rows = table.rows.filter(|rows| *rows >= MIN_HEAP_ROWS)?;
             if table.is_heap != Some(true) {
                 return None;

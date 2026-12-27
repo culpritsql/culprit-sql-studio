@@ -28,6 +28,7 @@ fn original() -> CapturedSourceAcquisition {
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
+            measured_loads: Default::default(),
             templates: vec![ReadQueryMetrics {
                 template_id: digest(b"native template"),
                 statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(
@@ -92,6 +93,20 @@ fn adversarial_floating_elapsed_values_roundtrip_with_their_consistency_fingerpr
         );
         assert_eq!(decoded, original);
         assert!(decoded.is_valid());
+    }
+}
+#[test]
+fn a_copy_without_both_digests_can_be_opened_and_one_with_either_of_them_can_not() {
+    let original = original();
+    let copy = culprit_model::advice_sql::for_any_reader(|| serde_json::to_value(&original)).unwrap();
+    let opened = |copy: &serde_json::Value| serde_json::from_value::<CapturedSourceAcquisition>(copy.clone()).unwrap();
+    assert!(opened(&copy).is_valid());
+    let whole = serde_json::to_value(&original).unwrap();
+    for digest in ["manifest_sha256", "fingerprint"] {
+        let mut half = copy.clone();
+        assert_ne!(half[digest], whole[digest], "{digest} is withheld");
+        half[digest] = whole[digest].clone();
+        assert!(!opened(&half).is_valid(), "{digest}");
     }
 }
 #[test]

@@ -1,6 +1,15 @@
 use super::*;
+use culprit_core::{EngineReport, EngineReportKind, Report};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_workspace::fixture_admission::cases::NumaNodeCase;
 use culprit_workspace::fixture_admission::recorded::numa_node_evidence;
+
+/// What the engine says about the saved read.
+fn of_the_nodes(report: &Report) -> &EngineReport {
+    let kind = EngineReportKind::Mssql(MssqlReportKind::NumaNodes);
+    report.sections.engine_reports().find(|own| own.kind() == kind).expect("the scan has the saved read")
+}
+
 #[tokio::test]
 async fn selected_native_node_original_survives_real_cli_save_offline_replay_and_sharing() {
     let (source, rows) = numa_node_evidence(NumaNodeCase::PartialMemory);
@@ -19,8 +28,9 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     .unwrap();
     let report = observed_scan(&workspace, &parsed).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let original = culprit_core::facts::mssql::NUMA_NODES.iter(&report.snapshot).next().unwrap();
-    let view = &report.sections.numa_nodes().unwrap()[0];
+    let original = culprit_mssql::facts::scan::SavedOriginals::NumaNodes.iter(&report.snapshot).next().unwrap();
+    let EngineReport::Mssql(MssqlReport::NumaNodes(views)) = of_the_nodes(&report) else { panic!("another report") };
+    let view = &views[0];
     let nodes = view.numa_nodes.as_ref().unwrap();
     assert_eq!(nodes.populations.len(), 2);
     assert_eq!(nodes.populations[1].source_state, culprit_model::coverage::SourceState::Partial);
@@ -43,25 +53,18 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     )
     .unwrap();
     let saved = offline.reports().analyze_file(&path).unwrap();
-    assert_eq!(culprit_core::facts::mssql::NUMA_NODES.iter(&saved.snapshot).next().unwrap(), original);
-    assert_eq!(
-        serde_json::to_value(saved.sections.numa_nodes()).unwrap(),
-        serde_json::to_value(report.sections.numa_nodes()).unwrap()
-    );
+    assert_eq!(culprit_mssql::facts::scan::SavedOriginals::NumaNodes.iter(&saved.snapshot).next().unwrap(), original);
+    let as_json = |report: &Report| serde_json::to_value(of_the_nodes(report)).unwrap();
+    assert_eq!(as_json(&saved), as_json(&report));
     let roster = culprit_portable_roster::builtin_roster();
     let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&snapshot).unwrap();
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, snapshot.engine()).unwrap();
-    assert_eq!(
-        serde_json::to_value(shared.sections.numa_nodes()).unwrap(),
-        serde_json::to_value(report.sections.numa_nodes()).unwrap()
-    );
+    assert_eq!(as_json(&shared), as_json(&report));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let mut compact = serde_json::json!({});
-    let policy = culprit_model::disclosure::SqlDisclosure::redacted(snapshot.engine());
-    culprit_workspace::presentation::waits::wire::write_prepared(&mut compact, &report.sections, policy);
+    let compact = serde_json::to_value(culprit_workspace::reports::display(&report).cli_v1()).unwrap();
     assert_eq!(compact["numa_nodes"][0]["numa_nodes"]["populations"].as_array().unwrap().len(), 2);
-    let text = culprit_workspace::presentation::native::instance_resources(view);
+    let text = culprit_workspace::presentation::native::scan_text(&report.sections, true).join("\n");
     assert!(text.contains(&nodes.populations[0].title) && text.contains(&nodes.populations[1].title));
     assert!(!text.contains("source_sha256"));
 }

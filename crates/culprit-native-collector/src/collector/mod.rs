@@ -1,14 +1,19 @@
 //! Host bindings for collecting, recovering and analyzing native observations.
 pub mod analytical;
+mod answers;
 pub mod capture;
 mod collection_files;
+#[cfg(test)]
+mod counted_hours;
 pub mod delivery;
 pub mod diagnostics;
 pub mod fleet;
+mod ledger;
 pub mod native_capture;
 pub mod outbox;
 pub mod qualifications;
 mod record_verification;
+mod seen_waits;
 pub mod service;
 mod store_wiring;
 pub mod synthesis;

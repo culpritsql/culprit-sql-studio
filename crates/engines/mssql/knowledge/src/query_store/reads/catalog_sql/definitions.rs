@@ -1,5 +1,6 @@
 //! A bounded VALUES relation lets SQL Server seek the referenced IDs without XML shredding.
 //! The widths are the complete set of plan-cache shapes. Only placeholders enter the SQL.
+use crate::changing_modules::name_in_this_database;
 use crate::query_store::reads::variants_sql;
 use crate::{row::invalid_data, sql_parameter::SqlParameter};
 use culprit_model::Result;
@@ -16,7 +17,6 @@ pub(crate) fn fingerprint_bytes_per_plan(ids: usize) -> usize {
 }
 
 /// A second header read must have room for the largest eligible value in every slot.
-#[cfg(feature = "plan-codecs")]
 pub(crate) fn large_plan_capacity(limit: usize) -> usize {
     (FINGERPRINT_BYTES_PER_STATEMENT / limit.max(1)).clamp(1, MAX_DEFINITION_IDS)
 }
@@ -77,7 +77,6 @@ fn bind(ids: &[i64]) -> Result<(usize, Vec<SqlParameter>)> {
     Ok((width, parameters))
 }
 
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates() -> impl Iterator<Item = String> {
     WIDTHS.into_iter().flat_map(|width| {
         [
@@ -115,7 +114,11 @@ const QUERY_COLUMNS: &str = concat!(
     query_identity_columns!("q.query_id"),
     r#",
  q.query_text_id,
- CAST(q.is_internal_query AS int) AS engine_internal, CAST(q.is_clouddb_internal_query AS int) AS cloud_internal, OBJECT_SCHEMA_NAME(q.object_id)+'.'+OBJECT_NAME(q.object_id) AS object_name,
+ CONVERT(varchar(128),t.statement_sql_handle,2) AS statement_sql_handle,
+ CONVERT(varchar(128),q.batch_sql_handle,2) AS batch_sql_handle,
+ CAST(q.is_internal_query AS int) AS engine_internal, CAST(q.is_clouddb_internal_query AS int) AS cloud_internal,"#,
+    name_in_this_database!("q.object_id"),
+    r#" AS object_name,
  c.context_settings_id AS observed_context_settings_id,
  CONVERT(varchar(16), c.set_options, 2) AS set_options, c.language_id, c.date_format, c.date_first,
  CONVERT(varchar(4), c.status, 2) AS status, c.required_cursor_options, c.acceptable_cursor_options,
@@ -126,19 +129,23 @@ const PLAN_COLUMNS: &str = concat!(
     query_identity_columns!("q.query_id"),
     ",",
     plan_identity_columns!("p", ""),
-    r#",OBJECT_SCHEMA_NAME(q.object_id)+'.'+OBJECT_NAME(q.object_id) AS object_name,
+    ",",
+    name_in_this_database!("q.object_id"),
+    r#" AS object_name,
  p.engine_version, p.compatibility_level"#
 );
 
 // SQL Server returns complete bounded values or NULL. The client handles all compression.
 fn payloads(kind: Kind, width: usize, families: bool) -> String {
-    let (columns, payload, joins) = match kind {
+    // At most 250 IDs, and every join is by a key. With loops SQL Server reserves no memory for the texts.
+    let (columns, payload, joins, by_key) = match kind {
         Kind::Query => (
             QUERY_COLUMNS,
             "t.query_sql_text",
             format!(
                 "{QUERY_JOINS}\nLEFT JOIN sys.query_context_settings c ON c.context_settings_id = q.context_settings_id"
             ),
+            ", LOOP JOIN",
         ),
         Kind::Plan => (
             PLAN_COLUMNS,
@@ -146,6 +153,7 @@ fn payloads(kind: Kind, width: usize, families: bool) -> String {
             format!(
                 "{PLAN_JOIN}\nLEFT JOIN sys.query_store_query q ON q.query_id = p.query_id\nLEFT JOIN sys.query_store_query_text t ON t.query_text_id = q.query_text_id"
             ),
+            "",
         ),
     };
     let (family_columns, family_joins) =
@@ -171,7 +179,7 @@ fn payloads(kind: Kind, width: usize, families: bool) -> String {
        AND t.has_restricted_text = 0 THEN {payload} END AS payload
 {ids}
 {joins}{family_joins}
-WHERE ids.id >= 0 OPTION (MAXDOP 1)"#
+WHERE ids.id >= 0 OPTION (MAXDOP 1{by_key})"#
     )
 }
 
@@ -200,6 +208,29 @@ mod tests {
         for ids in [vec![], vec![-1], vec![2; MAX_DEFINITION_IDS + 1]] {
             assert!(Kind::Query.lengths(&ids).is_err());
             assert!(Kind::Plan.payloads(&ids, PayloadRead::Header(1), false).is_err());
+        }
+    }
+
+    #[test]
+    fn a_query_is_read_with_its_statement_and_batch_handles_and_a_plan_is_not() {
+        for column in [
+            "CONVERT(varchar(128),t.statement_sql_handle,2) AS statement_sql_handle",
+            "CONVERT(varchar(128),q.batch_sql_handle,2) AS batch_sql_handle",
+        ] {
+            assert!(payloads(Kind::Query, 1, false).contains(column));
+            assert!(!payloads(Kind::Plan, 1, false).contains(column));
+        }
+    }
+
+    /// Plain joins with the variants asked for 13 to 26 MB on SQL Server 2022, also for a single text.
+    #[test]
+    fn a_text_with_its_variant_is_found_by_keys_and_in_loops() {
+        for width in WIDTHS {
+            let sql = payloads(Kind::Query, width, true);
+            assert!(sql.ends_with("OPTION (MAXDOP 1, LOOP JOIN)"));
+            let variants = &sql[sql.find("sys.query_store_query_variant").expect("the variants")..];
+            assert!(!variants.contains("JOIN sys."), "{variants}");
+            assert_eq!(sql.matches("OUTER APPLY (SELECT TOP (1)").count(), 3);
         }
     }
 

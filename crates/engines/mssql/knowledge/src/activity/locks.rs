@@ -5,12 +5,14 @@ use culprit_model::{
     message,
     time::canonical_time,
 };
-use culprit_protocol::{MAX_BLOCKING_LOOKUPS, activity::NativeBlockingOwnerContext};
+use culprit_protocol::{MAX_BLOCKING_LOOKUPS, activity::NativeBlockingOwnerContext, own_rows::Lends};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
+pub mod list;
 mod object;
+mod own_lock;
 pub use object::{
     MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker, MssqlObjectLockMode,
     MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
@@ -18,11 +20,10 @@ pub use object::{
 
 /// A matching object data-lock request allows investigating escalation. It cannot
 /// identify the acquiring statement or establish that escalation actually occurred.
-pub fn focused_lock_guidance<Native>(
+pub fn focused_lock_guidance<Native: Lends<MssqlActivityLock>>(
     head: &ActivityKey,
     wait_type: &str,
     lock: &culprit_protocol::activity::LockWait<Native>,
-    object_point: impl FnOnce(&Native) -> Option<&MssqlObjectLockPoint>,
 ) -> Option<(Message, Message)> {
     let mode = lock.mode.as_deref()?;
     if !lock.resource.as_deref()?.eq_ignore_ascii_case("OBJECT")
@@ -33,10 +34,11 @@ pub fn focused_lock_guidance<Native>(
     }
     // A native point can retain an earlier mode and label even when the settling read
     // lost visibility. These display fields cannot override incomplete native evidence.
-    if let Some(native) = lock.native.as_deref()
-        && !object_point(native)?.granted_data_conflict(head)
-    {
-        return None;
+    if let Some(native) = lock.native.as_deref() {
+        let MssqlActivityLock::Object(point) = native.lend()? else { return None };
+        if !point.granted_data_conflict(head) {
+            return None;
+        }
     }
     let object = lock.object.as_deref().unwrap_or_default();
     Some((
@@ -98,9 +100,10 @@ impl MssqlBlockingSessionPoint {
 }
 
 /// Bounded lock details observed on a SQL Server participant's original frame.
-/// Only the host's lock is saved. Tests save this one, because a page investigation is named by its saved request.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(any(test, feature = "native-test-support"), derive(Serialize, Deserialize))]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MssqlActivityLock {
     BlockingSession(Box<MssqlBlockingSessionPoint>),
     Object(Box<MssqlObjectLockPoint>),
@@ -122,14 +125,5 @@ impl MssqlObjectLockPoint {
         self.is_valid_for(key)
             && self.resource.as_ref().is_none_or(|_| lock.resource.as_deref() == Some("OBJECT"))
             && self.requested_mode.as_ref().is_none_or(|mode| lock.mode.as_deref() == Some(mode.native()))
-    }
-}
-
-impl culprit_protocol::activity::ActivityLock for MssqlActivityLock {
-    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Self>) -> bool {
-        match self {
-            Self::BlockingSession(point) => point.matches_lock(key, lock),
-            Self::Object(point) => point.matches_lock(key, lock),
-        }
     }
 }

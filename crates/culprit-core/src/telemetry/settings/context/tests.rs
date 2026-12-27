@@ -1,5 +1,9 @@
 use super::{EngineId, NativeSettingsContext, NativeSettingsFormat, ServerInfo};
+use culprit_check_kit::own_settings::OwnSettings;
 use culprit_model::DatabaseProduct;
+use culprit_mssql::catalog::settings::MssqlSettingsFormat;
+use culprit_mysql_knowledge::settings::MysqlSettingsFormat;
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingsFormat;
 
 fn server(engine: EngineId) -> ServerInfo {
     ServerInfo {
@@ -22,46 +26,53 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
     let roster = culprit_portable_roster::builtin_roster();
     for (format, raw, engine, product, display) in [
         (
-            NativeSettingsFormat::PostgresSettings,
+            NativeSettingsFormat::Postgres(PostgresSettingsFormat::PostgresSettings),
             "180006",
             culprit_portable_roster::engine_ids::POSTGRES,
             DatabaseProduct::from_static("postgres"),
             "PostgreSQL 18.6",
         ),
         (
-            NativeSettingsFormat::MysqlGlobalVariables,
+            NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables),
             "8.4.6",
             culprit_portable_roster::engine_ids::MYSQL,
             DatabaseProduct::from_static("mysql"),
             "MySQL 8.4.6",
         ),
         (
-            NativeSettingsFormat::MariaDbGlobalVariables,
+            NativeSettingsFormat::Mysql(MysqlSettingsFormat::MariaDbGlobalVariables),
             "11.8.9-MariaDB-ubu2404",
             culprit_portable_roster::engine_ids::MYSQL,
             DatabaseProduct::from_static("mariadb"),
             "MariaDB 11.8.9",
         ),
         (
-            NativeSettingsFormat::MariaDbGlobalVariables,
+            NativeSettingsFormat::Mysql(MysqlSettingsFormat::MariaDbGlobalVariables),
             "5.5.5-11.8.3-MariaDB",
             culprit_portable_roster::engine_ids::MYSQL,
             DatabaseProduct::from_static("mariadb"),
             "MariaDB 11.8.3",
         ),
         (
-            NativeSettingsFormat::MssqlSettings,
+            NativeSettingsFormat::Mssql(MssqlSettingsFormat::Server),
             "16",
             culprit_portable_roster::engine_ids::MSSQL,
             DatabaseProduct::from_static("mssql"),
             "SQL Server 16.0",
         ),
         (
-            NativeSettingsFormat::AzureSqlManagedInstanceSettings,
+            NativeSettingsFormat::Mssql(MssqlSettingsFormat::ManagedInstance),
             "12",
             culprit_portable_roster::engine_ids::MSSQL,
             DatabaseProduct::from_static("mssql"),
             "Azure SQL Managed Instance",
+        ),
+        (
+            NativeSettingsFormat::Mssql(MssqlSettingsFormat::AzureSqlDatabase),
+            "12",
+            culprit_portable_roster::engine_ids::MSSQL,
+            DatabaseProduct::from_static("mssql"),
+            "Azure SQL Database",
         ),
     ] {
         let context = NativeSettingsContext { format, version: raw.into() };
@@ -89,28 +100,35 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
 fn unknown_mixed_unbounded_or_control_character_versions_do_not_choose_a_decoder() {
     let roster = culprit_portable_roster::builtin_roster();
     for (format, raw) in [
-        (NativeSettingsFormat::PostgresSettings, "18.6"),
-        (NativeSettingsFormat::PostgresSettings, "0180006"),
-        (NativeSettingsFormat::PostgresSettings, "0"),
-        (NativeSettingsFormat::MysqlGlobalVariables, "8.4"),
-        (NativeSettingsFormat::MysqlGlobalVariables, "8.4.6-MariaDB"),
-        (NativeSettingsFormat::MysqlGlobalVariables, "8.4.6-mariadb"),
-        (NativeSettingsFormat::MysqlGlobalVariables, "8.4.6\nsecret"),
-        (NativeSettingsFormat::MysqlGlobalVariables, "8.4.6'"),
-        (NativeSettingsFormat::MariaDbGlobalVariables, "11.8.9"),
-        (NativeSettingsFormat::MariaDbGlobalVariables, "11.8.9-MariaDB-"),
-        (NativeSettingsFormat::MariaDbGlobalVariables, "11.8.9-MariaDB x"),
-        (NativeSettingsFormat::MssqlSettings, "12"),
-        (NativeSettingsFormat::MssqlSettings, "16.0"),
-        (NativeSettingsFormat::AzureSqlManagedInstanceSettings, "11"),
+        (NativeSettingsFormat::Postgres(PostgresSettingsFormat::PostgresSettings), "18.6"),
+        (NativeSettingsFormat::Postgres(PostgresSettingsFormat::PostgresSettings), "0180006"),
+        (NativeSettingsFormat::Postgres(PostgresSettingsFormat::PostgresSettings), "0"),
+        (NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables), "8.4"),
+        (NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables), "8.4.6-MariaDB"),
+        (NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables), "8.4.6-mariadb"),
+        (NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables), "8.4.6\nsecret"),
+        (NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables), "8.4.6'"),
+        (NativeSettingsFormat::Mysql(MysqlSettingsFormat::MariaDbGlobalVariables), "11.8.9"),
+        (NativeSettingsFormat::Mysql(MysqlSettingsFormat::MariaDbGlobalVariables), "11.8.9-MariaDB-"),
+        (NativeSettingsFormat::Mysql(MysqlSettingsFormat::MariaDbGlobalVariables), "11.8.9-MariaDB x"),
+        (NativeSettingsFormat::Mssql(MssqlSettingsFormat::Server), "12"),
+        (NativeSettingsFormat::Mssql(MssqlSettingsFormat::Server), "16.0"),
+        (NativeSettingsFormat::Mssql(MssqlSettingsFormat::ManagedInstance), "11"),
+        (NativeSettingsFormat::Mssql(MssqlSettingsFormat::AzureSqlDatabase), "11"),
     ] {
         assert!(!NativeSettingsContext { format, version: raw.into() }.is_valid(), "{raw:?}");
     }
     assert!(
-        !NativeSettingsContext { format: NativeSettingsFormat::MysqlGlobalVariables, version: "x".repeat(129) }
-            .is_valid()
+        !NativeSettingsContext {
+            format: NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables),
+            version: "x".repeat(129)
+        }
+        .is_valid()
     );
-    let context = NativeSettingsContext { format: NativeSettingsFormat::MysqlGlobalVariables, version: "8.4.6".into() };
+    let context = NativeSettingsContext {
+        format: NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables),
+        version: "8.4.6".into(),
+    };
     let mut wrong = server(culprit_portable_roster::engine_ids::POSTGRES);
     assert!(!{
         let owner = crate::test_support::engine(&roster, &wrong.engine);
@@ -128,7 +146,7 @@ fn retained_settings_preserve_original_product() {
     let roster = culprit_portable_roster::builtin_roster();
     for (format, owner, raw, expected, product, version, bad_raw) in [
         (
-            NativeSettingsFormat::PostgresSettings,
+            NativeSettingsFormat::Postgres(PostgresSettingsFormat::PostgresSettings),
             culprit_portable_roster::engine_ids::POSTGRES,
             "180006",
             DatabaseProduct::from_static("postgres"),
@@ -137,7 +155,7 @@ fn retained_settings_preserve_original_product() {
             "0180006",
         ),
         (
-            NativeSettingsFormat::MysqlGlobalVariables,
+            NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables),
             culprit_portable_roster::engine_ids::MYSQL,
             "8.4.6-log",
             DatabaseProduct::from_static("mysql"),
@@ -146,7 +164,7 @@ fn retained_settings_preserve_original_product() {
             "8.4.6-MariaDB",
         ),
         (
-            NativeSettingsFormat::MariaDbGlobalVariables,
+            NativeSettingsFormat::Mysql(MysqlSettingsFormat::MariaDbGlobalVariables),
             culprit_portable_roster::engine_ids::MYSQL,
             "5.5.5-11.8.3-MariaDB",
             DatabaseProduct::from_static("mariadb"),
@@ -155,7 +173,7 @@ fn retained_settings_preserve_original_product() {
             "11.8.3",
         ),
         (
-            NativeSettingsFormat::MssqlSettings,
+            NativeSettingsFormat::Mssql(MssqlSettingsFormat::Server),
             culprit_portable_roster::engine_ids::MSSQL,
             "16",
             DatabaseProduct::from_static("mssql"),
@@ -164,11 +182,20 @@ fn retained_settings_preserve_original_product() {
             "16.0",
         ),
         (
-            NativeSettingsFormat::AzureSqlManagedInstanceSettings,
+            NativeSettingsFormat::Mssql(MssqlSettingsFormat::ManagedInstance),
             culprit_portable_roster::engine_ids::MSSQL,
             "12",
             DatabaseProduct::from_static("mssql"),
             "Azure SQL Managed Instance",
+            "12.0",
+            "11",
+        ),
+        (
+            NativeSettingsFormat::Mssql(MssqlSettingsFormat::AzureSqlDatabase),
+            culprit_portable_roster::engine_ids::MSSQL,
+            "12",
+            DatabaseProduct::from_static("mssql"),
+            "Azure SQL Database",
             "12.0",
             "11",
         ),
@@ -231,18 +258,30 @@ fn native_mssql_row(
 #[test]
 fn an_unobserved_value_is_distinct_from_an_unsupported_native_format() {
     use culprit_mssql::catalog::settings::SettingsCatalog;
-    use culprit_portable_roster::engine_ids::{MSSQL, SQLITE};
     use culprit_protocol::settings::SettingObservation;
-    let roster = culprit_portable_roster::builtin_roster();
-    assert!(crate::native_spec(roster.require(&SQLITE).unwrap()).settings().is_none());
 
-    let settings = crate::native_spec(roster.require(&MSSQL).unwrap()).settings().unwrap();
     let mut row: SettingObservation = native_mssql_row(SettingsCatalog::Scoped, "MAXDOP").into();
-    let format = NativeSettingsFormat::MssqlSettings;
-    assert!(settings.project(format, &row).is_some());
+    let format = NativeSettingsFormat::Mssql(MssqlSettingsFormat::Server);
+    assert!(format.project(&row).is_some());
     row.value = None;
-    assert!(settings.project(format, &row).is_none());
-    assert!(settings.product_version(format, "16").is_some());
+    assert!(format.project(&row).is_none());
+    assert!(format.product_version("16").is_some());
+}
+
+#[test]
+fn every_format_keeps_the_name_under_which_it_is_saved() {
+    for (format, name) in [
+        (NativeSettingsFormat::Postgres(PostgresSettingsFormat::PostgresSettings), "postgres-settings"),
+        (NativeSettingsFormat::Mysql(MysqlSettingsFormat::MysqlGlobalVariables), "mysql-global-variables"),
+        (NativeSettingsFormat::Mysql(MysqlSettingsFormat::MariaDbGlobalVariables), "maria-db-global-variables"),
+        (NativeSettingsFormat::Mssql(MssqlSettingsFormat::Server), "mssql-settings"),
+        (NativeSettingsFormat::Mssql(MssqlSettingsFormat::ManagedInstance), "azure-sql-managed-instance-settings"),
+        (NativeSettingsFormat::Mssql(MssqlSettingsFormat::AzureSqlDatabase), "azure-sql-database-settings"),
+    ] {
+        let saved = serde_json::json!(name);
+        assert_eq!(serde_json::to_value(format).unwrap(), saved);
+        assert_eq!(serde_json::from_value::<NativeSettingsFormat>(saved).unwrap(), format);
+    }
 }
 
 #[test]
@@ -251,7 +290,10 @@ fn sql_server_settings_require_the_captured_catalog_scope_and_source() {
     use culprit_mssql::catalog::settings::SettingsCatalog;
     use culprit_protocol::settings::SettingObservation;
 
-    let context = NativeSettingsContext { format: NativeSettingsFormat::MssqlSettings, version: "16".into() };
+    let context = NativeSettingsContext {
+        format: NativeSettingsFormat::Mssql(MssqlSettingsFormat::Server),
+        version: "16".into(),
+    };
     for (catalog, field) in [
         (SettingsCatalog::Database, "compatibility_level"),
         (SettingsCatalog::Scoped, "MAXDOP"),
@@ -282,7 +324,10 @@ fn sql_server_settings_require_the_captured_catalog_scope_and_source() {
 fn recorded_sql_server_settings_refuse_grouped_and_substituted_source_names() {
     use culprit_mssql::catalog::settings::SettingsCatalog;
     use culprit_protocol::settings::SettingObservation;
-    let context = NativeSettingsContext { format: NativeSettingsFormat::MssqlSettings, version: "16".into() };
+    let context = NativeSettingsContext {
+        format: NativeSettingsFormat::Mssql(MssqlSettingsFormat::Server),
+        version: "16".into(),
+    };
     for (catalog, field, wrong) in [
         (SettingsCatalog::Scoped, "MAXDOP", SettingsCatalog::Database),
         (SettingsCatalog::QueryStore, "actual_state_desc", SettingsCatalog::Database),

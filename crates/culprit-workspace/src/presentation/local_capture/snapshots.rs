@@ -50,14 +50,19 @@ impl<Row> SavedRead<'_, Row> {
             "collected_from":self.collected_from,"collected_until":self.collected_until,
             "local_verification_bytes":self.bytes_read,
         });
-        let name = serde_json::to_value(analysis).map_err(|_| {
-            crate::RequestOperation::presentation_failed();
-            DeliveryProblem::Integrity.error()
-        })?;
-        let name = name.as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        value[name] = report;
+        value[name_of(analysis)?] = report;
         Ok(value)
     }
+}
+
+/// The name of an analysis, which is also the key of its report.
+pub(super) fn name_of(analysis: LocalCaptureAnalysisKind) -> Result<String> {
+    let name = serde_json::to_value(analysis).ok();
+    let name = name.and_then(|name| name.as_str().map(str::to_owned));
+    name.ok_or_else(|| {
+        crate::RequestOperation::presentation_failed();
+        DeliveryProblem::Integrity.error()
+    })
 }
 
 pub(super) fn captured_with(analysis: &LocalSnapshotAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
@@ -83,10 +88,6 @@ fn report_value(analysis: &LocalSnapshotAnalysis, policy: Option<SqlDisclosure>)
         LocalSnapshotReport::MaintenanceProgress(report) => {
             super::requires_query_grant(policy)?;
             maintenance_progress(analysis, report)
-        }
-        LocalSnapshotReport::Storage(report) => {
-            super::requires_query_grant(policy)?;
-            storage(analysis, report)
         }
         _ => return native_snapshot_with(analysis, policy),
     })
@@ -204,33 +205,6 @@ fn maintenance_progress(analysis: &LocalSnapshotAnalysis, report: &culprit_core:
     value["binding"] = json!(report.binding);
     value["membership"] = json!(report.membership);
     value["original_participant_context"] = json!(focused_original(&analysis.original().read().description));
-
-    value
-}
-
-fn storage(analysis: &LocalSnapshotAnalysis, report: &crate::reports::mssql::StorageReport) -> Value {
-    let mut value = summary(
-        &report.title,
-        &report.summary,
-        Some(report.source_state),
-        None,
-        &report.limitations,
-        report.entries.len(),
-        report
-            .entries
-            .iter()
-            .take(ENTRY_LIMIT)
-            .map(|entry| {
-                json!({
-                    "reference":reference(analysis,&entry.observation_key),"scope":entry.scope,
-                    "title":entry.title,"explanation":entry.explanation,"fields":entry.fields,
-                })
-            })
-            .collect(),
-    );
-    value["file_summary"] = json!(report.file_summary);
-    value["backend_presented_rows"] = json!(report.presented_rows);
-    value["entries_limited"] = json!(report.entries_limited || report.entries.len() > ENTRY_LIMIT);
 
     value
 }

@@ -21,5 +21,5 @@ test("history labels and native local times render as text and Health retains an
     : entry);
   report.body.values.push(sectionValue("last_active_at", t("view.suspect_pages.last_active_time"), { kind: "local-time", at: "2019-12-30T15:00:00.123" }));
   const html = renderToStaticMarkup(<GenericSectionView section={report} />); expect(html).toContain("&lt;img"); expect(html).not.toContain("<img"); expect(html).toContain("2019-12-30T15:00:00.123"); expect(html).toContain("🧪");
-  const health = renderToStaticMarkup(<HealthTab report={suspectPageHealthReport()} pressure={null} resources={[]} engineLabel="SQL Server" />); expect(health).toContain(report.header.title.text); expect(health).not.toContain(t("ui.health.empty"));
+  const health = renderToStaticMarkup(<HealthTab report={suspectPageHealthReport()} pressure={null} resources={[]} />); expect(health).toContain(report.header.title.text); expect(health).not.toContain(t("ui.health.empty"));
 });

@@ -9,7 +9,7 @@ import type { Snapshot } from "../../gen/Snapshot";
 import type { SourceOutcome } from "../../gen/SourceOutcome";
 import { count, when } from "../../lib/format";
 import { t } from "../../lib/i18n";
-import { CLICKHOUSE_OBSERVATION_SOURCES, QUERY_FAMILY_OBSERVATION } from "./observation-sources";
+import { CLICKHOUSE_OBSERVATION_SOURCES, DISK_SPACE_OBSERVATION, QUERY_FAMILY_OBSERVATION } from "./observation-sources";
 import { Pager, usePage } from "../../components/ui/Pager";
 import { queryRef } from "./query-ref";
 
@@ -37,7 +37,7 @@ function recordLabel(point: ClickHouseObservation, id: (queryId: string) => stri
     case "node-pressure": return point.observation.node;
     case "plan-comparison": return point.observation.family;
     case "part-retention": return point.observation.part_name;
-    case "disk-space": return point.observation.disk;
+    case DISK_SPACE_OBSERVATION: return point.observation.disk;
     case "failure": return `${point.observation.exception_name} · ${id(point.observation.query_id)}`;
     case "worker-execution": case "query-sample": return id(point.observation.query_id);
     case "execution-pressure": return `${point.observation.event} · ${id(point.observation.request.query_id)}`;

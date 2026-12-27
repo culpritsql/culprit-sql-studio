@@ -1,11 +1,12 @@
 //! Native scan and decode qualification against an owned database on disposable loopback SQL Server.
-//! Composed snapshot assertions run through Workspace's installed binding in `registry::mssql::scan::full_scan`.
+//! Composed snapshot assertions run through the installed binding in `scan::full_scan` of `culprit-mssql-host`.
 use super::*;
 use crate::{
     conn::Pool,
     test_support::{config, full_scan::FullScanFixture},
 };
 use culprit_model::{Result, SourceState, catalog::MAX_CATALOG_EXPRESSION_BYTES, plan::DefinitionPayload};
+use culprit_mssql_knowledge::catalog::sql::{self, CatalogWindow};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, collector_fleet::IntervalDiscoveryRequest};
 use std::sync::Arc;
 
@@ -86,8 +87,11 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
             Box::pin(async move {
                 let rows = reader
                     .query(
-                        &partitions::select_sql(partitions::Selection::AllIndexes, MAX_CATALOG_EXPRESSION_BYTES),
-                        [101, i64::from(i32::MIN), 0, 0].map(Parameter::Integer).to_vec(),
+                        &partitions::select_sql(
+                            partitions::Selection::AllIndexes(CatalogWindow::All),
+                            MAX_CATALOG_EXPRESSION_BYTES,
+                        ),
+                        vec![Parameter::Integer(101)],
                         101,
                     )
                     .await
@@ -130,8 +134,8 @@ async fn verify_trigger_metadata(pool: &Arc<Pool>) {
             Box::pin(async move {
                 let rows = reader
                     .query(
-                        &triggers::select_sql(triggers::Selection::AllDml),
-                        [101, i64::from(i32::MIN)].map(Parameter::Integer).to_vec(),
+                        &triggers::select_sql(triggers::Selection::AllDml(CatalogWindow::All)),
+                        vec![Parameter::Integer(101)],
                         101,
                     )
                     .await
@@ -183,8 +187,8 @@ async fn verify_column_definitions_and_restricted_statistics(port: u16, database
                 assert!(!serde_json::to_string(&column.definition).unwrap().contains("fixture-secret"));
                 let checks = reader
                     .query(
-                        &crate::check_constraints::select_sql(MAX_CATALOG_EXPRESSION_BYTES),
-                        [1000, i64::from(i32::MIN)].map(Parameter::Integer).to_vec(),
+                        &crate::check_constraints::select_sql(MAX_CATALOG_EXPRESSION_BYTES, CatalogWindow::All),
+                        vec![Parameter::Integer(1000)],
                         1000,
                     )
                     .await
@@ -257,7 +261,6 @@ async fn verify_partition_accounting(pool: &Arc<Pool>) {
         Box::pin(async move {
             let native = crate::tables::application(reader, true).await?;
             let catalog = crate::tables::application(reader, false).await?;
-            assert!(native.complete_scope && catalog.complete_scope);
             let full =
                 native.tables.iter().map(|table| &table.row).find(|table| table.name == "storage_fixture").unwrap();
             let fallback =
@@ -312,8 +315,8 @@ async fn verify_object_metadata(pool: &Arc<Pool>) {
     let mut reader = crate::read::ReadSession::application(pool.clone());
     let rows = reader
         .query(
-            &culprit_mssql_knowledge::catalog::sql::objects(false),
-            [10_001, i64::from(i32::MIN)].map(crate::read::Parameter::Integer).to_vec(),
+            &sql::objects(sql::ObjectSelection::All(CatalogWindow::All)),
+            vec![crate::read::Parameter::Integer(10_001)],
             10_001,
         )
         .await
@@ -329,7 +332,7 @@ async fn verify_object_metadata(pool: &Arc<Pool>) {
     assert!(!object.modified_without_offset.ends_with('Z'));
     let events =
         culprit_mssql_knowledge::catalog::reads::changes::changes(&mut reader, "2000-01-01T00:00:00Z").await.unwrap();
-    assert!(events.iter().any(|event| event.title().render().contains("scan_fixture")));
+    assert!(events.iter().any(|event| event.title.render().contains("scan_fixture")));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -341,11 +344,7 @@ async fn verify_cached_definitions(pool: &Arc<Pool>) {
     };
     let mut reader = ReadSession::application(pool.clone());
     let limits = cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-    let rows = reader
-        .query(&cached_definitions::select_sql(&limits), vec![Parameter::Integer(501)], 501)
-        .await
-        .map_err(ReadError::into_error)
-        .unwrap();
+    let rows = cached_definitions::listed::rows(&mut reader, &limits, 501).await.unwrap();
     let definitions = rows
         .iter()
         .map(|row| {

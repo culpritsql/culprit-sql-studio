@@ -21,7 +21,9 @@ use culprit_model::{
         Actionability, Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, FindingLargeRows,
         QueryRef, Subject, SubjectKind,
     },
-    format, key,
+    format,
+    i18n::CatalogKey,
+    key,
     resources::SizeBaseline,
     t,
     time::RATE_MIN_HOURS,
@@ -44,6 +46,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::LargeRows,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Tables(TableMeasure::RowSize)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.large_rows.info.title"),
@@ -68,7 +71,8 @@ impl<'a> LargeRowsDiagnosis<'a> {
 }
 
 pub enum Case<'s> {
-    Portable(LargeTable<'s>),
+    /// The table, and how its engine keeps large values in less room.
+    Portable(LargeTable<'s>, Option<CatalogKey<'static>>),
     Native(&'static NativeTableAdvice, TableAdvice<'s>),
 }
 
@@ -92,13 +96,14 @@ impl Diagnosis for LargeRowsDiagnosis<'_> {
             taken_at: scan.taken_at().as_str(),
             workload: fields.workload.as_ref(),
         };
+        let storage = scan.policy().and_then(|policy| policy.large_value_storage);
         let mut cases = Vec::new();
         for table in &fields.tables {
             let Some(values) = large_values(table).filter(|row| row.size >= LARGE_ROWS_TABLE_BYTES) else {
                 continue;
             };
             let statements = linked_statements(scan, self.plans, table, &values);
-            cases.push(decision(large_table(&context, table, values, statements)));
+            cases.push(decision(large_table(&context, table, values, statements), storage));
         }
         if let Some(native) = self.policies.large_value_advice(scan.engine()) {
             for table in fields.tables.iter().filter(|table| table.partition_of.is_none()) {
@@ -127,7 +132,7 @@ impl Diagnosis for LargeRowsDiagnosis<'_> {
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         let (severity, actionability) = match case {
-            Case::Portable(case) => (case.severity, Actionability::default()),
+            Case::Portable(case, _) => (case.severity, Actionability::default()),
             Case::Native(_, _) => (Severity::Low, Actionability::OptionalImprovement),
         };
         Verdict { category: DECLARATION.category, severity, confidence: Confidence::High, actionability }
@@ -135,7 +140,7 @@ impl Diagnosis for LargeRowsDiagnosis<'_> {
 
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
         match case {
-            Case::Portable(case) => words(case),
+            Case::Portable(case, storage) => words(case, *storage),
             Case::Native(native, case) => (native.word)(wording, case),
         }
     }
@@ -213,7 +218,7 @@ fn metrics<P, C, V, W, T>(case: &LargeTable<'_, P, C, V, W, T>) -> Vec<MetricEvi
     metrics
 }
 
-fn decision(case: LargeTable<'_>) -> Decision<Case<'_>> {
+fn decision<'s>(case: LargeTable<'s>, storage: Option<CatalogKey<'static>>) -> Decision<Case<'s>> {
     let subject_key = case.table.qualified();
     let subject = Subject { kind: SubjectKind::Table, name: subject_key.clone() };
     let statements = &case.statements;
@@ -247,7 +252,7 @@ fn decision(case: LargeTable<'_>) -> Decision<Case<'_>> {
     Decision {
         subject_key,
         subject,
-        case: Case::Portable(case),
+        case: Case::Portable(case, storage),
         evidence,
         facts,
         tense: Default::default(),
@@ -262,7 +267,7 @@ pub fn restate<'s, P, C, V, W, T: RefineTable>(
     facts: FindingLargeRows,
     statements: Vec<&'s QueryStat<P, C, V, W>>,
 ) -> String {
-    words(&large_table(context, table, facts, statements)).summary
+    words(&large_table(context, table, facts, statements), None).summary
 }
 
 culprit_check_kit::diagnose!(LargeRowsDiagnosis<'_>);
@@ -382,7 +387,6 @@ pub struct LargeTable<
     dead: Option<f64>,
     statements: Vec<&'s QueryStat<P, C, V, W>>,
     workload: Option<&'s Workload<P, C, V, W>>,
-    engine_name: String,
     /// Whole-row statements a day, where every one's runs came a day at a time.
     runs_a_day: Option<f64>,
     growth: Option<Growth>,
@@ -450,7 +454,6 @@ fn large_table<'s, P, C, V, W, T: RefineTable>(
         // Dead versions hold their values until VACUUM: said how much of the table they are.
         dead: culprit_check_kit::table_advice::dead_share(row.dead_rows, row.rows).filter(|d| *d >= 0.2),
         workload: admission.workload,
-        engine_name: admission.server.engine.to_string(),
         statements,
         runs_a_day,
         growth,
@@ -462,7 +465,10 @@ fn large_table<'s, P, C, V, W, T: RefineTable>(
     }
 }
 
-fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> Words {
+fn words<P, C, V, W, T: RefineTable>(
+    large: &LargeTable<'_, P, C, V, W, T>,
+    storage: Option<CatalogKey<'static>>,
+) -> Words {
     let (t, rows, size, large_bytes) = (large.table.table_stat(), large.rows, large.size, large.large);
     let average = size / rows;
     let share = large_bytes / size;
@@ -563,11 +569,10 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
         .map(|metric| culprit_model::i18n::t(metric.key.as_ref().expect("labeled metric").as_str(), &[]))
         .collect();
     f.fix = Some(Fix {
-        summary: [
-            t!("check.large_rows.fix.read_columns"),
-            t!("check.large_rows.fix.compress", engine = &large.engine_name),
-        ]
-        .join(" "),
+        summary: std::iter::once(t!("check.large_rows.fix.read_columns"))
+            .chain(storage.map(|key| culprit_model::i18n::t(key, &[])))
+            .collect::<Vec<_>>()
+            .join(" "),
         sql: None,
         cost: None,
     });

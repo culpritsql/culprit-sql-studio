@@ -4,12 +4,16 @@ use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, FleetWork, SourceWorkState, TelemetryRange};
 use tokio_util::sync::CancellationToken;
 mod completion;
+mod declared;
 mod definitions;
+mod expiring;
+mod failing;
 mod history_turns;
+mod read_order;
 mod readiness;
 mod remote_receipts;
 mod scheduler_persistence;
-mod top_queries;
+mod unusable;
 
 #[tokio::test]
 async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_coverage_distinct() {
@@ -30,6 +34,7 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
         (vec![StateSourceCoverage::collected("native".into(), 0)], SourceState::Empty),
         (vec![StateSourceCoverage::collected("native".into(), 1)], SourceState::Collected),
     ] {
+        let unavailable = if expected == SourceState::Unavailable { sources.clone() } else { vec![] };
         *backend.state_sources.lock().unwrap() = Some(sources);
         let result = work::execute(
             &admitted(&backend),
@@ -43,6 +48,7 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
         .unwrap();
         assert_eq!(result.event.status, CollectionStatus::Complete);
         assert_eq!(result.event.native_coverage, Some(expected));
+        assert_eq!(result.event.unavailable_sources, unavailable, "the event names what couldn't be read, and why");
         assert!(result.refused.is_none());
         assert!(journal.load(&job.key).await.unwrap().pending.is_none());
 
@@ -58,6 +64,7 @@ async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_
         .await
         .unwrap();
         assert_eq!(interrupted.event.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
+        assert!(interrupted.event.unavailable_sources.is_empty(), "its status says why nothing came");
         assert_eq!(
             interrupted.event.native_coverage,
             Some(match expected {
@@ -118,14 +125,14 @@ async fn a_wrong_native_pool_result_cannot_pin_or_advance_the_expected_subject()
     let (inventory, event) = test_support::rejected_pool_capture().await;
     assert_eq!(event.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     let diagnostic = event.diagnostic.as_ref().unwrap();
-    let rule = diagnostic.code_rule().expect("a stable source refusal rule");
-    assert_eq!(rule.as_str(), "telemetry.request.match_target_accepted");
+    let rule = diagnostic.locator_in_test().expect("a stable source refusal rule");
+    assert_eq!(rule, "telemetry.request.match_target_accepted");
     let health = crate::collector::health::CollectorHealth::new(&inventory, "one").unwrap();
     health.collection(&event).unwrap();
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let series = format!(
         r#"culprit_collector_failure_diagnostics_total{{operation="collection",locator="{}",class=""}} 1"#,
-        rule.as_str()
+        rule
     );
     assert!(metrics.lines().any(|line| line == series));
     assert!(!metrics.contains("unrelated-pool"));
@@ -284,14 +291,23 @@ async fn local_history_stops_preserve_discovery_without_charging_the_pool() {
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     let expired = tokio::time::Instant::now() - scheduler::ADMISSION_START_WINDOW;
-    for (owner, token, reason) in [
-        (admitted(&backend), cancelled, CollectionStop::Cancelled),
-        (admission::AdmittedBackend::new(&backend, expired), CancellationToken::new(), CollectionStop::TimedOut),
+    for (owner, token, reason, started_late) in [
+        (admitted(&backend), cancelled, CollectionStop::Cancelled, false),
+        (
+            admission::AdmittedBackend::new(&backend, expired),
+            CancellationToken::new(),
+            CollectionStop::AdmissionExpired,
+            true,
+        ),
     ] {
         let result = work::execute(&owner, &journal, &mut storage, &job, &token, now()).await.unwrap();
         assert_eq!(result.event.work, FleetWork::DiscoverIntervals);
         assert_eq!(result.event.status, CollectionStatus::Incomplete(reason));
-        assert!(matches!(result.outcome, scheduler::Outcome::NotStarted));
+        match result.outcome {
+            scheduler::Outcome::NotStarted => assert!(!started_late),
+            scheduler::Outcome::AdmissionExpired => assert!(started_late),
+            _ => panic!("{reason:?} is no fault of the pool"),
+        }
         assert_eq!(*backend.discoveries.lock().unwrap(), 0);
     }
     let retry = work::execute(&admitted(&backend), &journal, &mut storage, &job, &CancellationToken::new(), now())
@@ -417,9 +433,7 @@ async fn a_clock_that_was_set_back_makes_one_schedule_wait_and_ends_nothing() {
         let running = CancellationToken::new();
         let result = work::execute(&backend, &journal, &mut storage, &job, &running, now).await.unwrap();
         if waits {
-            assert_eq!(result.event.status, CollectionStatus::Incomplete(CollectionStop::SourceNotReady));
-            let locator = result.event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator());
-            assert_eq!(locator, Some(culprit_collector::service::CLOCK_MOVED_BACK), "the log can say why");
+            assert_eq!(result.event.status, CollectionStatus::Incomplete(CollectionStop::ClockMovedBack));
             assert!(matches!(result.outcome, scheduler::Outcome::Skipped { more: false }), "its pool owes no rest");
             let checkpoint = journal.load(&job.key).await.unwrap();
             assert_eq!((checkpoint.last_until, checkpoint.pending), (read.clone(), None));

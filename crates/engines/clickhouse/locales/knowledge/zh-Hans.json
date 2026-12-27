@@ -1,20 +1,26 @@
 {
   "_meta": {
     "source_hashes": {
+      "incident.unanswered.clickhouse.long_request": "3a91bfde6dc748a04815cd6811a1751ef18278a0201f8e3da6830a19c446c11b",
       "provider.clickhouse.copied": "893a0840f09729d8276cd7bf77cda112be79cd3c0cd5d7a6829cc8098f98eca4",
       "provider.clickhouse.copy_selection": "640e437c3ed8b0609bea6d76d96086b59a69ba1100ed51a1059b98ee43841b54",
+      "provider.clickhouse.counted_failures": "868c1b0847dd1ea8a572e31498fe217a59b1e57af0ec76185bb6d474fa19b36a",
       "provider.clickhouse.ddl": "d7da7f0e1e6e24e823a5becf38dc4361dd63cb66ae2c0d3f78ae5e596184222d",
       "provider.clickhouse.execution_only": "c4ff4881c32ce99ef879a1d94491003c094250957a5b599bf68a6d9f4edc2a9a",
       "provider.clickhouse.health_scope": "348c23f92b3dccce67f1d1d3274c39d38e2c32f778364b98e3406d8628b9f900",
       "provider.clickhouse.health_title": "b10f5a55ae836d8c316239dcaddad4b0062392cfa49fcb76b29a926c1f2836d1",
-      "provider.clickhouse.part_context": "f4168d7f986eb99fa3af1b5a621aadb86ec317e185a878deb3da9d0359de5293"
+      "provider.clickhouse.part_context": "f4168d7f986eb99fa3af1b5a621aadb86ec317e185a878deb3da9d0359de5293",
+      "provider.clickhouse.regression_summary": "7e92365a7ea4ef4b7e7e0a055e59222f4c76808992e3ef0b5d26823e6c853146"
     }
   },
+  "incident.unanswered.clickhouse.long_request": "system.query_log 中有它以前的执行记录。请比较它们读取了多少行、使用了多少内存。",
   "provider.clickhouse.copied": "已复制本次执行的采集选择项。",
   "provider.clickhouse.copy_selection": "复制采集器选择项",
+  "provider.clickhouse.counted_failures": "在读取的时间段内，该语句的 {runs} 次执行中有 {failures} 次以这种方式失败。",
   "provider.clickhouse.ddl": "使用 SHOW CREATE TABLE 查看原生 ClickHouse 表定义与排序键（sorting key）。",
   "provider.clickhouse.execution_only": "仅限本次执行",
   "provider.clickhouse.health_scope": "查看此节点记录的行以及各系统表的覆盖范围。",
   "provider.clickhouse.health_title": "ClickHouse 运维",
-  "provider.clickhouse.part_context": "包含数据片段（part）历史"
+  "provider.clickhouse.part_context": "包含数据片段（part）历史",
+  "provider.clickhouse.regression_summary": "分布式查询系列 {family} 在最近 {window} 内的 {runs} 次成功请求平均耗时 {recent}。在此前的 {window} 内平均耗时 {earlier}。"
 }

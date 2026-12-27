@@ -115,7 +115,7 @@ fn receipt_identity_component_budget_hash_and_ordinal_mismatches_never_reach_a_v
             "component" => receipt.component.component = "another-native-reader".into(),
             "revision" => receipt.component.revision = Some("different-native-reader-build".into()),
             "budget" => receipt.tested_budget.max_queries += 1,
-            "hash" => receipt.evidence.payload_sha256 = digest(b"different-native-artifact"),
+            "hash" => receipt.evidence.payload_sha256 = digest(b"different-native-artifact").into(),
             "ordinal" => receipt.evidence.row_ordinal += 1,
             _ => receipt.read_metrics.templates[0].client_elapsed_ms = 2.0,
         }
@@ -235,8 +235,10 @@ fn valid_client_accounting_and_a_matching_reference_cannot_replace_native_cost_m
 
 #[test]
 fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurements() {
-    use culprit_core::telemetry::{MssqlSessionReadWork, NativeSessionReadWork};
-    use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+    use culprit_core::telemetry::NativeSessionReadWork;
+    use culprit_mssql::resources::session_read::{
+        NativeReadSettlement, NativeReadWorkIssue, qualification::accounting::RecordedSessionWork,
+    };
 
     let build_empty_counter_fixture = |work: NativeSessionReadWork| {
         let mut fixture = investigation_fixture();
@@ -269,7 +271,7 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
 
     // 1. Valid Quiescent unobserved/unqualified native_session_work (interval: None, issue: NativeScopeUnqualified)
     //    carries zero measured native cost and must NOT satisfy verify_cost.
-    let unobserved = NativeSessionReadWork::from(MssqlSessionReadWork {
+    let unobserved = NativeSessionReadWork::from(RecordedSessionWork {
         qualification_work: None,
         settlement: NativeReadSettlement::Quiescent,
         issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),
@@ -310,7 +312,7 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
     {
         let mut bound_work = foreign_work;
         let base_fixture = investigation_fixture();
-        bound_work.as_mssql_mut().unwrap().interval.as_mut().unwrap().context.target =
+        bound_work.session_work_mut().unwrap().interval.as_mut().unwrap().context.target =
             base_fixture.source.target.clone();
         let bound_fixture = build_empty_counter_fixture(bound_work);
         let bound_reg = selected(&bound_fixture, factories.clone());
@@ -330,12 +332,12 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
 
 #[test]
 fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
-    use culprit_core::telemetry::{MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting};
+    use culprit_core::telemetry::NativeSessionReadWork;
     use culprit_mssql::resources::session_read::{
         NativeReadSettlement, NativeReadWorkIssue,
-        qualification::accounting::{PhaseSessionWork, SessionBinding},
+        qualification::accounting::{MssqlQualificationReadWork, PhaseSessionWork, ReadPhaseAccounting},
     };
-    use culprit_protocol::read_metrics::ReadWorkMetrics;
+    use culprit_protocol::read_metrics::{ReadWorkMetrics, session_work::HoldsSessionWork};
     use culprit_read::{ReadProgress, ReadTaskOutcome};
     use std::time::Duration;
 
@@ -372,11 +374,12 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     let mut base_work = *crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics()
         .native_session_work
         .expect("fixture has settled native_session_work");
-    base_work.as_mssql_mut().unwrap().interval.as_mut().unwrap().context.target = base_fixture.source.target.clone();
+    base_work.session_work_mut().unwrap().interval.as_mut().unwrap().context.target =
+        base_fixture.source.target.clone();
 
     // 1. Disjoint observation window (2019 vs source's 2020 window) must NOT satisfy verify_cost.
     let mut stale_work = base_work.clone();
-    let stale_ctx = &mut stale_work.as_mssql_mut().unwrap().interval.as_mut().unwrap().context;
+    let stale_ctx = &mut stale_work.session_work_mut().unwrap().interval.as_mut().unwrap().context;
     stale_ctx.observed_from = "2019-01-01T12:00:00.000000001Z".into();
     stale_ctx.observed_until = "2019-01-01T12:00:01.000000009Z".into();
     let stale_fixture = build_empty_counter_fixture(stale_work);
@@ -407,12 +410,12 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
         }
         let mut metrics: ReadWorkMetrics<PhaseSessionWork> = recorder.snapshot().unwrap().into();
         metrics.native_session_work =
-            native.map(|work| Box::new(PhaseSessionWork::from(work.as_mssql().unwrap().clone())));
+            native.map(|work| Box::new(PhaseSessionWork::from(work.session_work().unwrap().clone())));
         metrics
     };
     let mut prep_native = base_work.clone();
     {
-        let prep_mssql = prep_native.as_mssql_mut().unwrap();
+        let prep_mssql = prep_native.session_work_mut().unwrap();
         prep_mssql.settlement = NativeReadSettlement::Pending;
         let prep_interval = prep_mssql.interval.as_mut().unwrap();
         prep_interval.initial.query_ordinal = 1;
@@ -422,12 +425,12 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     }
     let mut bad_obs_native = base_work.clone();
     {
-        let obs_mssql = bad_obs_native.as_mssql_mut().unwrap();
+        let obs_mssql = bad_obs_native.session_work_mut().unwrap();
         obs_mssql.issue = Some(NativeReadWorkIssue::SessionChanged);
         obs_mssql.interval.as_mut().unwrap().session.id = "72".into();
     }
     let mut bad_qual_work = base_work.clone();
-    bad_qual_work.as_mssql_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
+    bad_qual_work.session_work_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
         aggregate_budget: culprit_protocol::CollectionBudget::default(),
         preparation: ReadPhaseAccounting {
             queries: 1,
@@ -457,14 +460,14 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     // satisfy verify_cost (`settled(&self.preparation.metrics)` already enforces `work.issue.is_none()`; R46b-L1/R48b-M3).
     let mut bad_prep_native = base_work.clone();
     {
-        let prep_mssql = bad_prep_native.as_mssql_mut().unwrap();
+        let prep_mssql = bad_prep_native.session_work_mut().unwrap();
         prep_mssql.issue = Some(NativeReadWorkIssue::SessionChanged);
         prep_mssql.interval.as_mut().unwrap().session.id = "73".into();
     }
     let mut good_obs_native = base_work.clone();
-    good_obs_native.as_mssql_mut().unwrap().interval.as_mut().unwrap().session.id = "74".into();
+    good_obs_native.session_work_mut().unwrap().interval.as_mut().unwrap().session.id = "74".into();
     let mut bad_prep_qual_work = base_work;
-    bad_prep_qual_work.as_mssql_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
+    bad_prep_qual_work.session_work_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
         aggregate_budget: culprit_protocol::CollectionBudget::default(),
         preparation: ReadPhaseAccounting {
             queries: 1,

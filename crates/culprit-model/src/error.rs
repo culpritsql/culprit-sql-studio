@@ -1,15 +1,22 @@
 mod classification;
+mod ending;
 mod locator;
 mod pressure;
+mod refusal;
+mod refused_answer;
+mod stopped_read;
 
 use crate::i18n::Message;
 pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailure, IoFailure, StorageCode};
-pub use locator::NamedRule;
 #[doc(hidden)]
 pub use locator::RuleLocator;
+pub use locator::{ErrorPlace, NamedRule};
 pub use pressure::PressureReading;
+pub use refusal::{ASKED_AGAIN_AFTER, DeclaredRight, Held, SourceRefusal, SwitchOn};
+pub use refused_answer::{ExpectedValue, FoundValue, RefusedAnswer};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+pub use stopped_read::{ReadInterval, ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +39,7 @@ pub enum ErrorCode {
 }
 
 /// Facts a caller can act on independently of a localized error message or hint.
-#[derive(Serialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
@@ -46,6 +53,12 @@ pub enum ErrorDetail {
     /// The workspace journal was already owned before a native read could start.
     SourceAdmissionBusy,
     SessionActionChanged,
+    /// No saved connection of this name is there for the caller. Whether another one had it before isn't said.
+    ConnectionNotFound,
+    /// The list of saved connections can't be read, whatever name was asked for.
+    ConnectionStoreUnreadable,
+    /// This program was built without the engine that the data belongs to. Nothing is wrong with the data.
+    EngineMissing,
     CollectionStopped(crate::error_detail::CollectionStop),
     Outbox(crate::error_detail::OutboxProblem),
     Delivery(crate::error_detail::DeliveryProblem),
@@ -66,6 +79,13 @@ pub struct ErrorDiagnostic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pressure: Option<PressureReading>,
+    /// Where the read was, when the diagnostic is about one that ended early.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stopped_read: Option<StoppedRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refusal: Option<SourceRefusal>,
 }
 
 impl ErrorDiagnostic {
@@ -74,7 +94,13 @@ impl ErrorDiagnostic {
         self.locator.as_ref().and_then(RuleLocator::code_rule)
     }
 
-    pub fn locator(&self) -> Option<&str> {
+    pub fn locator(&self) -> Option<ErrorPlace<'_>> {
+        self.locator.as_ref().map(ErrorPlace)
+    }
+
+    /// Only a test may ask whether an error comes from one certain place.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn locator_in_test(&self) -> Option<&str> {
         self.locator.as_ref().map(RuleLocator::as_str)
     }
 
@@ -273,8 +299,43 @@ impl Error {
         self
     }
 
+    /// The account of the whole read. An answer that this error already refused stays named.
+    pub fn with_stopped_read(mut self, read: Option<StoppedRead>) -> Self {
+        if let Some(mut read) = read {
+            let known = &mut self.diagnostic.get_or_insert_with(Default::default).stopped_read;
+            read.refused = read.refused.or_else(|| known.take()?.refused);
+            *known = Some(read);
+        }
+        self
+    }
+
+    /// Say which answer of the server ended the read.
+    pub fn with_refused_answer(mut self, answer: RefusedAnswer) -> Self {
+        let read = &mut self.diagnostic.get_or_insert_with(Default::default).stopped_read;
+        read.get_or_insert_with(StoppedRead::ended).refused = Some(answer);
+        self
+    }
+
+    pub fn refused_answer(&self) -> Option<&RefusedAnswer> {
+        self.diagnostic()?.stopped_read.as_ref()?.refused.as_ref()
+    }
+
+    pub fn with_refusal(mut self, refusal: SourceRefusal) -> Self {
+        self.diagnostic.get_or_insert_with(Default::default).refusal = Some(refusal);
+        self
+    }
+
     pub fn diagnostic(&self) -> Option<&ErrorDiagnostic> {
         self.diagnostic.as_deref()
+    }
+
+    /// Whether the server refused because the login lacks a right. Where it had another reason, the detail or the class
+    /// says so.
+    pub fn is_about_a_right(&self) -> bool {
+        let class = self.diagnostic().and_then(|diagnostic| diagnostic.class);
+        self.code == ErrorCode::PermissionDenied
+            && self.detail.is_none()
+            && matches!(class, None | Some(FailureClass::Database { kind: DatabaseFailure::Permission, .. }))
     }
 
     /// Word a native failure from code-owned facts. A driver-supplied code must have a known code shape.
@@ -539,14 +600,36 @@ mod tests {
         let invocation_line = line!() + 1;
         let located = crate::locate_error!(original.clone());
         assert_eq!(
-            located.diagnostic().unwrap().locator(),
+            located.diagnostic().unwrap().locator_in_test(),
             Some(format!("{}:{invocation_line}", module_path!()).as_str())
         );
         let named = crate::locate_error!(located, "snapshot.selection.shape")
             .with_class(FailureClass::Io { kind: IoFailure::Corrupt, code: None });
-        assert_eq!(named.diagnostic().unwrap().locator(), Some("snapshot.selection.shape"));
+        assert_eq!(named.diagnostic().unwrap().locator_in_test(), Some("snapshot.selection.shape"));
         assert_eq!(CollectionStop::from_error(&named), CollectionStop::InvalidPage);
         assert_eq!(serde_json::to_value(named).unwrap(), serde_json::to_value(original).unwrap());
+    }
+
+    #[test]
+    fn the_account_of_a_read_keeps_the_answer_that_was_refused_first() {
+        let column = |name: &str| RefusedAnswer::column(name, ExpectedValue::Text, FoundValue::Null);
+        let account = |refused| StoppedRead { step: Some(ReadStep::Page), refused, ..StoppedRead::ended() };
+        let error = CollectionStop::InvalidPage.error();
+        assert_eq!(error.refused_answer(), None);
+        let refused = error.clone().with_refused_answer(column("first"));
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage);
+        assert_eq!(refused.refused_answer(), Some(&column("first")));
+        let known = |error: Error| error.diagnostic().unwrap().stopped_read.clone().unwrap();
+        assert_eq!(known(refused.clone()), StoppedRead { refused: Some(column("first")), ..StoppedRead::ended() });
+        for (given, kept) in [(None, "first"), (Some(column("second")), "second")] {
+            let read = known(refused.clone().with_stopped_read(Some(account(given))));
+            assert_eq!(read, account(Some(column(kept))));
+        }
+        assert_eq!(refused.clone().with_stopped_read(None).refused_answer(), Some(&column("first")));
+        assert_eq!(known(error.with_stopped_read(Some(account(None)))), account(None));
+        // Naming another answer keeps what is known about the read.
+        let named = refused.with_stopped_read(Some(account(None))).with_refused_answer(column("last"));
+        assert_eq!(known(named), account(Some(column("last"))));
     }
 
     #[test]

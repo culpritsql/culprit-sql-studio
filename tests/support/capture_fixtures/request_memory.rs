@@ -294,13 +294,7 @@ pub fn scalar_grant_pressure_evidence() -> (CollectionDescription, Vec<Telemetry
             grant.request.as_mut().unwrap().database = Some(source.target.database().unwrap().database.clone());
             if grant.state == ExecutionGrantState::Waiting {
                 let request = grant.request.as_mut().unwrap();
-                request.statement_identity = Some(
-                    NativeIdentity::new(native.context.identity.sql_handle.trim_start_matches("0x"))
-                        .qualified("native_object", "sys.dm_exec_requests.sql_handle")
-                        .qualified("database_id", native.context.database_id.to_string())
-                        .qualified("statement_start_offset", native.context.identity.statement_start_bytes.to_string())
-                        .qualified("statement_end_offset", native.context.identity.statement_end_bytes.to_string()),
-                );
+                request.statement_identity = native.context.native_statement();
                 request.query_hash =
                     native.context.query_hash.as_deref().map(|value| value.trim_start_matches("0x").to_owned());
                 request.statement = native.statement.payload.clone();

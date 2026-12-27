@@ -1,8 +1,5 @@
 //! One native-shaped Settings corpus for projection/recovery/SDK/CLI; fixture facts are not native qualification.
-use super::{
-    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    mssql_pool_settings_membership,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 pub use culprit_core::telemetry::fixture::cases::PoolSettingsCase;
 use culprit_model::{ErrorCode, MeasurementScope};
 use culprit_model::{
@@ -12,7 +9,7 @@ use culprit_model::{
 };
 use culprit_mssql::resources::pool::settings::{
     MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
-    MssqlPoolSettingsPoint, mssql_pool_setting_unit,
+    MssqlPoolSettingsPoint, mssql_pool_setting_unit, recorded_membership,
 };
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionTarget, SourcePartition};
@@ -144,7 +141,7 @@ pub fn assert_pool_settings_capture(
     assert_eq!(capture.source(), source);
     assert_eq!(capture.records().iter().map(|row| row.row().record.clone()).collect::<Vec<_>>(), rows);
     assert!(capture.is_read_complete());
-    let membership = mssql_pool_settings_membership(capture.source()).unwrap().unwrap();
+    let membership = recorded_membership(capture.source()).unwrap().unwrap();
     assert_eq!(membership.member_observed_at, "2026-11-01T00:00:00Z");
     assert_eq!(
         membership.point.as_ref().map(|point| point.observed_at.as_str()),

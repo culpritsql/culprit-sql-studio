@@ -95,20 +95,23 @@ async fn warehouse_queries_complete_responses_and_projection_proofs_share_one_ac
     let used = calibration.completed_metrics().clone();
     assert!(used.queries > 1 && used.response_bytes >= 1024 && used.proof_bytes > 0);
     assert!(used.proof_bytes > captured.metrics().proof_bytes, "the action also pays authenticated metadata reads");
+    calibration.read(&fixture.request.range_id, &fixture.request.families).await.unwrap();
+    let twice = calibration.completed_metrics().clone();
+    assert!(twice.proof_bytes < used.proof_bytes * 2, "one action opens the manifest of a range only once");
     let largest_row = u64::from(fixture.largest_row_response_bytes);
     assert!(largest_row > 0);
     let original_history = fixture.objects.snapshot();
     for limit in ["queries", "responses", "proofs"] {
         let mut budget = fixture.request.budget;
         match limit {
-            "queries" => budget.max_queries = used.queries * 2 - 1,
+            "queries" => budget.max_queries = twice.queries - 1,
             "responses" => {
                 // Every first-read prefix plus a required row fits. Charging the actual response leaves less
                 // than the largest authenticated row bound, so the next read cannot receive a fresh allowance.
                 budget.max_bytes = used.response_bytes.checked_add(largest_row).unwrap() - 1;
                 budget.page_bytes = u64::from(budget.page_bytes).min(budget.max_bytes).try_into().unwrap();
             }
-            "proofs" => budget.max_proof_bytes = used.proof_bytes * 2 - 1,
+            "proofs" => budget.max_proof_bytes = twice.proof_bytes - 1,
             _ => unreachable!(),
         }
         let cancellation = CancellationToken::new();
@@ -195,6 +198,9 @@ async fn idle_time_exhausts_the_original_deadline_before_any_new_recovery_or_war
 #[tokio::test(start_paused = true)]
 async fn later_recovery_work_gets_only_the_unspent_absolute_time_and_drops_its_owner_on_timeout() {
     let fixture = Fixture::new().await;
+    // An answer opens the root and a range only once, so the later read is about a range that it hasn't opened.
+    let (source, rows) = crate::capture_fixtures::window::case(7, Some("window-original-epoch"));
+    let later = fixture.append_capture(source, rows, 100_001).await.manifest().range_id.clone();
     let cancellation = CancellationToken::new();
     let mut session = fixture
         .service
@@ -205,9 +211,10 @@ async fn later_recovery_work_gets_only_the_unspent_absolute_time_and_drops_its_o
     fixture.objects.stall.store(true, Ordering::SeqCst);
     let started = Instant::now();
     let before = io_counts(&fixture);
-    let error = session.read(&fixture.request.range_id, &fixture.request.families).await.unwrap_err();
+    let error = session.read(&later, &[EvidenceFamily::QueryRuntime]).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
-    assert_eq!(Instant::now() - started, Duration::from_millis(20), "read two cannot restart the caller's deadline");
+    // 80 of the 100 ms are over, and the last tenth belongs to the answer.
+    assert_eq!(Instant::now() - started, Duration::from_millis(10), "read two cannot restart the caller's deadline");
     assert!(io_counts(&fixture).0 > before.0, "the test must start the owned recovery operation");
     assert_eq!(fixture.objects.active.load(Ordering::SeqCst), 0);
     fixture.objects.stall.store(false, Ordering::SeqCst);
@@ -282,7 +289,12 @@ async fn exact_original_reference_binding_keeps_native_position_and_rejects_chan
         if scope {
             changed.source_scope_id = culprit_model::plan::digest(b"another original scope");
         } else {
-            changed.manifest_sha256 = culprit_model::plan::digest(b"another original manifest");
+            changed.manifest_sha256 = culprit_model::plan::digest(b"another original manifest").into();
+            assert_eq!(
+                changed.key().unwrap(),
+                reference.capture_ref().key().unwrap(),
+                "only the content was exchanged"
+            );
         }
         let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
         let error = session.read_reference(&changed, &fixture.request.families).await.unwrap_err();
@@ -363,7 +375,7 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
     let next = fixture.append_capture(source, rows, 100_001).await;
     let next_reference = culprit_protocol::DiagnosticCaptureRef {
         capture: next.manifest().capture.clone(),
-        manifest_sha256: next.manifest().capture_manifest_sha256.clone(),
+        manifest_sha256: next.manifest().capture_manifest_sha256.clone().into(),
         source_scope_id: next.manifest().source.captured_range().unwrap().scope_id,
     };
     fixture.objects.remove_range_index(&fixture.request.range_id);
@@ -373,8 +385,8 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
         session.lookup_metadata_reference(&original).await.unwrap(),
         crate::evidence::EvidenceMetadataLookup::NotCommitted
     ));
-    let paid_missing = session.completed_metrics().proof_bytes;
-    assert!(paid_missing > 0, "the current root/index lookup bytes are charged even without a warehouse query");
+    let missing = session.completed_metrics().clone();
+    assert!(missing.root.is_some() && missing.proof_bytes == 0, "only the current root says that it isn't there");
     assert_eq!(io_counts(&fixture).1, before.1);
     let crate::evidence::EvidenceMetadataLookup::Available(metadata) =
         session.lookup_metadata_reference(&next_reference).await.unwrap()
@@ -382,18 +394,20 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
         panic!("this actual original is committed")
     };
     assert_eq!(metadata.capture(), &next_reference.capture);
-    assert!(session.completed_metrics().proof_bytes > paid_missing);
+    let proof_bytes = session.completed_metrics().proof_bytes;
+    assert!(proof_bytes > 0);
     assert_eq!(session.completed_metrics().queries, 1);
     let mut limited = fixture
         .service
-        .session(EvidenceReadBudget { max_proof_bytes: paid_missing - 1, ..fixture.request.budget }, &token)
+        .session(EvidenceReadBudget { max_proof_bytes: proof_bytes - 1, ..fixture.request.budget }, &token)
         .unwrap();
+    assert!(limited.lookup_metadata_reference(&original).await.is_ok());
     assert_eq!(
-        limited.lookup_metadata_reference(&original).await.unwrap_err().detail,
+        limited.lookup_metadata_reference(&next_reference).await.unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::Capacity))
     );
     let stopped = io_counts(&fixture);
-    assert!(limited.lookup_metadata_reference(&next_reference).await.is_err());
+    assert!(limited.lookup_metadata_reference(&original).await.is_err());
     assert_eq!(
         io_counts(&fixture),
         stopped,
@@ -408,7 +422,7 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
 }
 
 #[tokio::test]
-async fn missing_unvalidated_root_corrupt_manifest_and_denied_publication_never_become_soft_original_absence() {
+async fn missing_unvalidated_root_corrupt_manifest_and_denied_publication_never_become_original_absence() {
     for failure in ["root", "manifest", "permission"] {
         let fixture = Fixture::new().await;
         let token = CancellationToken::new();
@@ -425,14 +439,18 @@ async fn missing_unvalidated_root_corrupt_manifest_and_denied_publication_never_
             _ => unreachable!(),
         }
         let mut session = fixture.service.session(fixture.request.budget, &token).unwrap();
-        let error = session.lookup_metadata_reference(&reference).await.unwrap_err();
+        let found = session.lookup_metadata_reference(&reference).await;
+        if failure == "manifest" {
+            // Something is there, and it isn't what the reference means. Whoever asked can go on with the others.
+            assert!(matches!(found, Ok(crate::evidence::EvidenceMetadataLookup::Damaged)));
+            assert!(session.completed_metrics().proof_bytes > 0);
+            continue;
+        }
+        let error = found.unwrap_err();
         if failure == "permission" {
             assert_eq!(error.code, culprit_model::error::ErrorCode::PermissionDenied);
         } else {
-            assert!(matches!(
-                error.detail,
-                Some(ErrorDetail::Delivery(DeliveryProblem::NotReady | DeliveryProblem::Integrity))
-            ));
+            assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)));
         }
         assert_poisoned(&mut session, &fixture).await;
     }

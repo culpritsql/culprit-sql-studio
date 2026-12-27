@@ -1,5 +1,5 @@
-//! Native workload-retention budget tests. Composed population-snapshot retention runs in
-//! `culprit-workspace::registry::mssql::scan::populations`.
+//! Native workload-retention budget tests. Composed population-snapshot retention runs in `scan::populations` of
+//! `culprit-mssql-host`.
 use super::*;
 use culprit_protocol::CollectionStop;
 

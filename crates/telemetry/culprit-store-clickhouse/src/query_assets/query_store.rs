@@ -1,7 +1,10 @@
 //! Every read of a Query Store interval publishes all of its counters again. These views count one read per interval,
 //! by the rule of `original_projection::window::revisions`, and say what they left out.
 use super::{literal, split};
-use crate::{catalog::SchemaCatalog, eligibility};
+use crate::{
+    catalog::SchemaCatalog,
+    eligibility::{self, Published},
+};
 use culprit_evidence::analytical::query_helpers::{QueryExample, QueryHelperBinding, render_friendly_query};
 use culprit_model::Result;
 use culprit_protocol::TelemetryStream;
@@ -19,19 +22,25 @@ pub(super) fn commands(catalog: &SchemaCatalog, binding: &QueryHelperBinding, hi
     let resource =
         format!("(SELECT if(count()=1,any(ResourceId),'') FROM {n}Matches(resource={{resource:String}},asof={ASOF}))");
     let bounds = format!("{WINDOW_FROM}>={history} AND {WINDOW_FROM}<{WINDOW_UNTIL} AND {WINDOW_UNTIL}<={ASOF}");
+    let archive = format!("ContractId={contract} AND RecoveryStoreId={store} AND ResourceId={resource}");
     let reads = format!(
-        "ContractId={contract} AND RecoveryStoreId={store} AND ResourceId={resource} AND {bounds} AND RangeKind='native-interval' AND JSONExtractString(SourceDescription,'observation','kind')='query-history'"
+        "{bounds} AND RangeKind='native-interval' AND JSONExtractString(SourceDescription,'observation','kind')='query-history'"
     );
     let (runtime, waits) = (catalog.get(TelemetryStream::QueryRuntime)?, catalog.get(TelemetryStream::QueryWaits)?);
-    let batches = |schema, view: &str| {
-        eligibility::complete_batches(schema, &format!("{n}{view}"), &format!("{n}QueryStoreReads({args})"))
-    };
+    let read = Published::by_view(format!("{n}QueryStoreReads({args})"));
+    let batches = |schema, view: &str| eligibility::complete_batches(schema, &format!("{n}{view}"), &read);
     let text = render_friendly_query(
         include_str!("../sql/query_store.sql"),
         &[
             (
                 "$PUBLISHED_READS",
-                eligibility::published_where(catalog, &format!("{n}QueryStorePublished"), &reads, WINDOW_FROM),
+                eligibility::published_where(
+                    catalog,
+                    &format!("{n}QueryStorePublished"),
+                    &archive,
+                    &reads,
+                    WINDOW_FROM,
+                ),
             ),
             ("$RUNTIME_BATCHES", batches(runtime, "QueryStoreRuntimeBatches")),
             ("$WAIT_BATCHES", batches(waits, "QueryStoreWaitBatches")),

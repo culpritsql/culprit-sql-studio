@@ -1,6 +1,7 @@
 use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use crate::catalog::reads::indexes;
+use crate::catalog::sql::CatalogWindow;
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -20,8 +21,8 @@ impl CatalogRecipe for Indexes {
             reader.engine(),
         ))
     }
-    fn query(&self, (layout, _): &Self::Layout) -> String {
-        indexes::window_sql(layout, crate::catalog::sql::CatalogWindow::Seek)
+    fn query(&self, (layout, _): &Self::Layout, window: CatalogWindow) -> String {
+        indexes::window_sql(layout, window)
     }
     fn decode(&self, row: &NativeRow, (layout, engine): &Self::Layout) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::Index(Box::new(indexes::decode_in(row, layout, engine.grammar())?.snapshot)))

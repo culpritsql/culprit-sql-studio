@@ -1,13 +1,11 @@
 //! Close the protocol's query fragments over the installed runtime payload and source envelope.
 use super::{CollectionDescription, TelemetryRecord};
+use crate::engines::remote_reads::RemoteReadStatistics;
 use culprit_model::{Error, Result, error_detail::CollectionStop, locate_error};
-use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 use culprit_protocol::captured_snapshot::history::{HistoryScope, HistorySource, QueryHistoryFragment};
 
-pub type CapturedQueryHistoryRead = culprit_protocol::captured_snapshot::history::CapturedQueryHistoryRead<
-    CollectionDescription,
-    PageServerReadStatistics,
->;
+pub type CapturedQueryHistoryRead =
+    culprit_protocol::captured_snapshot::history::CapturedQueryHistoryRead<CollectionDescription, RemoteReadStatistics>;
 
 impl HistorySource for CollectionDescription {
     fn history_scope(&self) -> Option<HistoryScope<'_>> {
@@ -21,7 +19,7 @@ impl From<&super::RuntimeMeasurement> for TelemetryRecord {
     }
 }
 
-impl TryFrom<TelemetryRecord> for QueryHistoryFragment<PageServerReadStatistics> {
+impl TryFrom<TelemetryRecord> for QueryHistoryFragment<RemoteReadStatistics> {
     type Error = Error;
 
     fn try_from(record: TelemetryRecord) -> Result<Self> {
@@ -33,8 +31,8 @@ impl TryFrom<TelemetryRecord> for QueryHistoryFragment<PageServerReadStatistics>
     }
 }
 
-impl From<&QueryHistoryFragment<PageServerReadStatistics>> for TelemetryRecord {
-    fn from(fragment: &QueryHistoryFragment<PageServerReadStatistics>) -> Self {
+impl From<&QueryHistoryFragment<RemoteReadStatistics>> for TelemetryRecord {
+    fn from(fragment: &QueryHistoryFragment<RemoteReadStatistics>) -> Self {
         match fragment {
             QueryHistoryFragment::Runtime(row) => Self::QueryRuntime(row.as_ref().clone()),
             QueryHistoryFragment::Waits(row) => Self::QueryWaits(row.as_ref().clone()),

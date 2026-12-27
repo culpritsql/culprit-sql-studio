@@ -3,17 +3,39 @@ use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind,
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
 use crate::capture_fixtures::tuning::TuningCase;
+use culprit_core::{
+    collected_resource_analysis::CollectedResourceAnalysis, evidence::EvidenceCapture, facts::EngineFact,
+};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
+use culprit_mssql::workload_advice::tuning::report;
+use culprit_mssql_portable::reports::tuning::TuningReport;
 use culprit_workspace::collected_resources;
+
+use crate::capture_fixtures::own_reports;
+
+fn replayed(capture: &EvidenceCapture) -> CollectedResourceAnalysis<TuningReport> {
+    let CollectedResourceAnalysis { context, report } = own_reports::tuning::replayed(capture);
+    CollectedResourceAnalysis { context, report: own_reports::tuning::only(&report).clone() }
+}
+
+/// What SQL Server makes of these rows without a capture around them.
+fn explained(rows: &[&TuningObservation], sources: &[SourceOutcome]) -> culprit_model::Result<TuningReport> {
+    let evidence = rows.iter().map(|row| match row.own_fact() {
+        EngineFact::Mssql(fact) => Some((row.source.as_str(), fact.tuning_evidence()?)),
+        _ => None,
+    });
+    report::explain(evidence, sources)
+}
 
 #[tokio::test]
 async fn authenticated_tuning_points_reuse_the_pure_view_without_inventing_query_or_management_authority() {
     for (_, source, records) in crate::capture_fixtures::tuning::tuning_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
-        let analysis = collected_resources::tuning(&capture).unwrap();
+        let analysis = replayed(&capture);
         assert_eq!(analysis.context.records.len(), records.len());
         let rows = capture
             .records()
@@ -23,7 +45,7 @@ async fn authenticated_tuning_points_reuse_the_pure_view_without_inventing_query
                 _ => panic!("tuning record"),
             })
             .collect::<Vec<_>>();
-        let pure = culprit_core::analysis::tuning::explain(&rows, &analysis.report.sources).unwrap();
+        let pure = explained(&rows, &analysis.report.sources).unwrap();
         assert_eq!(serde_json::to_value(&pure).unwrap(), serde_json::to_value(&analysis.report).unwrap());
         assert_eq!(analysis.report.entries.len(), records.len());
         assert!(analysis.context.read_gaps.is_empty());
@@ -40,12 +62,12 @@ async fn forced_plans_and_recommendations_cannot_trade_declared_views_with_ident
     let (source, mut records) = crate::capture_fixtures::tuning::tuning_scope_evidence();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
-    let baseline = collected_resources::tuning(&capture).unwrap();
+    let baseline = replayed(&capture);
     let [TelemetryRecord::Tuning(forced), TelemetryRecord::Tuning(recommendation), ..] = records.as_mut_slice() else {
         panic!("both native tuning views")
     };
-    assert_eq!(forced.source, culprit_core::source_id::FORCED_PLANS);
-    assert_eq!(recommendation.source, culprit_core::source_id::TUNING_RECOMMENDATIONS);
+    assert_eq!(forced.source, culprit_mssql::read_sources::query_store::FORCED_PLANS.id);
+    assert_eq!(recommendation.source, culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id);
     std::mem::swap(&mut forced.source, &mut recommendation.source);
     let admitted = records[..2]
         .iter()
@@ -58,7 +80,7 @@ async fn forced_plans_and_recommendations_cannot_trade_declared_views_with_ident
             row
         })
         .collect::<Vec<_>>();
-    let explained = culprit_core::analysis::tuning::explain(&rows, &baseline.report.sources).is_ok();
+    let explained = explained(&rows, &baseline.report.sources).is_ok();
     assert_eq!((admitted, explained), (0, false));
 }
 
@@ -68,7 +90,7 @@ async fn missing_warehouse_rows_do_not_erase_native_failure_or_scope_context() {
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_row(TelemetryStream::TuningObservations);
     let capture = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
-    let analysis = collected_resources::tuning(&capture).unwrap();
+    let analysis = replayed(&capture);
     assert_eq!(analysis.report.entries.len(), 3);
     assert!(!analysis.context.read_gaps.is_empty());
     assert!(analysis.report.sources.iter().all(|source| source.state == SourceState::Partial));
@@ -84,13 +106,13 @@ async fn large_tuning_bodies_require_explicit_bounded_recovery_and_never_become_
     let preview = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
     assert!(!preview.is_read_complete());
     assert_eq!(fixture.recovery_object_reads(), before);
-    let partial = collected_resources::tuning(&preview).unwrap();
+    let partial = replayed(&preview);
     assert_eq!(partial.report.entries.len(), records.len() - 1);
     let full = fixture
         .read_families_with_recovery(&[EvidenceFamily::TuningObservations], RecoveryPayloadBudget::default())
         .await;
     crate::capture_fixtures::tuning::assert_tuning_capture(&full, &source, &records);
-    let complete = collected_resources::tuning(&full).unwrap();
+    let complete = replayed(&full);
     assert_eq!(complete.report.entries.len(), records.len());
     assert_eq!(full.metrics().recovery_objects, 1);
     assert_eq!(fixture.recovery_object_reads(), before + 1);
@@ -102,17 +124,17 @@ async fn wrong_dataset_family_or_shared_subject_cannot_be_reinterpreted_as_tunin
     let (source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::Complete);
     let fixture = Fixture::new(source, records).await;
     let right = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
-    assert!(!collected_resources::tuning(&right).unwrap().report.entries.is_empty());
+    assert!(!replayed(&right).report.entries.is_empty());
     let wrong = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert_eq!(
-        collected_resources::tuning(&wrong).unwrap_err().detail,
+        own_reports::tuning::explain(&wrong).unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
     );
     let (source, records) = crate::capture_fixtures::object_definitions::object_definition_evidence_cases().remove(0);
     let fixture = Fixture::new(source, records).await;
     let wrong = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
     assert_eq!(
-        collected_resources::tuning(&wrong).unwrap_err().detail,
+        own_reports::tuning::explain(&wrong).unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
     );
     let (mut source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::Complete);
@@ -120,7 +142,7 @@ async fn wrong_dataset_family_or_shared_subject_cannot_be_reinterpreted_as_tunin
     source.target = shared.target;
     let wrong = Fixture::read_for_foreign_owner_refusal(source, records, EvidenceFamily::TuningObservations).await;
     assert_eq!(
-        collected_resources::tuning(&wrong).unwrap_err().detail,
+        own_reports::tuning::explain(&wrong).unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
     );
 }
@@ -136,9 +158,10 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
         .read_families_with_recovery(&[EvidenceFamily::TuningObservations], RecoveryPayloadBudget::default())
         .await;
     crate::capture_fixtures::tuning::assert_tuning_capture(&capture, &source, &records);
-    let tuning = collected_resources::tuning(&capture).unwrap();
-    assert!(tuning.report.limitations.contains(&culprit_model::message!("view.tuning.limit.execution")));
-    assert!(tuning.report.limitations.contains(&culprit_model::message!("view.tuning.limit.management")));
+    let tuning = replayed(&capture);
+    let says = |limit| tuning.report.limitations.iter().any(|text| text.source() == Some(&limit));
+    assert!(says(culprit_model::message!("view.tuning.limit.execution")));
+    assert!(says(culprit_model::message!("view.tuning.limit.management")));
     let original_forcing = records
         .iter()
         .find_map(|record| match record {
@@ -189,7 +212,7 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
     let expected_plan = serde_json::to_value(&plan).unwrap();
     fixture.unpublish();
     plans.unpublish();
-    assert_eq!(serde_json::to_value(collected_resources::tuning(&capture).unwrap()).unwrap(), expected_tuning);
+    assert_eq!(serde_json::to_value(replayed(&capture)).unwrap(), expected_tuning);
     assert_eq!(
         serde_json::to_value(
             collected_resources::cached_plans_in(&plan_capture, crate::fixture_admission::fixture_roster()).unwrap()
@@ -215,7 +238,7 @@ async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner()
     let (source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::LocalForcedPlan);
     let fixture = Fixture::new(source, records).await;
     let right = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
-    assert!(!collected_resources::tuning(&right).unwrap().report.entries.is_empty());
+    assert!(!replayed(&right).report.entries.is_empty());
     for wrong in ["foreign-engine", "node", "unknown-epoch"] {
         let (mut source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::LocalForcedPlan);
         if wrong == "foreign-engine" {
@@ -245,9 +268,12 @@ async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner()
         } else {
             Fixture::new(source, records).await.read_families(&[family]).await
         };
+        // Another engine's capture is no broken one. It is only not what this report is about.
+        let problem =
+            if wrong == "foreign-engine" { DeliveryProblem::UnsupportedSchema } else { DeliveryProblem::Integrity };
         assert_eq!(
-            collected_resources::tuning(&capture).unwrap_err().detail,
-            Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            own_reports::tuning::explain(&capture).unwrap_err().detail,
+            Some(ErrorDetail::Delivery(problem)),
             "{wrong}",
         );
     }

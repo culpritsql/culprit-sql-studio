@@ -16,10 +16,15 @@ import type { FindingPlanChange } from "./FindingPlanChange";
 import type { FindingPlanRecommendation } from "./FindingPlanRecommendation";
 import type { FindingRole } from "./FindingRole";
 import type { FindingRuntimeVariation } from "./FindingRuntimeVariation";
+import type { FindingStatement } from "./FindingStatement";
 import type { FixActionKind } from "./FixActionKind";
 import type { IndexAdviceRole } from "./IndexAdviceRole";
 import type { NothingToCheck } from "./NothingToCheck";
+import type { OriginalRow } from "./OriginalRow";
+import type { Outlook } from "./Outlook";
 import type { PlanBaseline } from "./PlanBaseline";
+import type { SampledHour } from "./SampledHour";
+import type { Sha256Digest } from "./Sha256Digest";
 import type { StatementEvidence } from "./StatementEvidence";
 import type { WorkloadDependency } from "./WorkloadDependency";
 
@@ -47,7 +52,24 @@ catalog_refs?: Array<CatalogObjectRef>, histogram_columns: Array<string>, index_
 /**
  * The graph group selected by the check, independent of public ID spelling and display names.
  */
-deadlock_group?: DeadlockGroup, lock_wait: FindingLockWait | null, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
+deadlock_group?: DeadlockGroup, 
+/**
+ * The incidents that tell one by one of what the finding says came back, the newest first. Only the newest ones have
+ * room.
+ */
+incidents?: Array<Sha256Digest>, lock_wait: FindingLockWait | null, 
+/**
+ * The whole statement that the finding is about, as its source recorded it.
+ */
+recorded_statement?: FindingStatement, 
+/**
+ * The hour that the finding is about, if only samples say how long the statement was active.
+ */
+sampled_hour?: SampledHour, 
+/**
+ * Set only when the finding is an early warning.
+ */
+outlook?: Outlook, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
 /**
  * Recorded performance variation selects an investigation; it does not establish parameter sensitivity.
  */
@@ -111,4 +133,8 @@ plan_baseline?: PlanBaseline,
 /**
  * Typed diagnostic rule identifier when a check emits sub-rules (such as `sql-lint:<rule>`).
  */
-rule_id?: string, };
+rule_id?: string, 
+/**
+ * The row of the engine's own read that the check judged.
+ */
+original_row?: OriginalRow, };

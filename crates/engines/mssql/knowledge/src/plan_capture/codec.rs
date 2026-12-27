@@ -3,11 +3,10 @@ use super::stored::{Definition, StoredStatement};
 use crate::plan_cache::definitions::scope::OriginalDefinitions;
 use culprit_model::{
     Result,
-    error::ErrorDetail,
-    error_detail::DeliveryProblem,
     plan::{ParsedPlan, PlanRegistration, PlanWire},
 };
 use culprit_mssql_portable::plan::{self, ExtendedEventsBatch, MssqlPlanFacts};
+use culprit_protocol::own_cached_statements::CachedStatement as _;
 pub use plan::{MssqlPlan, is_empty, statement_types};
 
 pub struct RetainedActualPlan {
@@ -82,26 +81,10 @@ pub fn runtime_input_pair<'a>(
     a: (&'a culprit_model::plan::PortablePlan, Option<&'a MssqlPlanFacts>),
     b: (&'a culprit_model::plan::PortablePlan, Option<&'a MssqlPlanFacts>),
 ) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {
-    use culprit_plans::plan_compare::{NativeRuntimeInputPair, NativeRuntimeInputRelation};
-    let relation = match plan::runtime_input_relation(a, b) {
-        plan::NativeRuntimeInputRelation::Same => NativeRuntimeInputRelation::Same,
-        plan::NativeRuntimeInputRelation::Different => NativeRuntimeInputRelation::Different,
-        plan::NativeRuntimeInputRelation::Unavailable => NativeRuntimeInputRelation::Unavailable,
-    };
-    NativeRuntimeInputPair::from_native(a.0, b.0, relation)
+    culprit_plans::plan_compare::NativeRuntimeInputPair::new(&plan::RUNTIME_INPUTS, a, b)
 }
 
 impl StoredStatement<'_> {
-    /// Preserve a malformed or ambiguous native plan as an unavailable view.
-    /// Contradictory original proofs invalidate the read, even if XML parsing succeeded.
-    pub fn parse_for_report(&self) -> Result<Option<MssqlPlan>> {
-        match self.parse() {
-            Ok(plan) => Ok(Some(plan)),
-            Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)) => Err(error),
-            Err(_) => Ok(None),
-        }
-    }
-
     pub fn parse(&self) -> Result<MssqlPlan> {
         let (context, statement) = self.statement();
         let (_, payload) = self.plan();

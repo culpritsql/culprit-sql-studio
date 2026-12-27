@@ -1,4 +1,5 @@
 //! Which earlier request a waiting task may be shown with.
+use super::{Lookup, PageActivity};
 use crate::{
     activity::MssqlActivityPoint,
     request_work::page_waits::{MssqlPageTaskWait, NativePageWait},
@@ -7,8 +8,14 @@ use crate::{
         page_waits::writer,
     },
 };
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
-use culprit_protocol::NativeReadContext;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{
+    NativeReadContext,
+    activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
+};
 
 /// A parallel task of session 42 waits for a page, beside the request as an earlier read recorded it.
 fn waiting() -> (NativePageWait, MssqlActivityPoint, NativeReadContext) {
@@ -61,4 +68,47 @@ fn a_task_is_shown_with_the_sql_of_its_own_statement_only() {
     let mut coordinator = page.clone();
     coordinator.task_wait = None;
     assert_eq!(recorded(&coordinator, row, &context), None);
+}
+
+/// A request can wait for a page while SQL Server names none of its statements. What it ran is known all the same.
+#[test]
+fn a_recorded_wait_without_a_statement_keeps_the_batch_or_the_procedure() {
+    let (page, row, context) = waiting();
+    let batch = "UPDATE dbo.orders SET total = 8765 WHERE id = 1";
+    let code = |content| {
+        Some(RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("02AB")),
+            content,
+            phase: CodePhase::Compiling,
+        })
+    };
+    let procedure = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
+    let whole = CodeContent::Batch { text: DefinitionPayload::from_redacted_text(batch.into()) };
+    let source = ActivitySource::read(&context, &context.observed_from, 1);
+    for content in [whole, procedure.clone()] {
+        let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        let row = MssqlActivityPoint {
+            statement_identity: None,
+            statement: missing.clone(),
+            code: code(content),
+            ..row.clone()
+        };
+        let rows = [row.clone()];
+        let receipts = receipts(&source, &rows);
+        let frame = frame(&source, &rows, &receipts, true);
+        let lookup = Lookup::Focused { waiter: &row.key, resource: Some(&page.resource) };
+        let activity = PageActivity { frame: &frame, lookup, grammar: culprit_mssql_portable::PROFILE.grammar };
+        let incident = activity.recorded_incident().unwrap();
+        assert_eq!(incident.sql, missing);
+        match incident.code.unwrap().content {
+            CodeContent::Batch { text: DefinitionPayload::Available { text, .. } } => {
+                assert!(text.contains("dbo.orders") && !text.contains("8765"), "{text}");
+            }
+            content => assert_eq!(content, procedure),
+        }
+        let mut waiting = page.clone();
+        (waiting.request.statement_identity, waiting.request.code) = (None, row.code.clone());
+        let (recorded, receipt) = waiting.recorded_task_request(&frame).unwrap();
+        assert!(activity.recorded_request(recorded, receipt).code.is_some());
+    }
 }

@@ -4,10 +4,11 @@ use crate::PostgresCheck;
 use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
 use std::sync::LazyLock;
 
+use culprit_check_kit::counter_period::CounterPeriod;
 use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words, WorstCases,
-    severity_score as base_score, workload_finding::number,
+    settings, severity_score as base_score, workload_finding::number,
 };
 use culprit_model::catalog::{ForeignKey, IndexStat, TableStat};
 use culprit_model::finding::{Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
@@ -17,6 +18,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         PostgresCheck::HotUpdates,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::IndexCatalog, Requirement::Tables(TableMeasure::HotUpdates)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.hot_updates.info.title"),
@@ -43,7 +45,10 @@ impl Diagnosis for HotUpdatesDiagnosis {
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let fields = scan.base().fields();
         let enforced: Vec<_> = enforced_foreign_keys(&fields.foreign_keys, &fields.constraints).collect();
-        Ok(cold_updates_from(&fields.tables, &fields.indexes, &enforced).into_iter().map(evidence).collect())
+        Ok(cold_updates_from(&fields.tables, &fields.indexes, &enforced, fields.taken_at.as_str())
+            .into_iter()
+            .map(evidence)
+            .collect())
     }
 
     fn verdict(&self, case: &ColdUpdates<'_>) -> Verdict {
@@ -76,7 +81,7 @@ pub struct ColdUpdates<'s> {
     severity: Severity,
     /// Without a rate high enough to grade, the caveat on how long the counts have run: `Some(None)` when that isn't
     /// known.
-    counted_for: Option<Option<f64>>,
+    counted_for: Option<Option<CounterPeriod>>,
     /// Leaving room on the page is the fix (the pages are full, or the cause isn't known and fillfactor is 100).
     room: bool,
 }
@@ -85,6 +90,7 @@ fn cold_updates_from<'s>(
     tables: &'s [TableStat],
     catalog: &[IndexStat],
     foreign_keys: &[&ForeignKey],
+    taken_at: &str,
 ) -> Vec<ColdUpdates<'s>> {
     let mut cases: Vec<ColdUpdates<'_>> = tables
         .iter()
@@ -110,10 +116,10 @@ fn cold_updates_from<'s>(
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            // The counts run from the database's last statistics reset, which PostgreSQL 15+ leaves empty until the first
-            // one: then their age is unknown (the counters outlive restarts), and so is any rate. A one-time backfill
-            // keeps the share low long after it ran, so only a measured rate raises it.
-            let per_day = culprit_check_kit::settings::counter_rate_per_day(s.counter_hours, cold);
+            // Without the start of the counts there is no rate. A one-time backfill keeps the share low long after it
+            // ran, so only a measured rate raises it.
+            let period = t.counted_from.as_ref().and_then(|from| CounterPeriod::since(from, taken_at));
+            let per_day = settings::counter_rate_per_day(settings::table_counter_hours(t, taken_at), cold);
             let medium_threshold =
                 if !referencing.is_empty() { COLD_UPDATES_MEDIUM_PER_DAY / 10.0 } else { COLD_UPDATES_MEDIUM_PER_DAY };
             ColdUpdates {
@@ -130,7 +136,7 @@ fn cold_updates_from<'s>(
                     Some(rate) if rate >= medium_threshold => Severity::Medium,
                     _ => Severity::Low,
                 },
-                counted_for: per_day.is_none_or(|d| d < medium_threshold).then_some(s.counter_hours),
+                counted_for: per_day.is_none_or(|d| d < medium_threshold).then_some(period),
                 room: moved.is_none_or(|m| m >= 0.5) && fillfactor >= 100.0,
             }
         })
@@ -219,9 +225,11 @@ fn words(cold: &ColdUpdates<'_>) -> Words {
     }
     words.summary = summary.join(" ");
     match cold.counted_for {
-        Some(Some(hours)) => words
-            .caveats
-            .push(t!("check.hot_updates.caveat.counted_for", span = culprit_model::span::span_words(hours))),
+        Some(Some(period)) => words.caveats.push(t!(
+            "check.hot_updates.caveat.counted_for",
+            span = culprit_model::span::span_words(period.days.unwrap_or_default() * 24.0),
+            since = period.since_words()
+        )),
         Some(None) => words.caveats.push(t!("check.hot_updates.caveat.unknown_start")),
         None => {}
     }
@@ -254,16 +262,19 @@ fn words(cold: &ColdUpdates<'_>) -> Words {
 mod tests {
     use super::*;
     use crate::catalog_scan::{project_index, project_table};
-    use culprit_model::catalog::TableStorage;
+    use culprit_check_kit::test_support::counted_for;
+    use culprit_model::{CounterStart, catalog::TableStorage};
     use culprit_protocol::text_query::Row;
     use std::collections::BTreeMap;
+
+    const TAKEN_AT: &str = "2026-10-11T12:00:00Z";
 
     fn orders() -> TableStat {
         let properties =
             BTreeMap::from([("schema_name".into(), "public".into()), ("table_name".into(), "orders".into())]);
         let mut table = project_table(&properties, |counter| (counter == "n_tup_upd").then_some(200_000.0));
-        table.storage =
-            Some(TableStorage { hot_updates: Some(20_000.0), counter_hours: Some(24.0), ..TableStorage::default() });
+        table.storage = Some(TableStorage { hot_updates: Some(20_000.0), ..TableStorage::default() });
+        table.counted_from = counted_for(24.0, TAKEN_AT, CounterStart::StatisticsReset);
         table
     }
 
@@ -273,7 +284,7 @@ mod tests {
             ("table_name".into(), Some(table.into())),
             ("index_name".into(), Some("by_id".into())),
             ("key_columns".into(), Some("id".into())),
-            ("usable".into(), Some("t".into())),
+            ("native_valid".into(), Some("t".into())),
             ("indisready".into(), Some("t".into())),
         ]);
         project_index(&row)
@@ -283,9 +294,9 @@ mod tests {
     fn only_indexes_on_the_exact_catalog_table_establish_non_hot_cost() {
         let tables = [orders()];
         let mut catalog = vec![index("public", "Orders"), index("Public", "orders")];
-        assert!(cold_updates_from(&tables, &catalog, &[]).is_empty());
+        assert!(cold_updates_from(&tables, &catalog, &[], TAKEN_AT).is_empty());
         catalog.push(index("public", "orders"));
-        let cases = cold_updates_from(&tables, &catalog, &[]);
+        let cases = cold_updates_from(&tables, &catalog, &[], TAKEN_AT);
         assert_eq!(cases.len(), 1);
         assert_eq!(cases[0].indexes, 1);
     }
@@ -306,12 +317,14 @@ mod tests {
         };
         let other_table = reference("public", "Orders");
         let other_schema = reference("Public", "orders");
-        let unrelated = cold_updates_from(&tables, &catalog, &[&other_table, &other_schema]);
+        let unrelated = cold_updates_from(&tables, &catalog, &[&other_table, &other_schema], TAKEN_AT);
         assert_eq!(unrelated[0].referencing, 0);
         assert_eq!(unrelated[0].severity, Severity::Low);
+        assert!(matches!(unrelated[0].counted_for, Some(Some(_))));
         let parent = reference("public", "orders");
-        let related = cold_updates_from(&tables, &catalog, &[&other_table, &parent, &other_schema]);
+        let related = cold_updates_from(&tables, &catalog, &[&other_table, &parent, &other_schema], TAKEN_AT);
         assert_eq!(related[0].referencing, 1);
         assert_eq!(related[0].severity, Severity::Medium);
+        assert!(related[0].counted_for.is_none());
     }
 }

@@ -1,8 +1,9 @@
 //! A bounded search of native per-backend views; no row proves neither absence nor completion.
 use super::{analyze, cluster, index, vacuum};
+use crate::family::rights::ALL_STATS;
 use crate::maintenance_progress::PostgresMaintenanceProgressObservation;
 use crate::reads::native;
-use culprit_model::{ActivityKey, ErrorCode, Result};
+use culprit_model::{ActivityKey, ErrorCode, Result, SourceFailure};
 use culprit_protocol::text_query::{QueryRead, Row};
 
 pub(super) use crate::request_work::acquisition::MAINTENANCE_SOURCE as SOURCE;
@@ -10,7 +11,7 @@ pub(super) use crate::request_work::acquisition::MAINTENANCE_SOURCE as SOURCE;
 pub struct Read {
     pub source: &'static str,
     pub observation: Option<PostgresMaintenanceProgressObservation>,
-    pub unavailable: Option<ErrorCode>,
+    pub unavailable: Option<SourceFailure>,
 }
 
 #[derive(Clone, Copy)]
@@ -75,7 +76,7 @@ pub(in crate::reads) fn statements(database: &str, actor: &ActivityKey, version:
 }
 
 pub async fn read<R: QueryRead>(reader: &mut R, database_oid: &str, actor: &ActivityKey, version: u32) -> Result<Read> {
-    let mut unavailable = None;
+    let mut unavailable: Option<SourceFailure> = None;
     for view in View::answering(version) {
         let query = view.sql(database_oid, actor, version)?;
         match reader
@@ -93,8 +94,8 @@ pub async fn read<R: QueryRead>(reader: &mut R, database_oid: &str, actor: &Acti
                 }
             }
             Err(error) if super::reader::optional(&error) => {
-                if unavailable != Some(ErrorCode::PermissionDenied) {
-                    unavailable = Some(error.code);
+                if unavailable.as_ref().map(SourceFailure::code) != Some(ErrorCode::PermissionDenied) {
+                    unavailable = Some(SourceFailure::of(&error, ALL_STATS));
                 }
             }
             Err(error) => return Err(error),

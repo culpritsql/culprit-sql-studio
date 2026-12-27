@@ -17,6 +17,12 @@ export function genericPlanContextKey(engine: Engine): string {
   return DEFAULT_ENGINES[engine]?.evidence_presentation.generic_plan_context ?? "";
 }
 
+/** The engine's own words for what a measured run shows, or none where its plans don't measure it. */
+export function measuredRunWords(engine: Engine): { spill: string | null; reads: string | null } {
+  const words = DEFAULT_ENGINES[engine]?.evidence_presentation;
+  return { spill: words?.spill_hint ?? null, reads: words?.reads_hint ?? null };
+}
+
 export function serverName(engine: Engine, product?: string | null): string {
   const spec = DEFAULT_ENGINES[engine];
   if (!spec) return engine;
@@ -207,6 +213,8 @@ export type ActualFacts = {
   triggers: { name: string; relation: string | null; ms: number; calls: number | null }[];
   elapsedMs: number | null;
   cpuMs: number | null;
+  /** The part of `cpuMs` spent in scalar functions. */
+  udfCpuMs: number | null;
   logicalReads: number | null;
   physicalReads: number | null;
   rows: number | null;
@@ -235,6 +243,7 @@ export function actualFacts(plan: ViewerPlan): ActualFacts | null {
     triggers: actual.triggers.map((tr) => ({ name: tr.name, relation: tr.relation, ms: tr.time_ms, calls: tr.calls })),
     elapsedMs: actual.elapsed_ms,
     cpuMs: actual.cpu_ms,
+    udfCpuMs: actual.udf_cpu_ms ?? null,
     logicalReads: actual.logical_reads,
     physicalReads: actual.physical_reads,
     rows: actual.rows,

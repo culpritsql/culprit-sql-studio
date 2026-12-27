@@ -2,7 +2,7 @@ import { Clock, Cpu, Database, Gauge, HardDrive, Scale, TriangleAlert, Users } f
 import type { ReactNode } from "react";
 import { useViewer } from "./host.js";
 import type { Translate } from "./messages.js";
-import { actualFacts, estRowsForRuns } from "./plan.js";
+import { actualFacts, estRowsForRuns, measuredRunWords, planEngineName } from "./plan.js";
 import type { ViewerPlan } from "./viewer-plan.js";
 
 function where(t: Translate, node: { op: string; object: string | null }): string {
@@ -29,8 +29,9 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
   const { count, dataSize, duration, percent, rowCount, t, tx, when } = useViewer();
   const f = actualFacts(plan);
   if (!f) return null;
+  const words = measuredRunWords(plan.engine);
   const memory = f.grantedKb != null && f.grantedKb > 0 && f.usedKb != null ? { granted: f.grantedKb, used: f.usedKb } : null;
-  const callouts: { key: string; tone: "hot" | "warn" | "info"; icon: ReactNode; text: ReactNode; node?: number; title: string }[] = [];
+  const callouts: { key: string; tone: "hot" | "warn" | "info"; icon: ReactNode; text: ReactNode; node?: number; title?: string }[] = [];
   if (f.slowest && f.slowest.share >= 0.2) {
     callouts.push({
       key: "slowest",
@@ -77,7 +78,7 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
       tone: "warn",
       icon: <HardDrive size={13} />,
       text: f.spillPages > 0 ? t("ui.actual_summary.spill_pages", { n: f.spillPages, pages: count(f.spillPages) }) : t("ui.actual_summary.spill"),
-      title: t("ui.actual_summary.spill_hint"),
+      title: words.spill ? t(words.spill) : undefined,
     });
   }
   return (
@@ -99,25 +100,28 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
               title={f.workers ? t("ui.actual_summary.across_workers", { workers: String(f.workers) }) : undefined}
             />
           )}
+          {f.udfCpuMs != null && f.udfCpuMs > 0 && (
+            <Stat icon={null} value={duration(f.udfCpuMs)} label={t("ui.actual_summary.udf_cpu")} title={t("ui.actual_summary.udf_cpu_hint")} />
+          )}
           {f.logicalReads != null && (
             <Stat
               icon={<Database size={12} />}
               value={count(f.logicalReads)}
               label={f.physicalReads ? t("ui.actual_summary.reads_from_disk", { disk: count(f.physicalReads) }) : t("ui.actual_summary.reads")}
-              title={t("ui.actual_summary.reads_hint")}
+              title={words.reads ? t(words.reads) : undefined}
             />
           )}
           {f.rows != null && <Stat icon={null} value={count(f.rows)} label={t("ui.actual_summary.rows", { n: f.rows })} />}
           {f.workers != null && f.workers > 1 && <Stat icon={<Users size={12} />} value={String(f.workers)} label={t("ui.actual_summary.workers", { n: f.workers })} />}
         </span>
-        {f.lastRunAt && (
-          <span className="as-when" title={when(f.lastRunAt.endsWith("Z") ? f.lastRunAt : `${f.lastRunAt}Z`).full}>
-            {when(f.lastRunAt.endsWith("Z") ? f.lastRunAt : `${f.lastRunAt}Z`).short}
-          </span>
-        )}
       </div>
+      {f.lastRunAt && (
+        <p className="as-note" title={when(f.lastRunAt).full}>
+          {t("ui.actual_summary.last_run_at", { at: when(f.lastRunAt).short })}
+        </p>
+      )}
       {memory && (
-        <div className="as-memory" title={t("ui.actual_summary.memory_hint")}>
+        <div className="as-memory" title={t("ui.actual_summary.memory_hint", { engine: planEngineName(plan) })}>
           <span className="as-label">{t("ui.actual_summary.memory")}</span>
           <span className="as-bar" aria-hidden>
             <span style={{ width: `${Math.min(100, (memory.used / memory.granted) * 100)}%` }} />
@@ -149,7 +153,7 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
       )}
       {!f.timed && (
         <div className="as-note">
-          <TriangleAlert size={12} /> {f.lastRunAt ? t("ui.actual_summary.untimed_past") : t("ui.actual_summary.untimed_run")}
+          <TriangleAlert size={12} /> {f.lastRunAt ? t("ui.actual_summary.untimed_past", { engine: planEngineName(plan) }) : t("ui.actual_summary.untimed_run")}
         </div>
       )}
       {callouts.length > 0 && (

@@ -362,10 +362,7 @@ pub fn table_at_publication(
     let indexes: Vec<Value> = published_rows(&s.indexes, &shown.indexes, |i| mine(&i.schema, &i.table))?
         .into_iter()
         .map(|(i, printed)| -> Result<Value> {
-            let configuration =
-                culprit_core::analysis::index_configuration::explain_index(s, i)?.as_ref().map(|config| {
-                    culprit_workspace::presentation::waits::wire::index_configuration::value_with(config, policy)
-                });
+            let configuration = culprit_workspace::presentation::catalog::index_configuration(s, i, policy)?;
             let used_by = usage.get(i.name.as_str()).map(Vec::as_slice).unwrap_or_default();
             let mut row = records::index(printed)?;
             row["persisted_configuration"] = json!(configuration);
@@ -410,9 +407,8 @@ pub fn table_at_publication(
     if let Some(enrollment) = native_catalog.as_ref().and_then(|catalog| catalog.change_data_capture(t)) {
         out["change_data_capture"] = enrollment;
     }
-    if let Some(configuration) = culprit_core::analysis::index_configuration::explain_heap(s, t)? {
-        out["heap_configuration"] =
-            culprit_workspace::presentation::waits::wire::index_configuration::value_with(&configuration, policy);
+    if let Some(configuration) = culprit_workspace::presentation::catalog::heap_configuration(s, t, policy)? {
+        out["heap_configuration"] = configuration;
     }
     if let Some(temporal) = culprit_workspace::presentation::catalog::table_temporal(s, t, policy)? {
         out["temporal_configuration"] = temporal;

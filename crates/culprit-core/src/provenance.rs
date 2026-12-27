@@ -30,8 +30,8 @@ impl Snapshot {
                 references.push(reference);
             }
         };
-        let owner = crate::engines::native_spec_for_id(&engine).history();
-        owner.baseline_references(self).into_iter().for_each(&mut record);
+        let own = crate::engines::place::engine_of(&engine).map(|engine| engine.baselines(self));
+        own.into_iter().flatten().for_each(&mut record);
         if let Some(b) = &self.evictions_before {
             let reference =
                 BaselineReference::new(BaselinePurpose::Evictions, &b.reference.taken_at, Some(&b.reference));

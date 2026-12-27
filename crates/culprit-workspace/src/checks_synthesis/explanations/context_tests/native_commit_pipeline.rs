@@ -4,8 +4,7 @@
 //! charging server-wide WAL counters to a selected query.
 
 use super::*;
-use crate::registry::postgres::PostgresBinding;
-use crate::{TelemetryProvider, TelemetryRequest};
+use crate::{Provider, TelemetryRequest};
 use culprit_core::evidence::NativeProjection;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
@@ -36,7 +35,7 @@ use serde_json::json;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-struct Factory(PostgresBinding);
+struct Factory(Box<dyn Provider>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -48,7 +47,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.telemetry_source(TelemetryRequest::Ordinary(request))
+        self.0.as_telemetry().unwrap().telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 
@@ -58,12 +57,12 @@ async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work
     let mut fixture = Box::pin(CommitPipelineFixture::open()).await;
     let spec = fixture.specification.copy_with_credentials();
     let cancellation = CancellationToken::new();
-    let provider = PostgresBinding::new(&spec).unwrap();
+    let provider = crate::registry::provider(&spec).unwrap();
     let discovery = culprit_protocol::ResourceDiscoveryRequest {
         kind: SharedResourceKind::Instance,
         budget: CollectionBudget::default(),
     };
-    let resources = provider.telemetry_resources(&discovery).await.unwrap();
+    let resources = provider.as_telemetry().unwrap().telemetry_resources(&discovery).await.unwrap();
     assert_eq!(resources.len(), 1);
     let instance = resources[0].identity.clone();
 
@@ -166,9 +165,9 @@ async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work
             "{label}"
         );
         let [inc] = gold.incidents.as_slice() else { panic!("{label}") };
-        assert_eq!(inc.affected_queries.len(), 1, "{label}");
-        assert!(inc.culprit_queries.is_empty() && inc.candidate_queries.is_empty(), "{label}");
-        assert_eq!(inc.attribution_status, DerivedAttributionStatus::Unestablished, "{label}");
+        assert_eq!(inc.with(Role::Affected).len(), 1, "{label}");
+        assert!(inc.others().is_empty(), "{label}");
+        assert_eq!(inc.case.status, DerivedAttributionStatus::Unestablished, "{label}");
         assert!(
             inc.entry.reasons.iter().any(|reason| reason == &t!("view.commit_pipeline.interval.limit.shared")),
             "{label}"
@@ -209,7 +208,7 @@ async fn capture_shared(
 ) -> Box<Captured> {
     let captured = Box::new(
         Box::pin(captures.capture("owned-commit-pipeline", request, cancellation, move |_| {
-            Factory(PostgresBinding::new(spec).unwrap())
+            Factory(crate::registry::provider(spec).unwrap())
         }))
         .await
         .unwrap(),
@@ -262,7 +261,7 @@ async fn evaluate_arm(
     actor.command = None;
     actor.blocking_status = ActivityBlockingStatus::Unknown;
     actor.waiting_on_lock = None;
-    actor.elapsed_ms = Some(culprit_model::Counter::new(65_000));
+    actor.elapsed_ms = Some(culprit_model::Counter::new(365_000));
     actor.session_counters = ActivityCounters::default();
     actor.request_counters = Some(ActivityCounters::default());
     actor.wait = Some(ActivityWait {
@@ -287,6 +286,7 @@ async fn evaluate_arm(
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(probe_source.source.clone(), 1),
         }),
@@ -299,7 +299,7 @@ async fn evaluate_arm(
         orig.source(),
         orig.original(),
         &[DiagnosticActivityRow { reference: &first_ref, observation: obs }],
-        None,
+        Some(&a_second_earlier(orig.source(), orig.original())),
         &ActivityPolicy::default(),
         at,
     )

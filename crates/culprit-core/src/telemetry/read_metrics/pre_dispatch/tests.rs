@@ -1,9 +1,9 @@
-use crate::telemetry::ReadWorkMetrics;
-use crate::telemetry::{MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, ReadPhaseAccounting};
+use crate::telemetry::{NativeSessionReadWork, ReadWorkMetrics};
 use culprit_model::NativeActivityIdentity;
 use culprit_model::plan::digest;
 use culprit_mssql::resources::session_read::{
     MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement, NativeReadWorkIssue,
+    qualification::accounting::{MssqlQualificationReadWork, ReadPhaseAccounting, RecordedSessionWork},
 };
 use culprit_protocol::SourceWorkState;
 use culprit_protocol::{CollectionBudget, CollectionStop};
@@ -31,6 +31,7 @@ fn empty_read_metrics() -> ReadWorkMetrics {
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        measured_loads: Default::default(),
         templates: vec![],
         native_session_work: None,
     }
@@ -65,7 +66,7 @@ fn failed_roster(count: usize) -> ReadWorkMetrics {
     metrics
 }
 fn unavailable_native() -> NativeSessionReadWork {
-    crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+    crate::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
         qualification_work: None,
         settlement: NativeReadSettlement::Quiescent,
         issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),
@@ -151,6 +152,11 @@ fn completed_login_setup_query_and_redirect_are_not_pre_dispatch_failure_proof()
         assert!(metrics.is_valid(), "{stage:?}");
         assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent), "{stage:?}");
     }
+    let mut abandoned = failed_roster(1);
+    let stopped = ReadConnectionOutcome::Stopped { reason: CollectionStop::Cancelled };
+    add_phase(&mut abandoned, ReadConnectionStage::HandshakeAndLogin, stopped);
+    assert!(abandoned.is_valid());
+    assert!(abandoned.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent), "a login is no statement");
     let mut failed_login = failed_roster(1);
     add_phase(&mut failed_login, ReadConnectionStage::HandshakeAndLogin, failure());
     assert!(failed_login.is_valid());
@@ -321,6 +327,7 @@ fn unavailable_native_work_must_not_hide_intervals_qualification_or_another_unkn
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        measured_loads: Default::default(),
         templates: vec![],
         native_session_work: None,
     };

@@ -46,9 +46,10 @@ impl Kind {
     pub fn sql(self) -> String {
         match self {
             Self::Log | Self::TempLog => serial_select(&log::query(self)),
-            Self::Filegroups => serial_select(&files_sql()),
+            Self::Filegroups => files_sql(),
             Self::Temp => serial_select(TEMP_SQL),
-            Self::Sequences => serial_select(SEQUENCES_SQL),
+            // A schema and a table are found by their number. To hash them all would take megabytes of query memory.
+            Self::Sequences => format!("{SEQUENCES_SQL} OPTION(LOOP JOIN,MAXDOP 1)"),
             Self::SuspectPages => suspect_pages::query(),
         }
     }
@@ -101,29 +102,37 @@ fn read_space(rows: &[crate::row::NativeRow], population: StoragePopulation) -> 
     let [row] = rows else { return Err(invalid_data()) };
     Ok(Facts::Spaces(vec![SpaceReading::decode(row, population)?]))
 }
-// One existing catalog dispatch now keeps every visible file independently of the narrower growth population.
+/// Every visible file, and the sums of each filegroup that can take more rows. No statement sorts or hashes, because that would
+/// take query memory: the few files are kept once, and the first file of a filegroup stands for it.
 pub fn files_sql() -> String {
     crate::database_identity::catalog::bind(&format!("DECLARE /* culprit */ @observed_at varchar(40)=CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z';
- WITH files AS(SELECT df.*,fg.name AS filegroup_name,fg.is_read_only AS filegroup_read_only,
- CASE WHEN df.type=0 AND df.state=0 THEN FILEPROPERTY(df.name,'SpaceUsed') END AS used_pages,
- (SELECT CASE WHEN source_database_id IS NULL THEN CAST(0 AS bit) ELSE CAST(1 AS bit) END FROM sys.databases WHERE {catalog_predicate}) AS database_is_snapshot
- FROM sys.database_files df LEFT JOIN sys.filegroups fg ON fg.data_space_id=df.data_space_id)
+ DECLARE @files table(file_id int,name sysname,file_guid uniqueidentifier,type tinyint,type_desc nvarchar(60),state tinyint,state_desc nvarchar(60),
+ data_space_id int,size int,max_size int,growth int,is_percent_growth bit,is_read_only bit,is_sparse bit,filegroup_name sysname NULL,
+ filegroup_read_only bit,used_pages int,adds_up bit);
+ INSERT @files SELECT df.file_id,df.name,df.file_guid,df.type,df.type_desc,df.state,df.state_desc,
+ df.data_space_id,df.size,df.max_size,df.growth,df.is_percent_growth,df.is_read_only,df.is_sparse,fg.name,
+ fg.is_read_only,CASE WHEN df.type=0 AND df.state=0 THEN FILEPROPERTY(df.name,'SpaceUsed') END,
+ CASE WHEN df.type=0 AND df.state=0 AND fg.is_read_only=0 THEN 1 ELSE 0 END
+ FROM sys.database_files df LEFT JOIN sys.filegroups fg ON fg.data_space_id=df.data_space_id OPTION(LOOP JOIN,MAXDOP 1);
+ DECLARE @database_is_snapshot bit;
+ SELECT @database_is_snapshot=CASE WHEN source_database_id IS NULL THEN 0 ELSE 1 END FROM sys.databases WHERE {catalog_predicate} OPTION(MAXDOP 1);
  SELECT /* culprit */ 0 AS row_kind,@observed_at AS observed_at,{current_name} AS database_name,{current_id} AS database_id,
- data_space_id AS native_id,filegroup_name AS name,
- SUM(CONVERT(bigint,size))*CONVERT(bigint,8192) AS total,
- CASE WHEN COUNT(used_pages)=COUNT(*) THEN SUM(CONVERT(bigint,used_pages))*CONVERT(bigint,8192) END AS used,
- MAX(CASE WHEN growth>0 AND(max_size=-1 OR size<max_size) THEN 1 ELSE 0 END) AS can_grow,
- CASE WHEN MAX(CASE WHEN growth>0 AND max_size=-1 THEN 1 ELSE 0 END)=1 THEN NULL ELSE SUM(CONVERT(bigint,CASE WHEN growth=0 OR max_size<size THEN size ELSE max_size END))*CONVERT(bigint,8192) END AS max_bytes,
+ first.data_space_id AS native_id,first.filegroup_name AS name,added.total,added.used,added.can_grow,added.max_bytes,
  CAST(NULL AS varchar(36)) AS file_guid,CAST(NULL AS tinyint) AS file_type,CAST(NULL AS nvarchar(60)) AS file_type_desc,
  CAST(NULL AS tinyint) AS file_state,CAST(NULL AS nvarchar(60)) AS file_state_desc,CAST(NULL AS int) AS data_space_id,
  CAST(NULL AS int) AS size_pages,CAST(NULL AS int) AS max_size_pages,CAST(NULL AS int) AS growth,
  CAST(NULL AS bit) AS is_percent_growth,CAST(NULL AS bit) AS is_read_only,CAST(NULL AS bit) AS filegroup_read_only,
  CAST(NULL AS bit) AS is_sparse,CAST(NULL AS bit) AS database_is_snapshot,CAST(NULL AS int) AS used_pages
- FROM files WHERE type=0 AND state=0 AND filegroup_read_only=0 GROUP BY data_space_id,filegroup_name
+ FROM @files first CROSS APPLY(SELECT SUM(CONVERT(bigint,size))*CONVERT(bigint,8192) AS total,
+ CASE WHEN COUNT(used_pages)=COUNT(*) THEN SUM(CONVERT(bigint,used_pages))*CONVERT(bigint,8192) END AS used,
+ MAX(CASE WHEN growth>0 AND(max_size=-1 OR size<max_size) THEN 1 ELSE 0 END) AS can_grow,
+ CASE WHEN MAX(CASE WHEN growth>0 AND max_size=-1 THEN 1 ELSE 0 END)=1 THEN NULL ELSE SUM(CONVERT(bigint,CASE WHEN growth=0 OR max_size<size THEN size ELSE max_size END))*CONVERT(bigint,8192) END AS max_bytes
+ FROM @files WHERE adds_up=1 AND data_space_id=first.data_space_id) added
+ WHERE first.adds_up=1 AND NOT EXISTS(SELECT 1 FROM @files WHERE adds_up=1 AND data_space_id=first.data_space_id AND file_id<first.file_id)
  UNION ALL
  SELECT 1,@observed_at,{current_name},{current_id},file_id,name,NULL,NULL,NULL,NULL,CONVERT(varchar(36),file_guid),type,type_desc,state,state_desc,
- data_space_id,size,max_size,growth,is_percent_growth,is_read_only,filegroup_read_only,is_sparse,database_is_snapshot,used_pages
- FROM files ORDER BY row_kind,native_id",
+ data_space_id,size,max_size,growth,is_percent_growth,is_read_only,filegroup_read_only,is_sparse,@database_is_snapshot,used_pages
+ FROM @files OPTION(LOOP JOIN,MAXDOP 1)",
         catalog_predicate = crate::database_identity::catalog::predicate(""),
         current_name = crate::database_identity::catalog::CURRENT_DATABASE_NAME,
         current_id = crate::database_identity::catalog::CURRENT_DATABASE_ID,

@@ -1,5 +1,6 @@
 //! Render the typed stage, observed facts and interval evidence without reinterpreting native payloads.
 use super::{CommitPipelineContextBinding, CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS};
+use culprit_check_kit::own_commits::CommitWords;
 use culprit_model::{
     coverage::SourceState,
     format, key,
@@ -33,17 +34,20 @@ pub(super) fn investigation(stage: Option<CommitPipelineStage>) -> ReportText {
 pub enum FactSummary<'a> {
     Counters(&'a [CommitPipelineCounter]),
     FileIo,
-    Allocation,
-    ConfiguredRates,
-    Engine(Option<ReportText>),
+    Engine(Option<CommitWords>),
     Replica(&'a ReportText),
+}
+
+/// What the request waited for.
+pub(super) fn stage_words(stage: CommitPipelineStage) -> Message {
+    Message::catalog(mechanism_key(stage), &[])
 }
 
 pub fn render<Fact>(
     report: &mut CommitPipelineReport<Fact>,
     describe: fn(&Fact) -> (&CommitPipelineOriginal, FactSummary<'_>),
 ) {
-    report.mechanism = report.stage.map(|stage| ReportText::from(Message::catalog(mechanism_key(stage), &[])));
+    report.mechanism = report.stage.map(|stage| ReportText::from(stage_words(stage)));
     report.limitations = vec![
         ReportText::from(message!("view.commit_pipeline.limit.point")),
         ReportText::from(message!("view.commit_pipeline.limit.cause")),
@@ -53,6 +57,9 @@ pub fn render<Fact>(
         ReportText::from(message!("view.commit_pipeline.limit.absence")),
         ReportText::from(message!("view.commit_pipeline.limit.maintenance")),
     ];
+    if matches!(report.stage, Some(CommitPipelineStage::RateGovernance { .. })) {
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.small_writers")));
+    }
     if report.inputs.iter().any(|input| {
         matches!(input.binding, CommitPipelineContextBinding::Unqualified | CommitPipelineContextBinding::Foreign)
     }) {
@@ -73,7 +80,7 @@ pub fn render<Fact>(
     let mut partial = false;
     let mut file_io = false;
     let mut replica = false;
-    let mut configuration = false;
+    let mut own_limitations = Vec::new();
     let mut summaries = Vec::new();
     let mut limited = report.facts_limited;
     for fact in &report.facts {
@@ -96,22 +103,10 @@ pub fn render<Fact>(
                 file_io = true;
                 append(&mut summaries, &mut limited, ReportText::from(message!("view.commit_pipeline.context.file_io")))
             }
-            FactSummary::Allocation => append(
-                &mut summaries,
-                &mut limited,
-                ReportText::from(message!("view.commit_pipeline.context.allocation")),
-            ),
-            FactSummary::ConfiguredRates => {
-                configuration = true;
-                append(
-                    &mut summaries,
-                    &mut limited,
-                    ReportText::from(message!("view.commit_pipeline.context.configuration")),
-                );
-            }
-            FactSummary::Engine(description) => {
-                if let Some(summary) = description {
-                    append(&mut summaries, &mut limited, summary);
+            FactSummary::Engine(words) => {
+                if let Some(words) = words {
+                    append(&mut summaries, &mut limited, words.summary);
+                    own_limitations.extend(words.limitation.filter(|limitation| !own_limitations.contains(limitation)));
                 }
             }
             FactSummary::Replica(explanation) => {
@@ -134,9 +129,7 @@ pub fn render<Fact>(
     if replica {
         report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.replica")));
     }
-    if configuration {
-        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.configuration")));
-    }
+    report.limitations.extend(own_limitations);
     for increase in &report.increases {
         append(
             &mut summaries,

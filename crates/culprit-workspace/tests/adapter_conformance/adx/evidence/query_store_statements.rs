@@ -114,7 +114,6 @@ async fn changed_native_query_incarnation_cannot_borrow_the_original_runtime_rec
         .find(|case| case.name == "matched")
         .unwrap();
     let fixture = fixture(case.runtime.0, case.runtime.1, &[RUNTIME]).await;
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::QueryRuntime).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "NativeReferences").unwrap();
     for (field, value) in [
@@ -126,23 +125,7 @@ async fn changed_native_query_incarnation_cannot_borrow_the_original_runtime_rec
         let mut native: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         native["query"]["native"]["qualifiers"][field] = json!(value);
         rows[0][column] = json!(native.to_string());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[RUNTIME],
-                EvidenceReadBudget { timeout_ms: 1000, ..Default::default() },
-                None,
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{field}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, &[RUNTIME], &rows).await;
     }
 }
 

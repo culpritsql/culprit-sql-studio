@@ -13,12 +13,16 @@ use culprit_model::{FindingFacts, MetricKey, Result, Severity, Unit, t};
 const OFTEN_RUNS: f64 = 1_000_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    CheckDecl::new(SharedCheck::TrialOftenRun, Category::Queries, &[Requirement::Query(QueryMeasure::Work)], || {
-        culprit_check_kit::CheckText {
+    CheckDecl::new(
+        SharedCheck::TrialOftenRun,
+        Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
+        &[Requirement::Query(QueryMeasure::Work)],
+        || culprit_check_kit::CheckText {
             title: t!("check.trial_often_run.info.title"),
             description: t!("check.trial_often_run.info.description"),
-        }
-    })
+        },
+    )
 });
 
 pub struct TrialOftenRunDiagnosis;

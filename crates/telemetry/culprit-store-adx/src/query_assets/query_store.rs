@@ -20,7 +20,9 @@ pub(super) fn commands(catalog: &SchemaCatalog, binding: &QueryHelperBinding) ->
             catalog.get(stream)?,
             &format!("{n}{function}({PARAMETERS})"),
             &format!("{n}QueryStoreReads({ARGS})"),
-            &format!("ContractId == {contract} and CollectedUntil >= window_from and CollectedUntil <= asof"),
+            &format!(
+                "ContractId == {contract} and CollectedUntil >= window_from and CollectedUntil <= asof and RangeId in ({n}QueryStoreSelection({ARGS}) | project RangeId)"
+            ),
         );
         Ok(command.trim_end().into())
     };
@@ -64,6 +66,7 @@ pub(super) fn standalone(catalog: &SchemaCatalog, name: &str, commands: &[String
     let functions =
         commands.iter().chain([&base]).map(|command| Function::parse(command)).collect::<Result<Vec<_>>>()?;
     [
+        ("answer-standalone", "Answers"),
         ("query-store-interval-standalone", "QueryStoreIntervalsDuring"),
         ("query-store-runtime-standalone", "QueryStoreRuntimeDuring"),
         ("query-store-wait-standalone", "QueryStoreWaitsDuring"),

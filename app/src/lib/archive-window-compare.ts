@@ -8,17 +8,25 @@ type WindowGap = WarehouseWindowReport["gaps"][number]["kind"];
 const HIDES_FINDINGS: Readonly<Record<WindowGap, boolean>> = {
   "no-published-originals": true, // nothing was collected, so nothing shows that a finding is gone
   "no-published-analyses": true,
+  "data-without-analysis": true, // the diagnosis is still to come
+  "data-ends-earlier": true,
+  "history-not-arrived": true, // a check of the query history can still find something
   "more-published-analyses": false, // only says that a next page follows
+  "more-cases": false, // the findings of the next pages; the last page has no next one only if all were read
+  "unread-case": false, // names one case; whatever hides a finding has a gap of its own
+  "unread-analyses": true, // what they found hasn't arrived
+  "read-limit-reached": false, // only says why the page ends; what it couldn't prove has a gap of its own
   "publication-discovery": true,
   "original-limit": true,
   "unsupported-original": true,
   "original-unavailable": true,
   "unplaced-native-clock": false, // the analysis was read; one with several inputs never has a single time
-  "raw-without-published-analysis": true, // collected data that nobody analyzed can hold the finding
-  "unanalyzed-intervals": true,
+  "unanalyzed-intervals": true, // collected data that nobody analyzed can hold the finding
   "unavailable-analysis-inputs": true,
   "incomplete-published-analysis": true,
   "not-visible-yet": true,
+  "index-columns-not-read": false, // no finding rests on the list of indexes
+  "damaged-rows": true, // any of them can hold the finding
 };
 
 /** Both windows are read again up to the newer report's cutoff, so neither one knows more than the other. */
@@ -30,18 +38,22 @@ export function windowComparisonRequest(baseline: WarehouseWindowReport, current
 /** The pages read of one window, first to last. */
 type WindowPages = readonly WarehouseWindowReport[];
 
+/** By what each finding is about. Its own ID names the query as one hour does, and the check that spoke for it then. */
 function activeFindings(pages: WindowPages): Map<string, DerivedFinding> {
   const findings = pages.flatMap((page) => page.published).flatMap((analysis) => analysis.findings.map((row) => row.finding));
-  return new Map(findings.filter(({ finding }) => !finding.inactive).map((row) => [row.finding.id, row]));
+  return new Map(findings.filter(({ finding }) => !finding.inactive).map((row) => [row.identity.id, row]));
 }
 
 const readInFull = (pages: WindowPages) =>
   pages.at(-1)?.next === null && !pages.some((page) => page.gaps.some((gap) => HIDES_FINDINGS[gap.kind]));
 
-/** The checks that found more than they list. Such a check can still see a finding it doesn't show. */
+/** The checks that found more than they list or than the analysis could save. Such a check can still see a finding it
+ * doesn't show. */
 const cutShort = (pages: WindowPages) => new Set(pages.flatMap((page) => page.published)
-  .flatMap((analysis) => analysis.context.description.finding_evaluations.checks)
-  .flatMap(({ check, unlisted }) => unlisted > 0 ? [check] : []));
+  .flatMap(({ context: { description } }) => [
+    ...description.finding_evaluations.checks.flatMap(({ check, unlisted }) => unlisted > 0 ? [check] : []),
+    ...Object.keys(description.left_out?.findings ?? {}),
+  ]));
 
 /** Whether a window would show a finding of this check. The backend says which checks had what they need. When an
  * analysis left out how it assessed some of its inputs, nobody can tell. */

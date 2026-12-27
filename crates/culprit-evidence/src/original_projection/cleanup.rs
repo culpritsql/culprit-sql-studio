@@ -1,18 +1,20 @@
 //! A cleanup episode starts at the selected point. A report's other mechanisms
 //! supply context only when the same original proves their native source and key.
 use super::{OriginalProjection, invalid};
-use culprit_model::{Result, cleanup_report::CleanupReport, locate_error, message};
+use culprit_model::{
+    Result, cleanup_report::CleanupReport, derived_diagnosis::DerivedClaimKind, locate_error, message,
+};
 use culprit_protocol::{
     NativeRecordIdentity, RetainedRecord, derived_diagnosis::explanation::IncidentExplanation,
     reports::incident_history_report::IncidentHistoryEvidence,
 };
 use std::collections::HashMap;
 
-pub fn incident<Row: RetainedRecord, Q>(
+pub fn incident<Row: RetainedRecord>(
     original: &OriginalProjection<'_, Row>,
     position: usize,
     report: CleanupReport,
-) -> Result<IncidentExplanation<Q>> {
+) -> Result<IncidentExplanation> {
     let point = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
     let NativeRecordIdentity::Operational { source, key } = point.row().record.native_identity() else {
         return Err(locate_error!(invalid()));
@@ -33,17 +35,14 @@ pub fn incident<Row: RetainedRecord, Q>(
         }
     }
 
-    let mut answer = IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+    let mut answer =
+        IncidentExplanation::words(DerivedClaimKind::Observed, &entry.explanation, &entry.investigation, &entry.verify);
     for sibling in report.entries.iter().filter(|sibling| sibling.reference != entry.reference) {
         let key = (sibling.reference.source.clone(), sibling.reference.observation_key.clone());
         let index =
             positions.remove(&key).filter(|&index| index != position).ok_or_else(|| locate_error!(invalid()))?;
         let reference = original.reference(index)?;
-        answer.merge_followup(IncidentExplanation::words(
-            &sibling.explanation,
-            &sibling.investigation,
-            &sibling.verify,
-        ));
+        answer.append_words(DerivedClaimKind::Observed, &sibling.explanation, &sibling.investigation, &sibling.verify);
         answer.context_evidence.push(IncidentHistoryEvidence {
             label: sibling.title.clone(),
             capture: reference.capture_ref(),

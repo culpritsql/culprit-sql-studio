@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_mssql::operations::change_feed::MssqlChangeFeedObservation;
 use culprit_protocol::TelemetryStream;
 
@@ -77,13 +76,7 @@ pub async fn replicated_history_uses_the_same_native_rows_across_read_members_an
         let column = schema.columns().iter().position(|column| column.name == field).unwrap();
         let mut changed = fixture.rows[0].clone();
         changed[column] = json!(replacement);
-        fixture.replies(vec![vec![changed]]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[EvidenceFamily::ActivityObservations], budget(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::ActivityObservations], &[changed]).await;
     }
 }
 
@@ -200,16 +193,6 @@ pub async fn changed_change_feed_task_or_table_group_cannot_borrow_the_original_
         let altered: MssqlChangeFeedObservation = serde_json::from_value(details.clone()).unwrap();
         assert!(altered.is_valid());
         rows[index][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(rows.into_iter().map(|row| vec![row]).collect());
-        let result = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[EvidenceFamily::OperationalSamples],
-                EvidenceReadBudget { page_rows: 1, ..budget() },
-                Some(fixture.recovery.as_ref()),
-            )
-            .await;
-        assert!(result.is_err(), "{pointer}");
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }

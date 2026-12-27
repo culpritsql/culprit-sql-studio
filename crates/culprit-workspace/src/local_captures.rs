@@ -69,6 +69,9 @@ pub enum LocalCapturedAnalysis {
     Blocking(Box<LocalBlockingAnalysis>),
     SessionCensus(Box<LocalSessionCensus>),
     Replication(Box<LocalReplication>),
+    WaitCounters(Box<LocalWaitCounters>),
+    /// A history that a server keeps itself, in the rows of its own engine.
+    History(Box<LocalOwnHistory>),
     Mssql(MssqlCapturedAnalysis),
 }
 impl LocalCapturedAnalysis {
@@ -84,6 +87,8 @@ impl LocalCapturedAnalysis {
             Self::Blocking(_) => LocalCaptureAnalysisKind::Blocking,
             Self::SessionCensus(_) => LocalCaptureAnalysisKind::SessionCensus,
             Self::Replication(_) => LocalCaptureAnalysisKind::Replication,
+            Self::WaitCounters(_) => LocalCaptureAnalysisKind::WaitCounters,
+            Self::History(history) => LocalCaptureAnalysisKind::Engine(history.report().kind()),
         }
     }
 
@@ -107,6 +112,8 @@ impl LocalCapturedAnalysis {
             }
             Self::SessionCensus(census) => Ok(census.original.source.target.engine()),
             Self::Replication(replication) => Ok(replication.source.target.engine()),
+            Self::WaitCounters(counters) => Ok(counters.engine.clone()),
+            Self::History(history) => Ok(history.read().description.target.engine()),
         }
     }
 
@@ -289,8 +296,7 @@ pub(crate) struct CaptureReadAuthority {
 pub fn capture_scope_denied(error: &culprit_model::error::Error) -> bool {
     error.detail
         == Some(culprit_model::error::ErrorDetail::Outbox(culprit_model::error_detail::OutboxProblem::MissingCapture))
-        || error.diagnostic().and_then(|diagnostic| diagnostic.locator())
-            == Some("workspace.local_capture.route_denied")
+        || crate::store::is_connection_not_found(error)
 }
 
 pub(crate) fn denied_capture_scope(name: &str) -> culprit_model::error::Error {
@@ -337,8 +343,8 @@ impl LocalPageServerReads {
     }
 }
 
-mod managed_instance_resources;
-pub use managed_instance_resources::LocalManagedInstanceResources;
+mod own_history;
+pub use own_history::LocalOwnHistory;
 
 /// Exact original wait history, independent of later live database/member/interval metadata.
 #[derive(Debug)]

@@ -13,7 +13,6 @@ pub mod fixture;
 pub mod sql;
 
 pub const MAX_NATIVE_FILES: usize = 10_000;
-const MAX_DISPLAY_FILES: usize = 24;
 const BYTES_PER_FILE_PAGE: u64 = 8192;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
@@ -146,37 +145,33 @@ fn file_bytes(pages: i64) -> Result<culprit_model::Counter> {
     let pages = crate::row::narrow::<u64>(crate::row::narrow::<i32>(pages)?)?;
     pages.checked_mul(BYTES_PER_FILE_PAGE).map(culprit_model::Counter::new).ok_or_else(invalid_data)
 }
+/// The files that were used, as a scan keeps them.
 pub fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
+    rows.iter().filter_map(used_file).collect()
+}
+
+/// `None` for a file that nothing was read from or written to.
+pub fn used_file(row: &FileIoCounters) -> Option<FileIo> {
     let number = |value: Counter| value.get() as f64;
-    let mut files: Vec<_> = rows
-        .iter()
-        .filter(|row| row.reads.get() != 0 || row.writes.get() != 0)
-        .map(|row| FileIo {
-            context: row.context.clone(),
-            name: row.native_name.clone().unwrap_or_else(|| row.file_id.clone()),
-            kind: row.kind,
-            database: row.database.clone(),
-            reads: number(row.reads),
-            read_ms: row.read_ms.map(number),
-            queued_read_ms: row.queued_read_ms,
-            read_bytes: row.read_bytes.map(number),
-            writes: number(row.writes),
-            write_ms: row.write_ms.map(number),
-            queued_write_ms: row.queued_write_ms,
-            write_bytes: row.write_bytes.map(number),
-            logical_size: row.logical_size.clone(),
-            maximum_size: row.maximum_size.clone(),
-            scope: Some(row.scope),
-            stats_reset: None,
-            write_operation: None,
-        })
-        .collect();
-    let stall = |file: &FileIo| file.read_ms.unwrap_or_default() + file.write_ms.unwrap_or_default();
-    files.sort_by(|a, b| {
-        stall(b).total_cmp(&stall(a)).then_with(|| a.database.cmp(&b.database)).then_with(|| a.name.cmp(&b.name))
-    });
-    files.truncate(MAX_DISPLAY_FILES);
-    files
+    (row.reads.get() != 0 || row.writes.get() != 0).then(|| FileIo {
+        context: row.context.clone(),
+        name: row.native_name.clone().unwrap_or_else(|| row.file_id.clone()),
+        kind: row.kind,
+        database: row.database.clone(),
+        reads: number(row.reads),
+        read_ms: row.read_ms.map(number),
+        queued_read_ms: row.queued_read_ms,
+        read_bytes: row.read_bytes.map(number),
+        writes: number(row.writes),
+        write_ms: row.write_ms.map(number),
+        queued_write_ms: row.queued_write_ms,
+        write_bytes: row.write_bytes.map(number),
+        logical_size: row.logical_size.clone(),
+        maximum_size: row.maximum_size.clone(),
+        scope: Some(row.scope),
+        stats_reset: None,
+        write_operation: None,
+    })
 }
 
 #[cfg(test)]

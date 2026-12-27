@@ -74,6 +74,7 @@ impl PlanPolicy {
             include,
             filter: None,
             online: crate::dialect::Online::Unknown,
+            parts: &[],
         })
     }
 
@@ -95,10 +96,6 @@ impl PlanPolicy {
 
     pub fn plan_omits_filter_predicates(self) -> bool {
         self.plan.plan_omits_filter_predicates
-    }
-
-    pub fn supports_memory_grant_feedback(self) -> bool {
-        self.plan.supports_memory_grant_feedback
     }
 
     pub fn preserve_subplan_references(self) -> bool {

@@ -9,6 +9,7 @@ fn export_engine_declarations() {
     crate::replication::slot::PostgresSlotLoss::export(&config).unwrap();
     crate::diagnostic_incident::PostgresDiagnosticIncident::export(&config).unwrap();
     crate::incident_history::PostgresIncidentFamily::export(&config).unwrap();
+    crate::own_conditions::PostgresOriginalCondition::export(&config).unwrap();
     crate::facts::PostgresFact::<(), (), (), (), (), ()>::export(&config).unwrap();
     crate::timescale::HypertableStorage::export(&config).unwrap();
     crate::timescale::HypertableChunk::export(&config).unwrap();
@@ -24,6 +25,7 @@ fn export_engine_declarations() {
     PostgresSettingsAcquisitionGap::export(&config).unwrap();
     PostgresSettingsAdviceLimit::export(&config).unwrap();
     crate::transaction_metadata::TransactionMetadataAnswer::export(&config).unwrap();
+    crate::transaction_metadata::PostgresAnswer::export(&config).unwrap();
     crate::transaction_metadata::continuation::TransactionMetadataContinuation::<()>::export(&config).unwrap();
     crate::transaction_metadata::prerequisite::PostgresPrerequisite::<()>::export(&config).unwrap();
     crate::transaction_metadata::report::TransactionMetadataReport::export(&config).unwrap();
@@ -37,6 +39,8 @@ fn export_engine_declarations() {
     crate::transaction_metadata::PostgresSlruKind::export(&config).unwrap();
     crate::transaction_metadata::PostgresTransactionMetadata::<()>::export(&config).unwrap();
     crate::transaction_metadata::PostgresSubtransactionCache::<()>::export(&config).unwrap();
+    crate::timescale::jobs::recorded::TimescaleRunIdentity::export(&config).unwrap();
+    crate::timescale::jobs::recorded::TimescaleRunDiagnostics::export(&config).unwrap();
     crate::timescale::jobs::recorded::TimescaleHistoryIdentity::export(&config).unwrap();
     crate::timescale::jobs::recorded::TimescaleErrorIdentity::export(&config).unwrap();
     crate::timescale::jobs::recorded::TimescaleExecutionDiagnostics::export(&config).unwrap();

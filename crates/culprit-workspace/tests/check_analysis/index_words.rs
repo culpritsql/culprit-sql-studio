@@ -17,14 +17,14 @@ fn snapshot(name: &str) -> Snapshot {
 fn ten_days(mut s: Snapshot) -> Snapshot {
     s.server.started_at = Some("2026-10-01T12:00:00Z".into());
     s.taken_at = "2026-10-11T12:00:00Z".into();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     crate::check_analysis::counter_age::digests_counted_since_the_start(&mut s);
     s
 }
 
 /// Counters ten hours old: rates, none of them said a day, and no absence.
 fn ten_hours(mut s: Snapshot) -> Snapshot {
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(10.0);
+    culprit_core::dated_counters::counted_for(&mut s, 10.0);
     s
 }
 
@@ -343,7 +343,7 @@ fn an_index_that_one_server_never_read() {
         "unused-index:public.customers",
         r#"unused-index:public.customers · Low · Low · OptionalImprovement
 title: customers_region_idx on customers had no reads on this server
-summary: No query has read customers_region_idx on this server in the 10 days since the server last restarted, while public.customers was written 5.1K times. It still has to be updated on every insert, and on updates that touch its columns, and it takes 1.3 MB of storage and buffer memory. If you have replicas, check them too before you drop it.
+summary: No query has read customers_region_idx on this server in the 10 days since its statistics were last reset, while public.customers was written 5.1K times. It still has to be updated on every insert, and on updates that touch its columns, and it takes 1.3 MB of storage and buffer memory. If you have replicas, check them too before you drop it.
 impact: 1.3 MB unused
 metric: Size: 1400832
 metric: Writes to the table: 5100
@@ -403,6 +403,17 @@ verify: Re-scan: orders_note_ccnew is no longer listed as an invalid index on pu
 caveat: Definition, to recreate if needed:
 CREATE INDEX orders_note_ccnew ON public.orders USING btree (note);"#,
     );
+    // Whether somebody builds it by now is asked first. That is added to the fix of every check when all are settled.
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
+    let owner = roster.require(&s.server.engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(s.clone(), &[], &roster, owner).unwrap();
+    let invalid = "unused-index:invalid:public.orders.orders_note_ccnew";
+    let found = report.findings.iter().find(|found| found.id == invalid).expect("the invalid index");
+    let [look, again] = &found.verify[..] else { panic!("{:#?}", found.verify) };
+    assert!(
+        look.starts_with("On Oct 11, 12:00 UTC, nobody was building orders_note_ccnew. Run this just before the drop")
+    );
+    assert!(again.starts_with("Re-scan: "), "{again}");
 }
 
 // Two unread indexes on a table nothing wrote to, and an invalid index writes still maintain.
@@ -465,7 +476,7 @@ fn unused_index_of_a_table_whose_writes_are_unknown() {
         "unused-index:public.customers",
         r#"unused-index:public.customers · Low · Medium · OptionalImprovement
 title: customers_region_idx on customers is never read
-summary: No query has read customers_region_idx in the 10 days since the server last restarted. It still has to be updated on every insert, and on updates that touch its columns, and it takes 1.3 MB of storage and buffer memory.
+summary: No query has read customers_region_idx in the 10 days since its statistics were last reset. It still has to be updated on every insert, and on updates that touch its columns, and it takes 1.3 MB of storage and buffer memory.
 impact: 1.3 MB unused
 metric: Size: 1400832
 metric: Counting for: 10
@@ -684,11 +695,12 @@ verify: Write latency on orders drops; the reads that used the hidden indexes st
 
 // scan-heavy --------------------------------------------------------------------------------------------------------
 
-/// The PostgreSQL demo's events table, read in full `full` times (1,000 times its rows read in all).
+/// The PostgreSQL demo's events table with a million rows, read in full `full` times (1,000 times its rows read in all).
 fn events_read_in_full(s: &mut Snapshot, full: f64) {
     let t = table(s, "events");
+    t.rows = Some(1_000_000.0);
     t.seq_scans = Some(full);
-    t.seq_rows_read = Some(1000.0 * t.rows.unwrap());
+    t.seq_rows_read = Some(1000.0 * 1_000_000.0);
 }
 
 /// A statement on events like the demo's, with `text`; its plan scans events when `scans`, and it has none otherwise.
@@ -727,14 +739,14 @@ fn a_table_read_in_full_by_statements_outside_the_workload() {
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Low · Low · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. The captured statements that name it reach it through an index, so the full reads come from statements outside the top of the workload.
-impact: 30.0M rows scanned/day
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. The captured statements that name it reach it through an index, so the full reads come from statements outside the top of the workload.
+impact: 100.0M rows scanned/day
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Find the statements that read it in full (they aren't among the heaviest this scan captured), explain them (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
     );
@@ -745,14 +757,14 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Low · Low · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. None of the captured statements names it, so the scans come from statements outside the top of the workload.
-impact: 30.0M rows scanned/day
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. None of the captured statements names it, so the scans come from statements outside the top of the workload.
+impact: 100.0M rows scanned/day
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Find the statements that read it in full (they aren't among the heaviest this scan captured), explain them (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads in this scan).
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
     );
@@ -770,14 +782,14 @@ fn a_table_read_in_full_by_plans() {
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Low · Medium · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs.
-impact: 30.0M rows scanned/day
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs.
+impact: 100.0M rows scanned/day
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there its time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
@@ -793,14 +805,14 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Medium · Medium · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 2 of the captured statements read it in full (their plans scan it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs. A read from events (query all-events) reads it in full too, on purpose: it has no WHERE clause, so no index on a filter changes that.
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. 2 of the captured statements read it in full (their plans scan it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs. A read from events (query all-events) reads it in full too, on purpose: it has no WHERE clause, so no index on a filter changes that.
 impact: 16% of database time
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the queries still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there their time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
@@ -812,14 +824,14 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Medium · Medium · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 2 of the captured statements read it in full (their plans scan it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs. 2 statements with no WHERE clause (queries all-events and all-events-2) read it in full too, on purpose: no index on a filter changes that.
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. 2 of the captured statements read it in full (their plans scan it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs. 2 statements with no WHERE clause (queries all-events and all-events-2) read it in full too, on purpose: no index on a filter changes that.
 impact: 16% of database time
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the queries still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there their time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
@@ -831,14 +843,14 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Medium · Medium · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 2 of the captured statements read it in full (their plans scan it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs. 2 statements with no WHERE clause (queries all-events and all-events-2) read it in full too, on purpose: no index on a filter changes that.
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. 2 of the captured statements read it in full (their plans scan it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs. 2 statements with no WHERE clause (queries all-events and all-events-2) read it in full too, on purpose: no index on a filter changes that.
 impact: 16% of database time
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: Re-scan after the workload has run: their time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
@@ -857,14 +869,14 @@ fn a_table_read_in_full_without_plans() {
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Low · Low · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 1 of the captured statements reads or changes it without a captured plan; explain it to see whether it reads it in full.
-impact: 30.0M rows scanned/day
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. 1 of the captured statements reads or changes it without a captured plan; explain it to see whether it reads it in full.
+impact: 100.0M rows scanned/day
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there its time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
@@ -876,14 +888,14 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Low · Low · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 2 of the captured statements read or change it without a captured plan; explain them to see whether they read it in full.
-impact: 30.0M rows scanned/day
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. 2 of the captured statements read or change it without a captured plan; explain them to see whether they read it in full.
+impact: 100.0M rows scanned/day
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the queries still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there their time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
@@ -900,14 +912,14 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Low · Low · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. A read from events (query all-events) reads it in full too, on purpose: it has no WHERE clause, so no index on a filter changes that. The rest come from statements outside the top of the workload.
-impact: 30.0M rows scanned/day
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. A read from events (query all-events) reads it in full too, on purpose: it has no WHERE clause, so no index on a filter changes that. The rest come from statements outside the top of the workload.
+impact: 100.0M rows scanned/day
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Find the statements that read it in full (they aren't among the heaviest this scan captured), explain them (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
     );
@@ -926,12 +938,12 @@ fn a_table_read_in_full_over_hours_and_in_the_past() {
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Low · Medium · OptionalImprovement
-title: events was read in full 1.0K times in the 10 hours since its statistics were last reset (300.0M rows)
-summary: public.events has 300K rows, and queries have read all of it 1.0K times in the 10 hours since its statistics were last reset: 300.0M rows read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs.
-impact: 300.0M rows scanned
+title: events was read in full 1.0K times in the 10 hours since its statistics were last reset (1.0B rows)
+summary: public.events has 1.0M rows, and queries have read all of it 1.0K times in the 10 hours since its statistics were last reset: 1.0B rows read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs.
+impact: 1.0B rows scanned
 metric: Full reads: 1000
-metric: Rows read without an index: 300000000
-metric: Rows in table: 300000
+metric: Rows read without an index: 1000000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
 cost: public.events had no writes in the 10 h its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update any index you add.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
@@ -963,56 +975,57 @@ fn a_table_read_in_full_by_rows_examined() {
     };
     let mut s = ten_days(snapshot("mysql-demo.json"));
     let customers = table(&mut s, "customers");
+    customers.rows = Some(1_000_000.0);
     customers.seq_scans = Some(1000.0);
-    customers.seq_rows_read = Some(1000.0 * customers.rows.unwrap());
-    examine(&mut s, "examines-1", "SELECT `id` FROM `customers` WHERE `name` = ?", 199_000.0, false);
+    customers.seq_rows_read = Some(1000.0 * 1_000_000.0);
+    examine(&mut s, "examines-1", "SELECT `id` FROM `customers` WHERE `name` = ?", 1_000_000.0, false);
     pin(
         "scan-heavy",
         &s,
         "scan-heavy:shop.customers",
         r#"scan-heavy:shop.customers · Low · Medium · OptionalImprovement
-title: customers is read in full about 100 times a day (19.9M rows a day)
-summary: shop.customers has 199K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 19.9M rows a day read without an index. 1 of the captured statements reads it in full (it examines 199K rows a run, about the whole table); explain it to check the access path, then measure rows kept in representative runs.
+title: customers is read in full about 100 times a day (100.0M rows a day)
+summary: shop.customers has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 100.0M rows a day read without an index. 1 of the captured statements reads it in full (it examines 1.0M rows a run, about the whole table); explain it to check the access path, then measure rows kept in representative runs.
 impact: 1% of database time
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 19911600
-metric: Rows in table: 199116
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
 cost: shop.customers received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of customers should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: performance_schema keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there its time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
     );
-    examine(&mut s, "examines-2", "SELECT `email` FROM `customers` WHERE `region` = ?", 150_000.0, false);
+    examine(&mut s, "examines-2", "SELECT `email` FROM `customers` WHERE `region` = ?", 800_000.0, false);
     pin(
         "scan-heavy",
         &s,
         "scan-heavy:shop.customers",
         r#"scan-heavy:shop.customers · Low · Medium · OptionalImprovement
-title: customers is read in full about 100 times a day (19.9M rows a day)
-summary: shop.customers has 199K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 19.9M rows a day read without an index. 2 of the captured statements read it in full (each examines half its rows or more a run); explain them to check the access path, then measure rows kept in representative runs.
+title: customers is read in full about 100 times a day (100.0M rows a day)
+summary: shop.customers has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 100.0M rows a day read without an index. 2 of the captured statements read it in full (each examines half its rows or more a run); explain them to check the access path, then measure rows kept in representative runs.
 impact: 2% of database time
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 19911600
-metric: Rows in table: 199116
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
 cost: shop.customers received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of customers should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: performance_schema keeps running totals, so a later scan's runs, share and averages for the queries still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there their time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
     );
-    examine(&mut s, "scans-customers", "SELECT `id` FROM `customers` WHERE `phone` = ?", 199_000.0, true);
+    examine(&mut s, "scans-customers", "SELECT `id` FROM `customers` WHERE `phone` = ?", 1_000_000.0, true);
     pin(
         "scan-heavy",
         &s,
         "scan-heavy:shop.customers",
         r#"scan-heavy:shop.customers · Low · Medium · OptionalImprovement
-title: customers is read in full about 100 times a day (19.9M rows a day)
-summary: shop.customers has 199K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 19.9M rows a day read without an index. 3 of the captured statements read it in full (by their plans, or by the rows they examine a run); explain them to check the access path, then measure rows kept in representative runs.
+title: customers is read in full about 100 times a day (100.0M rows a day)
+summary: shop.customers has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 100.0M rows a day read without an index. 3 of the captured statements read it in full (by their plans, or by the rows they examine a run); explain them to check the access path, then measure rows kept in representative runs.
 impact: 3% of database time
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 19911600
-metric: Rows in table: 199116
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
 cost: shop.customers received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of customers should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads in this scan).
@@ -1366,16 +1379,16 @@ metric: Rows in table: 1000000
 metric: Foreign key: order_items_order_id_fkey
 metric: On delete: ON DELETE CASCADE
 fix: Index the foreign key column on public.order_items.
-cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
 verify: Re-scan once the index exists: this finding should be gone, and a delete from public.orders then finds the rows of public.order_items it checks through the index, not by scanning the table."#,
     );
     pin(
         "unindexed-fk",
         &s,
         "unindexed-fk:public.orders(customer_id)",
-        r#"unindexed-fk:public.orders(customer_id) · Medium · Low · OptionalImprovement
+        r#"unindexed-fk:public.orders(customer_id) · Medium · High · OptionalImprovement
 title: orders has no index on customer_id, its foreign key to customers
-summary: Deleting a row from public.customers, or changing its key, makes the database look for matching rows in public.orders (2.0M rows) without an index, which means reading the whole table. Queries that load orders rows for one customers row can't seek either. This foreign key is declared ON DELETE SET NULL: deleting a row from public.customers not only reads all of public.orders without an index, it also locks and updates every matching row in public.orders in the same transaction. The statements that go through it take 24% of database time. public.customers has had no deletes in the 10 days since the server last restarted and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
+summary: Deleting a row from public.customers, or changing its key, makes the database look for matching rows in public.orders (2.0M rows) without an index, which means reading the whole table. Queries that load orders rows for one customers row can't seek either. This foreign key is declared ON DELETE SET NULL: deleting a row from public.customers not only reads all of public.orders without an index, it also locks and updates every matching row in public.orders in the same transaction. The statements that go through it take 24% of database time. public.customers has had no deletes in the 10 days since its statistics were last reset and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
 impact: 24% of database time
 metric: Rows in table: 1999995
 metric: Foreign key: orders_customer_id_fkey
@@ -1405,14 +1418,14 @@ fn a_foreign_key_whose_parent_never_deletes() {
         "unindexed-fk",
         &s,
         "unindexed-fk:public.order_items(order_id,product_id)",
-        r#"unindexed-fk:public.order_items(order_id,product_id) · Low · Low · OptionalImprovement
+        r#"unindexed-fk:public.order_items(order_id,product_id) · Low · High · OptionalImprovement
 title: order_items has no index on order_id and product_id, its foreign key to orders
-summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either. The statements that go through it take 4% of database time. public.orders has had no deletes in the 10 days since the server last restarted and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
+summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either. The statements that go through it take 4% of database time. public.orders has had no deletes in the 10 days since its statistics were last reset and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
 impact: 4% of database time
 metric: Rows in table: 1000000
 metric: Foreign key: order_items_order_id_fkey
 fix: Index the foreign key columns on public.order_items.
-cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
 verify: Explain query -3722457391793582113 again: it reads public.order_items through ix_order_items_order_id_product_id instead of reading all of it.
 verify: Re-scan once the index exists: this finding should be gone, and a delete from public.orders then finds the rows of public.order_items it checks through the index, not by scanning the table.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there its time per run should drop.
@@ -1424,14 +1437,14 @@ caveat: order_items_open_idx leads with these columns but is filtered ((quantity
         "unindexed-fk",
         &s,
         "unindexed-fk:public.order_items(order_id,product_id)",
-        r#"unindexed-fk:public.order_items(order_id,product_id) · Low · Low · OptionalImprovement
+        r#"unindexed-fk:public.order_items(order_id,product_id) · Low · High · OptionalImprovement
 title: order_items has no index on order_id and product_id, its foreign key to orders
-summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either. The statements that go through it take 4% of database time. public.orders has had no deletes in the 10 days since the server last restarted, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
+summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either. The statements that go through it take 4% of database time. public.orders has had no deletes in the 10 days since its statistics were last reset, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
 impact: 4% of database time
 metric: Rows in table: 1000000
 metric: Foreign key: order_items_order_id_fkey
 fix: Index the foreign key columns on public.order_items.
-cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
 verify: Explain query -3722457391793582113 again: it reads public.order_items through ix_order_items_order_id_product_id instead of reading all of it.
 verify: Re-scan once the index exists: this finding should be gone, and a delete from public.orders then finds the rows of public.order_items it checks through the index, not by scanning the table.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there its time per run should drop.
@@ -1448,7 +1461,7 @@ fn a_foreign_key_on_sqlite() {
         "unindexed-fk",
         &s,
         "unindexed-fk:main.order_items(product_id)",
-        r#"unindexed-fk:main.order_items(product_id) · Low · High · OptionalImprovement
+        r#"unindexed-fk:main.order_items(product_id) · Low · Low · OptionalImprovement
 title: order_items has no index on product_id, its foreign key to products
 summary: Deleting a row from main.products, or changing its key, makes the database look for matching rows in main.order_items (200K rows) without an index, which means reading the whole table. Queries that load order_items rows for one products row can't seek either.
 impact: 200K rows unindexed
@@ -1535,14 +1548,14 @@ verify: Re-scan after the workload has run: the queries' time per run should dro
         "unindexed-fk",
         &s,
         "unindexed-fk:public.order_items(product_id)",
-        r#"unindexed-fk:public.order_items(product_id) · Medium · Low · OptionalImprovement
+        r#"unindexed-fk:public.order_items(product_id) · Medium · High · OptionalImprovement
 title: order_items has no index on product_id, its foreign key to products
-summary: Deleting a row from public.products, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one products row can't seek either. The statements that go through it take 8% of database time. public.products has had no deletes in the 10 days since the server last restarted, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
+summary: Deleting a row from public.products, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one products row can't seek either. The statements that go through it take 8% of database time. public.products has had no deletes in the 10 days since its statistics were last reset, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
 impact: 8% of database time
 metric: Rows in table: 1000000
 metric: Foreign key: order_items_product_id_fkey
 fix: Index the foreign key column on public.order_items.
-cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
 verify: Explain the queries listed again: each reads public.order_items through ix_order_items_product_id instead of reading all of it.
 verify: Re-scan once the index exists: this finding should be gone, and a delete from public.products then finds the rows of public.order_items it checks through the index, not by scanning the table.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the queries listed still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there their time per run should drop."#,
@@ -1787,7 +1800,7 @@ verify: Re-scan after migrating shop.ticket_events.event_guid to `binary(16)`: t
         // YSQL's indexes say how DocDB shards them, or nothing is judged.
         for i in &mut target.indexes {
             i.native = (engine == culprit_portable_roster::engine_ids::YUGABYTE).then(|| {
-                culprit_core::NativeIndexFacts::Yugabyte(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
+                culprit_core::NativeIndexFacts::from(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
                     hash_columns: Vec::new(),
                     tablets: Some(1),
                 })
@@ -2762,19 +2775,20 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
 fn a_table_read_in_full_on_mysql_by_statements_outside_the_workload() {
     let mut s = ten_days(snapshot("mysql-demo.json"));
     let customers = table(&mut s, "customers");
+    customers.rows = Some(1_000_000.0);
     customers.seq_scans = Some(1000.0);
-    customers.seq_rows_read = Some(1000.0 * customers.rows.unwrap());
+    customers.seq_rows_read = Some(1000.0 * 1_000_000.0);
     pin(
         "scan-heavy",
         &s,
         "scan-heavy:shop.customers",
         r#"scan-heavy:shop.customers · Low · Low · OptionalImprovement
-title: customers is read in full about 100 times a day (19.9M rows a day)
-summary: shop.customers has 199K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 19.9M rows a day read without an index. None of the captured statements names it, so the scans come from statements outside the top of the workload.
-impact: 19.9M rows scanned/day
+title: customers is read in full about 100 times a day (100.0M rows a day)
+summary: shop.customers has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 100.0M rows a day read without an index. None of the captured statements names it, so the scans come from statements outside the top of the workload.
+impact: 100.0M rows scanned/day
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 19911600
-metric: Rows in table: 199116
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Find the statements that read it in full (they aren't among the heaviest this scan captured), explain them to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
 cost: shop.customers received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of customers should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads in this scan).
@@ -2797,14 +2811,14 @@ fn a_table_read_in_full_in_more_ways() {
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Low · Medium · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 1 of the captured statements reads it in full (its plan scans it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs.
-impact: 30.0M rows scanned/day
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. 1 of the captured statements reads it in full (its plan scans it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs.
+impact: 100.0M rows scanned/day
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the queries still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there their time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
@@ -2820,14 +2834,14 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Low · Medium · OptionalImprovement
-title: events was read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs.
-impact: 30.0M rows scanned/day
+title: events was read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs.
+impact: 100.0M rows scanned/day
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for the query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there its time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,
@@ -2843,14 +2857,14 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         &s,
         "scan-heavy:public.events",
         r#"scan-heavy:public.events · Low · Medium · OptionalImprovement
-title: events is read in full about 100 times a day (30.0M rows a day)
-summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs.
-impact: 30.0M rows scanned/day
+title: events is read in full about 100 times a day (100.0M rows a day)
+summary: public.events has 1.0M rows, and queries have read all of it about 100 times a day in the 10 days since its statistics were last reset: 100.0M rows a day read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs.
+impact: 100.0M rows scanned/day
 metric: Full reads per day: 100
-metric: Rows read without an index per day: 30000000
-metric: Rows in table: 300000
+metric: Rows read without an index per day: 100000000
+metric: Rows in table: 1000000
 fix: Explain the statements listed with this finding (Culprit can show a generic plan, which does not measure actual rows) to check their access paths. To measure each filter, capture an actual plan with representative values in a controlled environment: this runs the statement. Compare rows kept with rows read. If a filter keeps at most 10% of the rows read, consider an index on the columns it searches by; if it keeps more, read fewer rows or columns instead. Small lookup tables are fine to scan.
-cost: public.events received no writes in the 10 days since the server last restarted, so any index you add would cost next to nothing to maintain.
+cost: public.events received no writes in the 10 days since its statistics were last reset, so any index you add would cost next to nothing to maintain.
 verify: After adding an index for a selective filter, the full reads of events should grow far slower. Compare how much its scan counters grow between a scan taken once the change is live and one a day or more later (1.0K full reads and 1.7K index scans in this scan).
 verify: Whether the fix adds an index or reads fewer rows or columns: Re-scan after the workload has run: its time per run should drop.
 caveat: Counters accumulate since statistics were last reset; one nightly report can make up much of them."#,

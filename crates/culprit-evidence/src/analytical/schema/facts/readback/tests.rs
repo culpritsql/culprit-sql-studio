@@ -1,8 +1,12 @@
-use super::{Decoded, EvidenceGapReason, NativeFact, Operational, PayloadInventory, TelemetryStream};
+use super::{Deadlock, Decoded, EvidenceGapReason, NativeFact, Operational, PayloadInventory, TelemetryStream};
 use crate::analytical::payloads::PayloadRetention::Preview;
 use crate::analytical::schema::{ProjectedRow, capture::DefinitionInventory, facts::ObjectVersion};
-use culprit_model::MeasurementScope;
-use culprit_protocol::ObservedSourceId;
+use culprit_model::{
+    MeasurementScope,
+    deadlock::{DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder},
+    plan::digest,
+};
+use culprit_protocol::{DeadlockEvent, ObservedSourceId};
 use serde_json::{Value, json};
 
 fn projected(mut row: ProjectedRow) -> Value {
@@ -69,4 +73,67 @@ fn operational_facts_restore_only_inline_observations_and_propagate_reference_fa
         payloads.fact_data(TelemetryStream::OperationalSamples, |_, _| panic!()).unwrap(),
         Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)
     ));
+}
+
+/// Whoever reads the answer about a deadlock gets its row checked like every other, so the row has to come back exactly.
+#[test]
+fn a_deadlock_comes_back_from_its_row_unless_the_row_has_only_a_part_of_it() {
+    let holder = |process: &str| LockHolder { process: process.into(), mode: Some("X".into()) };
+    let process = |id: &str, victim, statement: Option<String>| DeadlockProcess {
+        id: id.into(),
+        session: Some("61".into()),
+        victim,
+        statement,
+        ..Default::default()
+    };
+    let resource = DeadlockResource {
+        id: "keylock1".into(),
+        kind: "keylock".into(),
+        object: Some("dbo.Orders".into()),
+        index: None,
+        holders: vec![holder("p2")],
+        waiters: vec![holder("p1")],
+    };
+    let event = |statement: String, resources| DeadlockEvent {
+        position: digest(b"event"),
+        file_id: digest(b"file"),
+        file_offset: "18446744073709551615".into(),
+        graph_ordinal: 2,
+        at: "2026-11-11T06:00:00Z".into(),
+        processes: vec![process("p1", true, Some(statement)), process("p2", false, None)],
+        resources,
+        pattern: DeadlockPattern::Cycle,
+    };
+    let row = |event: &DeadlockEvent| {
+        let mut row = ProjectedRow::default();
+        Deadlock::from_event(event).unwrap().append_to(&mut row).unwrap();
+        serde_json::to_value(row).unwrap()
+    };
+    let read = |event: &DeadlockEvent| Deadlock::decode(row(event).as_object().unwrap()).unwrap();
+    for statement in ["UPDATE dbo.Orders SET total = ?".to_owned(), "UPDATE dbo.Orders SET ü = ?, ".repeat(3_000)] {
+        let known = event(statement, vec![resource.clone()]);
+        let Decoded::Record(found) = read(&known) else { panic!("the row has all of it") };
+        assert_eq!(*found, known);
+        let mut other = row(&known);
+        other["Details"]["processes"][0]["statement"]["preview"] = json!("DELETE FROM dbo.Orders");
+        assert!(Deadlock::decode(other.as_object().unwrap()).is_err(), "this isn't the text that was recorded");
+    }
+    // A graph without room still names both sessions, both locks and the beginning of each statement.
+    let large = row(&event("x".repeat(200_000), vec![resource.clone()]));
+    let shown = &large["Details"]["processes"][0]["statement"];
+    assert_eq!(
+        (&large["DetailState"], &shown["bytes"], &shown["preview_truncated"]),
+        (&json!("inline"), &json!(200_000), &json!(true))
+    );
+    assert_eq!(
+        (shown["preview"].as_str().unwrap().len(), &large["Details"]["resources"][0]["object"]),
+        (1_024, &json!("dbo.Orders"))
+    );
+
+    let named = |name: String| DeadlockResource { object: Some(name), ..resource.clone() };
+    for part in
+        [event("x".repeat(200_000), vec![resource.clone()]), event("x".into(), vec![named("x".repeat(200_000))])]
+    {
+        assert!(matches!(read(&part), Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)));
+    }
 }

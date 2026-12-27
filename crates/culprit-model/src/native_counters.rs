@@ -17,6 +17,14 @@ pub use ratios::{
 /// Largest integer through which every count is exactly representable in a binary64 workload.
 pub const MAX_EXACT_COUNT: u64 = 1u64 << 53;
 
+/// Largest count that no other integer is rounded to. The one after it can also be a count that lost its last digit.
+pub const MAX_UNROUNDED_COUNT: u64 = MAX_EXACT_COUNT - 1;
+
+/// Whether this number is a count, and can't be a rounded one.
+pub fn is_unrounded_count(value: f64) -> bool {
+    value.is_finite() && value >= 0.0 && value <= MAX_UNROUNDED_COUNT as f64 && value.fract() == 0.0
+}
+
 pub fn exact_count(value: &str) -> Option<u64> {
     Counter::from_native_decimal(value)?.exact_count()
 }
@@ -51,6 +59,14 @@ impl MeasurementValue {
         match self {
             Self::Integer(value) => value.exact_count().map(|value| value as f64),
             Self::Real(value) => (value.is_finite() && *value >= 0.0).then_some(*value),
+        }
+    }
+
+    /// For a time, a share or a rate, which nobody reads to the last digit. A count above the exact ones still has one.
+    pub fn rounded(&self) -> f64 {
+        match self {
+            Self::Integer(value) => value.get() as f64,
+            Self::Real(value) => *value,
         }
     }
 
@@ -238,5 +254,17 @@ mod measurement_tests {
             let wire = json!({"kind": "integer", "value": value});
             assert!(from_value::<MeasurementValue>(wire).is_err(), "{value}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_count_is_whole_and_no_other_one_is_rounded_to_it() {
+        assert!([0.0, 1.0, MAX_UNROUNDED_COUNT as f64].into_iter().all(is_unrounded_count));
+        assert_eq!((MAX_EXACT_COUNT + 1) as f64, MAX_EXACT_COUNT as f64);
+        assert!(![MAX_EXACT_COUNT as f64, -1.0, 0.5, f64::NAN, f64::INFINITY].into_iter().any(is_unrounded_count));
     }
 }

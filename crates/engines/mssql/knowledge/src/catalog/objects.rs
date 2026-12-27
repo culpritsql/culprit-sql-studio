@@ -1,5 +1,5 @@
 //! Native catalog dates are metadata observations; they do not establish a UTC change event or a removal.
-use crate::row::{NativeRow, integer, invalid_data, optional_text, text};
+use crate::row::{NativeRow, invalid_data, optional_text, text};
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use serde::{Deserialize, Serialize};
@@ -38,11 +38,11 @@ impl MssqlCatalogObject {
 
 impl MssqlCatalogObject {
     pub fn decode(row: &NativeRow) -> Result<MssqlCatalogObject> {
-        let parent = integer(row, "parent_object_id")?;
+        let parent: u32 = crate::row::code(row, "parent_object_id")?;
         let value = MssqlCatalogObject {
             identity: MssqlObjectIdentity {
-                database_id: crate::row::narrow(integer(row, "database_id")?)?,
-                object_id: crate::row::narrow(integer(row, "object_id")?)?,
+                database_id: crate::row::code(row, "database_id")?,
+                object_id: crate::row::code(row, "object_id")?,
                 created_without_offset: crate::sql_time::normalize_native_clock(
                     &text(row, "created_without_offset")?,
                     "0001",
@@ -55,7 +55,7 @@ impl MssqlCatalogObject {
                 &text(row, "modified_without_offset")?,
                 "0001",
             )?,
-            parent_object_id: (parent != 0).then(|| crate::row::narrow(parent)).transpose()?,
+            parent_object_id: (parent != 0).then_some(parent),
             parent_schema: optional_text(row, "parent_schema")?,
             parent_name: optional_text(row, "parent_name")?,
         };

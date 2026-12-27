@@ -2,7 +2,6 @@ use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
 use culprit_model::{
-    error_detail::DeliveryProblem,
     identity::FocusedRequestMembership,
     plan::{DefinitionPayload, digest},
 };
@@ -76,7 +75,6 @@ pub async fn actor_event_stage_parent_scope_and_exact_counter_tampering_fail_bef
     let (source, records) =
         crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -96,20 +94,13 @@ pub async fn actor_event_stage_parent_scope_and_exact_counter_tampering_fail_bef
         let mut body: Value = serde_json::from_str(rows[0][details].as_str().unwrap()).unwrap();
         *body.pointer_mut(pointer).expect("declared native point field") = value;
         rows[0][details] = json!(serde_json::to_string(&body).unwrap());
-        fixture.replies(vec![rows]);
-        let error = read(&fixture, true).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
     for field in ["SourceId", "LogicalSourceId"] {
         let column = schema.columns().iter().position(|column| column.name == field).unwrap();
         let mut rows = fixture.rows.clone();
         rows[0][column] = json!(digest(b"wrong-current-work-source-or-native-epoch"));
-        fixture.replies(vec![rows]);
-        assert_eq!(
-            read(&fixture, true).await.unwrap_err().detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity))
-        );
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
     let inventory = schema.columns().iter().position(|column| column.name == "DefinitionPayloads").unwrap();
     let mut rows = fixture.rows.clone();
@@ -117,12 +108,7 @@ pub async fn actor_event_stage_parent_scope_and_exact_counter_tampering_fail_bef
     assert_eq!(payloads[0]["pointer"], "/record/data/body/data/fact/data/statement");
     payloads[0]["sha256"] = json!(digest(b"different-selected-statement"));
     rows[0][inventory] = json!(serde_json::to_string(&payloads).unwrap());
-    fixture.replies(vec![rows]);
-    assert_eq!(
-        read(&fixture, true).await.unwrap_err().detail,
-        Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity))
-    );
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
 }
 
 pub async fn changed_public_focus_membership_role_or_count_cannot_replace_the_authenticated_native_header<
@@ -147,14 +133,7 @@ pub async fn changed_public_focus_membership_role_or_count_cannot_replace_the_au
         let mut public: Value = serde_json::from_str(fixture.publication[column].as_str().unwrap()).unwrap();
         *public.pointer_mut(pointer).unwrap() = value;
         fixture.publication[column] = json!(serde_json::to_string(&public).unwrap());
-        let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        fixture.replies(vec![fixture.rows.clone()]);
-        assert_eq!(
-            read(&fixture, false).await.unwrap_err().detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &fixture.rows).await;
     }
 }
 
@@ -164,11 +143,7 @@ pub async fn corrupt_truncated_or_late_failing_native_payloads_never_release_a_r
     let (source, records) =
         crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().pop().unwrap();
     let fixture = Fixture::new::<H>(source, records).await;
-    for fault in [Fault::Corrupt, Fault::Truncate, Fault::LateError] {
-        *fixture.recovery.fault.lock().unwrap() = fault;
-        fixture.replies(vec![fixture.rows.clone()]);
-        assert!(read(&fixture, true).await.is_err());
-    }
+    assert_broken_originals_give_nothing(&fixture, FAMILY).await;
 }
 
 async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::Result<EvidenceCapture> {
@@ -230,7 +205,7 @@ pub async fn postgres_copy_uses_the_same_operational_projection_recovery_and_gap
             assert!(!missing.is_read_complete());
             assert!(missing.records().is_empty());
             assert_eq!(missing.gaps()[0].reason, EvidenceGapReason::MissingRows);
-            let (_, snapshot, result) = missing.source().observation.current_request_work_result().unwrap();
+            let (snapshot, result) = missing.source().observation.current_request_work_result().unwrap();
             assert_eq!(snapshot.records, 1);
             assert_eq!(result.membership, FocusedRequestMembership::Observed);
             assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before_missing);
@@ -244,19 +219,13 @@ pub async fn copy_native_kind_and_exact_counters_cannot_be_replaced_before_authe
     let (source, records) =
         crate::capture_fixtures::current_request_work::postgres_copy::postgres_copy_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details = schema.columns().iter().position(|column| column.name == "Details").unwrap();
     let kind = schema.columns().iter().position(|column| column.name == "FactKind").unwrap();
     let mut rows = fixture.rows.clone();
     rows[0][kind] = json!("mysql:current-request-work");
-    fixture.replies(vec![rows]);
-    assert_eq!(
-        read(&fixture, true).await.unwrap_err().detail,
-        Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity))
-    );
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+    assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     for (pointer, value) in [
         ("/progress/command", json!("from")),
         ("/progress/bytes_processed", json!("9007199254740992")),
@@ -267,20 +236,18 @@ pub async fn copy_native_kind_and_exact_counters_cannot_be_replaced_before_authe
         let mut body: Value = serde_json::from_str(rows[0][details].as_str().unwrap()).unwrap();
         *body.pointer_mut(pointer).expect("native COPY field") = value;
         rows[0][details] = json!(serde_json::to_string(&body).unwrap());
-        fixture.replies(vec![rows]);
-        assert_eq!(
-            read(&fixture, true).await.unwrap_err().detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 
-pub async fn public_copy_profile_is_explicit_authenticated_semantics_even_without_a_retained_native_body<
+pub async fn what_a_published_read_asked_is_authenticated_even_without_a_retained_native_body<
     H: StoreEvidenceHarness,
 >() {
-    for replacement in [None, Some("unknown-profile"), Some("mysql-statement-event")] {
+    for (pointer, replacement) in [
+        ("/observation/data/snapshot/dataset", "maintenance-progress"),
+        ("/observation/data/snapshot/dataset", "unknown-dataset"),
+        ("/observation/data/membership", "not-observed"),
+    ] {
         let (source, records) =
             crate::capture_fixtures::current_request_work::postgres_copy::postgres_copy_evidence_cases().remove(0);
         let mut fixture = Fixture::new::<H>(source, records).await;
@@ -292,22 +259,11 @@ pub async fn public_copy_profile_is_explicit_authenticated_semantics_even_withou
             .position(|column| column.name == "SourceDescription")
             .unwrap();
         let mut public: Value = serde_json::from_str(fixture.publication[column].as_str().unwrap()).unwrap();
-        assert_eq!(public.pointer("/observation/data/profile"), Some(&json!("postgres-copy")));
-        match replacement {
-            None => {
-                public["observation"]["data"].as_object_mut().unwrap().remove("profile");
-            }
-            Some(value) => public["observation"]["data"]["profile"] = json!(value),
-        }
+        let recorded = public.pointer_mut(pointer).unwrap();
+        assert_ne!(recorded.as_str().unwrap(), replacement);
+        *recorded = json!(replacement);
         fixture.publication[column] = json!(serde_json::to_string(&public).unwrap());
-        let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        fixture.replies(vec![fixture.rows.clone()]);
-        assert_eq!(
-            read(&fixture, false).await.unwrap_err().detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{replacement:?}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &fixture.rows).await;
     }
 }
 
@@ -327,7 +283,6 @@ pub async fn mssql_current_request_and_cache_generation_share_the_canonical_read
         crate::capture_fixtures::current_request_work::mssql::MssqlWorkCase::Observed,
     );
     let fixture = Fixture::new::<H>(source, records).await;
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details = schema.columns().iter().position(|c| c.name == "Details").unwrap();
     for (pointer, value) in crate::capture_fixtures::current_request_work::mssql::mssql_current_work_tamper_cases() {
@@ -335,13 +290,7 @@ pub async fn mssql_current_request_and_cache_generation_share_the_canonical_read
         let mut body: Value = serde_json::from_str(rows[0][details].as_str().unwrap()).unwrap();
         *body.pointer_mut(pointer).unwrap() = value;
         rows[0][details] = json!(serde_json::to_string(&body).unwrap());
-        fixture.replies(vec![rows]);
-        assert_eq!(
-            read(&fixture, true).await.unwrap_err().detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 
@@ -374,13 +323,12 @@ pub async fn current_execution_profile_uses_same_canonical_eof_reader_and_preser
         assert_eq!(missing.gaps()[0].reason, EvidenceGapReason::MissingRows);
     }
 }
-pub async fn public_profile_counter_plan_or_focus_tamper_refuses_before_recovery_and_never_repairs_originals<
+pub async fn public_profile_counter_plan_or_focus_tamper_never_passes_and_never_replaces_the_originals<
     H: StoreEvidenceHarness,
 >() {
     let (source, records) =
         crate::capture_fixtures::current_execution_profile::current_execution_profile_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let details = schema.columns().iter().position(|column| column.name == "Details").unwrap();
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
@@ -394,13 +342,7 @@ pub async fn public_profile_counter_plan_or_focus_tamper_refuses_before_recovery
         let mut body: Value = serde_json::from_str(rows[0][details].as_str().unwrap()).unwrap();
         *body.pointer_mut(pointer).unwrap() = value;
         rows[0][details] = json!(serde_json::to_string(&body).unwrap());
-        fixture.replies(vec![rows]);
-        assert_eq!(
-            read(&fixture, true).await.unwrap_err().detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 

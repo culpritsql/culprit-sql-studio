@@ -17,7 +17,7 @@ async function inject(page: Page, evidence: TaskSpaceSnapshot | null, view: Task
     return report.status === "ready" && !report.scanning;
   }, "/src/lib/store.ts")).toBe(true);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
+    const { getState, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
@@ -28,7 +28,7 @@ async function inject(page: Page, evidence: TaskSpaceSnapshot | null, view: Task
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "task-space-read", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
     removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory", "page_waits", "task_space");
-    if (view) setNative(report, { kind: "task_space", body: view });
+    if (view) setOwn(report, { engine: "mssql", report: { kind: "task_space", body: view } });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source });
 }

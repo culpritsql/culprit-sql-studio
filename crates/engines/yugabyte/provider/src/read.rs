@@ -7,6 +7,11 @@ pub(crate) fn application(connector: Connector, window: Duration) -> ReadSession
     ReadSession::new(connector, culprit_read::application_budget(window))
 }
 
+/// A read that is stopped costs the scan only its own answer. Knowledge checks that the same node goes on.
+pub(crate) fn scan(connector: Connector) -> ReadSession {
+    application(connector, Duration::ZERO).continuing_after_a_stop()
+}
+
 pub(crate) fn interactive_observe(connector: Connector, timeout: Duration) -> ReadSession {
     let scope = ApplicationReadScope::until(tokio::time::Instant::now() + timeout);
     ReadSession::application(connector, INTERACTIVE, scope)

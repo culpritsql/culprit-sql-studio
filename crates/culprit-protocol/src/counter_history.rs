@@ -104,6 +104,7 @@ enum CounterSupport<'a> {
     Pair,
     Baseline(&'a DiagnosticEvidenceRef),
     ResetClock(&'a DiagnosticEvidenceRef),
+    LastSeen(&'a DiagnosticEvidenceRef),
 }
 
 impl<'a> CounterEvidence<'a> {
@@ -119,6 +120,29 @@ impl<'a> CounterEvidence<'a> {
         Self { before: middle, after: end, support: CounterSupport::Baseline(start) }
     }
 
+    /// Something is missing from two captures in a row. `last_seen` is its row in the capture before them. The other two
+    /// have none about it, so their rows only show who looked.
+    pub fn missing(
+        last_seen: &'a DiagnosticEvidenceRef,
+        first: &'a DiagnosticEvidenceRef,
+        second: &'a DiagnosticEvidenceRef,
+    ) -> Self {
+        Self { before: first, after: second, support: CounterSupport::LastSeen(last_seen) }
+    }
+
+    /// The row of what the change is about. A later capture shows under the same key whether it's over.
+    pub fn subject(self) -> &'a DiagnosticEvidenceRef {
+        match self.support {
+            CounterSupport::LastSeen(row) => row,
+            CounterSupport::Pair | CounterSupport::Baseline(_) | CounterSupport::ResetClock(_) => self.after,
+        }
+    }
+
+    /// Whether its last row is about something else, because there is none about the subject any more.
+    pub fn is_missing(self) -> bool {
+        matches!(self.support, CounterSupport::LastSeen(_))
+    }
+
     pub fn with_reset_clock(
         before: &'a DiagnosticEvidenceRef,
         after: &'a DiagnosticEvidenceRef,
@@ -127,9 +151,10 @@ impl<'a> CounterEvidence<'a> {
         Self { before, after, support: CounterSupport::ResetClock(clock) }
     }
 
+    /// The row of the first of three captures.
     pub fn baseline(self) -> Option<&'a DiagnosticEvidenceRef> {
         match self.support {
-            CounterSupport::Baseline(start) => Some(start),
+            CounterSupport::Baseline(start) | CounterSupport::LastSeen(start) => Some(start),
             CounterSupport::Pair | CounterSupport::ResetClock(_) => None,
         }
     }
@@ -137,7 +162,9 @@ impl<'a> CounterEvidence<'a> {
     pub fn prerequisites(self) -> impl Iterator<Item = &'a DiagnosticEvidenceRef> {
         let support = match self.support {
             CounterSupport::Pair => None,
-            CounterSupport::Baseline(row) | CounterSupport::ResetClock(row) => Some(row),
+            CounterSupport::Baseline(row) | CounterSupport::ResetClock(row) | CounterSupport::LastSeen(row) => {
+                Some(row)
+            }
         };
         std::iter::once(self.before).chain(support)
     }
@@ -167,8 +194,12 @@ impl CounterEndpoint<'_> {
     }
 }
 
+/// One series of captures whose counters are compared.
 pub trait CounterHistoryFamily: Copy + Eq {
+    /// How many captures before the current one a comparison needs.
     fn depth(self) -> u32;
+    /// The name of the series in the keys that the host stores.
+    fn namespace(self) -> &'static str;
 }
 
 pub trait CounterHistoryCapture {
@@ -215,7 +246,8 @@ pub fn counter_history_predecessors<'a, Source: CounterHistoryCapture + 'a>(
 pub trait AdjacentCounterReadings {
     type Change;
 
-    fn changes_since(&self, prior: &Self) -> Vec<Self::Change>;
+    /// `before` has the readings of the captures before this one, the oldest first.
+    fn changes_after(&self, before: &[&Self]) -> Vec<Self::Change>;
 }
 
 /// Bound at the original capture. The diagnostic scope already owns the target, partition and
@@ -243,17 +275,46 @@ impl<ScopeSource, T> AdjacentCounters<ScopeSource, T> {
             && CounterHistory::continuous(before.bounds, self.bounds))
         .then_some(&before.readings)
     }
+
+    /// The readings of the last capture before this one, if nothing is missing between the two. Journal pins can come in any
+    /// order, so the native clocks decide it.
+    pub fn directly_before<'a>(&self, before: impl IntoIterator<Item = &'a Self>) -> Option<&'a T>
+    where
+        ScopeSource: 'a,
+        T: 'a,
+    {
+        self.previous(before.into_iter().max_by_key(|capture| capture.bounds.end())?)
+    }
+
+    /// The readings of the captures before this one, if each of them leads to the next one and the last one to this. A
+    /// recorded change names every capture by its part in it, so nobody puts them in another order here.
+    pub fn following<'a>(&'a self, before: &[&'a Self]) -> Option<Vec<&'a T>> {
+        let next = before.iter().copied().skip(1).chain([self]);
+        before.iter().zip(next).map(|(capture, next)| next.previous(capture)).collect()
+    }
 }
 
 impl<ScopeSource, T: AdjacentCounterReadings> AdjacentCounters<ScopeSource, T> {
-    pub fn changes_since(&self, before: &Self) -> Vec<T::Change> {
-        self.previous(before).map_or_else(Vec::new, |prior| self.readings.changes_since(prior))
+    /// Journal pins and archive participants can be read in either order, so the native clocks decide it.
+    pub fn changes_since<'a>(&'a self, before: impl IntoIterator<Item = &'a Self>) -> Vec<T::Change> {
+        let mut before: Vec<_> = before.into_iter().collect();
+        before.sort_by_key(|capture| capture.bounds.end());
+        self.following(&before).map_or_else(Vec::new, |before| self.readings.changes_after(&before))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CounterHistory, HistoryBoundary, HistoryWindow, StateSnapshotDescription};
+    use super::{
+        AdjacentCounterReadings, AdjacentCounters, CounterEvidence, CounterHistory, DiagnosticEvidenceRef,
+        HistoryBoundary, HistoryWindow, NativeRecordIdentity, StateSnapshotDescription,
+    };
+    use crate::{
+        REPRESENTATION_VERSION, SourcePartition, TelemetryRange, TelemetryStream, batch_id,
+        diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
+    };
+    use culprit_model::{CaptureIdentity, DatabaseIdentity, EngineId, MeasurementScope, plan::digest};
+    use std::sync::Arc;
 
     fn sample(start: &str, end: &str) -> StateSnapshotDescription<()> {
         StateSnapshotDescription {
@@ -288,6 +349,37 @@ mod tests {
         }
     }
 
+    fn row(read: &str) -> DiagnosticEvidenceRef {
+        let capture = CaptureIdentity { observation_id: read.into(), revision: None };
+        DiagnosticEvidenceRef {
+            origin: Default::default(),
+            batch_id: batch_id(read, TelemetryStream::OperationalSamples).unwrap(),
+            capture,
+            manifest_sha256: digest(b"manifest").into(),
+            source_scope_id: digest(b"scope"),
+            stream: TelemetryStream::OperationalSamples,
+            native_key: NativeRecordIdentity::Operational { source: "members".into(), key: read.into() },
+            record_id: digest(b"record").into(),
+            payload_sha256: digest(b"payload").into(),
+            representation_version: REPRESENTATION_VERSION,
+            row_ordinal: 0,
+        }
+    }
+
+    /// Two captures show that something is gone, but only the one before them has a row about it.
+    #[test]
+    fn what_is_missing_is_named_by_its_last_row_and_a_change_by_its_newest_one() {
+        let [start, middle, end] = ["start", "middle", "end"].map(row);
+        let gone = CounterEvidence::missing(&start, &middle, &end);
+        assert!(gone.is_missing());
+        assert_eq!((gone.subject(), gone.before, gone.after), (&start, &middle, &end));
+        assert_eq!(gone.baseline(), Some(&start), "whoever checks it has to read the first capture as well");
+        assert_eq!(gone.prerequisites().collect::<Vec<_>>(), [&middle, &start]);
+        for change in [CounterEvidence::pair(&middle, &end), CounterEvidence::regression(&start, &middle, &end)] {
+            assert_eq!((change.subject(), change.is_missing()), (&end, false));
+        }
+    }
+
     #[test]
     fn a_nearer_interrupted_or_overlapping_counter_read_cannot_be_skipped() {
         let start = "2026-01-15T00:05:00Z";
@@ -311,5 +403,60 @@ mod tests {
         let result = CounterHistory::before(start, readings, 2).unwrap();
         assert!(result.preceding.is_empty());
         assert_eq!(result.boundary, Some(HistoryBoundary::AmbiguousClock));
+    }
+
+    fn capture(source: &str, partition: SourcePartition, start: &str, end: &str) -> AdjacentCounters<(), String> {
+        let engine = EngineId::from_static("fixture");
+        let scope = DiagnosticScope {
+            target: DatabaseIdentity::server(engine, "orders", "db.example.test", 1000, None).into(),
+            partition,
+            source: source.into(),
+            population: DiagnosticPopulation::Source { source: (), range: TelemetryRange::Current },
+            measurement_scope: MeasurementScope::Database,
+            native_epoch: None,
+            only_writer: false,
+        };
+        AdjacentCounters::new(&Arc::new(scope), sample(start, end).observation_bounds().unwrap(), start.to_owned())
+    }
+
+    /// What it saw before.
+    impl AdjacentCounterReadings for String {
+        type Change = String;
+
+        fn changes_after(&self, before: &[&Self]) -> Vec<String> {
+            before.iter().map(|&start| start.clone()).collect()
+        }
+    }
+
+    /// The engine gets what its counters said before, and never has to ask whether something lies in between.
+    #[test]
+    fn earlier_captures_come_oldest_first_and_only_without_a_gap() {
+        let target = || SourcePartition::Target;
+        let at = |start, end| capture("counters", target(), start, end);
+        let first = at("2026-01-15T00:00:00Z", "2026-01-15T00:01:00Z");
+        let second = at("2026-01-15T00:10:00Z", "2026-01-15T00:11:00Z");
+        let now = at("2026-01-15T00:20:00Z", "2026-01-15T00:21:00Z");
+        let starts = ["2026-01-15T00:00:00Z", "2026-01-15T00:10:00Z"];
+        assert_eq!(now.following(&[&first, &second]).unwrap(), starts);
+        assert!(now.following(&[&second, &first]).is_none(), "a recorded change names them the wrong way round");
+        assert!(now.following(&[]).unwrap().is_empty());
+        for in_any_order in [[&first, &second], [&second, &first]] {
+            assert_eq!(now.changes_since(in_any_order), starts);
+        }
+
+        let long_ago = at("2026-01-14T22:00:00Z", "2026-01-14T22:01:00Z");
+        let overlapping = at("2026-01-15T00:10:30Z", "2026-01-15T00:12:00Z");
+        let elsewhere = capture("others", target(), "2026-01-15T00:12:00Z", "2026-01-15T00:13:00Z");
+        for (gap, reason) in [
+            (&long_ago, "more than an hour before the next one"),
+            (&overlapping, "it ran at the same time as another one"),
+            (&elsewhere, "another source"),
+        ] {
+            assert!(
+                now.following(&[gap, &second]).is_none() && now.changes_since([gap, &second]).is_empty(),
+                "{reason}"
+            );
+        }
+        assert!(second.following(&[&now]).is_none(), "a later one");
     }
 }

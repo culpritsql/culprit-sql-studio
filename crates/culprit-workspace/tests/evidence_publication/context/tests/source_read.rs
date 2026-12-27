@@ -26,7 +26,11 @@ fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_
         records: 0,
         observed_from: execution.observed_from.clone(),
         observed_until: execution.observed_until.clone(),
-        sources: vec![StateSourceCoverage::observed(culprit_core::source_id::QUERY_COMPILATION.into(), 0, false)],
+        sources: vec![StateSourceCoverage::observed(
+            culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into(),
+            0,
+            false,
+        )],
     };
     let focus_key = digest(b"private-original-and-gateway-proof");
     source.observation = SourceObservation::source_read(

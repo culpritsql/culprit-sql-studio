@@ -1,7 +1,8 @@
-use super::{MssqlCatalogEvidence, explain, explain_snapshot};
 use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::RecordedOperationalRead;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::test_support::own_report;
+use culprit_check_kit::own_reports::ReportBody;
 use culprit_model::Counter;
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
@@ -9,10 +10,32 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     t,
 };
+use culprit_mssql::catalog::indexes::indexed_views_report::{self, IndexedViewsReport};
 use culprit_mssql::catalog::indexes::{MssqlIndexSnapshot, MssqlIndexedViewCatalog};
+use culprit_mssql::catalog::interpretation::{CatalogOriginal, CatalogSource};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage, MssqlIndexUsageCounters};
 use culprit_protocol::{CollectionTarget, SourcePartition};
+
+const INDEXED_VIEWS: crate::EngineReportKind =
+    crate::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::IndexedViews);
+
+fn explain(
+    description: &CollectionDescription,
+    rows: &[&crate::Observation],
+    source: &SourceOutcome,
+    read_complete: bool,
+) -> culprit_model::Result<IndexedViewsReport> {
+    CatalogOriginal::from_rows(description, rows.iter().copied(), CatalogSource::Archive(source), read_complete)?
+        .indexed_views()
+}
+
+fn explain_snapshot(snapshot: &Snapshot) -> culprit_model::Result<Option<IndexedViewsReport>> {
+    culprit_mssql::facts::scan::indexed_views(snapshot)
+        .map(|catalog| indexed_views_report::current(&snapshot.server.engine, &snapshot.sources, catalog))
+        .transpose()
+}
+
 fn view() -> MssqlIndexSnapshot {
     MssqlIndexSnapshot {
         parent_kind: MssqlIndexParentKind::IndexedView,
@@ -96,7 +119,7 @@ fn current() -> Snapshot {
             .unwrap();
     snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::INDEXES);
     snapshot.sources.push(outcome(SourceState::Collected));
-    crate::facts::mssql::set_indexed_views(
+    culprit_mssql::facts::scan::set_indexed_views(
         &mut snapshot,
         Some(Box::new(MssqlIndexedViewCatalog {
             source: outcome(SourceState::Collected),
@@ -111,12 +134,12 @@ fn current() -> Snapshot {
 #[test]
 fn a_shared_scan_hides_the_servers_words_about_the_indexed_views() {
     let mut snapshot = current();
-    let catalog = crate::facts::mssql::indexed_views_mut(&mut snapshot).unwrap();
+    let catalog = culprit_mssql::facts::scan::indexed_views_mut(&mut snapshot).unwrap();
     catalog.source.state = SourceState::Partial;
     catalog.source.reason = Some(culprit_model::LocalizedText::engine("Conversion failed for 'customer-804512'"));
     let roster = culprit_portable_roster::builtin_roster();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let catalog = crate::facts::mssql::indexed_views(&shared).unwrap();
+    let catalog = culprit_mssql::facts::scan::indexed_views(&shared).unwrap();
     assert_eq!(catalog.indexes, [view()]);
     assert!(catalog.source.reason.is_some());
     assert!(!serde_json::to_string(catalog).unwrap().contains("804512"));
@@ -127,10 +150,10 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
 
     fn assert_refused(snapshot: &mut Snapshot, catalog: MssqlIndexedViewCatalog) {
         let expected = culprit_model::Error::from(culprit_model::EngineRefusal::InvalidSource);
-        let error = crate::facts::mssql::set_indexed_views(snapshot, Some(Box::new(catalog))).unwrap_err();
+        let error = culprit_mssql::facts::scan::set_indexed_views(snapshot, Some(Box::new(catalog))).unwrap_err();
         assert_eq!(error.code, expected.code);
         assert_eq!(error.message, expected.message);
-        assert!(crate::facts::mssql::indexed_views(snapshot).is_none());
+        assert!(culprit_mssql::facts::scan::indexed_views(snapshot).is_none());
     }
 
     struct AttachCatalog(MssqlIndexedViewCatalog);
@@ -151,11 +174,12 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
 
     let roster = culprit_portable_roster::builtin_roster();
     let native = current();
-    let catalog = crate::facts::mssql::indexed_views(&native).unwrap().clone();
+    let catalog = culprit_mssql::facts::scan::indexed_views(&native).unwrap().clone();
     let pipeline = crate::analysis::pipeline::Pipeline::builtin();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let report = pipeline.run_admitted(native, &roster, owner).unwrap();
-    assert_eq!(report.sections.indexed_views().unwrap()[0].observed_view_indexes, 1);
+    let own = own_report(&report.sections, INDEXED_VIEWS).unwrap();
+    assert_eq!(serde_json::to_value(ReportBody(own)).unwrap()[0]["observed_view_indexes"], 1);
 
     let mut foreign = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     foreign.sources.retain(|source| source.source != culprit_model::coverage::sources::INDEXES);
@@ -167,7 +191,7 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
     assert_refused(&mut foreign, catalog);
     let from_input = pipeline.run_admitted(foreign, &roster, owner).unwrap();
     for report in [from_input, from_prepare] {
-        assert!(report.sections.indexed_views().is_none());
+        assert!(own_report(&report.sections, INDEXED_VIEWS).is_none());
         assert_eq!(
             serde_json::to_value(&report.snapshot.sources).unwrap(),
             serde_json::to_value(&expected.snapshot.sources).unwrap()
@@ -187,13 +211,7 @@ fn current_and_original_keep_view_identity_usage_unknown_reset_and_local_clock_w
     assert_eq!(current.observed_view_indexes, 1);
     assert!(current.context.is_none());
     let (source, row) = original();
-    let report = explain(MssqlCatalogEvidence {
-        description: &source,
-        observations: &[&row],
-        source: &outcome(SourceState::Collected),
-        read_complete: true,
-    })
-    .unwrap();
+    let report = explain(&source, &[&row], &outcome(SourceState::Collected), true).unwrap();
     assert_eq!(report.context.unwrap().target, source.target);
     assert_eq!(report.native_index_rows, Some(1));
     let entry = &report.entries[0];
@@ -207,11 +225,7 @@ fn current_and_original_keep_view_identity_usage_unknown_reset_and_local_clock_w
 }
 #[test]
 fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_originals_or_an_unknown_subject() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let permits = |snapshot: &Snapshot, schema: &str, table: &str| {
-        let engine = roster.require(&snapshot.server.engine).unwrap();
-        crate::native_spec(engine).catalog().permits_table_index_advice(snapshot, schema, table)
-    };
+    let permits = crate::analysis::checks::own::permits_index_on;
     let mut snapshot = current();
     let table = snapshot.tables[0].clone();
     snapshot.tables = vec![table];
@@ -226,8 +240,8 @@ fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_origin
         "a contradictory current table label cannot override the native view"
     );
     snapshot.tables[0].schema = "dbo".into();
-    crate::facts::mssql::set_indexed_views(&mut snapshot, None).unwrap();
-    crate::facts::mssql::INDEXED_VIEW_ORIGINALS.replace_for_test(
+    culprit_mssql::facts::scan::set_indexed_views(&mut snapshot, None).unwrap();
+    culprit_mssql::facts::scan::SavedOriginals::IndexedViews.replace_for_test(
         &mut snapshot,
         vec![RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.indexed_views.invalid") }],
     );
@@ -243,7 +257,7 @@ fn partial_hidden_empty_and_unavailable_do_not_imply_a_healthy_global_view_inven
     let mut snapshot = current();
     for state in [SourceState::Partial, SourceState::Unavailable] {
         snapshot.sources.last_mut().unwrap().state = state;
-        let catalog = crate::facts::mssql::indexed_views_mut(&mut snapshot).unwrap();
+        let catalog = culprit_mssql::facts::scan::indexed_views_mut(&mut snapshot).unwrap();
         catalog.source.state = state;
         catalog.parent_prefix_complete = false;
         let report = explain_snapshot(&snapshot).unwrap().unwrap();
@@ -257,7 +271,7 @@ fn partial_hidden_empty_and_unavailable_do_not_imply_a_healthy_global_view_inven
         }
         assert!(report.limitations.contains(&t!("view.indexed_views.limit.visibility")));
     }
-    let catalog = crate::facts::mssql::indexed_views_mut(&mut snapshot).unwrap();
+    let catalog = culprit_mssql::facts::scan::indexed_views_mut(&mut snapshot).unwrap();
     catalog.indexes.clear();
     catalog.retained_index_rows = Some(0);
     catalog.parent_prefix_complete = true;
@@ -321,22 +335,24 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
             _ => changed.source = culprit_model::coverage::sources::TABLES.into(),
         }
         let rows = if cause == "duplicate" { vec![&changed, &changed] } else { vec![&changed] };
-        assert!(
-            explain(MssqlCatalogEvidence {
-                description: &changed_source,
-                observations: &rows,
-                source: &outcome(SourceState::Collected),
-                read_complete: true
-            })
-            .is_err(),
-            "{cause}"
-        );
+        assert!(explain(&changed_source, &rows, &outcome(SourceState::Collected), true).is_err(), "{cause}");
     }
 }
 
 #[test]
 fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
-    use crate::analysis::checks::mssql::missing_index::candidates::merge_candidates;
+    use crate::analysis::checks::own::{permits_index_on, requested_indexes};
+    /// Whether the request gets past the catalog. The advisor never goes further than that.
+    fn permitted(snapshot: &Snapshot) -> bool {
+        let request = &snapshot.missing_indexes[0];
+        let permitted = permits_index_on(snapshot, &request.schema, &request.table);
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let links = culprit_check_kit::index_findings::links::CatalogLinks::new([]);
+        let advised = requested_indexes(source, source.plans(), &links).unwrap();
+        assert!(permitted || advised.is_empty());
+        permitted
+    }
     let mut snapshot = current();
     let mut request = snapshot.missing_indexes.first().expect("native fixture request").clone();
     request.schema = "reporting".into();
@@ -344,21 +360,21 @@ fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
     request.seeks = 100.0;
     request.avg_impact_pct = 90.0;
     snapshot.missing_indexes = vec![request];
-    assert!(merge_candidates(&snapshot).is_empty());
+    assert!(!permitted(&snapshot));
     let mut table = snapshot.tables[0].clone();
     table.schema = "dbo".into();
     table.name = "Revenue".into();
     snapshot.tables = vec![table];
     snapshot.missing_indexes[0].schema = "dbo".into();
-    assert_eq!(merge_candidates(&snapshot).len(), 1);
+    assert!(permitted(&snapshot));
     snapshot.missing_indexes[0].schema = "missing".into();
-    assert!(merge_candidates(&snapshot).is_empty());
+    assert!(!permitted(&snapshot));
     // A retained original is not current catalog admission, even if its names match a removed subject.
-    crate::facts::mssql::INDEXED_VIEW_ORIGINALS.replace_for_test(
+    culprit_mssql::facts::scan::SavedOriginals::IndexedViews.replace_for_test(
         &mut snapshot,
         vec![RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.indexed_views.invalid") }],
     );
-    assert!(merge_candidates(&snapshot).is_empty());
+    assert!(!permitted(&snapshot));
 }
 
 #[test]

@@ -1,16 +1,16 @@
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::labelled::{explain_rows, explain_scan};
 use crate::telemetry::*;
+use crate::test_support::{recorded_labels, scanned_labels};
 use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_model::{DatabaseIdentity, MeasurementScope, SectionStatus};
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
+    time::SourceContinuity,
 };
-use culprit_mssql::labelled::LabelledRead;
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
-use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
 
@@ -110,32 +110,43 @@ fn context() -> NativeReadContext {
 
 fn observation(sample: NativeCounterSet) -> crate::Observation {
     crate::Observation::sample(
-        crate::source_id::MEMORY_CLERKS,
+        culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
         sample.key().unwrap(),
         crate::ObservationBody::CounterSet(Box::new(sample)),
     )
 }
 
-#[test]
-fn body_and_native_source_bindings_cannot_be_replaced() {
-    let instance = SharedResourceIdentity {
+fn source(sources: Vec<StateSourceCoverage>) -> CollectionDescription {
+    let resource = SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("fixture-namespace"),
-        native: NativeIdentity::new("fixture-instance"),
+        namespace: NativeIdentity::new("original-private-clerk-namespace"),
+        native: NativeIdentity::new("original-private-clerk-instance"),
     };
+    CollectionDescription {
+        target: CollectionTarget::Shared(resource.clone()),
+        partition: SourcePartition::InstanceLocal {
+            member: Some(resource),
+            epoch: Some("original-native-process".into()),
+        },
+        source: "original-operational-reader".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: context().observed_from,
+            observed_until: context().observed_until,
+            records: sources.iter().map(|source| source.records).sum(),
+            sources,
+        }),
+    }
+}
+
+#[test]
+fn body_and_native_source_bindings_cannot_be_replaced() {
     let explain = |coverage: &StateSourceCoverage, row: &crate::Observation| {
-        let read = LabelledRead {
-            context: NativeReadContext { target: CollectionTarget::Shared(instance.clone()), ..context() },
-            execution: None,
-            coverage,
-            authority: None,
-            rows: vec![],
-            read_complete: true,
-        };
-        explain_rows(LabelledSection::MemoryClerks, read, &[row])
+        recorded_labels(MssqlReportKind::MemoryClerks, &source(vec![coverage.clone()]), [row], true)
     };
-    let coverage = StateSourceCoverage::collected(crate::source_id::MEMORY_CLERKS.into(), 1);
+    let coverage = StateSourceCoverage::collected(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 1);
     let mut row = observation(sample(0));
     assert_eq!(explain(&coverage, &row).unwrap().body.entries.len(), 1);
     row.source = "another native source".into();
@@ -156,7 +167,7 @@ fn snapshot() -> Snapshot {
 fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipeline_gap() {
     let mut snapshot = snapshot();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(0)]);
-    let report = explain_scan(LabelledSection::MemoryClerks, &snapshot).unwrap().unwrap();
+    let report = scanned_labels(MssqlReportKind::MemoryClerks, &snapshot).unwrap().unwrap();
     for unknown in ["observed_from", "observed_until", "source_rows"] {
         assert!(report.value(unknown).is_none(), "{unknown}");
     }
@@ -174,7 +185,8 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
             .snapshot
             .sources
             .iter()
-            .any(|source| source.source == crate::source_id::MEMORY_CLERKS && source.state == SourceState::Unavailable)
+            .any(|source| source.source == culprit_mssql::read_sources::resources::MEMORY_CLERKS.id
+                && source.state == SourceState::Unavailable)
     );
 }
 
@@ -183,7 +195,7 @@ fn a_shared_scan_names_its_memory_clerks() {
     let mut original = snapshot();
     original.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(0)]);
     let section = |snapshot| {
-        serde_json::to_value(explain_scan(LabelledSection::MemoryClerks, snapshot).unwrap().unwrap()).unwrap()
+        serde_json::to_value(scanned_labels(MssqlReportKind::MemoryClerks, snapshot).unwrap().unwrap()).unwrap()
     };
     let shared = crate::test_support::shared(&original);
     assert!(section(&shared).to_string().contains("private clerk name"));

@@ -1,11 +1,19 @@
 //! Which findings tell the same story about a statement whose plan changed.
 use super::{super::test_support::*, Policy, ReadChange, add_metrics, timeline as timeline_in};
 use crate::refine::{RefineContext, RefineHost, RefinePolicy::Queries as Rule, RefineSnapshot, RefinementInputs};
-use crate::tests::queries::plan;
+use crate::tests::queries::{parameter_sensitive, plan, recorded_durations, unstable};
+use culprit_check_kit::test_support::{FixtureScan, ScanFixture};
 use culprit_model::{
-    Metric, Severity, Unit,
-    finding::{Category, Finding, FindingPlanChange, FindingRole, PlanTimelineWording, QueryRef, SubjectKind},
+    Counter, Metric, Severity, Unit, WorkloadKind,
+    finding::{
+        Category, Finding, FindingPlanChange, FindingRole, FindingRuntimeVariation, PlanTimelineWording, QueryRef,
+        SubjectKind,
+    },
     key,
+    workload::{
+        DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration,
+        RuntimeHistogramBucket, RuntimeQuantile, Spread,
+    },
 };
 
 fn timeline(s: &Snapshot, source: &Finding, named: bool) -> Option<String> {
@@ -160,6 +168,89 @@ fn scan_causality_uses_the_recorded_plan_transition() {
         refine(Rule(Policy::ScanRegression), &s, &mut findings).is_empty(),
         "a display label cannot supply missing transition evidence"
     );
+}
+
+fn captured_tail() -> RuntimeDistribution {
+    RuntimeDistribution {
+        source: "fixture.log".into(),
+        origin: RuntimeDistributionOrigin::CapturedRuns,
+        population: DistributionPopulation::CapturedSamples { sample_count: Counter::new(1_000) },
+        p50: Some(RuntimeQuantile::sample(1.0)),
+        p95: Some(RuntimeQuantile::sample(1.0)),
+        p99: Some(RuntimeQuantile::sample(2_000.0)),
+        histogram: Vec::new(),
+        issue: None,
+    }
+}
+
+fn variable_runs(distribution: RuntimeDistribution) -> FixtureScan {
+    ScanFixture::healthy()
+        .workload(|workload| workload.kind = Some(WorkloadKind::SlowLog))
+        .query("report", "SELECT total FROM app.orders WHERE region = ?", |query| {
+            recorded_durations(query, 1_000.0, 15.0);
+            query.spread = Some(Spread { distributions: vec![distribution], ..Default::default() });
+        })
+        .query("other", "SELECT tax FROM app.orders WHERE region = ?", |_| {})
+        .admit()
+}
+
+#[test]
+fn the_deviation_and_percentiles_of_the_same_logged_runs_become_one_finding() {
+    let scan = variable_runs(captured_tail());
+    let mut findings = [unstable(&scan), parameter_sensitive(&scan)].concat();
+    assert_eq!(findings.len(), 2, "{findings:#?}");
+    let before = findings[0].clone();
+    let trace = refine(Rule(Policy::RunSpread), scan.base().fields(), &mut findings);
+    assert_eq!((trace.len(), trace[0].finding.as_str()), (1, "parameter-sensitive:report"));
+    let [left] = findings.as_slice() else { panic!("{findings:#?}") };
+    assert_eq!((&left.id, left.severity, &left.impact), (&before.id, before.severity, &before.impact));
+    assert!(left.metrics.iter().any(|metric| metric.is("check.parameter_sensitive.metric.p99")));
+}
+
+#[test]
+fn a_different_statement_or_a_plan_change_keeps_its_own_finding() {
+    let scan = variable_runs(captured_tail());
+    let mut other = about("parameter-sensitive", "other", &["other"]);
+    other.facts.runtime_variation = Some(FindingRuntimeVariation::RuntimeTail);
+    let mut plans = about("parameter-sensitive", "report", &["report"]);
+    plans.facts.runtime_variation =
+        Some(FindingRuntimeVariation::PlanAverages { faster_plan: "43".into(), slower_plan: "44".into() });
+    let mut findings = unstable(&scan);
+    findings.extend([other, plans]);
+    assert!(refine(Rule(Policy::RunSpread), scan.base().fields(), &mut findings).is_empty());
+    assert_eq!(findings.len(), 3);
+}
+
+#[test]
+fn the_slow_tail_needs_an_unstable_query_finding_for_that_same_statement() {
+    let scan = variable_runs(captured_tail());
+    let mut elsewhere = about("unstable-query", "other", &["other"]);
+    elsewhere.facts.refine_role = Some(FindingRole::UnstableQuery);
+    let same_query = about("heavy-query", "report", &["report"]);
+    let mut findings = vec![elsewhere, same_query];
+    findings.extend(parameter_sensitive(&scan));
+    assert_eq!(findings.len(), 3);
+    assert!(refine(Rule(Policy::RunSpread), scan.base().fields(), &mut findings).is_empty());
+    assert_eq!(findings.len(), 3);
+}
+
+#[test]
+fn a_partial_log_or_independent_native_histogram_does_not_explain_the_same_executions() {
+    let mut partial = captured_tail();
+    partial.population = DistributionPopulation::CapturedSamples { sample_count: Counter::new(500) };
+    let bucket = |from: f64, to: f64, runs: u64| RuntimeHistogramBucket {
+        lower: RuntimeDuration::Milliseconds { value: from },
+        upper: RuntimeDuration::Milliseconds { value: to },
+        samples: Counter::new(runs),
+    };
+    let buckets = vec![bucket(0.5, 1.0, 985), bucket(1_000.0, 2_000.0, 15)];
+    let native = RuntimeDistribution::native_histogram("fixture.run_times", buckets);
+    for distribution in [partial, native] {
+        let scan = variable_runs(distribution);
+        let mut findings = [unstable(&scan), parameter_sensitive(&scan)].concat();
+        assert_eq!(findings.len(), 2, "{findings:#?}");
+        assert!(refine(Rule(Policy::RunSpread), scan.base().fields(), &mut findings).is_empty());
+    }
 }
 
 #[test]

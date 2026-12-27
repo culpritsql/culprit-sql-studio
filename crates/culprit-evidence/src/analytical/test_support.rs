@@ -1,17 +1,39 @@
 //! Engine-free transport and analytical projection doubles.
 mod capture;
+#[cfg(test)]
+mod diagnosis;
+#[cfg(test)]
+pub(crate) use diagnosis::diagnosis;
+pub mod delivered;
+mod fleet_candidates;
 mod projection;
 pub mod read_only;
 pub mod retained;
+mod window_analyses;
+mod window_arrival;
+mod window_parts;
 pub use capture::{FixtureDomain, FixtureRecovery, FixtureRow, FixtureSource};
+pub use fleet_candidates::fleet_candidates;
 pub use projection::JsonProjection;
+pub use window_analyses::window_analyses;
+pub use window_arrival::window_arrival;
+pub use window_parts::window_parts;
 
-use crate::delivery::object_store::transport::{
-    ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+use crate::{
+    analytical::ranked_answers::AnalysisRules,
+    delivery::object_store::transport::{
+        ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+    },
 };
 use async_trait::async_trait;
-use culprit_model::Result;
+use culprit_model::{ComponentVersion, Result};
 use std::{collections::BTreeMap, path::Path, sync::Mutex};
+
+/// The rules of a reader that made none of the analyses it finds.
+pub fn reader_rules() -> AnalysisRules {
+    let analyzer = ComponentVersion::package("culprit-checks", "1.0.0", None);
+    AnalysisRules { analyzer, version: "rules of the reader".into() }
+}
 
 #[derive(Default)]
 pub struct Blobs {

@@ -3,7 +3,7 @@ use super::*;
 use crate::catalog::index_operations::MssqlIndexCounter::{LeafInserts, LeafUpdates, PageLockWaits, RowLockWaits};
 use crate::catalog::index_operations::{MssqlIndexCounter, summary};
 use crate::catalog::reads::index_operations::MAX_APPLICATION_ROWS;
-use crate::row::{Val, invalid_data, replace};
+use crate::row::{Val, invalid_data, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use culprit_model::Counter;
@@ -135,4 +135,26 @@ async fn exact_catalog_names_keep_case_sensitive_objects_separate_and_rows_are_b
     assert_eq!(application(&mut reader).await.err().unwrap().detail, CollectionStop::RowLimit.error().detail);
     assert_eq!(reader.calls.len(), 2);
     assert_eq!(reader.calls[1].limit, MAX_APPLICATION_ROWS + 1);
+}
+
+#[tokio::test]
+async fn a_counter_that_can_not_be_right_costs_only_its_own_table_or_index() {
+    let of = |object: i64, name: &str, index: i64, changes: &[(&str, Val)]| {
+        let named =
+            [("object_id", Val::Int(object)), ("object_name", Val::Text(name.into())), ("index_id", Val::Int(index))];
+        replace(&replace(&row(), &named), changes)
+    };
+    let rows = vec![
+        of(1, "a", 0, &[("index_name", Val::Null), ("forwarded_fetch_count", Val::Int(-1))]),
+        of(2, "b", 0, &[("index_name", Val::Null)]),
+        of(3, "c", 1, &[("row_lock_wait_in_ms", Val::Int(-1))]),
+        of(4, "d", 1, &[]),
+    ];
+    let mut reader = FakeRead::new(vec![Ok(vec![layout_row(true, &[])]), Ok(rows)]);
+    let read = application(&mut reader).await.unwrap();
+    assert_eq!(read.summary.forwarded.keys().map(|(_, table)| table.as_str()).collect::<Vec<_>>(), ["b"]);
+    assert_eq!(read.summary.contention.keys().map(|(_, table, _)| table.as_str()).collect::<Vec<_>>(), ["d"]);
+    assert!(!read.summary.forwarded_complete && !read.summary.contention_complete);
+    assert_eq!(read.unread_counts(&crate::sources::FORWARDED_FETCHES), [lacks("forwarded_fetch_count", 1)]);
+    assert_eq!(read.unread_counts(&crate::sources::INDEX_CONTENTION), [lacks("row_lock_wait_in_ms", 1)]);
 }

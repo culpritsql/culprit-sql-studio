@@ -62,22 +62,6 @@ mod tests {
     }
 
     #[test]
-    fn a_portable_only_owner_cannot_publish_sql_server_data_even_with_the_same_profile() {
-        static OTHER: culprit_model::EngineId = culprit_model::EngineId::from_static("portable-share");
-        let builtins = culprit_portable_roster::builtin_roster();
-        let sql = builtins.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        let profile = Box::leak(Box::new(culprit_model::Profile { id: &OTHER, ..*sql.spec() }));
-        let roster = culprit_model::Roster::new([&*profile], &[]).unwrap();
-        let portable = crate::native_spec(roster.require(&OTHER).unwrap());
-        let mut summary = first_summary(&original()).clone();
-        assert!(summary.is_valid());
-        assert!(portable.snapshot_redaction().page_server_reads(&mut summary).is_err());
-        let registered = crate::native_spec(sql);
-        registered.snapshot_redaction().page_server_reads(&mut summary).unwrap();
-        assert!(matches!(summary, PageServerReadSummary::NativeFragment { native: None, .. }));
-    }
-
-    #[test]
     fn a_bad_summary_does_not_skip_other_plans_or_duplicate_the_query_store_gap() {
         let mut original = original();
         let query = original.workload.as_mut().unwrap().queries.iter_mut().find(|q| !q.plans.is_empty()).unwrap();
@@ -103,7 +87,10 @@ mod tests {
         let summary = plans[1].page_server_reads.as_deref().unwrap();
         assert!(matches!(summary, PageServerReadSummary::NativeFragment { native: None, .. }));
         assert_eq!(summary.statistics().last_pages.as_deref(), Some("9007199254740993"));
-        let gaps = shared.notes.iter().filter(|note| note.collector == crate::source_id::QUERY_STORE);
+        let gaps = shared
+            .notes
+            .iter()
+            .filter(|note| note.collector == culprit_mssql::read_sources::query_store::QUERY_STORE.id);
         assert_eq!(
             gaps.filter(|note| note.message.message() == culprit_model::message!("view.page_server_reads.invalid"))
                 .count(),
@@ -146,7 +133,11 @@ mod tests {
                     .flat_map(|query| &query.plans)
                     .all(|plan| plan.page_server_reads.is_none())
             );
-            let outcome = shared.sources.iter().find(|source| source.source == crate::source_id::QUERY_STORE).unwrap();
+            let outcome = shared
+                .sources
+                .iter()
+                .find(|source| source.source == culprit_mssql::read_sources::query_store::QUERY_STORE.id)
+                .unwrap();
             assert_eq!(outcome.state, culprit_model::coverage::SourceState::Unavailable);
             assert_eq!(outcome.reason_text(), Some(culprit_model::t!("view.page_server_reads.invalid").as_str()));
             assert_eq!(

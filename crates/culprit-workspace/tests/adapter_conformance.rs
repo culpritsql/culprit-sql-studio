@@ -1,9 +1,14 @@
 //! Native round trips through the public adapter contracts.
 mod adx;
+mod arrivals;
 mod azure;
 mod clickhouse;
+mod contradictions;
 mod interval_views;
+mod open_incidents;
 mod s3;
+mod several_analyses;
+mod source_rhythm;
 mod store_conformance;
 
 #[path = "../../../tests/support/http.rs"]

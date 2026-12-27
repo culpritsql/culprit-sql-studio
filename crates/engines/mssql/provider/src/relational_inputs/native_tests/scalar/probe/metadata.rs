@@ -61,8 +61,8 @@ fn selected_query(object: i64, selection: Selection<'_>) -> Result<(String, Vec<
         }
         let identity = &original.identity;
         parameters.extend([
-            Parameter::Text(identity.plan_handle.clone()),
-            Parameter::Text(identity.sql_handle.clone()),
+            Parameter::Text(identity.plan_handle.for_the_server().ok_or_else(invalid_data)?.into()),
+            Parameter::Text(identity.sql_handle.for_the_server().ok_or_else(invalid_data)?.into()),
             Parameter::Integer(i64::from(identity.statement_start_bytes)),
             Parameter::Integer(i64::from(identity.statement_end_bytes)),
             Parameter::Integer(identity.plan_generation.parse().map_err(|_| invalid_data())?),
@@ -178,13 +178,13 @@ pub(super) async fn find(
     let context = cached_statements::context(row)?;
     if let Some(original) = original
         && (original.database_id != context.database_id
-            || original.identity.key()? != context.identity.key()?
+            || !original.identity.same_statement(&context.identity)
             || original.query_hash != context.query_hash)
     {
         return Err(CollectionStop::SourceChanged.error());
     }
     let selected = decode_statement(row, object, context, reader, original.is_some())?;
-    // The original creation clock remains part of the full canonical key above. Do not round that native
+    // The original creation clock remains part of the comparison of the statements above. Do not round that native
     // clock to add a SQL comparison between differently represented datetime/datetime2 values.
     let mut binding = Bindings::default();
     if !binding.admit(&selected.context)? {

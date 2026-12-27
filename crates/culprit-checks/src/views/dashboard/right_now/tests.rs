@@ -8,6 +8,7 @@ fn session(id: &str, state: &str, change: impl FnOnce(&mut Session)) -> Session 
     let mut session = Session {
         resource_usage: None,
         progress_eligible: None,
+        blocking_status: None,
         sql_context: None,
         activity_key: None,
         action_target: None,
@@ -28,6 +29,8 @@ fn session(id: &str, state: &str, change: impl FnOnce(&mut Session)) -> Session 
         cpu_ms: None,
         reads: None,
         sql: None,
+        code: None,
+        sql_unavailable: None,
         maintenance: None,
     };
     change(&mut session);

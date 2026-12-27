@@ -42,11 +42,11 @@ fn identity_only_and_final_authority_templates_do_not_acquire_configuration() {
     );
     assert_eq!(
         culprit_model::plan::digest(window_sql::metadata_sql(true, false, 5).as_bytes()),
-        "745ac1a2983b1b6851da1e7fccbfc978b79a12b3f4be80e8a97b37433e3918fb"
+        "b2afa179e18967597446296ec0fc09c84153f756bb0a4cb04a5111f44cece43f"
     );
     assert_eq!(
         culprit_model::plan::digest(window_sql::metadata_sql(true, true, 5).as_bytes()),
-        "7afc6f6af049f0264ede7654c26d425c67643e17ba73c2693cc6e572a2de265a"
+        "a705866643e347ef9496d7926ce081b772d79263740144e901c80ed9f02464b1"
     );
     assert_eq!(
         crate::query_store::reads::runtime::layout_query(GovernanceProjection::Identity),

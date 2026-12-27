@@ -1,8 +1,8 @@
 //! Real source-owned admission through normal enrollment, the fleet controller and the sealed Outbox.
 
 use super::*;
-use crate::{NewConnection, secrets::Memory};
-use culprit_model::{AuthKind, Environment};
+use crate::checks_synthesis::case_reading::Claimed;
+use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
@@ -14,15 +14,38 @@ use culprit_native_collector::collector::{
 use culprit_postgres_provider::native_test_support::{self as owned, AutomaticCase, MaintenanceFixture, case};
 use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle,
-    FleetCollectionEvent, OutboxLimits, collector_fleet::MonitoringPolicy,
+    FleetCollectionEvent, OutboxLimits,
 };
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{future::Future, pin::Pin, time::Duration};
 
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";
-const BASELINES: [&str; 3] = ["postgres.activity", "postgres.settings", "postgres.statement-counters"];
+const BASELINES: [&str; 5] =
+    ["postgres.activity", "postgres.indexes", "postgres.settings", "postgres.statement-counters", "postgres.tables"];
 const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investigation and one recovery sample.
-use super::native_support::{archive, default_period, history, synthesis};
+
+/// The statement counters can ask one question more: which statements to list on a crowded server. A poll can ask two
+/// more: about whoever is in the way, and about the texts.
+fn most_queries(schedule: &str) -> u32 {
+    match schedule {
+        "postgres.blocking" => super::BLOCKING_QUERIES,
+        "postgres.readable-secondary-recovery" => 9,
+        "postgres.activity" => 8,
+        "postgres.statement-counters" => 7,
+        // Enough for a long list in parts.
+        "postgres.tables" | "postgres.indexes" => 115,
+        _ => 6,
+    }
+}
+
+use super::native_support::{
+    archive, configured_workspace, default_period, history,
+    idle_holder::{IdleHolder, KnownOfHolder},
+    synthesis, told,
+};
+mod counted_work;
 mod readable_secondary;
+mod releases;
+mod row_wait;
 mod settings;
 
 #[tokio::test]
@@ -58,12 +81,12 @@ fn configured_spec(
     assert_eq!(inventory.targets[0].schedules.len(), BASELINES.len());
     for schedule in &inventory.targets[0].schedules {
         assert_eq!(schedule.every_seconds, default_period(&schedule.id), "{}", schedule.id);
-        assert_eq!(schedule.budget.max_queries, 6);
+        assert_eq!(schedule.budget.max_queries, most_queries(&schedule.id));
     }
     let schedule = inventory.targets[0].schedules.iter().find(|schedule| schedule.id == "postgres.activity").unwrap();
     let ScheduledCollection::Activity { policy } = &schedule.collection else { panic!() };
     assert_eq!(policy.blocked_after_ms, 30_000, "native acceptance pays the actual standard attention threshold");
-    assert_eq!(policy.running_after_ms, 60_000);
+    assert_eq!(policy.running_after_ms, None, "nobody chose a value");
     let backend = plan.backend(&workspace);
     assert_eq!(
         backend
@@ -77,49 +100,21 @@ fn configured_spec(
     (config, workspace, plan)
 }
 
-fn configured_workspace(
-    source: &culprit_protocol::connection::ConnectionSpec,
-    password_env: &str,
-    directory: &Path,
-    connection: &str,
-) -> (CollectorConfig, Workspace) {
-    let mut config = super::super::config(directory);
-    config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
-    let target = &mut config.inventory.targets[0];
-    target.id = connection.into();
-    target.connection = connection.into();
-    target.admission_group = "owned-native-instance".into();
-    target.schedules.clear();
-    let workspace =
-        Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_secrets(Arc::new(Memory::default()))
-            .unwrap();
-    workspace
-        .connections()
-        .add(NewConnection {
-            name: connection.into(),
-            input: format!(
-                "postgres://postgres@127.0.0.1:{}/{}?sslmode=disable",
-                source.port.unwrap(),
-                source.database.as_ref().unwrap()
-            )
-            .into(),
-            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
-            environment: Environment::Local,
-            auth: Some(AuthKind::PASSWORD),
-            password_env: Some(password_env.into()),
-            ..Default::default()
-        })
-        .unwrap();
-    (config, workspace)
+async fn step(runner: &mut FleetRunner<'_>, cancellation: &CancellationToken, events: &mut Vec<FleetCollectionEvent>) {
+    step_within(SOURCE_CAPTURE_CAP, runner, cancellation, events).await;
 }
 
-async fn step(runner: &mut FleetRunner<'_>, cancellation: &CancellationToken, events: &mut Vec<FleetCollectionEvent>) {
+/// `most` is how many reads the whole test may take.
+async fn step_within(
+    most: usize,
+    runner: &mut FleetRunner<'_>,
+    cancellation: &CancellationToken,
+    events: &mut Vec<FleetCollectionEvent>,
+) {
     case::require_active(cancellation).unwrap();
     let result = runner
         .run(cancellation, Some(1), |event| {
-            assert!(events.len() < SOURCE_CAPTURE_CAP);
+            assert!(events.len() < most);
             events.push(event.clone());
             Ok(())
         })
@@ -134,10 +129,19 @@ async fn step(runner: &mut FleetRunner<'_>, cancellation: &CancellationToken, ev
     );
 }
 
+/// Everything but another poll may take its turn while an incident waits for its question or its next poll.
+/// Another poll in between would mean that the first one opened no incident.
+fn only_baselines_may_come_between(events: &[FleetCollectionEvent]) {
+    let schedules: Vec<_> = events.iter().map(|event| event.schedule.as_str()).collect();
+    let others = BASELINES.iter().filter(|read| **read != "postgres.activity");
+    assert!(schedules.last().is_some_and(|last| others.clone().any(|read| read == last)), "{schedules:?}");
+}
+
 async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: bool) {
     fixture.prepare().await;
     fixture.wait_for_writer().await;
-    // The trigger is the engine's exact native lock-wait point, not an inferred/thresholded wait duration.
+    // A shorter wait opens no incident yet, and the next poll comes a minute later.
+    fixture.wait_until_blocked_for(Duration::from_millis(WaitLimit::WAIT.lasts_ms)).await;
     // Default attention/cadence remain unchanged; the existing controller independently admits LockWait.
     case::require_active(&fixture.cancellation).unwrap();
     let case_name = if recover_at_default_cadence { "builtin-recovery" } else { "builtin-safety" };
@@ -159,11 +163,10 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
         assert_eq!(events[0].schedule, "postgres.activity");
         loop {
             step(&mut runner, &fixture.cancellation, &mut events).await;
-            let event = events.last().unwrap();
-            if event.schedule == "postgres.blocking" {
+            if events.last().unwrap().schedule == "postgres.blocking" {
                 break;
             }
-            assert!(matches!(event.schedule.as_str(), "postgres.settings" | "postgres.statement-counters"));
+            only_baselines_may_come_between(&events);
         }
         fixture.release_and_complete().await;
         if recover_at_default_cadence {
@@ -172,10 +175,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
                 if events.last().unwrap().schedule == "postgres.activity" {
                     break;
                 }
-                assert!(matches!(
-                    events.last().unwrap().schedule.as_str(),
-                    "postgres.settings" | "postgres.statement-counters"
-                ));
+                only_baselines_may_come_between(&events);
             }
             assert!(started.elapsed() >= Duration::from_secs(MIN_ACTIVITY_POLL_SECONDS.into()));
         }
@@ -196,7 +196,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     let intent = lineage.intent_for_source(&current.source).unwrap();
     assert!(matches!(intent.qualification, RecipeExecutionAdmission::BuiltinSafety { .. }));
     assert!(intent.qualification.cost_evidence().is_none());
-    assert_eq!(intent.qualification.budget().max_queries, 25);
+    assert_eq!(intent.qualification.budget().max_queries, super::BLOCKING_QUERIES);
     let victim=baseline.rows.iter().find(|row|matches!(&row.row.record,TelemetryRecord::Activity(activity) if activity.key.session.id==fixture.builder_pid.to_string())).unwrap();
     let first = victim.reference.clone();
     let TelemetryRecord::Activity(victim) = &victim.row.record else { panic!() };
@@ -224,14 +224,14 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             metrics.templates.iter().map(|template| template.completed_tasks).sum::<u32>(),
             manifest.source_queries
         );
-        assert_eq!(manifest.request.budget.max_queries, if event.schedule == "postgres.blocking" { 25 } else { 6 });
+        assert_eq!(manifest.request.budget.max_queries, most_queries(&event.schedule));
         assert!(manifest.source_queries <= manifest.request.budget.max_queries);
         source_queries += manifest.source_queries;
         originals
             .push(serde_json::json!({ "capture": capture, "source_queries_including_setup": manifest.source_queries,
             "source": manifest.description, "read_metrics": metrics }));
     }
-    let source_query_cap = 25 + 6 * (events.len() as u32 - 1);
+    let source_query_cap = events.iter().map(|event| most_queries(&event.schedule)).sum::<u32>();
     assert!(source_queries <= source_query_cap);
     // Working checkpoints retire resolved episodes. Their canonical revision files remain the authority.
     let mut archive = archive::NativeArchive::create(&directory, &fixture.cancellation).await.unwrap();
@@ -270,27 +270,21 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     let expected_revision = history.references.last().unwrap();
     let incident = stored_incidents.iter().find(|incident| incident.revision_reference == *expected_revision).unwrap();
     let expected_phase = culprit_model::t!("view.maintenance_progress.wait.writers_before_build");
-    assert!(incident.mechanism.as_deref().is_some_and(|mechanism| mechanism.contains(&expected_phase)));
-    synthesis::verify_incident(incident, &history.latest, expected_revision, &victim, &owner, focused_capture);
-    assert_eq!(
-        stored_incidents.iter().filter(|incident| incident.entry.episode_id == history.first.id).count(),
-        history.references.len()
-    );
-    assert!(
-        history
-            .references
-            .iter()
-            .all(|reference| stored_incidents.iter().any(|incident| incident.revision_reference == *reference))
-    );
+    assert!(incident.claimed().contains(&expected_phase));
+    // It sent `BEGIN` and the change in one request and nothing after that.
+    let idle = IdleHolder { session: &owner, last: "items SET value=value+", known: KnownOfHolder::ItsLastRequest };
+    synthesis::verify_incident(incident, &history.latest, expected_revision, &victim, &idle, focused_capture);
+    let pages = Box::pin(archive.told_about(NATIVE_CONNECTION)).await;
+    told::names_who_has_the_lock(&pages, incident, &idle, &victim);
+    history.has_an_analysis_of_each_news_and_of_nothing_else(&stored_incidents);
     let stored_summary = stored_incidents
         .iter()
         .map(|incident| {
             serde_json::json!({
                 "episode_id":incident.entry.episode_id,"revision_id":incident.entry.revision_id,
                 "revision":incident.entry.revision,"lifecycle":incident.entry.lifecycle,
-                "revision_reference":incident.revision_reference,"attribution_status":incident.attribution_status,
-                "affected":incident.affected_queries.iter().map(|query|&query.identity).collect::<Vec<_>>(),
-                "culprit_roles":incident.culprit_queries.iter().map(|query|&query.causal_role).collect::<Vec<_>>(),
+                "revision_reference":incident.revision_reference,"attribution_status":incident.case.status,
+                "participants":incident.case.participants.entries.iter().map(|one|(&one.actor,&one.roles)).collect::<Vec<_>>(),
             })
         })
         .collect::<Vec<_>>();
@@ -304,7 +298,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             "installed_default_checks_synthesizer":true,"stored_output_native_queries":0,
             "controller_elapsed_ms": started.elapsed().as_millis().to_string(),
             "default_attention_ms": 30_000, "activity_period_seconds": MIN_ACTIVITY_POLL_SECONDS,
-            "trigger": "native-lock-wait-point", "duration_threshold_exercised": false,
+            "trigger": "lock-wait-limit", "trigger_limit_ms": WaitLimit::WAIT.lasts_ms,
             "source_capture_cap": if recover_at_default_cadence { SOURCE_CAPTURE_CAP } else { SOURCE_CAPTURE_CAP - 1 },
             "source_query_cap_including_each_setup": source_query_cap,
             "native_source_queries_including_setup": source_queries,

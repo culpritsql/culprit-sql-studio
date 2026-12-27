@@ -15,9 +15,7 @@ pub(crate) const SCHEMA: &str = "
 CREATE TABLE synthesis_configuration(id INTEGER PRIMARY KEY CHECK(id=1),policy_key TEXT NOT NULL,registration_json TEXT NOT NULL,backfill_epoch INTEGER NOT NULL,backfill_sequence INTEGER NOT NULL);
 CREATE TABLE synthesis_jobs(primary_id TEXT PRIMARY KEY,policy_key TEXT NOT NULL,primary_json TEXT NOT NULL,plan_json TEXT,queued_at TEXT NOT NULL);
 CREATE TABLE synthesis_failure_watermark(id INTEGER PRIMARY KEY CHECK(id=1),total INTEGER NOT NULL CHECK(total>0),latest_json TEXT NOT NULL);
-CREATE TABLE synthesis_processed(primary_id TEXT PRIMARY KEY,policy_key TEXT NOT NULL,result_json TEXT NOT NULL);
-CREATE TABLE synthesis_context_heads(head_key TEXT PRIMARY KEY,scope_key TEXT NOT NULL,family_key TEXT NOT NULL,observation_id TEXT NOT NULL,capture_json TEXT NOT NULL,source_json TEXT NOT NULL,collected_from TEXT NOT NULL,collected_until TEXT NOT NULL,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL);
-CREATE INDEX synthesis_head_scope ON synthesis_context_heads(scope_key,family_key,epoch DESC,sequence DESC);
+CREATE TABLE synthesis_processed(primary_id TEXT NOT NULL,policy_key TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(primary_id,policy_key));
 ";
 
 #[derive(Clone)]
@@ -29,8 +27,14 @@ pub struct Job<P> {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "outcome", rename_all = "kebab-case", deny_unknown_fields)]
 enum Terminal {
-    Committed { output: DiagnosticCaptureRef },
-    Failed { code: culprit_model::ErrorCode },
+    Committed {
+        output: DiagnosticCaptureRef,
+    },
+    Failed {
+        code: culprit_model::ErrorCode,
+    },
+    /// No reader needs an analysis of it.
+    NothingNew,
 }
 
 pub fn registration(conn: &JournalRead<'_>) -> Result<Option<SynthesisRegistration>> {
@@ -52,22 +56,67 @@ pub fn registration(conn: &JournalRead<'_>) -> Result<Option<SynthesisRegistrati
         .transpose()
 }
 
-pub fn install(tx: &CaptureTx<'_>, registration: &SynthesisRegistration) -> Result<()> {
-    registration.validate()?;
+/// From now on the queue works by these rules. Returns whether it worked by others until now: then they take over what still
+/// waits. A new version starts at any time, so somebody always waits.
+pub fn install(tx: &CaptureTx<'_>, registration: &SynthesisRegistration) -> Result<bool> {
     let key = registration.key()?;
-    if let Some(previous) = self::registration(tx)? {
-        if previous == *registration {
-            return Ok(());
+    let saved: Option<(String, String)> = tx
+        .db()
+        .query_row("SELECT policy_key,registration_json FROM synthesis_configuration WHERE id=1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()
+        .map_err(failed_here!())?;
+    let has_others = match saved {
+        Some((before, _)) if before == key => return self::registration(tx).map(|_| false),
+        Some((before, encoded)) => {
+            remember_written(tx, &before)?;
+            // Only the version that wrote it can surely read it.
+            let previous = capture_journal::decode::<SynthesisRegistration>(&encoded).ok();
+            if previous.is_some_and(|previous| registration.changes_only_roster(&previous)) {
+                carry_committed_results(tx, &before, &key)?;
+            }
+            take_over(tx, &key)?;
+            true
         }
-        if pending_count(tx)? != 0 {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
-        }
-        if registration.changes_only_roster(&previous) {
-            carry_committed_results(tx, &previous.key()?, &key)?;
+        None => false,
+    };
+    tx.db().execute("INSERT INTO synthesis_configuration VALUES(1,?1,?2,0,0) ON CONFLICT(id) DO UPDATE SET policy_key=excluded.policy_key,registration_json=excluded.registration_json,backfill_epoch=0,backfill_sequence=0", params![key, capture_journal::encode(registration)?]).map_err(failed_here!())?;
+    Ok(has_others)
+}
+
+/// The collector can end after an analysis is written and before the queue knows it. The rules that made it don't make it
+/// again when they come back.
+fn remember_written(tx: &CaptureTx<'_>, policy: &str) -> Result<()> {
+    for id in pending_candidates(tx)? {
+        if let Some(output) = outputs::written(tx, &id, policy)? {
+            remember(tx, &id, policy, &Terminal::Committed { output })?;
         }
     }
-    tx.db().execute("INSERT INTO synthesis_configuration VALUES(1,?1,?2,0,0) ON CONFLICT(id) DO UPDATE SET policy_key=excluded.policy_key,registration_json=excluded.registration_json,backfill_epoch=0,backfill_sequence=0", params![key, capture_journal::encode(registration)?]).map_err(failed_here!())?;
     Ok(())
+}
+
+/// These rules make every analysis that waits, each once. The plans of the others go, with whatever only a plan held.
+fn take_over(tx: &CaptureTx<'_>, policy: &str) -> Result<()> {
+    for id in pending_candidates(tx)? {
+        if is_processed(tx, &id, policy)? {
+            discard(tx, &id)?;
+        } else {
+            capture_journal::unpin_owner(tx, &plan_owner(&id))?;
+        }
+    }
+    tx.db().execute("UPDATE synthesis_jobs SET policy_key=?1,plan_json=NULL", [policy]).map_err(failed_here!())?;
+    Ok(())
+}
+
+fn is_processed(conn: &JournalRead<'_>, id: &str, policy: &str) -> Result<bool> {
+    conn.db()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM synthesis_processed WHERE primary_id=?1 AND policy_key=?2)",
+            [id, policy],
+            |row| row.get(0),
+        )
+        .map_err(failed_here!())
 }
 
 fn carry_committed_results(tx: &CaptureTx<'_>, previous: &str, replacement: &str) -> Result<()> {
@@ -93,7 +142,7 @@ fn carry_committed_results(tx: &CaptureTx<'_>, previous: &str, replacement: &str
     // already owns its immutable ID and content, so this policy inherits its completed receipt.
     let mut update = tx
         .db()
-        .prepare("UPDATE synthesis_processed SET policy_key=?1 WHERE primary_id=?2 AND policy_key=?3")
+        .prepare("UPDATE OR REPLACE synthesis_processed SET policy_key=?1 WHERE primary_id=?2 AND policy_key=?3")
         .map_err(failed_here!())?;
     for primary in committed {
         update.execute(params![replacement, primary, previous]).map_err(failed_here!())?;
@@ -101,37 +150,32 @@ fn carry_committed_results(tx: &CaptureTx<'_>, previous: &str, replacement: &str
     Ok(())
 }
 
-pub fn pending_count(conn: &JournalRead<'_>) -> Result<u32> {
-    conn.db().query_row("SELECT count(*) FROM synthesis_jobs", [], |row| row.get(0)).map_err(failed_here!())
-}
-
 pub fn eligible(collection: TelemetryCollection<impl SnapshotStreams>) -> bool {
     !matches!(collection, TelemetryCollection::CollectorConnections | TelemetryCollection::DerivedDiagnosis)
         && collection.streams().iter().any(|stream| stream.delivery_required())
 }
 
-/// Holds what the analysis of one diagnosis reads.
+/// Holds the capture that waits for its analysis, and what that refers to.
 pub const JOB_OWNER: &str = "synthesis:job:";
-fn pin_owner(id: &str) -> String {
+/// Holds what the plan of the analysis reads beside it. Other rules choose again.
+pub const PLAN_OWNER: &str = "synthesis:plan:";
+fn job_owner(id: &str) -> String {
     format!("{JOB_OWNER}{id}")
 }
-pub fn pin(tx: &CaptureTx<'_>, primary_id: &str, original_id: &str) -> Result<()> {
-    capture_journal::pin(tx, &pin_owner(primary_id), original_id)
+fn plan_owner(id: &str) -> String {
+    format!("{PLAN_OWNER}{id}")
+}
+/// Nobody waits for this analysis any more.
+fn unpin(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    capture_journal::unpin_owner(tx, &job_owner(id))?;
+    capture_journal::unpin_owner(tx, &plan_owner(id))
 }
 pub fn enroll(tx: &CaptureTx<'_>, policy: &str, original: &DiagnosticCaptureRef) -> Result<()> {
     if !original.is_valid() {
         return Err(locate_error!(integrity()));
     }
     let id = &original.capture.observation_id;
-    let terminal: bool = tx
-        .db()
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM synthesis_processed WHERE primary_id=?1 AND policy_key=?2)",
-            params![id, policy],
-            |row| row.get(0),
-        )
-        .map_err(failed_here!())?;
-    if terminal {
+    if is_processed(tx, id, policy)? {
         return Ok(());
     }
     let existing: Option<(String, String)> = tx
@@ -159,8 +203,8 @@ pub fn enroll(tx: &CaptureTx<'_>, policy: &str, original: &DiagnosticCaptureRef)
         )
         .map_err(failed_here!())?;
     // The archive can have this capture before the analysis reads it. What it refers to stays until then.
-    capture_journal::pins::share(tx, &capture_journal::pins::derived_owner(id), &pin_owner(id))?;
-    pin(tx, id, id)
+    capture_journal::pins::share(tx, &capture_journal::pins::derived_owner(id), &job_owner(id))?;
+    capture_journal::pin(tx, &job_owner(id), id)
 }
 
 /// Old retained originals are visited in bounded sequence pages, not an unbounded history scan.
@@ -220,12 +264,16 @@ fn primary_receipt(id: &str, encoded: &str) -> Result<DiagnosticCaptureRef> {
     Ok(primary)
 }
 
+/// The oldest one that isn't `resting`.
 pub fn next<P>(
     tx: &CaptureTx<'_>,
     expected: &SynthesisRegistration,
+    resting: &[String],
     decode_plan: fn(&str) -> Result<P>,
 ) -> Result<Option<Job<P>>> {
-    let Some(id) = selection::oldest_candidate(tx, &pending_candidates(tx)?)? else { return Ok(None) };
+    let mut candidates = pending_candidates(tx)?;
+    candidates.retain(|id| !resting.contains(id));
+    let Some(id) = selection::oldest_candidate(tx, &candidates)? else { return Ok(None) };
     let (policy, encoded, plan): (String, String, Option<String>) = tx
         .db()
         .query_row("SELECT policy_key,primary_json,plan_json FROM synthesis_jobs WHERE primary_id=?1", [&id], |row| {
@@ -245,7 +293,7 @@ pub fn store_plan<P>(tx: &CaptureTx<'_>, job: &Job<P>, encoded: &str, context: &
         return Err(locate_error!(integrity()));
     }
     for capture in context {
-        pin(tx, &job.primary.capture.observation_id, &capture.capture.observation_id)?;
+        capture_journal::pin(tx, &plan_owner(&job.primary.capture.observation_id), &capture.capture.observation_id)?;
     }
     let changed = tx.db().execute("UPDATE synthesis_jobs SET plan_json=?1 WHERE primary_id=?2 AND policy_key=?3 AND primary_json=?4 AND plan_json IS NULL", params![encoded,job.primary.capture.observation_id,job.policy,capture_journal::encode(&job.primary)?]).map_err(failed_here!())?;
     if changed != 1 {
@@ -260,6 +308,16 @@ pub fn complete<P>(tx: &CaptureTx<'_>, job: &Job<P>, output: &DiagnosticCaptureR
 pub fn failed<P>(tx: &CaptureTx<'_>, job: &Job<P>, code: culprit_model::ErrorCode) -> Result<()> {
     finish(tx, job, &Terminal::Failed { code })
 }
+pub fn nothing_new<P>(tx: &CaptureTx<'_>, job: &Job<P>) -> Result<()> {
+    finish(tx, job, &Terminal::NothingNew)
+}
+/// What these rules made of the capture.
+fn remember(tx: &CaptureTx<'_>, id: &str, policy: &str, terminal: &Terminal) -> Result<()> {
+    let statement = "INSERT INTO synthesis_processed VALUES(?1,?2,?3)
+        ON CONFLICT(primary_id,policy_key) DO UPDATE SET result_json=excluded.result_json";
+    tx.db().execute(statement, params![id, policy, capture_journal::encode(terminal)?]).map_err(failed_here!())?;
+    Ok(())
+}
 fn finish<P>(tx: &CaptureTx<'_>, job: &Job<P>, terminal: &Terminal) -> Result<()> {
     let changed = tx
         .db()
@@ -271,12 +329,11 @@ fn finish<P>(tx: &CaptureTx<'_>, job: &Job<P>, terminal: &Terminal) -> Result<()
     if changed != 1 {
         return Err(locate_error!(integrity()));
     }
-    tx.db().execute("INSERT INTO synthesis_processed VALUES(?1,?2,?3) ON CONFLICT(primary_id) DO UPDATE SET policy_key=excluded.policy_key,result_json=excluded.result_json", params![job.primary.capture.observation_id,job.policy,capture_journal::encode(terminal)?]).map_err(failed_here!())?;
+    remember(tx, &job.primary.capture.observation_id, &job.policy, terminal)?;
     if let Terminal::Failed { code } = terminal {
         record_failure(tx, &job.primary, *code)?;
     }
-    capture_journal::unpin_owner(tx, &pin_owner(&job.primary.capture.observation_id))?;
-    Ok(())
+    unpin(tx, &job.primary.capture.observation_id)
 }
 
 pub fn pending(conn: &JournalRead<'_>, primary_id: &str) -> Result<bool> {
@@ -285,10 +342,23 @@ pub fn pending(conn: &JournalRead<'_>, primary_id: &str) -> Result<bool> {
         .map_err(failed_here!())
 }
 
+/// The captures whose analyses haven't chosen yet what they read.
+pub(super) fn undecided(conn: &JournalRead<'_>) -> Result<Vec<String>> {
+    let mut query = conn
+        .db()
+        .prepare_cached("SELECT primary_id FROM synthesis_jobs WHERE plan_json IS NULL")
+        .map_err(failed_here!())?;
+    query
+        .query_map([], |row| row.get(0))
+        .map_err(failed_here!())?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(failed_here!())
+}
+
 /// The analysis of a discarded capture is never made.
 pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     tx.db().execute("DELETE FROM synthesis_jobs WHERE primary_id=?1", [id]).map_err(failed_here!())?;
-    capture_journal::unpin_owner(tx, &pin_owner(id))
+    unpin(tx, id)
 }
 
 pub fn before_remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
@@ -300,7 +370,7 @@ pub fn before_remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
 }
 
 pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes: i64 = conn.db().query_row("SELECT (SELECT coalesce(sum(length(CAST(policy_key AS BLOB))+length(CAST(registration_json AS BLOB))+64),0) FROM synthesis_configuration)+(SELECT coalesce(sum(length(CAST(latest_json AS BLOB))+72),0) FROM synthesis_failure_watermark)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(primary_json AS BLOB))+length(CAST(coalesce(plan_json,'') AS BLOB))+128),0) FROM synthesis_jobs)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(result_json AS BLOB))+96),0) FROM synthesis_processed)+(SELECT coalesce(sum(length(CAST(head_key AS BLOB))+length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(capture_json AS BLOB))+length(CAST(source_json AS BLOB))+length(CAST(collected_from AS BLOB))+length(CAST(collected_until AS BLOB))+128),0) FROM synthesis_context_heads)",[],|row|row.get(0)).map_err(failed_here!())?;
+    let bytes: i64 = conn.db().query_row("SELECT (SELECT coalesce(sum(length(CAST(policy_key AS BLOB))+length(CAST(registration_json AS BLOB))+64),0) FROM synthesis_configuration)+(SELECT coalesce(sum(length(CAST(latest_json AS BLOB))+72),0) FROM synthesis_failure_watermark)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(primary_json AS BLOB))+length(CAST(coalesce(plan_json,'') AS BLOB))+128),0) FROM synthesis_jobs)+(SELECT coalesce(sum(length(CAST(primary_id AS BLOB))+length(CAST(policy_key AS BLOB))+length(CAST(result_json AS BLOB))+96),0) FROM synthesis_processed)",[],|row|row.get(0)).map_err(failed_here!())?;
     capture_journal::bytes_from_sql(bytes)
 }
 pub fn backlog(conn: &JournalRead<'_>, limit: u32, check: &dyn Fn() -> Result<()>) -> Result<SynthesisBacklog> {
@@ -322,8 +392,14 @@ pub fn backlog(conn: &JournalRead<'_>, limit: u32, check: &dyn Fn() -> Result<()
             Ok(SynthesisQueuedCapture { primary, queued_at })
         })
         .transpose()?;
-    let mut query =
-        conn.db().prepare("SELECT result_json FROM synthesis_processed LIMIT ?1").map_err(failed_here!())?;
+    // Each capture has at most one result by the rules of today. What earlier ones made of it says nothing about these.
+    let mut query = conn
+        .db()
+        .prepare(
+            "SELECT result_json FROM synthesis_processed
+             WHERE policy_key=(SELECT policy_key FROM synthesis_configuration WHERE id=1) LIMIT ?1",
+        )
+        .map_err(failed_here!())?;
     let mut rows = query.query([i64::from(limit) + 1]).map_err(failed_here!())?;
     let mut seen = 0_u32;
     let mut failed = 0_u32;
@@ -338,6 +414,7 @@ pub fn backlog(conn: &JournalRead<'_>, limit: u32, check: &dyn Fn() -> Result<()
         match terminal {
             Terminal::Committed { output } if output.is_valid() => (),
             Terminal::Committed { .. } => return Err(locate_error!(integrity())),
+            Terminal::NothingNew => (),
             Terminal::Failed { .. } => failed += 1,
         }
     }
@@ -381,3 +458,6 @@ fn record_failure(tx: &CaptureTx<'_>, primary: &DiagnosticCaptureRef, code: culp
     tx.db().execute("INSERT INTO synthesis_failure_watermark VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET total=excluded.total,latest_json=excluded.latest_json",params![total,capture_journal::encode(&failure)?]).map_err(failed_here!())?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

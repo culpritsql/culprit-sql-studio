@@ -1,9 +1,11 @@
 //! One native cache relation and decoder retain original statement-grant observations for scans and telemetry.
 use crate::plan_cache::grants::StatementGrantStatistics;
+use crate::rights::HAS_DEFINITION;
 use crate::row::{NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_count, optional_text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{Result, coverage::UnreadCount};
+use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::CollectionStop;
 
 pub const MAX_APPLICATION_ENTRIES: usize = 10_000;
@@ -35,9 +37,7 @@ impl Layout {
     }
     fn sql() -> String {
         let projection=COLUMNS.iter().map(|column|format!("CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.dm_exec_query_stats') AND name=N'{column}') THEN 1 ELSE 0 END AS {column}")).collect::<Vec<_>>().join(",");
-        format!(
-            "SELECT HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,{projection} OPTION(MAXDOP 1)"
-        )
+        format!("SELECT {HAS_DEFINITION} AS metadata_visibility,{projection} OPTION(MAXDOP 1)")
     }
     pub fn decode(row: &NativeRow) -> Result<Option<Self>> {
         let mut columns = Vec::new();
@@ -66,7 +66,6 @@ impl Layout {
 }
 
 /// SQL Server 2016 added the columns together, so a server has all of them or is asked nothing more.
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates() -> Vec<String> {
     let layout = Layout { columns: COLUMNS.map(String::from).to_vec() };
     vec![Layout::sql(), select_sql(&layout, 0)]
@@ -164,7 +163,7 @@ async fn selected_entries<R: SqlServerSession>(
         .into_iter()
         .collect::<Vec<_>>();
     let (mut entries, mut unread_counts) = (Vec::new(), Vec::new());
-    let mut identities = std::collections::BTreeSet::new();
+    let (mut identities, mut twins) = (std::collections::BTreeSet::new(), Twins::default());
     for batch in hashes.chunks(MAX_HASH_SELECTORS) {
         let limit = MAX_APPLICATION_ENTRIES - entries.len() + 1;
         let mut parameters = vec![SqlParameter::Integer(limit as i64)];
@@ -174,10 +173,11 @@ async fn selected_entries<R: SqlServerSession>(
         if entries.len() + rows.len() > MAX_APPLICATION_ENTRIES {
             return Err(CollectionStop::RowLimit.error());
         }
-        for entry in decode_rows(&rows, &mut unread_counts, |row| decode(row, layout))? {
-            if !identities.insert(entry.context.identity.key()?) {
+        for mut entry in decode_rows(&rows, &mut unread_counts, |row| decode(row, layout))? {
+            if !identities.insert(entry.context.identity.proof()?) {
                 return Err(invalid_data());
             }
+            twins.number(&mut entry.context.identity)?;
             entries.push(entry);
         }
     }

@@ -136,7 +136,7 @@ async fn authenticated_set_options_keep_native_pair_roles_exact_bytes_and_safe_v
             else {
                 panic!()
             };
-            let options = if left.plan_handle == "0x0506" {
+            let options = if left.plan_handle == "0x0506".into() {
                 t!("view.cache_entry_memory.context.set_option_on_off", option = "ARITH_ABORT")
             } else {
                 t!("view.cache_entry_memory.context.set_option_off_on", option = "ARITH_ABORT")
@@ -146,8 +146,8 @@ async fn authenticated_set_options_keep_native_pair_roles_exact_bytes_and_safe_v
                 t!(
                     "view.cache_entry_memory.context.set_options",
                     options = options,
-                    left_handle = &left.plan_handle,
-                    right_handle = &right.plan_handle,
+                    left = "1",
+                    right = "2",
                     left_bytes = left.size_bytes.to_string(),
                     right_bytes = right.size_bytes.to_string()
                 )

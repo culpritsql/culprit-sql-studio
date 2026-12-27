@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    group_replication::GroupMemberName,
     invalid,
     reads::{Availability, AvailabilityRule, Flavor, NativeEvidenceRow, ServerFeatures, row_text},
 };
@@ -101,7 +102,54 @@ pub struct ClusterHealth {
     pub connected: Option<bool>,
     pub primary_component: Option<bool>,
     pub local_state: Option<String>,
+    /// Since the node started, or since its status was last flushed.
     pub flow_control_paused: Option<f64>,
+    /// Between two saved captures. A single read can't measure it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recent_pause: Option<RecentPause>,
+    /// The members of a MySQL replication group that weren't online in two saved captures in a row. `None` for a node
+    /// that isn't in such a group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub absent_members: Option<Vec<GroupMember>>,
+    /// How many members such a group has, if all of them are online and it can't lose one, in two saved captures in a
+    /// row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub none_to_spare: Option<u32>,
+}
+
+impl ClusterHealth {
+    /// The node itself says that it can't serve.
+    pub fn out_of_service(&self) -> bool {
+        [self.ready, self.connected, self.primary_component].contains(&Some(false))
+    }
+
+    /// Any one of them can be what is wrong, so finding nothing proves nothing until all are known. One that is wrong is
+    /// enough to say so.
+    pub fn is_known(&self) -> bool {
+        let node = [self.ready, self.connected, self.primary_component].iter().all(Option::is_some);
+        let all = node && (self.flow_control_paused.is_some() || self.recent_pause.is_some());
+        self.absent_members.is_some() || self.out_of_service() || all
+    }
+}
+
+/// How long the cluster stopped its writes so that the slowest node could catch up.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct RecentPause {
+    /// 0–1, of the time between the captures.
+    pub share: f64,
+    pub seconds: f64,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct GroupMember {
+    pub name: GroupMemberName,
+    /// As the server names it, such as `RECOVERING`.
+    pub state: String,
 }
 
 pub struct Status {
@@ -164,6 +212,7 @@ impl Status {
             primary_component: self.text("wsrep_cluster_status").map(|value| value.eq_ignore_ascii_case("Primary")),
             local_state: self.text("wsrep_local_state_comment").map(str::to_owned),
             flow_control_paused: self.fraction()?.as_deref().map(str::parse).transpose().map_err(|_| invalid())?,
+            ..ClusterHealth::default()
         })
     }
 

@@ -15,10 +15,10 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{SourceOutcome, SourceState, t, wait_resources::WaitResourceKind};
-use culprit_mssql::request_work::page_waits::report::PageWaitReport;
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
+use culprit_mssql::request_work::page_waits::{focus, report::PageWaitReport};
 use culprit_mssql::test_support::page_waits::waiting as observation;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -30,7 +30,8 @@ use culprit_protocol::{
 
 fn source(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::PAGE_WAIT_TARGETS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id)
+            .expect("a valid source identifier"),
         state,
         reason: None,
     }
@@ -102,6 +103,7 @@ impl OriginalFrame {
                 scope: culprit_model::MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: rows.len() as u32,
+                counted: Default::default(),
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::collected("original-activity".into(), rows.len() as u32),
             }),
@@ -236,6 +238,7 @@ impl OriginalFrame {
                     source: FocusSourceState::Matched,
                     request,
                     wait,
+                    waiters: None,
                 }),
             })),
         };
@@ -506,7 +509,7 @@ fn copied_focus_and_foreign_receipts_cannot_replace_the_actual_original_waiter()
         let focus = result.focus.participant_mut();
         match field {
             "capture" => focus.parent.capture.observation_id = "foreign-original-capture".into(),
-            "manifest" => focus.parent.manifest_sha256 = digest(b"foreign manifest"),
+            "manifest" => focus.parent.manifest_sha256 = digest(b"foreign manifest").into(),
             "scope" => focus.parent.source_scope_id = digest(b"foreign source scope"),
             "request" => focus.original.key.request.as_mut().unwrap().generation = "reused-native-request".into(),
             "statement" => focus.statement_identity = Some(NativeIdentity::new("different-native-statement")),
@@ -580,7 +583,7 @@ fn paired_task_context() -> (OriginalFrame, CollectionDescription, PageWaitObser
     };
     *original_activity = Some(original.references[0].capture_ref());
     *database_writable = Some(true);
-    assert!(crate::telemetry::page_wait_fits_source(&page, &source));
+    assert!(focus::page_fits_source(&page, &source));
     (original, source, page)
 }
 

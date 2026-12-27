@@ -1,17 +1,10 @@
 //! Bind reopened native rows to the same receipt and source checks used by live reads.
-use super::SourceReadAnswer;
-use crate::telemetry::source_read::{SourceReadExecutionScope, SourceReadFocus, invalid};
-use crate::telemetry::{CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord};
-use culprit_model::Result;
-use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow, RequiredRows, ResponseRows,
-    source_read::SnapshotReceipts,
+use crate::telemetry::source_read::{
+    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, VerifiedRead, invalid,
 };
-
-pub(in crate::telemetry::source_read) struct SourceReadResponse<'a> {
-    pub receipts: SnapshotReceipts,
-    pub rows: ResponseRows<'a, TelemetryRecord>,
-}
+use crate::telemetry::{CollectionDescription, ExportedRecord, SourceObservation};
+use culprit_model::Result;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, RequiredRows};
 
 impl SourceReadFocus {
     pub(super) fn read_result<'a>(
@@ -21,7 +14,7 @@ impl SourceReadFocus {
         source: &'a CollectionDescription,
         capture: &DiagnosticCaptureRef,
         rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
-    ) -> Result<SourceReadResponse<'a>> {
+    ) -> Result<VerifiedRead<'a>> {
         let header = source.observation.source_read_header().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let execution = SourceReadExecutionScope::from_context(self.question, &header.execution)?;
         let basis_context = self
@@ -43,14 +36,11 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
         complete: bool,
-    ) -> Result<SourceReadResponse<'a>> {
-        if !self.retains_result_rows() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
+    ) -> Result<VerifiedRead<'a>> {
         let required = if complete && !self.selects_result_rows() { RequiredRows::All } else { RequiredRows::Subset };
         let (receipts, rows) =
             SourceObservation::response_records(source, self, basis_context, capture, rows, required)?;
-        Ok(SourceReadResponse { receipts, rows })
+        Ok(VerifiedRead { receipts, rows })
     }
 }
 
@@ -65,36 +55,9 @@ impl SourceReadAnswer {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
         complete: bool,
     ) -> Result<()> {
-        let response = focus.response_rows(self.original().1.clone(), source, self.result(), rows, complete)?;
-        let matches = match self {
-            Self::Mssql(value) => return value.verify_reopened_selection(focus, response, complete),
-            Self::Mysql(value) => response.matches_metadata_lock(value.metadata_lock(), complete)?,
-            Self::Postgres(value) => value.matches_reopened_answer(focus, response)?,
-            Self::ReadableSecondaryRecovery(value) => response.matches_readable_secondary_recovery(value, focus)?,
-        };
-        matches.then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid()))
-    }
-}
-
-impl<'a> SourceReadResponse<'a> {
-    fn operational(
-        row: DiagnosticOriginalRow<'a, TelemetryRecord>,
-    ) -> Result<(&'a DiagnosticEvidenceRef, &'a crate::Observation)> {
-        let TelemetryRecord::Operational(point) = row.record else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        Ok((row.reference, point))
-    }
-
-    pub fn optional_point(&self) -> Result<Option<(&'a DiagnosticEvidenceRef, &'a crate::Observation)>> {
-        self.rows.optional_record()?.map(Self::operational).transpose()
-    }
-
-    pub fn single_point(&self) -> Result<(&'a DiagnosticEvidenceRef, &'a crate::Observation)> {
-        self.optional_point()?.ok_or_else(|| culprit_model::locate_error!(invalid()))
-    }
-
-    pub fn points(&self) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a crate::Observation)>> + '_ {
-        self.rows.verified().map(|row| row.and_then(Self::operational))
+        let answer = self.own();
+        let read = focus.response_rows(answer.original().1.clone(), source, answer.result(), rows, complete)?;
+        let compared = self.compared_with(&focus.prerequisite, read, complete);
+        compared.unwrap_or_else(|| Err(culprit_model::locate_error!(invalid())))
     }
 }

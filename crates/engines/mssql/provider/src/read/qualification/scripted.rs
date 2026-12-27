@@ -77,7 +77,13 @@ impl SqlServerSession for ScriptedSession {
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.work.observe(observation);
     }
+    fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
+        self.metrics.measured_loads(loads);
+    }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.io.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.io.engine()
     }
@@ -107,6 +113,13 @@ impl SqlServerSession for ScriptedSession {
     }
 }
 
+#[cfg(test)]
+impl ScriptedSession {
+    pub(in crate::read::qualification) fn declare(&mut self, uses: culprit_protocol::recipes::ReadUse) {
+        self.io = std::mem::replace(&mut self.io, FakeRead::new(vec![])).declaring(uses);
+    }
+}
+
 impl NativeRead for ScriptedSession {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         Some(crate::SourceReadMetrics::unqualified(self.metrics.snapshot()?, self.work.snapshot()))
@@ -132,7 +145,7 @@ impl QualificationSession for ScriptedSession {
             queries: self.queries,
             client: self.metrics.snapshot()?,
             session: self.work.snapshot(),
-            session_setup: empty_client_metrics(),
+            session_setup: ClientReadMetrics::default(),
         })
     }
     fn ready_for_transfer(&self, accounting: &Phase) -> Result<()> {
@@ -202,7 +215,7 @@ pub(crate) fn scripted_reader(
     batches: Vec<ReadBatch>,
     budget: CollectionBudget,
 ) -> QualificationRead<ScriptedSession> {
-    let admission = Arc::new(Admission::new(budget).unwrap());
+    let admission = Arc::new(Admission::new(budget, Default::default()).unwrap());
     let trace = Arc::new(Mutex::new(vec![]));
     let mut replies = vec![
         Ok(vec![Rec::of(&[("session_id", Val::Int(71)), ("login_time", Val::Text(login(71)))])]),

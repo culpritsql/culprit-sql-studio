@@ -5,6 +5,7 @@ pub mod error_log;
 pub mod instance;
 pub mod local_context;
 pub mod locks;
+pub mod member_log;
 pub mod metadata;
 pub mod operational;
 pub mod replication;

@@ -48,7 +48,8 @@ pub(super) fn explain<Row: ActivityFrameEntry, R, Source>(
     let grouped_sessions = selected.selected.len() as u32;
     let requests = groups.values().map(|group| group.requests).sum::<u32>();
     let entries_limited = groups.len() > MAX_PRESENTED_CLIENT_GROUPS;
-    let mut limitations = limitations(coverage);
+    let excluded = policy.map_or(&[][..], |policy| policy.excluded_programs);
+    let mut limitations = limitations(coverage, excluded);
     if entries_limited {
         limitations.push(t!(
             "view.session_census.groups.limit.presentation",
@@ -132,15 +133,18 @@ fn includes_uncovered_database<Row: ActivityFrameEntry, R, Source>(
     })
 }
 
-fn limitations(coverage: RecentClientPopulationCoverage) -> Vec<String> {
-    let mut limitations = vec![
-        t!("view.session_census.recent.limit.selection"),
-        t!("view.session_census.recent.limit.labels"),
+fn limitations(coverage: RecentClientPopulationCoverage, excluded_programs: &[&str]) -> Vec<String> {
+    let programs: Vec<String> = excluded_programs.iter().map(ToString::to_string).collect();
+    let mut limitations = vec![t!("view.session_census.recent.limit.selection")];
+    if !programs.is_empty() {
+        limitations.push(t!("view.session_census.recent.limit.labels", programs = format::list(&programs)));
+    }
+    limitations.extend([
         t!("view.session_census.recent.limit.lifetimes"),
         t!("view.session_census.recent.limit.connections"),
         t!("view.session_census.recent.limit.clocks"),
         t!("view.session_census.limit.client"),
-    ];
+    ]);
     limitations.push(coverage_message(coverage).render());
     limitations
 }

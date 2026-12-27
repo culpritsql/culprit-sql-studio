@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use crate::AwsCloud;
 use culprit_model::cloud::{
     CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleEpisode, ThrottleKind, episodes,
@@ -11,9 +9,11 @@ use culprit_model::{
     i18n::Message,
     key, message, t,
 };
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{CloudAssessment, Resource, finish, iso, normalize_time, period_for};
+use super::{Answer, Answers, CloudAssessment, Gaps, Resource, finish, iso, normalize_time, period_for};
 
 pub(crate) async fn resolve_rds(
     client: &AwsCloud,
@@ -23,7 +23,7 @@ pub(crate) async fn resolve_rds(
     reader: bool,
 ) -> Result<Resource> {
     let instance = if cluster { cluster_member(client, region, id, reader).await? } else { id.to_string() };
-    let json = aws_json(
+    let json: Value = aws_json(
         client,
         &[
             "rds",
@@ -72,7 +72,7 @@ fn rds_service(engine: &str) -> String {
 }
 
 async fn cluster_member(client: &AwsCloud, region: &str, cluster: &str, reader: bool) -> Result<String> {
-    let json = aws_json(
+    let json: Value = aws_json(
         client,
         &["rds", "describe-db-clusters", "--db-cluster-identifier", cluster, "--region", region, "--output", "json"],
     )
@@ -95,32 +95,76 @@ async fn cluster_member(client: &AwsCloud, region: &str, cluster: &str, reader: 
         })
 }
 
-async fn aws_json(client: &AwsCloud, args: &[&str]) -> Result<Value> {
+async fn aws_json<T: DeserializeOwned>(client: &AwsCloud, args: &[&str]) -> Result<T> {
     let bytes = client.commands.run(args).await.map_err(|e| match e.code {
         ErrorCode::PermissionDenied => e.with_hint(message!("engine.cloud.rds.permissions_hint")),
         _ => e,
     })?;
-    serde_json::from_slice(&bytes)
-        .map_err(|e| Error::internal(t!("engine.cloud.rds.unexpected_output", error = e.to_string())))
+    serde_json::from_slice(&bytes).map_err(|e| unreadable(&e.to_string()))
 }
 
-/// (query id, CloudWatch metric, statistic)
-const RDS_METRICS: &[(&str, &str, &str)] = &[
-    ("cpu", "CPUUtilization", "Average"),
-    ("credits", "CPUCreditBalance", "Minimum"),
-    ("surplus", "CPUSurplusCreditBalance", "Maximum"),
-    ("burst", "BurstBalance", "Minimum"),
-    ("riops", "ReadIOPS", "Average"),
-    ("wiops", "WriteIOPS", "Average"),
-    ("rlat", "ReadLatency", "Average"),
-    ("wlat", "WriteLatency", "Average"),
-    ("load", "DBLoad", "Average"),
-    ("mem", "FreeableMemory", "Minimum"),
-    ("conns", "DatabaseConnections", "Maximum"),
-    ("ebsio", "EBSIOBalance%", "Minimum"),
-    ("ebsbytes", "EBSByteBalance%", "Minimum"),
-    ("storage", "FreeStorageSpace", "Minimum"),
+fn unreadable(what: &str) -> Error {
+    Error::internal(t!("engine.cloud.rds.unexpected_output", error = what))
+}
+
+/// What `aws cloudwatch get-metric-data` answers.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct MetricData {
+    metric_data_results: Vec<MetricResult>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct MetricResult {
+    id: String,
+    status_code: Option<String>,
+    #[serde(default)]
+    timestamps: Vec<String>,
+    #[serde(default)]
+    values: Vec<f64>,
+}
+
+/// (query id, CloudWatch metric, statistic, its label's message key)
+const RDS_METRICS: &[(&str, &str, &str, &str)] = &[
+    ("cpu", "CPUUtilization", "Average", key!("engine.cloud.series.cpu")),
+    ("credits", "CPUCreditBalance", "Minimum", key!("engine.cloud.series.cpu_credits")),
+    ("surplus", "CPUSurplusCreditBalance", "Maximum", key!("engine.cloud.series.cpu_credits")),
+    ("burst", "BurstBalance", "Minimum", key!("engine.cloud.rds.series.burst_balance")),
+    ("riops", "ReadIOPS", "Average", key!("engine.cloud.rds.series.read_iops")),
+    ("wiops", "WriteIOPS", "Average", key!("engine.cloud.rds.series.write_iops")),
+    ("rlat", "ReadLatency", "Average", key!("engine.cloud.rds.series.read_latency")),
+    ("wlat", "WriteLatency", "Average", key!("engine.cloud.rds.series.write_latency")),
+    ("load", "DBLoad", "Average", key!("engine.cloud.rds.series.db_load")),
+    ("mem", "FreeableMemory", "Minimum", key!("engine.cloud.rds.series.freeable_memory")),
+    ("conns", "DatabaseConnections", "Maximum", key!("engine.cloud.series.connections")),
+    ("ebsio", "EBSIOBalance%", "Minimum", key!("engine.cloud.rds.series.ebs_io_balance")),
+    ("ebsbytes", "EBSByteBalance%", "Minimum", key!("engine.cloud.rds.series.ebs_throughput_balance")),
+    ("storage", "FreeStorageSpace", "Minimum", key!("engine.cloud.rds.series.free_storage")),
 ];
+
+/// Whether CloudWatch has the metric of query `id` for this instance; `None` when its description doesn't tell.
+pub(crate) fn published(id: &str, resource: &Resource) -> Option<bool> {
+    let burstable = rds_cpu_baseline(resource.class.as_deref().unwrap_or_default()).is_some();
+    let storage = resource.storage_type.as_deref();
+    match id {
+        "credits" => Some(burstable),
+        // An instance that never went over its credits may have no surplus to report.
+        "surplus" => (!burstable).then_some(false),
+        // From 1,000 GB on, a gp2 volume's baseline is at least what a burst reaches.
+        "burst" => match storage? {
+            "gp2" => (resource.allocated_gb.unwrap_or(0.0) < 1000.0).then_some(true),
+            _ => Some(false),
+        },
+        // Only some sizes can burst, and nothing Culprit reads says which.
+        "ebsio" | "ebsbytes" => None,
+        // The note about Performance Insights says it when this one is missing.
+        "load" => Some(resource.insights),
+        // Aurora's storage grows by itself.
+        "storage" => Some(!storage?.starts_with("aurora")),
+        _ => Some(true),
+    }
+}
 
 pub(crate) async fn rds_signals(client: &AwsCloud, resource: &Resource, start: f64, end: f64) -> Result<CloudSignals> {
     let (Some(region), Some(instance)) = (&resource.region, &resource.instance) else {
@@ -129,7 +173,7 @@ pub(crate) async fn rds_signals(client: &AwsCloud, resource: &Resource, start: f
     let period = period_for(end - start);
     let queries: Vec<Value> = RDS_METRICS
         .iter()
-        .map(|(id, metric, stat)| {
+        .map(|(id, metric, stat, _)| {
             serde_json::json!({
                 "Id": id,
                 "MetricStat": {
@@ -147,7 +191,7 @@ pub(crate) async fn rds_signals(client: &AwsCloud, resource: &Resource, start: f
         .collect();
     let queries = Value::Array(queries).to_string();
     let (from, to) = (iso(start), iso(end));
-    let json = aws_json(
+    let data: MetricData = aws_json(
         client,
         &[
             "cloudwatch",
@@ -167,35 +211,30 @@ pub(crate) async fn rds_signals(client: &AwsCloud, resource: &Resource, start: f
         ],
     )
     .await?;
-    let mut raw = BTreeMap::new();
-    for result in json.get("MetricDataResults").and_then(|r| r.as_array()).into_iter().flatten() {
-        let id = result.get("Id").and_then(|i| i.as_str()).unwrap_or_default().to_string();
-        let times = result.get("Timestamps").and_then(|t| t.as_array()).cloned().unwrap_or_default();
-        let values = result.get("Values").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        let mut points: Vec<CloudPoint> = times
-            .iter()
-            .zip(values.iter())
-            .filter_map(|(t, v)| Some(CloudPoint { at: normalize_time(t.as_str()?)?, value: v.as_f64()? }))
-            .collect();
-        points.sort_by(|a, b| a.at.cmp(&b.at));
-        raw.insert(id, points);
+    let mut raw = Answers::new();
+    for result in data.metric_data_results {
+        // A long answer comes in pages, which the AWS CLI puts one after the other. The last one has the final status.
+        let answer: &mut Answer = raw.entry(result.id).or_default();
+        for (time, value) in result.timestamps.iter().zip(result.values) {
+            answer.points.push(CloudPoint { at: normalize_time(time).ok_or_else(|| unreadable(time))?, value });
+        }
+        answer.points.sort_by(|a, b| a.at.cmp(&b.at));
+        answer.status = result.status_code.filter(|status| status != "Complete");
     }
     Ok(rds_judge(resource, raw, start, end, period))
 }
 
-pub(crate) fn rds_judge(
-    resource: &Resource,
-    raw: BTreeMap<String, Vec<CloudPoint>>,
-    start: f64,
-    end: f64,
-    period: u32,
-) -> CloudSignals {
+pub(crate) fn rds_judge(resource: &Resource, raw: Answers, start: f64, end: f64, period: u32) -> CloudSignals {
     let class = resource.class.as_deref().unwrap_or_default();
     let vcpus = rds_vcpus(class);
     let baseline = rds_cpu_baseline(class);
     let gb = resource.allocated_gb.unwrap_or(0.0);
 
-    let mut metrics = RdsMetrics { raw, period, series: Vec::new(), episodes: Vec::new() };
+    let mut gaps = Gaps::default();
+    for (id, _, _, label) in RDS_METRICS {
+        gaps.check(culprit_model::i18n::t(label, &[]), raw.get(*id), published(id, resource));
+    }
+    let mut metrics = RdsMetrics { raw, period, series: Vec::new(), episodes: Vec::new(), gaps };
     metrics.cpu(baseline);
     metrics.iops(resource.storage_type.as_deref().unwrap_or_default(), gb, resource.iops);
     metrics.io_balances(class, gb);
@@ -215,6 +254,7 @@ pub(crate) fn rds_judge(
         series: metrics.series,
         episodes: metrics.episodes,
         notes,
+        gaps: metrics.gaps,
         start,
         end,
         period,
@@ -226,15 +266,16 @@ pub(crate) fn rds_judge(
 /// Consume CloudWatch samples in display order. A series and its episodes share
 /// the same metric identity, direction and sampling period.
 struct RdsMetrics {
-    raw: BTreeMap<String, Vec<CloudPoint>>,
+    raw: Answers,
     period: u32,
     series: Vec<CloudSeries>,
     episodes: Vec<ThrottleEpisode>,
+    gaps: Gaps,
 }
 
 impl RdsMetrics {
     fn take(&mut self, id: &str) -> Vec<CloudPoint> {
-        self.raw.remove(id).unwrap_or_default()
+        self.raw.remove(id).unwrap_or_default().points
     }
 
     fn assess(
@@ -313,7 +354,12 @@ impl RdsMetrics {
         let Some(iops) = sum_series("IOPS", &t!("engine.cloud.series.iops"), CloudUnit::Iops, &[&read, &write]) else {
             return;
         };
-        if let Some(limit) = provisioned.filter(|i| *i > 0.0 && matches!(storage, "gp3" | "io1" | "io2")) {
+        let has_limit = matches!(storage, "gp3" | "io1" | "io2");
+        let limit = provisioned.filter(|i| *i > 0.0 && has_limit);
+        if has_limit && limit.is_none() {
+            self.gaps.unknown_limit.push(iops.label.clone());
+        }
+        if let Some(limit) = limit {
             self.assess(
                 iops.limit(limit, t!("engine.cloud.rds.limit.provisioned_iops", iops = format::count(limit))),
                 ThrottleKind::IoLimit,
@@ -407,6 +453,7 @@ impl RdsMetrics {
         }
         let series = CloudSeries::new("DBLoad", &t!("engine.cloud.rds.series.db_load"), CloudUnit::Sessions, load);
         let Some(v) = vcpus else {
+            self.gaps.unknown_limit.push(series.label.clone());
             self.series.push(series);
             return;
         };
@@ -430,7 +477,9 @@ impl RdsMetrics {
 
     fn free_storage(&mut self, gb: f64) {
         let free = self.take("storage");
-        if !free.is_empty() && gb > 0.0 {
+        if !free.is_empty() && gb <= 0.0 {
+            self.gaps.unknown_limit.push(t!("engine.cloud.rds.series.free_storage"));
+        } else if !free.is_empty() {
             let floor = gb * 1e9 * 0.05;
             let limit = t!("engine.cloud.rds.limit.free_storage", floor = format::bytes(floor), gb = whole(gb));
             self.assess(

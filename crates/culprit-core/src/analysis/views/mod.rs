@@ -19,9 +19,7 @@ pub mod maintenance;
 pub mod maintenance_blocking;
 pub mod maintenance_progress;
 pub(crate) mod mssql;
-pub(crate) mod mysql;
 pub mod native_failures;
-pub(crate) mod postgres;
 pub mod provider_acquisition;
 pub mod readable_secondary_recovery;
 pub mod replication;
@@ -33,10 +31,6 @@ pub mod wait_counters;
 pub(crate) mod waits;
 
 pub use mssql::{
-    backup_history, cache_entry_memory, columnstore_rowgroups, compilation, completed_spills, index_configuration,
-    indexed_views, instance_resources, labelled, output_grant_retention, page_server_reads, page_waits,
-    performance_counters, query_runtime_fragments, query_wait_fragments, request_memory, statement_grants, storage,
-    table_catalog, tuning,
+    cache_entry_memory, compilation, output_grant_retention, page_waits, query_runtime_fragments, query_wait_fragments,
+    statement_grants, table_catalog,
 };
-pub use mysql::{galera, group_replication, runtime_distributions};
-pub use postgres::transaction_metadata;

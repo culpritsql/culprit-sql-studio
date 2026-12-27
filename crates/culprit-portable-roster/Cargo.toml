@@ -38,4 +38,5 @@ culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-fea
 serde.workspace = true
 
 [dev-dependencies]
+culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }
 serde_json.workspace = true

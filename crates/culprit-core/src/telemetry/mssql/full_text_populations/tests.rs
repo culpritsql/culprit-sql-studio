@@ -1,5 +1,5 @@
-use super::{CollectionDescription, NativeReadContext, full_text_point_fits_source, full_text_population_context};
-use crate::telemetry::SourceObservation;
+use super::report_tests::explained;
+use crate::telemetry::{CollectionDescription, SourceObservation};
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, ExportedRecord, RecipeSelector, TelemetryCollection, TelemetryRecord,
 };
@@ -7,11 +7,13 @@ use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription}
 use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_model::{error::ErrorCode, identity::DatabaseIdentity};
-use culprit_mssql::operations::full_text_populations::{MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation};
+use culprit_mssql::operations::full_text_populations::{
+    self, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::full_text::{MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget};
-use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
+use culprit_protocol::{CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullTextPopulationCase {
@@ -159,7 +161,7 @@ fn original_nullable_runtime_rows_and_availability_survive_the_same_authenticate
     let roster = culprit_portable_roster::builtin_roster();
     for case in FullTextPopulationCase::ALL {
         let (source, rows) = full_text_population_evidence(case);
-        assert!(full_text_population_context(&source).is_ok(), "{case:?}");
+        assert!(full_text_populations::recorded_context(&source).is_ok(), "{case:?}");
         for record in rows {
             let encoded = ExportedRecord::new_in(
                 &source,
@@ -216,7 +218,7 @@ fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_o
         if case == "source" {
             changed.source = "tables".into();
         }
-        assert!(!full_text_point_fits_source(&point, &changed), "{case}");
+        assert!(!full_text_populations::point_fits_source(&point, &changed), "{case}");
     }
 }
 #[test]
@@ -301,7 +303,7 @@ fn full_text_rows_keep_their_original_positions_even_in_a_partial_replay() {
     point.position = 2;
     row.key = point.key().unwrap();
     assert!(point.is_valid());
-    assert!(!full_text_point_fits_source(point, &source));
+    assert!(!full_text_populations::point_fits_source(point, &source));
     assert!(row.is_valid());
     let export = |source: &CollectionDescription| {
         ExportedRecord::new_in(
@@ -312,13 +314,13 @@ fn full_text_rows_keep_their_original_positions_even_in_a_partial_replay() {
         )
     };
     assert!(export(&source).is_err());
-    assert!(super::full_text_populations_from_original(&source, &[&row], false).is_err());
+    assert!(explained(&source, [&row], false).is_err());
 
     // A surviving second position is valid when the original capture really contained two rows.
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 2;
     snapshot.sources[0].records = 2;
     assert!(export(&source).is_ok());
-    assert!(super::full_text_populations_from_original(&source, &[&row], false).is_ok());
-    assert!(super::full_text_populations_from_original(&source, &[&row], true).is_err());
+    assert!(explained(&source, [&row], false).is_ok());
+    assert!(explained(&source, [&row], true).is_err());
 }

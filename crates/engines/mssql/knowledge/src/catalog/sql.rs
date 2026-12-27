@@ -1,74 +1,73 @@
 //! Shared SQL for scan and retained catalog readers.
 
+use crate::rights::HAS_DEFINITION;
 use crate::{row::invalid_data, sql_time::utc_local_iso};
 use culprit_model::Result;
+use culprit_protocol::list_parts::NEW_PART;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CatalogWindow {
-    FromStart,
-    Seek,
+/// Which objects a statement is about, by their numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogWindow {
+    /// All of them. Whoever asks says how many rows it takes.
+    All,
+    /// The two objects in `@P2` and `@P3`, and all between them.
+    Between,
+    /// The objects in the parameters from `@P2` on. If there are fewer, the last one is there several times, so that the
+    /// statement is the same for any number of them.
+    These,
 }
 
 impl CatalogWindow {
-    fn predicate(self, parent: &str, member: &str) -> String {
-        match self {
-            Self::FromStart => String::new(),
-            Self::Seek => {
-                format!("AND ({parent}>CONVERT(int,@P2) OR ({parent}=CONVERT(int,@P2) AND {member}>CONVERT(int,@P3)))")
-            }
-        }
+    /// Both kinds of a statement that a list in parts sends.
+    pub(crate) const PARTS: [Self; 2] = [Self::Between, Self::These];
+
+    fn numbers(self) -> impl Iterator<Item = String> {
+        let numbers = match self {
+            Self::All => 0,
+            Self::Between => 2,
+            Self::These => NEW_PART,
+        };
+        (0..numbers).map(|at| format!("@P{}", at + 2))
     }
 
-    /// Finds the last object of a page of `rows`, so that the statement sums the storage of its own page and not of the
-    /// whole database.
-    pub(crate) fn declaration(self, rows: &str) -> String {
-        match self {
-            Self::FromStart => String::new(),
-            Self::Seek => format!(
-                r#"DECLARE /* culprit */ @culprit_last int,@culprit_rows int;
-SELECT /* culprit */ @culprit_last=MAX(object_id),@culprit_rows=COUNT(*)
-FROM (SELECT TOP (@P1) {rows}) AS page OPTION(MAXDOP 1);
-"#
-            ),
-        }
+    /// The parameters and the arguments that a nested statement needs for [`Self::objects`].
+    pub(crate) fn range(self) -> (String, String) {
+        (
+            self.numbers().map(|number| format!(",{number} int")).collect(),
+            self.numbers().map(|number| format!(",{number}={number}")).collect(),
+        )
     }
 
-    fn objects(self, keyword: &str, object: &str) -> String {
+    /// Without its own limit, a view about all objects of the database is read for each part. A number that has to be
+    /// converted to the type of the parameter isn't looked up in an index.
+    pub(crate) fn objects(self, keyword: &str, object: &str) -> String {
+        let numbers = self.numbers().map(|number| format!("CONVERT(int,{number})")).collect::<Vec<_>>();
         match self {
-            Self::FromStart => String::new(),
-            Self::Seek => format!(" {keyword} {object} BETWEEN @P2 AND @culprit_last"),
-        }
-    }
-
-    /// The reader takes a short page for the end of the catalog. One that lost an object in the meantime isn't.
-    pub(crate) fn verification(self) -> String {
-        match self {
-            Self::FromStart => String::new(),
-            Self::Seek => format!("\nIF @@ROWCOUNT<@culprit_rows THROW 51000,N'{CATALOG_CHANGED}',1;"),
+            Self::All => String::new(),
+            Self::Between => format!(" {keyword} {object} BETWEEN {}", numbers.join(" AND ")),
+            Self::These => format!(" {keyword} {object} IN({})", numbers.join(",")),
         }
     }
 }
 
-/// The rows of a page of tables, in the order of the page.
-pub(crate) const TABLE_PAGE: &str =
-    "object_id FROM sys.tables WHERE is_ms_shipped=0 AND object_id>=CONVERT(int,@P2) ORDER BY object_id";
-const INDEX_SCOPE: &str = "o.is_ms_shipped=0 AND o.type IN('U','V') AND i.type>0 AND i.is_hypothetical=0";
-pub(crate) fn index_page() -> String {
+/// Which objects of these types there are, behind the one in `@P2`. `sys.objects` answers in two thirds of the time that
+/// `sys.tables` needs. Every row of a catalog says which database it's from, these too.
+pub(crate) fn object_numbers(types: &str) -> String {
     format!(
-        "i.object_id FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id WHERE {INDEX_SCOPE} {} ORDER BY i.object_id,i.index_id",
-        CatalogWindow::Seek.predicate("i.object_id", "i.index_id")
+        "SELECT TOP (@P1) DB_ID() AS database_id,o.object_id FROM sys.objects o
+WHERE o.is_ms_shipped=0 AND o.type IN({types}) AND o.object_id>CONVERT(int,@P2)
+ORDER BY o.object_id OPTION(MAXDOP 1)"
     )
 }
 
+const INDEX_SCOPE: &str = "o.is_ms_shipped=0 AND o.type IN('U','V') AND i.type>0 AND i.is_hypothetical=0";
+
 pub fn foreign_keys() -> String {
-    foreign_key_window(CatalogWindow::FromStart)
+    foreign_key_window(CatalogWindow::All)
 }
 
 pub(crate) fn foreign_key_window(window: CatalogWindow) -> String {
-    let predicate = match window {
-        CatalogWindow::FromStart => "",
-        CatalogWindow::Seek => "AND fk.object_id>=CONVERT(int,@P2)",
-    };
+    let predicate = window.objects("AND", "fk.parent_object_id");
     format!(
         r#"
 SELECT TOP (@P1) DB_ID() AS database_id,fk.object_id,fk.name,ks.name AS constraint_schema,
@@ -91,14 +90,14 @@ JOIN sys.schemas ks ON ks.schema_id=fk.schema_id
 JOIN sys.tables rt ON rt.object_id=fk.referenced_object_id
 JOIN sys.schemas rs ON rs.schema_id=rt.schema_id
 WHERE fk.is_ms_shipped=0 AND t.is_ms_shipped=0 {predicate}
-ORDER BY fk.object_id OPTION(MAXDOP 1)
+ORDER BY fk.parent_object_id,fk.object_id OPTION(MAXDOP 1)
 "#
     )
 }
 pub const CATALOG_CHANGED: &str = "culprit_statistics_catalog_changed";
 // Limit the statistics themselves. A table may have no statistics or many of them.
 fn statistics_metadata(window: CatalogWindow) -> String {
-    let predicate = window.predicate("t.object_id", "st.stats_id");
+    let predicate = window.objects("AND", "t.object_id") + &window.objects("AND", "st.object_id");
     format!(
         r#"
 SELECT TOP (@P1) t.object_id,t.create_date,t.name AS table_name,s.name AS schema_name,t.is_memory_optimized,
@@ -145,8 +144,8 @@ DROP TABLE #culprit_stats;
 
 pub fn triggers(selection: TriggerSelection) -> String {
     let predicate = match selection {
-        TriggerSelection::ActiveTables => "AND tr.is_disabled=0 AND parent.type='U'",
-        TriggerSelection::AllDml => "AND tr.object_id>=CONVERT(int,@P2)",
+        TriggerSelection::ActiveTables => "AND tr.is_disabled=0 AND parent.type='U'".into(),
+        TriggerSelection::AllDml(window) => window.objects("AND", "tr.parent_id"),
     };
     format!(
         r#"SELECT TOP (@P1) DB_ID() AS database_id,tr.object_id,tr.parent_id,
@@ -164,19 +163,19 @@ JOIN sys.schemas ts ON ts.schema_id=o.schema_id
 JOIN sys.objects parent ON parent.object_id=tr.parent_id
 JOIN sys.schemas ps ON ps.schema_id=parent.schema_id
 WHERE tr.is_ms_shipped=0 AND tr.parent_class=1 AND parent.type IN('U','V') {predicate}
-ORDER BY tr.object_id OPTION(MAXDOP 1)"#
+ORDER BY tr.parent_id,tr.object_id OPTION(MAXDOP 1)"#
     )
 }
 
-pub fn objects(changed_since: bool) -> String {
-    let (estimates, predicate, order) = if changed_since {
-        (
+pub fn objects(selection: ObjectSelection) -> String {
+    let (estimates, predicate, order) = match selection {
+        ObjectSelection::ChangedSince => (
             format!(",{} AS created,{} AS modified", utc_local_iso("o.create_date"), utc_local_iso("o.modify_date")),
-            "AND DATEADD(minute,DATEDIFF(minute,GETDATE(),GETUTCDATE()),o.modify_date)>CAST(@P2 AS datetime2(0))",
+            "AND DATEADD(minute,DATEDIFF(minute,GETDATE(),GETUTCDATE()),o.modify_date)>CAST(@P2 AS datetime2(0))"
+                .into(),
             "o.modify_date DESC,o.object_id",
-        )
-    } else {
-        (String::new(), "AND o.object_id>=CONVERT(int,@P2)", "o.object_id")
+        ),
+        ObjectSelection::All(window) => (String::new(), window.objects("AND", "o.object_id"), "o.object_id"),
     };
     format!(
         r#"SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
@@ -186,17 +185,17 @@ pub fn objects(changed_since: bool) -> String {
  o.parent_object_id,OBJECT_SCHEMA_NAME(o.parent_object_id) AS parent_schema,OBJECT_NAME(o.parent_object_id) AS parent_name
  {estimates}
 FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id
-WHERE o.is_ms_shipped=0 AND o.type IN('U','V','P','FN','IF','TF','TR') {predicate}
+WHERE o.is_ms_shipped=0 AND o.type IN({OBJECT_TYPES}) {predicate}
 ORDER BY {order} OPTION(MAXDOP 1)"#
     )
 }
 
 pub fn columns(limit: usize) -> String {
-    column_window(limit, CatalogWindow::FromStart)
+    column_window(limit, CatalogWindow::All)
 }
 
 pub(crate) fn column_window(limit: usize, window: CatalogWindow) -> String {
-    let predicate = window.predicate("t.object_id", "c.column_id");
+    let predicate = window.objects("AND", "t.object_id") + &window.objects("AND", "c.object_id");
     let default = expression_projection("dc.definition", "default", limit);
     let computed = expression_projection("cc.definition", "computed", limit);
     format!(
@@ -221,11 +220,8 @@ WHERE t.is_ms_shipped=0 {predicate} ORDER BY t.object_id,c.column_id OPTION(MAXD
 
 pub fn partitions(selection: PartitionSelection, maximum_bytes: usize) -> String {
     let predicate = match selection {
-        PartitionSelection::BaseStorage => "AND i.index_id IN(0,1)",
-        PartitionSelection::AllIndexes => {
-            "AND (t.object_id>CONVERT(int,@P2) OR (t.object_id=CONVERT(int,@P2) AND (i.index_id>CONVERT(int,@P3)
- OR (i.index_id=CONVERT(int,@P3) AND ISNULL(prv.boundary_id,0)>CONVERT(int,@P4)))))"
-        }
+        PartitionSelection::BaseStorage => "AND i.index_id IN(0,1)".into(),
+        PartitionSelection::AllIndexes(window) => window.objects("AND", "t.object_id"),
     };
     let display = expression_projection("display.value", "boundary", maximum_bytes);
     format!(
@@ -256,7 +252,8 @@ ORDER BY t.object_id,i.index_id,pp.parameter_id,prv.boundary_id OPTION(MAXDOP 1)
     )
 }
 
-pub fn check_constraints(limit: usize) -> String {
+pub fn check_constraints(limit: usize, window: CatalogWindow) -> String {
+    let predicate = window.objects("AND", "cc.parent_object_id");
     let definition = expression_projection("cc.definition", "definition", limit);
     format!(
         r#"
@@ -268,7 +265,8 @@ SELECT TOP (@P1) DB_ID() AS database_id,cc.object_id,ks.name AS constraint_schem
  cc.parent_column_id,cc.is_disabled,cc.is_not_trusted,cc.is_not_for_replication,
  cc.is_system_named,cc.uses_database_collation,{definition}
 {CHECK_CONSTRAINT_RELATION} JOIN sys.schemas ks ON ks.schema_id=cc.schema_id
-WHERE cc.is_ms_shipped=0 AND t.is_ms_shipped=0 AND cc.object_id>=CONVERT(int,@P2) ORDER BY cc.object_id OPTION(MAXDOP 1)
+WHERE cc.is_ms_shipped=0 AND t.is_ms_shipped=0{predicate}
+ORDER BY cc.parent_object_id,cc.object_id OPTION(MAXDOP 1)
 "#
     )
 }
@@ -290,13 +288,22 @@ pub fn foreign_key_relation_issues() -> String {
 #[derive(Clone, Copy)]
 pub enum TriggerSelection {
     ActiveTables,
-    AllDml,
+    AllDml(CatalogWindow),
+}
+
+/// The types that the catalog of objects has.
+pub(crate) const OBJECT_TYPES: &str = "'U','V','P','FN','IF','TF','TR'";
+#[derive(Clone, Copy)]
+pub enum ObjectSelection {
+    /// Those that changed after the time in `@P2`.
+    ChangedSince,
+    All(CatalogWindow),
 }
 
 #[derive(Clone, Copy)]
 pub enum PartitionSelection {
     BaseStorage,
-    AllIndexes,
+    AllIndexes(CatalogWindow),
 }
 
 pub fn expression_projection(expression: &str, prefix: &str, limit: usize) -> String {
@@ -379,7 +386,7 @@ SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name
             r#",
  {full_text_columns},
  CAST(OBJECTPROPERTY(t.object_id,'TableHasPrimaryKey') AS int) AS has_primary_key,
- CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION')=1
+ CASE WHEN {HAS_DEFINITION}=1
   THEN CASE WHEN EXISTS(SELECT 1 FROM sys.indexes i WHERE i.object_id=t.object_id AND i.index_id=0) THEN 1 ELSE 0 END END AS is_heap
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
 LEFT MERGE JOIN totals p ON p.object_id=t.object_id
@@ -398,8 +405,11 @@ pub(crate) fn indexes(
     maximum_columns: usize,
     display_utc: impl Fn(&str) -> String,
 ) -> (String, String, String) {
-    let predicate = window.predicate("i.object_id", "i.index_id") + &window.objects("AND", "i.object_id");
+    let predicate = window.objects("AND", "i.object_id");
     let summed = window.objects("WHERE", "object_id");
+    // The server often takes a part for a few indexes, and then it would read all its tables again for each of them.
+    let (parents, native_tables) =
+        (window.objects("AND", "o.object_id"), window.objects("AND", "native_table.object_id"));
     let relation = partition_storage(with_dmvs);
     let page_bytes = PAGE_BYTES;
     let measurable = if with_dmvs {
@@ -453,8 +463,8 @@ SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
   WHERE ic.object_id=i.object_id AND ic.index_id=i.index_id ORDER BY ic.index_column_id FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]') AS index_columns,
  CASE WHEN {measurable} THEN CONVERT(varchar(40),p.reserved_bytes) END AS reserved_bytes,
  {usage_fields}
-FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id
-LEFT JOIN sys.tables native_table ON native_table.object_id=o.object_id AND o.type='U'
+FROM sys.indexes i INNER MERGE JOIN sys.objects o ON o.object_id=i.object_id{parents}
+LEFT MERGE JOIN sys.tables native_table ON native_table.object_id=i.object_id{native_tables}
 JOIN sys.schemas s ON s.schema_id=o.schema_id {usage_join}
 LEFT MERGE JOIN totals p ON p.object_id=i.object_id AND p.index_id=i.index_id
 WHERE {INDEX_SCOPE} {predicate}
@@ -464,23 +474,29 @@ ORDER BY i.object_id,i.index_id OPTION(MAXDOP 1)
     )
 }
 
-/// Both the catalog links and Query Store enrichment must use the connected database's requests.
-macro_rules! database_missing_index_requests {
+/// The suggestions of the connected database, and the groups through which the server counts them. A statement that starts
+/// with this joins `@groups` and `@suggested` by their keys. The views have none, so with them the server hashes and waits for
+/// query memory, or it reads a whole view again for each row: 480 suggestions once took 7.8 seconds of processor time.
+macro_rules! database_missing_index_groups {
     () => {
-        r#"
-FROM sys.dm_db_missing_index_group_stats_query q
-JOIN sys.dm_db_missing_index_groups mig ON mig.index_group_handle=q.group_handle
-JOIN sys.dm_db_missing_index_details mid ON mid.index_handle=mig.index_handle
-WHERE mid.database_id=DB_ID()
+        r#"DECLARE /* culprit */ @every bigint=9223372036854775807;
+DECLARE @suggested TABLE(index_handle int NOT NULL PRIMARY KEY,object_id int NOT NULL,equality_columns nvarchar(4000) NULL,
+ inequality_columns nvarchar(4000) NULL,included_columns nvarchar(4000) NULL);
+DECLARE @groups TABLE(group_handle int NOT NULL,index_handle int NOT NULL,PRIMARY KEY(group_handle,index_handle));
+INSERT @suggested SELECT TOP (@every) index_handle,object_id,equality_columns,inequality_columns,included_columns
+ FROM sys.dm_db_missing_index_details WHERE database_id=DB_ID() OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+INSERT @groups SELECT TOP (@every) mig.index_group_handle,mig.index_handle FROM sys.dm_db_missing_index_groups mig
+ JOIN @suggested mid ON mid.index_handle=mig.index_handle OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1,OPTIMIZE FOR(@every=1));
 "#
     };
 }
-pub(crate) use database_missing_index_requests;
+pub(crate) use database_missing_index_groups;
 
 pub const MISSING_INDEX_QUERIES_SQL: &str = concat!(
-    "SELECT TOP (@P1) q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash",
-    database_missing_index_requests!(),
-    "OPTION(MAXDOP 1)"
+    database_missing_index_groups!(),
+    "SELECT TOP (@P1) q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash
+FROM sys.dm_db_missing_index_group_stats_query q JOIN @groups mig ON mig.group_handle=q.group_handle
+OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1)"
 );
 
 /// The DMV returns delimited identifiers. The shared lexer owns bracket escaping and quote boundaries.

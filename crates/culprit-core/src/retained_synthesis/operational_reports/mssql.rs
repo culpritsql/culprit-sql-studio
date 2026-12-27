@@ -1,49 +1,30 @@
 use super::{
-    CompilationEvidence, DeliveryProblem, EngineAccess, LocalSnapshotReport, Result, SingleSource,
-    VerifiedOperationalRead, invalid,
+    CompilationEvidence, EngineAccess, LocalSnapshotReport, Result, SingleSource, VerifiedOperationalRead, invalid,
 };
-use crate::LocalCaptureAnalysisKind;
 use crate::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
-use culprit_model::locate_error;
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
+use crate::{EngineReport, EngineReportKind, evidence::NativeProjection, retained_synthesis::RetainedAccess};
+use culprit_model::{error_detail::DeliveryProblem, locate_error};
+use culprit_mssql::own_reports::{MemoryFailureReport, MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
+use culprit_portable_roster::engine_ids::MSSQL;
 use culprit_protocol::NativeReadContext;
 
-impl SingleSource<'_> {
-    pub(in crate::retained_synthesis) fn task_space(self) -> Result<TaskSpaceReport> {
-        let header = self.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        if !LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::TaskSpace).accepts_snapshot_dataset(header.dataset) {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
-        }
-        let context = self.description.snapshot_read_context()?;
-        let tasks = self
-            .input
-            .rows()
-            .iter()
-            .map(|row| row.body.task_allocation().ok_or_else(|| locate_error!(invalid())))
-            .collect::<Result<Vec<_>>>()?;
-        culprit_mssql::request_work::task_space::report::explain_capture(
-            &tasks,
-            &self.input.outcome()?,
-            &context,
-            self.access,
-        )
-        .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))
+pub fn task_space(original: &NativeProjection<'_>, access: RetainedAccess<'_>) -> Result<TaskSpaceReport> {
+    let kind = EngineReportKind::Mssql(MssqlReportKind::TaskSpace);
+    match super::explain_original(kind, original, access)? {
+        EngineReport::Mssql(MssqlReport::TaskSpace(report)) => Ok(*report),
+        _ => Err(locate_error!(invalid())),
     }
+}
 
-    pub(in crate::retained_synthesis) fn request_memory(self) -> Result<MemoryParticipantsReport> {
-        let context = crate::telemetry::request_memory_acquisition_context(self.description)
-            .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))?;
-        self.access.require_owner(context.target.engine())?;
-        let grants = self
-            .input
-            .rows()
-            .iter()
-            .map(|row| row.body.execution_grant().ok_or_else(|| locate_error!(invalid())))
-            .collect::<Result<Vec<_>>>()?;
-        culprit_core::analysis::request_memory::RequestMemoryEvidence { context: &context, observations: &grants }
-            .explain_capture(&self.input.outcome()?, self.access)
-            .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))
+pub(in crate::retained_synthesis) fn memory_failures(
+    original: &NativeProjection<'_>,
+    access: RetainedAccess<'_>,
+) -> Result<MemoryFailureReport> {
+    let kind = EngineReportKind::Mssql(MssqlReportKind::MemoryFailures);
+    match super::explain_original(kind, original, access)? {
+        EngineReport::Mssql(MssqlReport::MemoryFailures(report)) => Ok(*report),
+        _ => Err(locate_error!(invalid())),
     }
 }
 
@@ -54,14 +35,11 @@ impl MssqlCaptureAnalysis {
         context: NativeReadContext,
         access: EngineAccess,
     ) -> Result<LocalSnapshotReport> {
+        // A capture of another engine isn't what these reports are about, even without a row.
+        access.require_owner(MSSQL).map_err(|_| DeliveryProblem::UnsupportedSchema.error())?;
         match self {
-            MssqlCaptureAnalysis::InstanceResources => {
-                Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(Box::new(
-                    culprit_core::analysis::instance_resources::explain_verified(read)?,
-                ))))
-            }
             MssqlCaptureAnalysis::Compilation => {
-                let input = SingleSource::local(read, access)?.input;
+                let input = SingleSource::local(read)?.input;
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Compilation(Box::new(
                     culprit_core::analysis::compilation::explain(CompilationEvidence {
                         engine: access,
@@ -72,18 +50,44 @@ impl MssqlCaptureAnalysis {
                     })?,
                 ))))
             }
-            MssqlCaptureAnalysis::RequestMemory => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(
-                Box::new(SingleSource::local(read, access)?.request_memory()?),
-            ))),
-            MssqlCaptureAnalysis::TaskSpace => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(
-                Box::new(SingleSource::local(read, access)?.task_space()?),
-            ))),
             MssqlCaptureAnalysis::CompletedSpills => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::CompletedSpills(Box::new(
                     culprit_mssql::plan_cache::runtime::spills_report::explain_captured(read.as_read())?,
                 ))))
             }
-            _ => self.report_from_snapshot(read.as_read(), access).map(LocalSnapshotReport::Mssql),
+            // Neither is made of samples.
+            MssqlCaptureAnalysis::PageServerReads | MssqlCaptureAnalysis::PoolSettings => {
+                Err(DeliveryProblem::UnsupportedSchema.error())
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EngineReportKind, MSSQL, MssqlReportKind, RetainedAccess};
+    use crate::retained_synthesis::operational_reports::explain_original;
+    use crate::{
+        evidence::OriginalProjectionRecord,
+        test_support::captures::{self, ReadOnlyFixture},
+    };
+    use culprit_evidence::analytical::evidence::EvidenceFamily;
+
+    #[tokio::test]
+    async fn a_row_that_claims_the_place_of_another_refuses_the_report() {
+        let (source, rows) = captures::storage();
+        let at = source.observation.snapshot().unwrap().observed_from.clone();
+        let family = [EvidenceFamily::OperationalSamples];
+        let capture = ReadOnlyFixture::capture_selected(source, rows, 479, &at, &family).await;
+        let original = capture.verified_original().unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let access = RetainedAccess::resolve(&roster, MSSQL).unwrap();
+        let kind = EngineReportKind::Mssql(MssqlReportKind::Storage);
+        assert!(explain_original(kind, &original, access).is_ok());
+        let mut repeated = original.clone();
+        let (first, second) = (&original.rows[0], &original.rows[1]);
+        let digest = second.native_payload_sha256().into();
+        repeated.rows[1] = OriginalProjectionRecord::new(second.row(), first.row_ordinal(), digest);
+        assert!(explain_original(kind, &repeated, access).is_err());
     }
 }

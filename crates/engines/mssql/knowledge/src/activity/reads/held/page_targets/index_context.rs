@@ -16,6 +16,18 @@ pub enum ReadPlan {
     Ready { targets: BTreeMap<PageAddress, targeted::Target>, layout: Layout },
 }
 
+/// What is known about one page's index, and the counters whose value can't be right.
+#[derive(Clone)]
+pub struct IndexPoint {
+    pub operations: PageIndexOperations,
+    pub unread: Vec<String>,
+}
+impl From<PageIndexOperations> for IndexPoint {
+    fn from(operations: PageIndexOperations) -> Self {
+        Self { operations, unread: Vec::new() }
+    }
+}
+
 impl ReadPlan {
     pub async fn prepare<R: SqlServerSession>(
         reader: &mut R,
@@ -36,14 +48,11 @@ impl ReadPlan {
         }
     }
 
-    pub async fn acquire<R: SqlServerSession>(
-        self,
-        reader: &mut R,
-    ) -> Result<BTreeMap<PageAddress, PageIndexOperations>> {
+    pub async fn acquire<R: SqlServerSession>(self, reader: &mut R) -> Result<BTreeMap<PageAddress, IndexPoint>> {
         match self {
             Self::Empty => Ok(BTreeMap::new()),
             Self::Unavailable { targets, reason } => {
-                Ok(targets.into_keys().map(|address| (address, reason.clone())).collect())
+                Ok(targets.into_keys().map(|address| (address, reason.clone().into())).collect())
             }
             Self::Ready { targets, layout } => {
                 let selected = targets.values().copied().collect::<BTreeSet<_>>();
@@ -52,13 +61,16 @@ impl ReadPlan {
                         .into_iter()
                         .map(|(address, target)| {
                             let point = match points.get(&target) {
-                                None => PageIndexOperations::Missing,
-                                Some(point) => PageIndexOperations::Observed {
-                                    observed_at: point.observed_at.clone(),
-                                    counters: Box::new(point.counters.clone()),
-                                    partition_id: point.partition_id.clone(),
-                                    object: point.object.clone(),
-                                    relation: PageIndexOperationRelation::UnverifiedTarget,
+                                None => PageIndexOperations::Missing.into(),
+                                Some(point) => IndexPoint {
+                                    unread: point.unread.clone(),
+                                    operations: PageIndexOperations::Observed {
+                                        observed_at: point.observed_at.clone(),
+                                        counters: Box::new(point.counters.clone()),
+                                        partition_id: point.partition_id.clone(),
+                                        object: point.object.clone(),
+                                        relation: PageIndexOperationRelation::UnverifiedTarget,
+                                    },
                                 },
                             };
                             (address, point)
@@ -67,7 +79,7 @@ impl ReadPlan {
                     Err(error) if stops_remaining_reads(&error) => Err(error),
                     Err(error) => {
                         let reason = unavailable(error.code);
-                        Ok(targets.into_keys().map(|address| (address, reason.clone())).collect())
+                        Ok(targets.into_keys().map(|address| (address, reason.clone().into())).collect())
                     }
                 }
             }

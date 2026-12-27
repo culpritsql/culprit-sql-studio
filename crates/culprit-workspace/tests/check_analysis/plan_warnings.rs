@@ -131,7 +131,7 @@ fn a_saved_statistics_warning_keeps_current_catalog_facts_separate() {
     );
     assert!(!f.summary.contains("read like this"), "{}", f.summary);
     assert!(!super::granted_fix(&report.snapshot.server.engine, f).unwrap_or_default().contains("UPDATE STATISTICS"));
-    assert!(f.verify[0].contains("newly compiled plan") && f.verify[0].contains("original XML"));
+    assert!(f.verify[0].contains("newly compiled plan") && f.verify[0].contains("may retain the original plan"));
 }
 
 fn walk(n: &mut culprit_model::plan::PlanNode, f: &mut impl FnMut(&mut culprit_model::plan::PlanNode)) {
@@ -486,7 +486,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
                 sql: SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();\n\
-                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
+                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. The server may retain the original plan, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
                 impact: 54% of database time\n\
@@ -504,7 +504,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
                 sql: SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();\n\
-                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
+                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. The server may retain the original plan, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
                 impact: 54% of database time\n\
@@ -522,7 +522,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
                 sql: SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();\n\
-                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
+                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. The server may retain the original plan, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
                 impact: 54% of database time\n\
@@ -540,7 +540,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
                 sql: SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();\n\
-                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
+                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. The server may retain the original plan, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
                 impact: 54% of database time\n\
@@ -557,7 +557,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 metric: Average duration\n\
                 note: Missing statistics\n\
                 fix: Inspect current column statistics and automatic statistics settings, then compare a newly compiled plan before choosing a statistics change.\n\
-                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
+                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. The server may retain the original plan, so a re-scan of that saved plan alone cannot verify the change.",
         ]
     );
     // The catalog's other readings: neither rows nor changes, changes only, rows and none since.
@@ -586,7 +586,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
                 sql: SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();\n\
-                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
+                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. The server may retain the original plan, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
                 impact: 54% of database time\n\
@@ -604,7 +604,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
                 sql: SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();\n\
-                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
+                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. The server may retain the original plan, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
                 impact: 54% of database time\n\
@@ -622,7 +622,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
                 sql: SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();\n\
-                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
+                verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. The server may retain the original plan, so a re-scan of that saved plan alone cannot verify the change.",
         ]
     );
 }
@@ -729,6 +729,31 @@ const TVP_CONTRACT_FIX: &str = "Check r.email in TVP @Rows against the compared 
      Unicode, NULL and comparison semantics.";
 const TVP_CONTRACT_VERIFY: &str = "Inspect a fresh plan for the same statement with representative TVP inputs. Check the conversion warning and \
      access path, compare estimates with actual rows and measured work, and verify unchanged results and comparison semantics.";
+
+/// Two texts with one query ID differ only in a value. Whoever sees the ID of the finding can't tell which value it was.
+#[test]
+fn the_id_of_a_conversion_says_nothing_about_a_value_in_its_query() {
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    let tvp = RelationalInput {
+        kind: RelationalInputKind::TableValuedParameter,
+        provenance: RelationalInputProvenance::NativeParameterMetadata,
+    };
+    let id = |value: &str| {
+        let mut snapshot = tvp_conversion_snapshot(Some(tvp));
+        let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == "7").unwrap();
+        query.text = format!("SELECT r.email FROM @Rows r WHERE r.email=@needle AND r.note='{value}'");
+        let statement = query.text.clone();
+        crate::check_analysis::plan_fixture::edit(query.plan.as_mut().unwrap(), |plan| {
+            plan.statement = Some(statement)
+        });
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let mut ids = report.findings.iter().map(|finding| finding.id.to_string());
+        ids.find(|id| id.starts_with("plan-warnings:implicit-conversion:tvp:")).unwrap()
+    };
+    assert_eq!(id("one"), id("another"));
+}
 
 #[test]
 fn a_local_or_unresolved_input_conversion_keeps_existing_scalar_conversion_english() {

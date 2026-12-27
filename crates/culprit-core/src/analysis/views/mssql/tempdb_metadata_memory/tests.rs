@@ -1,16 +1,17 @@
-use crate::analysis::labelled::explain_rows;
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::test_support::recorded_labels;
 use culprit_model::{Counter, ErrorCode, GenericSection, MeasurementScope, SectionCell, SectionStatus, message};
 use culprit_model::{
     coverage::StateSourceCoverage,
-    error_detail::CollectionStop,
+    error_detail::{CollectionStop, DeliveryProblem},
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    time::SourceContinuity,
 };
-use culprit_mssql::labelled::LabelledRead;
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql::resources::tempdb_metadata_memory::{
     MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_FEATURE_KIND,
 };
-use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
 
@@ -22,15 +23,26 @@ struct Saved<'a> {
 }
 
 fn explain(saved: Saved<'_>) -> culprit_model::Result<GenericSection> {
-    let read = LabelledRead {
-        context: saved.context.clone(),
-        execution: None,
-        coverage: saved.coverage,
-        authority: None,
-        rows: vec![],
-        read_complete: saved.read_complete,
+    let header = StateSnapshotDescription {
+        dataset: SnapshotDataset::Operational,
+        observed_from: saved.context.observed_from.clone(),
+        observed_until: saved.context.observed_until.clone(),
+        records: saved.coverage.records,
+        sources: vec![saved.coverage.clone()],
     };
-    explain_rows(LabelledSection::TempdbMetadataMemory, read, saved.observations)
+    let source = CollectionDescription {
+        target: saved.context.target.clone(),
+        partition: saved.context.partition.clone(),
+        source: "operational-reader-of-a-test".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(header),
+    };
+    recorded_labels(
+        MssqlReportKind::TempdbMetadataMemory,
+        &source,
+        saved.observations.iter().copied(),
+        saved.read_complete,
+    )
 }
 
 fn context() -> NativeReadContext {
@@ -118,12 +130,19 @@ fn consumer(allocated: Option<u64>, used: Option<u64>) -> NativeCounterSet {
 fn rows(samples: Vec<NativeCounterSet>) -> Vec<crate::Observation> {
     samples
         .into_iter()
-        .map(|sample| crate::Observation::from_counters(crate::source_id::TEMPDB_METADATA_MEMORY, sample).unwrap())
+        .map(|sample| {
+            crate::Observation::from_counters(culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id, sample)
+                .unwrap()
+        })
         .collect()
 }
 
 fn coverage(records: u32, complete: bool) -> StateSourceCoverage {
-    StateSourceCoverage::observed(crate::source_id::TEMPDB_METADATA_MEMORY.into(), records, complete)
+    StateSourceCoverage::observed(
+        culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id.into(),
+        records,
+        complete,
+    )
 }
 
 fn report(rows: &[crate::Observation], complete: bool) -> GenericSection {
@@ -244,8 +263,9 @@ fn partial_source_or_archive_visibility_retains_positive_consumers_and_independe
     );
 }
 
+/// Its rows contradict its receipt. No server stopped a read, so nobody may read that one did.
 #[test]
-fn mismatched_coverage_and_missing_profile_retained_the_same_stop_with_distinct_locators() {
+fn a_capture_with_a_missing_row_or_without_the_profile_is_damaged_and_the_error_names_the_broken_rule() {
     let rows = rows(vec![consumer(Some(8192), Some(4096))]);
     let [coverage_mismatch, missing_profile] = [2, 1].map(|count| {
         explain(Saved {
@@ -257,13 +277,12 @@ fn mismatched_coverage_and_missing_profile_retained_the_same_stop_with_distinct_
         .unwrap_err()
     });
     for error in [&coverage_mismatch, &missing_profile] {
-        assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
+        assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
     }
     let [coverage_rule, profile_rule] =
-        [&coverage_mismatch, &missing_profile].map(|error| error.diagnostic().unwrap().locator().unwrap());
-    assert!(coverage_rule.starts_with("culprit_mssql::resources::tempdb_metadata_memory::report:"));
-    assert!(profile_rule.starts_with("culprit_mssql::resources::tempdb_metadata_memory::report:"));
-    assert_ne!(coverage_rule, profile_rule);
+        [&coverage_mismatch, &missing_profile].map(|error| error.diagnostic().unwrap().locator_in_test().unwrap());
+    assert!(coverage_rule.starts_with("culprit_protocol::saved_report::read:"), "{coverage_rule}");
+    assert!(profile_rule.starts_with("culprit_mssql::resources::tempdb_metadata_memory::report:"), "{profile_rule}");
 }
 
 #[test]
@@ -278,7 +297,11 @@ fn source_failures_explain_missing_consumers_without_erasing_an_independent_nati
             let mut source = if retained_feature {
                 coverage(1, false)
             } else {
-                StateSourceCoverage::unavailable(crate::source_id::TEMPDB_METADATA_MEMORY.into(), error, None)
+                StateSourceCoverage::unavailable(
+                    culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id.into(),
+                    error,
+                    None,
+                )
             };
             source.error_code = Some(error);
             let rows = if retained_feature { native.iter().collect::<Vec<_>>() } else { vec![] };
@@ -298,8 +321,11 @@ fn source_failures_explain_missing_consumers_without_erasing_an_independent_nati
 fn a_recorded_stop_keeps_its_specific_lifecycle_reason_instead_of_a_generic_read_error() {
     for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
         let error = stop.error();
-        let source =
-            StateSourceCoverage::unavailable(crate::source_id::TEMPDB_METADATA_MEMORY.into(), error.code, Some(stop));
+        let source = StateSourceCoverage::unavailable(
+            culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id.into(),
+            error.code,
+            Some(stop),
+        );
         let report =
             explain(Saved { context: &context(), coverage: &source, observations: &[], read_complete: true }).unwrap();
         assert_eq!(report.header.unavailable_reasons[0].message, stop.message().into());
@@ -442,7 +468,7 @@ fn duplicate_ids_mixed_native_points_and_wrong_source_families_withdraw_the_inte
         let mut rows = rows(vec![feature(Some(true)), consumer(Some(8192), Some(4096)), other]);
         let mut source = coverage(3, true);
         if changed == "source" {
-            source.source = crate::source_id::MEMORY_CLERKS.into();
+            source.source = culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into();
             for row in &mut rows {
                 row.source = source.source.clone().into();
             }

@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::table_full_text::TableFullTextCase;
 use crate::capture_fixtures::table_full_text::assert_table_metadata_capture;
 use crate::capture_fixtures::table_full_text::table_full_text_evidence;
@@ -6,7 +7,6 @@ use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
 #[tokio::test]
@@ -31,20 +31,21 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
         assert_table_metadata_capture(&capture, &source, &records);
-        let analysis = collected_resources::table_full_text(&capture).unwrap();
+        let analysis = own_reports::table_full_text::replayed(&capture);
+        let report = own_reports::table_full_text::only(&analysis.report);
         assert_eq!(analysis.context.source, source);
         assert_eq!(
             serde_json::to_value(&analysis).unwrap(),
-            serde_json::json!({"context": &analysis.context, "report": &*analysis.report})
+            serde_json::json!({"context": &analysis.context, "report": &analysis.report})
         );
-        assert_eq!(analysis.report.native_rows, Some(records.len() as u32));
-        assert_eq!(analysis.report.observed_rows, records.len() as u32);
+        assert_eq!(report.native_rows, Some(records.len() as u32));
+        assert_eq!(report.observed_rows, records.len() as u32);
         assert_eq!(
-            analysis.report.observed_from.as_deref(),
+            report.observed_from.as_deref(),
             Some(source.observation.snapshot().unwrap().observed_from.as_str())
         );
         assert_eq!(fixture.recovery_object_reads(), opened);
-        for entry in &analysis.report.entries {
+        for entry in &report.entries {
             let original = records
                 .iter()
                 .find_map(|record| match record {
@@ -85,14 +86,14 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
             }
         }
         if case == TableFullTextCase::SourceDenied {
-            assert_eq!(analysis.report.source_state, Some(SourceState::Unavailable));
-            assert!(analysis.report.entries.is_empty());
+            assert_eq!(report.source_state, Some(SourceState::Unavailable));
+            assert!(report.entries.is_empty());
         }
         if case == TableFullTextCase::Partial {
-            assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
+            assert_eq!(report.source_state, Some(SourceState::Partial));
         }
         let wrong = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        assert!(collected_resources::table_full_text(&wrong).is_err());
+        assert!(own_reports::table_full_text::explain(&wrong).is_err());
     }
 }
 
@@ -102,13 +103,14 @@ async fn a_missing_table_body_is_unknown_and_cannot_become_a_no_index_row_or_a_c
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = collected_resources::table_full_text(&capture).unwrap();
-    assert_eq!(analysis.report.native_rows, Some(1));
-    assert_eq!(analysis.report.observed_rows, 0);
-    assert_eq!(analysis.report.read_complete, Some(false));
-    assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
-    assert!(analysis.report.entries.is_empty());
-    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.table_full_text.limit.read")));
+    let analysis = own_reports::table_full_text::replayed(&capture);
+    let report = own_reports::table_full_text::only(&analysis.report);
+    assert_eq!(report.native_rows, Some(1));
+    assert_eq!(report.observed_rows, 0);
+    assert_eq!(report.read_complete, Some(false));
+    assert_eq!(report.source_state, Some(SourceState::Partial));
+    assert!(report.entries.is_empty());
+    assert!(report.limitations.contains(&culprit_model::t!("view.table_full_text.limit.read")));
     assert_eq!(analysis.context.source, source);
     assert_eq!(capture.metrics().recovery_objects, 0);
 }
@@ -158,12 +160,13 @@ async fn original_temporal_configuration_keeps_exact_native_fields_and_source_co
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
         assert_table_metadata_capture(&capture, &source, &records);
-        let analysis = collected_resources::table_temporal(&capture).unwrap();
+        let analysis = own_reports::table_temporal::replayed(&capture);
+        let report = own_reports::table_temporal::only(&analysis.report);
         assert_eq!(analysis.context.source, source);
-        assert_eq!(analysis.report.native_rows, Some(records.len() as u32));
-        assert_eq!(analysis.report.observed_rows, records.len() as u32);
+        assert_eq!(report.native_rows, Some(records.len() as u32));
+        assert_eq!(report.observed_rows, records.len() as u32);
         assert_eq!(fixture.recovery_object_reads(), opened);
-        for (entry, record) in analysis.report.entries.iter().zip(&records) {
+        for (entry, record) in report.entries.iter().zip(&records) {
             let TelemetryRecord::Operational(row) = record else { panic!() };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlTable(table),
@@ -176,14 +179,14 @@ async fn original_temporal_configuration_keeps_exact_native_fields_and_source_co
             assert_eq!(entry.fields.len(), 6);
         }
         if case == TableTemporalCase::SourceDenied {
-            assert_eq!(analysis.report.source_state, Some(SourceState::Unavailable));
-            assert!(analysis.report.entries.is_empty());
+            assert_eq!(report.source_state, Some(SourceState::Unavailable));
+            assert!(report.entries.is_empty());
         }
         if case == TableTemporalCase::Partial {
-            assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
+            assert_eq!(report.source_state, Some(SourceState::Partial));
         }
         let wrong = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        assert!(collected_resources::table_temporal(&wrong).is_err());
+        assert!(own_reports::table_temporal::explain(&wrong).is_err());
     }
 }
 #[tokio::test]
@@ -194,11 +197,12 @@ async fn missing_original_table_body_is_not_an_empty_or_ordinary_temporal_config
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = collected_resources::table_temporal(&capture).unwrap();
-    assert_eq!(analysis.report.native_rows, Some(1));
-    assert_eq!(analysis.report.observed_rows, 0);
-    assert_eq!(analysis.report.read_complete, Some(false));
-    assert!(analysis.report.entries.is_empty());
-    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.table_temporal.limit.read")));
+    let analysis = own_reports::table_temporal::replayed(&capture);
+    let report = own_reports::table_temporal::only(&analysis.report);
+    assert_eq!(report.native_rows, Some(1));
+    assert_eq!(report.observed_rows, 0);
+    assert_eq!(report.read_complete, Some(false));
+    assert!(report.entries.is_empty());
+    assert!(report.limitations.contains(&culprit_model::t!("view.table_temporal.limit.read")));
     assert_eq!(capture.metrics().recovery_objects, 0);
 }

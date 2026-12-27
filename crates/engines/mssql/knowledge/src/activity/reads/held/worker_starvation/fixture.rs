@@ -55,21 +55,43 @@ pub fn row(edition: i64) -> NativeRow {
     NativeRow::of(&fields.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>())
 }
 
+/// Where the replies of an instance are. Azure SQL Database skips the initial epoch and the final instance metadata and epoch.
+pub const LOAD: usize = 3;
+pub const CHECKED_BEFORE: usize = LOAD + 1;
+pub const TASKS: usize = CHECKED_BEFORE + 1;
+pub const CHECKED_AFTER: usize = TASKS + 1;
+pub const EPOCH: usize = CHECKED_AFTER + 2;
+pub const SERVER: usize = EPOCH + 1;
+pub const TEXTS: usize = SERVER + 1;
+
 pub fn replies(edition: i64) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut replies =
         if edition == 5 { vec![Ok(vec![crate::plan_cache::reads::grants::fixture::platform()])] } else { vec![] };
     replies.extend(authority(edition));
-    let native = row(edition);
-    let check = participant(0, &native);
-    replies.extend([
-        Ok(vec![native]),
-        Ok(vec![check.clone()]),
-        Ok(vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
-        Ok(vec![check]),
-    ]);
+    let load = if edition == 5 {
+        crate::query_store::reads::history::fixture::pressure()
+    } else {
+        crate::resources::reads::history::fixture::instance_pressure_row()
+    };
+    replies.push(Ok(vec![load]));
+    replies.extend(batch(&row(edition)).map(Ok));
     replies.extend(authority(edition));
-    replies.extend(authority(edition));
+    replies.push(Ok(vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]));
     replies
+}
+
+/// The three results of the batch, with one task.
+pub fn batch(task: &NativeRow) -> [Vec<NativeRow>; 3] {
+    [vec![checked(task)], vec![task.clone()], vec![checked(task)]]
+}
+
+/// What the request of this task still runs.
+pub fn checked(task: &NativeRow) -> NativeRow {
+    let asked = [("asked_session_id", "session_id"), ("asked_request_id", "request_id")];
+    let check = participant(0, task);
+    let mut columns = check.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+    columns.extend(asked.map(|(name, of)| (name, task.get(of).unwrap().clone())));
+    NativeRow::of(&columns)
 }
 
 pub async fn context_from_owner(edition: i64, shared: bool) -> NativeReadContext {

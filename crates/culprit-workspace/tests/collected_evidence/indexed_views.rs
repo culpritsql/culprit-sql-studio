@@ -1,6 +1,7 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::indexed_views::IndexedViewsCase;
 use crate::capture_fixtures::indexed_views::indexed_views_evidence;
+use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::table_full_text::assert_table_metadata_capture;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -16,16 +17,17 @@ async fn indexed_views_reuse_original_index_catalog_rows_and_keep_table_populati
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
         assert_table_metadata_capture(&capture, &source, &records);
-        let analysis = culprit_workspace::collected_resources::indexed_views(&capture).unwrap();
+        let analysis = own_reports::indexed_views::replayed(&capture);
+        let report = own_reports::indexed_views::only(&analysis.report);
         assert_eq!(analysis.context.source, source);
-        assert_eq!(analysis.report.context.as_ref().unwrap().target, source.target);
-        assert_eq!(analysis.report.native_index_rows, Some(records.len() as u32));
-        assert_eq!(analysis.report.observed_index_rows, records.len() as u32);
+        assert_eq!(report.context.as_ref().unwrap().target, source.target);
+        assert_eq!(report.native_index_rows, Some(records.len() as u32));
+        assert_eq!(report.observed_index_rows, records.len() as u32);
         assert_eq!(fixture.recovery_object_reads(), opened);
         if matches!(case, IndexedViewsCase::Present | IndexedViewsCase::UsageNotCollected) {
-            assert_eq!(analysis.report.entries.len(), 2);
-            assert_eq!(analysis.report.observed_index_rows, 3);
-            for entry in &analysis.report.entries {
+            assert_eq!(report.entries.len(), 2);
+            assert_eq!(report.observed_index_rows, 3);
+            for entry in &report.entries {
                 let original = records
                     .iter()
                     .find_map(|record| match record {
@@ -47,16 +49,16 @@ async fn indexed_views_reuse_original_index_catalog_rows_and_keep_table_populati
                 assert_eq!(entry.configuration.as_ref().unwrap().parent_kind, MssqlIndexParentKind::IndexedView);
             }
         } else {
-            assert!(analysis.report.entries.is_empty());
+            assert!(report.entries.is_empty());
         }
         if case == IndexedViewsCase::Partial {
-            assert_eq!(analysis.report.source.state, SourceState::Partial);
+            assert_eq!(report.source.state, SourceState::Partial);
         }
         if case == IndexedViewsCase::Denied {
-            assert_eq!(analysis.report.source.state, SourceState::Unavailable);
+            assert_eq!(report.source.state, SourceState::Unavailable);
         }
         let wrong = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        assert!(culprit_workspace::collected_resources::indexed_views(&wrong).is_err());
+        assert!(own_reports::indexed_views::explain(&wrong).is_err());
     }
 }
 #[tokio::test]
@@ -65,7 +67,8 @@ async fn a_missing_original_view_row_keeps_the_native_population_and_partial_rec
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.remove_row(TelemetryStream::OperationalSamples, 1);
     let capture = fixture.read_families(FAMILY).await;
-    let report = culprit_workspace::collected_resources::indexed_views(&capture).unwrap().report;
+    let analysis = own_reports::indexed_views::replayed(&capture);
+    let report = own_reports::indexed_views::only(&analysis.report);
     assert_eq!(report.native_index_rows, Some(3));
     assert_eq!(report.observed_index_rows, 2);
     assert_eq!(report.entries.len(), 1);
@@ -100,9 +103,8 @@ async fn indexed_view_canonical_receipts_and_payload_bytes_survive_a_different_r
         assert_eq!(&decoded, record.row());
         assert_eq!(decoded.payload_sha256().unwrap(), digest);
     }
-    let report =
-        culprit_model::i18n::scope("fr", || culprit_workspace::collected_resources::indexed_views(&restored)).unwrap();
-    assert_eq!(report.report.entries.len(), 2);
+    let report = culprit_model::i18n::scope("fr", || own_reports::indexed_views::replayed(&restored)).report;
+    assert_eq!(own_reports::indexed_views::only(&report).entries.len(), 2);
     assert_eq!(original.metrics().recovery_objects, 0);
     assert_eq!(restored.metrics().recovery_objects, 0);
     assert_eq!(fixture.recovery_object_reads(), opened);

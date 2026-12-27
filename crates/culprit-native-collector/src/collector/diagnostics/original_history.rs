@@ -12,7 +12,7 @@ pub(super) fn groups(input: &DiagnosticInput) -> Result<Vec<String>> {
     if diagnostic_original_source_kind(&input.source).is_none() || input.original_history.is_some() {
         return Ok(Vec::new());
     }
-    let keys = DiagnosticOriginalEvidence::new(&input.source, &input.parent, &input.original_rows())?.group_keys()?;
+    let keys = input.original_evidence()?.group_keys()?;
     if keys.len() > MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS {
         return Err(locate_error!(DeliveryProblem::Capacity.error(), "diagnostic.history.groups"));
     }
@@ -51,7 +51,7 @@ async fn reconcile_originals(
         check_archive_answers(store)?;
         let lookup = store.diagnostic_original_groups(&missing).await?;
         lookup.validate_for(&missing)?;
-        // The analysis leaves out a group that isn't listed, so the others are diagnosed without its evidence.
+        // What happens again without its history begins a new incident, and the diagnosis says that the history is missing.
         for group in lookup.lost() {
             reconciled.remove(group);
         }

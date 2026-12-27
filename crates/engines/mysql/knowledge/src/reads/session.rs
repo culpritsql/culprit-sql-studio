@@ -16,7 +16,46 @@ pub fn read_version(rows: &[Rec]) -> Result<String> {
 }
 
 mod same_connection;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod selected_columns;
 pub use same_connection::SameConnection;
+
+/// What an error of one query costs the question that it belongs to.
+pub fn missing_reason(error: culprit_model::Error) -> Result<culprit_protocol::activity::MissingReason> {
+    use culprit_model::error::{DatabaseFailure as Kind, ErrorCode, FailureClass::Database};
+    let failure = error.diagnostic().and_then(|diagnostic| diagnostic.class);
+    // The server numbers its answers. Without a number it's the connection that failed, also if that ran out of time.
+    if matches!(failure, Some(Database { code: None, .. })) {
+        return Err(error);
+    }
+    culprit_protocol::activity::MissingReason::of(error, |error| {
+        let only_this_query = |kind| !matches!(kind, Kind::Timeout | Kind::Cancelled | Kind::Unavailable);
+        matches!(failure, Some(Database { kind, .. }) if only_this_query(kind)) && error.code != ErrorCode::AuthFailed
+    })
+}
+
+/// What the driver counts for the setup of a session, before the first statement of a read.
+pub const SESSION_SETUP_QUERIES: u32 = 7;
+/// The server prepares a statement with bound values, and then it executes it.
+pub const QUERIES_WITH_VALUES: u32 = 2;
+
+/// The time that the server gets for one statement of the collector. The client waits a little longer: if the server ends
+/// the statement itself, the session goes on and the read can say what it didn't get. If the client has to end it, the
+/// session is gone as well.
+pub fn statement_limit(budget: &culprit_protocol::CollectionBudget) -> std::time::Duration {
+    std::time::Duration::from_millis(u64::from(budget.statement_timeout_ms) * 9 / 10)
+}
+
+/// The server itself ended this one statement at its time limit, so the session goes on. A lock that nobody released in
+/// time ends a statement as well, but that says nothing about how long the read itself takes.
+pub(crate) fn ended_at_time_limit(error: &culprit_model::Error) -> bool {
+    use culprit_model::error::{DatabaseCode, FailureClass::Database};
+    let class = error.diagnostic().and_then(|diagnostic| diagnostic.class);
+    matches!(class, Some(Database { code: Some(DatabaseCode::Number(MYSQL_TIME_LIMIT | MARIADB_TIME_LIMIT)), .. }))
+}
+/// `ER_QUERY_TIMEOUT` and `ER_STATEMENT_TIMEOUT`.
+const MYSQL_TIME_LIMIT: u32 = 3024;
+const MARIADB_TIME_LIMIT: u32 = 1969;
 
 /// Only the endpoint identity is required for catalog and workload scope. No driver handles or credentials.
 #[derive(Clone, Copy)]
@@ -68,7 +107,14 @@ pub trait QueryRead: Send {
         parameters: Vec<Value>,
         row_limit: usize,
     ) -> impl Future<Output = Result<Vec<Rec>>> + Send;
+    /// Explains a statement of an application. It's prepared first, so the text can only be one statement. MySQL prepares no
+    /// question about the plan of another session: [`Self::read`] sends that.
     fn explain(&mut self, sql: &str) -> impl Future<Output = Result<Option<Rec>>> + Send;
+    /// How many queries this reader may still send. One with parameters counts twice, because the server prepares it first.
+    fn queries_left(&self) -> u32;
+    /// Waits, without a request to the server, until InnoDB makes a new copy of its lists for the next read. `false` if
+    /// other reads of this server left no time for that. See `reads::innodb_copy`.
+    fn until_innodb_looks_again(&mut self) -> impl Future<Output = Result<bool>> + Send;
 }
 
 /// Distinguish exact binary numbers, raw bytes and calendar values before interpreting a field.
@@ -139,12 +185,16 @@ impl From<f64> for Value {
 pub struct Rec {
     columns: Vec<String>,
     values: Vec<Value>,
+    /// The columns of the statement that answered, if a test knows it.
+    #[cfg(any(test, feature = "native-test-support"))]
+    selected: Option<std::collections::BTreeSet<String>>,
 }
 
 impl Rec {
     #[cfg(any(test, feature = "native-test-support"))]
     pub fn with_fields(&self, fields: &[(&str, Value)]) -> Self {
-        let mut row = Self { columns: self.columns.clone(), values: self.values.clone() };
+        let mut row =
+            Self { columns: self.columns.clone(), values: self.values.clone(), selected: self.selected.clone() };
         for (name, value) in fields {
             if let Some(index) = row.columns.iter().position(|column| column == name) {
                 row.values[index] = value.clone();
@@ -160,13 +210,30 @@ impl Rec {
         Self {
             columns: values.iter().map(|(name, _)| name.to_ascii_lowercase()).collect(),
             values: values.into_iter().map(|(_, value)| value).collect(),
+            selected: None,
         }
+    }
+
+    /// A server sends only the columns that a query selects. Commands such as `SHOW` name their columns themselves.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn selected_by(mut self, sql: &str) -> Self {
+        self.selected = selected_columns::of(sql);
+        if let Some(selected) = &self.selected {
+            let answer = self.columns.into_iter().zip(self.values);
+            (self.columns, self.values) = answer.filter(|(name, _)| selected.contains(name)).unzip();
+        }
+        self
     }
 
     /// Native metadata and values must be paired and have unambiguous ASCII-insensitive names.
     pub fn from_native(mut columns: Vec<String>, values: Vec<Value>) -> Result<Self> {
         columns.iter_mut().for_each(|column| column.make_ascii_lowercase());
-        let row = Self { columns, values };
+        let row = Self {
+            columns,
+            values,
+            #[cfg(any(test, feature = "native-test-support"))]
+            selected: None,
+        };
         let names: std::collections::BTreeSet<_> = row.columns.iter().collect();
         if names.len() != row.columns.len() || row.columns.len() != row.values.len() {
             return Err(invalid_native_row());
@@ -175,9 +242,16 @@ impl Rec {
     }
 
     fn native_value(&self, name: &str) -> Result<Option<&Value>> {
-        let name = name.to_ascii_lowercase();
-        let index = self.columns.iter().position(|column| *column == name).ok_or_else(invalid_native_row)?;
+        let index = self.index_of(name).ok_or_else(invalid_native_row)?;
         Ok(self.values.get(index).filter(|value| !matches!(value, Value::Null)))
+    }
+    fn index_of(&self, name: &str) -> Option<usize> {
+        let name = name.to_ascii_lowercase();
+        #[cfg(any(test, feature = "native-test-support"))]
+        if self.selected.as_ref().is_some_and(|selected| !selected.contains(&name)) {
+            selected_columns::note(&name);
+        }
+        self.columns.iter().position(|column| *column == name)
     }
     pub fn has_column(&self, name: &str) -> bool {
         self.columns.iter().any(|column| column.eq_ignore_ascii_case(name))
@@ -220,8 +294,7 @@ impl Rec {
     }
 
     fn value(&self, name: &str) -> Option<&Value> {
-        let name = name.to_ascii_lowercase();
-        let index = self.columns.iter().position(|c| *c == name)?;
+        let index = self.index_of(name)?;
         self.values.get(index).filter(|v| !matches!(v, Value::Null))
     }
 
@@ -335,8 +408,6 @@ pub async fn query_one(conn: &mut impl QueryRead, sql: &str) -> Result<Option<Re
 }
 
 /// EXPLAIN through the binary protocol: a prepared statement can only ever hold one statement, whatever the text says.
-/// Servers that can't prepare EXPLAIN (ER_UNSUPPORTED_PS) get the text protocol; callers have already checked the text
-/// is a single statement.
 pub async fn explain_one(conn: &mut impl QueryRead, sql: &str) -> Result<Option<Rec>> {
     conn.explain(sql).await
 }
@@ -367,6 +438,38 @@ impl crate::replication::StatusColumns for Rec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_numbered_answer_or_a_confirmed_time_limit_is_about_one_query_alone() {
+        use culprit_model::{
+            Error, ErrorCode,
+            error::{DatabaseCode, DatabaseFailure as Kind},
+        };
+        use culprit_protocol::{CollectionStop, activity::MissingReason};
+        let reason = |code, kind, number: Option<u32>| {
+            missing_reason(Error::database(code, kind, number.map(DatabaseCode::Number))).ok()
+        };
+        let refused = |code| Some(MissingReason::Refused { code });
+        let failed = ErrorCode::QueryFailed;
+        assert_eq!(
+            reason(ErrorCode::PermissionDenied, Kind::Permission, Some(1142)),
+            refused(ErrorCode::PermissionDenied)
+        );
+        assert_eq!(reason(failed, Kind::MissingObject, Some(1146)), refused(failed));
+        assert_eq!(reason(failed, Kind::Other, Some(1366)), refused(failed));
+        assert_eq!(reason(ErrorCode::Timeout, Kind::Timeout, Some(3024)), Some(MissingReason::NotInTime));
+        assert_eq!(missing_reason(CollectionStop::TimedOut.error()).unwrap(), MissingReason::NotInTime);
+
+        assert_eq!(reason(ErrorCode::Timeout, Kind::Timeout, None), None, "the connection ran out of time");
+        assert_eq!(reason(ErrorCode::ConnectionFailed, Kind::Unavailable, None), None);
+        assert_eq!(reason(failed, Kind::Cancelled, Some(1317)), None, "somebody wants the read to stop");
+        assert_eq!(reason(failed, Kind::Unavailable, Some(1053)), None, "the server shuts down");
+        assert_eq!(reason(ErrorCode::AuthFailed, Kind::Permission, Some(1045)), None);
+        assert_eq!(missing_reason(CollectionStop::QueryLimit.error()).unwrap(), MissingReason::LimitReached);
+        for stop in [CollectionStop::CancellationUnconfirmed, CollectionStop::SourceChanged] {
+            assert_eq!(CollectionStop::from_error(&missing_reason(stop.error()).unwrap_err()), stop);
+        }
+    }
 
     #[test]
     fn version_requires_one_nonempty_native_text_value() {

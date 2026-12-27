@@ -114,6 +114,7 @@ fn guidance_for(scan: ScanFixture, finding: &Finding<FindingFacts>, sql: &str, i
         plan_for_query: &|_| None,
         no_share_reason: &|_, _, _| None,
         idle_kind: &|_| idle,
+        case: None,
     };
     codebase(&input, finding, Some(sql))
 }

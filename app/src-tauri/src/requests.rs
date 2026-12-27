@@ -1,4 +1,5 @@
-//! Ordered request ownership per window. Search retires by drop; archive work cooperatively settles its admitted owner.
+//! Ordered request ownership per window. Search retires by drop; archive work and reads of a database cooperatively settle
+//! their admitted owner.
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -86,6 +87,16 @@ impl WindowRequests {
             _ = signal.notified() => Err(canceled()),
             result = work => owner.publish(result, None),
         }
+    }
+    /// A read of a database. Dropping it would leave a connection that nobody can say anything about, so its server is asked
+    /// to stop instead, and its answer decides whether the connection is free again.
+    pub(crate) async fn run_read<T>(&self, window: &str, id: &str, read: impl Future<Output = Result<T>>) -> Result<T> {
+        let stop = CancellationToken::new();
+        let settled = |permit| async {
+            let _permit = permit;
+            culprit_workspace::stoppable(stop.cancelled(), read).await.unwrap_or_else(|| Err(canceled()))
+        };
+        self.run_settled(window, id, &stop, settled).await
     }
     /// Warehouse analysis cooperatively settles admitted work. The callback can transfer the SAME owned slot
     /// to its CPU worker, so dropping this caller cannot release it while that worker is still active.
@@ -270,6 +281,33 @@ mod tests {
         });
         assert_eq!(tokio::time::timeout(Duration::from_secs(2), next).await.unwrap().unwrap(), "new result");
         assert!(old.await.unwrap().is_err());
+        assert!(requests.active.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_replaced_read_ends_on_its_server_before_the_next_one_starts() {
+        let requests = Arc::new(WindowRequests::serialized());
+        requests.begin("main", "old".into()).unwrap();
+        let (started, ready) = oneshot::channel();
+        let confirmed = Arc::new(AtomicBool::new(false));
+        let (previous, server) = (requests.clone(), confirmed.clone());
+        let old = tokio::spawn(async move {
+            previous
+                .run_read("main", "old", async {
+                    let unanswered = culprit_workspace::Unanswered::begin();
+                    started.send(()).unwrap();
+                    unanswered.stop_asked().await;
+                    tokio::task::yield_now().await;
+                    server.store(true, Ordering::SeqCst);
+                    Err::<(), _>(CollectionStop::Cancelled.error())
+                })
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), ready).await.unwrap().unwrap();
+        requests.begin("main", "new".into()).unwrap();
+        let next = requests.run_read("main", "new", async { Ok(confirmed.load(Ordering::SeqCst)) });
+        assert!(tokio::time::timeout(Duration::from_secs(2), next).await.unwrap().unwrap());
+        assert_eq!(old.await.unwrap().unwrap_err().message, canceled().message);
         assert!(requests.active.lock().unwrap().is_empty());
     }
 

@@ -124,14 +124,15 @@ async function openInvestigation(page: Page, investigation: Investigation, withU
         deadlocks: [],
         wait_intervals: [],
         replication: [],
-        clickhouse: [
+        recorded: [
           {
+            engine: "clickhouse",
             original: report.published[0]!.context.capture,
             observed_from: report.request.window.from,
             observed_until: report.request.window.until,
             read_complete: true,
             sources: [source],
-            observations,
+            facts: observations.map(data => ({ engine: "clickhouse", fact: { kind: "observation", data } })),
           },
         ],
       };

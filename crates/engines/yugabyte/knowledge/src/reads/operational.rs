@@ -1,4 +1,5 @@
 //! One YSQL operational snapshot, including per-source completeness and final identity.
+use super::approval::Approval;
 use super::native::{
     self,
     metadata::{self, Metadata},
@@ -6,11 +7,10 @@ use super::native::{
 };
 use super::recipes::Registration;
 use crate::docdb::{self, Population, Visibility, Window};
+use crate::family::rights::ALL_STATS;
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
-use culprit_model::{ErrorCode, Result};
-use culprit_protocol::{
-    CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead,
-};
+use culprit_model::{ErrorCode, Result, SourceFailure};
+use culprit_protocol::{CollectionBudget, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead};
 use std::convert::Infallible;
 
 /// One statement or more for each of the sources, all of them about this node alone.
@@ -18,7 +18,7 @@ pub(super) fn statements(read: &Registration, server: &crate::probe::Probe) -> R
     let rows = read.limit.max_snapshot_rows;
     let visibility = server.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
     let window = Window::from_epoch_seconds(0.0, 1.0)?;
-    let requests = server.ash_request_ids;
+    let requests = server.ash_requests;
     Ok(vec![
         docdb::database_counters_sql(server.oid),
         crate::probe::nodes_sql(),
@@ -45,11 +45,17 @@ impl OperationalCapture {
         Self { host, port, metadata: None, budget, rows: None, scopes: vec![] }
     }
 
-    pub async fn describe(&mut self, reader: &mut impl NoticeRead) -> Result<OperationalHeader> {
+    pub async fn describe(
+        &mut self,
+        reader: &mut impl NoticeRead,
+        approval: Approval<'_>,
+    ) -> Result<OperationalHeader> {
         if self.metadata.is_some() {
             return Err(native::invalid());
         }
+        approval.ensure_active()?;
         let meta = metadata::read(reader, &self.host, self.port).await?;
+        approval.admit(reader, &meta)?;
         let description = OperationalHeader {
             target: meta.database.clone(),
             node: meta.node.clone(),
@@ -68,23 +74,24 @@ impl OperationalCapture {
         for &kind in Kind::ALL {
             let source = kind.source();
             let notices = reader.notices();
+            let own_only = kind.needs() == ALL_STATS && meta.probe.statement_role.is_some();
             match operational::read(kind, reader, meta, &self.budget).await {
                 Ok((records, complete)) => {
-                    let complete = complete && reader.notices() == notices;
+                    let complete = complete && !own_only && reader.notices() == notices;
                     rows.extend(records.into_iter().map(|record| SnapshotRecord {
                         source: source.into(),
                         record,
                         complete_scope: complete,
                     }));
-                    if rows.len() > self.budget.max_snapshot_rows as usize {
-                        return Err(CollectionStop::RowLimit.error());
-                    }
                     self.scopes.push(SnapshotScope::Available {
                         source: source.into(),
                         complete,
-                        error_code: None,
+                        failure: own_only.then(|| SourceFailure::missing(ALL_STATS)),
                         unread_counts: Vec::new(),
                         part: None,
+                        unread_texts: None,
+                        other_members: None,
+                        unproven_right: None,
                     });
                 }
                 Err(error)
@@ -93,7 +100,8 @@ impl OperationalCapture {
                         ErrorCode::PermissionDenied | ErrorCode::Unsupported | ErrorCode::QueryFailed
                     ) && error.detail.is_none() =>
                 {
-                    self.scopes.push(SnapshotScope::Unavailable { source: source.into(), error_code: error.code });
+                    let failure = SourceFailure::of(&error, kind.needs());
+                    self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
                 }
                 Err(error) => return Err(error),
             }
@@ -106,17 +114,22 @@ impl OperationalCapture {
         self.rows.take().ok_or_else(native::invalid)
     }
 
-    pub async fn recheck(&mut self, reader: &mut impl NoticeRead) -> Result<SnapshotRecheck<Infallible>> {
+    pub async fn recheck(
+        &mut self,
+        reader: &mut impl NoticeRead,
+        approval: Approval<'_>,
+    ) -> Result<SnapshotRecheck<Infallible>> {
         let before = self.metadata.as_ref().ok_or_else(native::invalid)?;
         if self.rows.is_some() || self.scopes.len() != Kind::ALL.len() {
             return Err(native::invalid());
         }
         let after = metadata::read(reader, &self.host, self.port).await?;
+        approval.complete_read(reader, before, &after)?;
         Ok(SnapshotRecheck {
             settings_context: None,
             execution: None,
             unchanged: before.same_source(&after),
-            observed_until: after.probe.now,
+            observed_until: after.probe.identity.now,
             scopes: std::mem::take(&mut self.scopes),
         })
     }

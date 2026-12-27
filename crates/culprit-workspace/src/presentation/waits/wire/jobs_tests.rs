@@ -1,6 +1,6 @@
 use super::*;
-use crate::presentation::sections::BRIEF_ENTRY_LIMIT;
 use crate::reports::fixtures::{ReportFixture, set_section};
+use culprit_check_kit::presentation::section::BRIEF_ENTRY_LIMIT;
 use culprit_core::ResolvedSnapshot;
 use culprit_core::{Report, telemetry::*};
 use culprit_model::presentation::section::public_jobs;
@@ -25,7 +25,7 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure,
     TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState,
     TimescaleJobStatistics, TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState,
-    TimescaleJobsMetadata, TimescaleReportedJobProcedure, TimescaleReportedJobState,
+    TimescaleJobsMetadata, TimescaleJobsSnapshot, TimescaleReportedJobProcedure, TimescaleReportedJobState,
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 const FROM: &str = "2026-11-15T12:00:00.123456Z";
@@ -106,7 +106,7 @@ fn state(index: u32) -> culprit_core::Observation {
         TIMESCALE_JOBS_SOURCE,
         point.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobState(Box::new(point)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(Box::new(point)),
         )),
     )
 }
@@ -144,7 +144,7 @@ fn report() -> Box<Report> {
         TIMESCALE_JOB_RUNS_SOURCE,
         run.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
         )),
     ));
     let native = TimescaleJobsSnapshot {
@@ -167,7 +167,10 @@ fn report() -> Box<Report> {
     report
         .snapshot
         .set_jobs_fact(Some(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleJobs { snapshot: Box::new(native), read_complete: true },
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobs {
+                snapshot: Box::new(native),
+                read_complete: true,
+            },
         )))
         .unwrap();
     report
@@ -286,10 +289,9 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
                 None,
             )),
             _ => {
-                let culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobs {
-                    snapshot: native,
-                    ..
-                }) = report.snapshot.jobs_fact_mut().unwrap()
+                let culprit_core::facts::EngineFact::Postgres(
+                    culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobs { snapshot: native, .. },
+                ) = report.snapshot.jobs_fact_mut().unwrap()
                 else {
                     panic!()
                 };
@@ -624,7 +626,7 @@ fn publish_row(engine: culprit_model::EngineId, row: JobEntryRow) -> Value {
     // Use the producer's declaration without a client-side copy of its field policy.
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine).unwrap();
-    let declaration = culprit_core::native_spec(owner).sections().jobs_declaration().unwrap();
+    let declaration = culprit_core::own_policies(&owner.id()).jobs.unwrap();
     let origin = culprit_model::SectionProvenance {
         engine,
         scan_id: None,

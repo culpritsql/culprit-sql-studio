@@ -51,10 +51,6 @@ pub async fn changed_role_guid_counter_or_native_report_clock_cannot_pass_origin
         let mut body: Value = serde_json::from_str(rows[0][details].as_str().unwrap()).unwrap();
         body[field] = value;
         rows[0][details] = json!(serde_json::to_string(&body).unwrap());
-        fixture.replies(vec![rows]);
-        assert!(
-            fixture.reader().read_capture(&fixture.range, FAMILIES, EvidenceReadBudget::default(), None).await.is_err(),
-            "{field}"
-        );
+        assert_changes_cost_only_themselves(&fixture, FAMILIES, &rows).await;
     }
 }

@@ -111,6 +111,19 @@ async fn failed_table_detail_reads_preserve_tables_and_report_partial_coverage()
         assert!(tables.reason.is_some());
     }
 }
+/// Without tables there are no triggers and partitions either. The scan says that it looked.
+#[tokio::test]
+async fn an_empty_database_is_asked_for_triggers_and_partitions_too() {
+    let mut reader = crate::session::scripted::FakeRead::new(vec![Ok(vec![]), Ok(vec![])]);
+    let mut coverage = Coverage::default();
+    coverage.completed(&sources::TABLES, 0);
+    attach_table_metadata(&mut reader, &mut [], &mut coverage).await;
+    let outcomes = coverage.outcomes();
+    for source in [sources::TABLES, sources::TRIGGERS, sources::PARTITIONS] {
+        let outcome = outcomes.iter().find(|outcome| outcome.source == source.name).unwrap();
+        assert_eq!(outcome.state, culprit_model::SourceState::Empty, "{}", source.name);
+    }
+}
 #[tokio::test]
 async fn trigger_metadata_uses_exact_native_names_and_preserves_colons() {
     use crate::session::scripted::FakeRead;

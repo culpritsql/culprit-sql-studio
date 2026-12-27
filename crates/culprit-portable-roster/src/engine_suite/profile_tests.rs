@@ -7,6 +7,38 @@ use culprit_model::{
 };
 use std::borrow::Cow;
 
+/// An engine that never offers a source has no name for it, and none of another engine.
+#[test]
+fn every_engine_calls_its_sources_by_its_own_names() {
+    use culprit_model::Capability::{
+        EstimatedPlans, IntervalHistory, PerformanceSchema, StatementStats, TerminalQueryLog,
+    };
+    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+    let own: [(_, &[_]); 6] = [
+        (MSSQL, &[(EstimatedPlans, "Estimated plans (SHOWPLAN)"), (IntervalHistory, "Query Store")]),
+        (POSTGRES, &[(EstimatedPlans, "Estimated plans (EXPLAIN)"), (StatementStats, "pg_stat_statements")]),
+        (YUGABYTE, &[(EstimatedPlans, "Estimated plans (EXPLAIN)"), (StatementStats, "pg_stat_statements")]),
+        (
+            MYSQL,
+            &[
+                (EstimatedPlans, "Estimated plans (EXPLAIN)"),
+                (PerformanceSchema, "performance_schema statement digests"),
+            ],
+        ),
+        (SQLITE, &[(EstimatedPlans, "Estimated plans (EXPLAIN QUERY PLAN)")]),
+        (CLICKHOUSE, &[(EstimatedPlans, "Estimated plans (EXPLAIN)"), (TerminalQueryLog, "ClickHouse query log")]),
+    ];
+    let roster = culprit_portable_roster::builtin_roster();
+    assert_eq!(own.each_ref().map(|(id, _)| id.clone()).to_vec(), roster.engines().map(|e| e.id()).collect::<Vec<_>>());
+    for (id, names) in own {
+        let profile = fixture_engine(&roster, &id).spec();
+        for source in [EstimatedPlans, IntervalHistory, PerformanceSchema, StatementStats, TerminalQueryLog] {
+            let name = names.iter().find(|(named, _)| *named == source).map(|(_, name)| (*name).to_owned());
+            assert_eq!(source.label_for_profile(Some(profile)), name.unwrap_or_else(|| source.id()), "{id:?}");
+        }
+    }
+}
+
 #[test]
 fn setting_literals_preserve_existing_advice_values() {
     let roster = culprit_portable_roster::builtin_roster();
@@ -121,14 +153,14 @@ fn mysql_performance_schema_wait_report_names_mysql() {
         );
         let profile = fixture_engine(&roster, &info.engine).spec();
         let server = profile.server_policy(&info).unwrap();
-        for (uptime_hours, expected) in [
+        for (hours_up, expected) in [
             (None, "performance_schema totals since MySQL started"),
             (Some(3.0), "performance_schema totals since MySQL started 3 hours ago"),
         ] {
-            let period = WaitPolicyPeriod { server, workload_hours: Some(2.0), uptime_hours };
+            let period = WaitPolicyPeriod { server, workload_hours: Some(2.0), hours_up };
             let (scope, source) = profile.wait_report_scope_and_source(period, true).expect("native wait profile");
             assert_eq!(scope, culprit_model::waits::WaitScope::SinceStartup);
-            assert_eq!(source, expected, "MySQL Performance Schema, uptime {uptime_hours:?}");
+            assert_eq!(source, expected, "MySQL Performance Schema, up for {hours_up:?} hours");
         }
     });
 }
@@ -386,6 +418,19 @@ fn words(owner: culprit_model::Engine) -> Vec<String> {
 }
 
 #[test]
+fn a_session_of_a_yugabytedb_node_is_none_of_an_engine_that_numbers_its_sessions() {
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
+    let roster = culprit_portable_roster::builtin_roster();
+    let accepts =
+        |engine: &EngineId, session: &str| roster.require(engine).unwrap().spec().validate_session_id(session).is_ok();
+    let session = "3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00.123456Z";
+    assert!(accepts(&YUGABYTE, session) && !accepts(&YUGABYTE, "42"));
+    for engine in [&POSTGRES, &MSSQL, &MYSQL] {
+        assert!(accepts(engine, "42") && !accepts(engine, session), "{engine}");
+    }
+}
+
+#[test]
 fn every_engine_says_its_facts_and_advice_in_english() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut all: Vec<String> = roster.engines().flat_map(words).collect();
@@ -578,8 +623,8 @@ Postgres.session_advice.discard: Some("This resets session state and is commonly
 Postgres.session_advice.reset: Some("This resets session state and is commonly sent by a driver or connection pool; the statement statistics do not identify its caller or pooling mode. Inspect the application's connection lifecycle and the driver or pool configuration, and benchmark any change against the measured absolute cost shown here. Keep resets that prevent session state leaking between users. Npgsql arranges its reset on close and sends it on reuse; PgBouncer normally resets on release in session pooling, and normally does not in transaction pooling. Consider changing reset behavior only after verifying that every caller safely handles retained session state.")
 Postgres.session_advice.set: None
 Postgres.unused_index_advice.0.None: Drop it concurrently so writes aren't blocked. Save the definition first so you can recreate it.
-Postgres.unused_index_advice.0.Some("hypertable"): Save the definition first so you can recreate it. TimescaleDB does not support dropping hypertable indexes concurrently; schedule the drop for a maintenance window.
-Postgres.unused_index_advice.0.Some("timescale-chunk"): Save the definition first so you can recreate it. TimescaleDB does not support dropping hypertable indexes concurrently; schedule the drop for a maintenance window.
+Postgres.unused_index_advice.0.Some("hypertable"): Save the definition first so you can recreate it.
+Postgres.unused_index_advice.0.Some("timescale-chunk"): Save the definition first so you can recreate it.
 Postgres.change_setting.0.work_mem: Set work_mem to 64MB and reload the configuration (settings marked as needing a restart take effect after one). | Some("ALTER SYSTEM SET work_mem = '64MB';\nSELECT pg_reload_conf();")
 Postgres.database_setting.0.work_mem: Some(("Set work_mem to 64MB for this database only, as its owner: sessions that connect after the change use it, and other databases on the server keep theirs.", Some("ALTER DATABASE shop SET work_mem = '64MB';")))
 Postgres.change_setting.0.max_connections: Set max_connections to 200 and reload the configuration (settings marked as needing a restart take effect after one). | Some("ALTER SYSTEM SET max_connections = 200;\nSELECT pg_reload_conf();")
@@ -922,16 +967,20 @@ fn evidence_presentation_has_explicit_native_semantics_for_every_engine() {
         assert_eq!(facts.statistics_freshness, statistics);
         assert_eq!(facts.statistics_absence_known, engine == culprit_portable_roster::engine_ids::POSTGRES);
         assert_eq!(
-            (facts.workload_windowed_by_default, facts.deadlock_time_window, facts.retained_actual_plans),
+            (facts.windowed_history.is_some(), facts.deadlock_time_window, facts.retained_actual_plans),
             (windowed, deadlocks, retained)
         );
+        let optional = [&facts.windowed_history, &facts.spill_hint, &facts.reads_hint, &facts.large_values_hint];
         for key in [
             &facts.storage_about,
             &facts.health_empty,
             &facts.generic_plan_context,
             &facts.deadlock_source,
             &facts.wait_history,
-        ] {
+        ]
+        .into_iter()
+        .chain(optional.into_iter().flatten())
+        {
             assert_ne!(say(key, &[]), *key, "missing presentation message for {engine:?}");
         }
     }

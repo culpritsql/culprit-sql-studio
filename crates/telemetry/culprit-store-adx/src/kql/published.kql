@@ -1,11 +1,16 @@
-.create function CulpritPublished$SCOPEV1(contract:string,store:string,$RESOURCE_ARGcaptured_from:datetime,asof:datetime) {
-CulpritPublishedRangesV1
-| where ContractId == contract and RecoveryStoreId == store and $RESOURCE_FILTER
-| where SchemaDigest == "$SCHEMA" and CollectedUntil >= captured_from and CollectedUntil <= asof
-| project $PROJECTION
-| distinct $COLUMNS
-| summarize Variants=count(),take_any(*) by RangeId
-| where Variants == 1
-| project $COLUMNS
+.create function $OPENING
+let Stored=CulpritPublishedRangesV1
+    | where $ARCHIVE
+    | where SchemaDigest == "$SCHEMA" and CollectedUntil >= $SINCE and CollectedUntil <= asof;
+let Repeated=Stored | summarize Copies=count() by RangeId | where Copies > 1 | project RangeId;
+let Compared=Stored
+    | where RangeId in (Repeated)
+    | project $PROJECTION
+    | distinct $COLUMNS
+    | summarize Variants=count(),take_any(*) by RangeId
+    | where Variants == 1
+    | project $COLUMNS;
+union (Stored | where RangeId !in (Repeated) | project $PROJECTION),Compared
+| where $CHOSEN
 $RESTORE
 }

@@ -59,6 +59,9 @@
         {
           "complete_scope": false,
           "error_code": "permission_denied",
+          "missing_right": {
+            "kind": "not-known"
+          },
           "records": 0,
           "source": "cdc scan sessions",
           "state": "unavailable",
@@ -67,6 +70,9 @@
         {
           "complete_scope": false,
           "error_code": "permission_denied",
+          "missing_right": {
+            "kind": "not-known"
+          },
           "records": 0,
           "source": "cdc processing errors",
           "state": "unavailable",
@@ -99,6 +105,9 @@
               {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "cdc scan sessions",
                 "state": "unavailable",
@@ -107,6 +116,9 @@
               {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "cdc processing errors",
                 "state": "unavailable",
@@ -1723,6 +1735,9 @@
         {
           "complete_scope": false,
           "error_code": "permission_denied",
+          "missing_right": {
+            "kind": "not-known"
+          },
           "records": 0,
           "source": "change feed scan sessions",
           "state": "unavailable",
@@ -1731,6 +1746,9 @@
         {
           "complete_scope": false,
           "error_code": "permission_denied",
+          "missing_right": {
+            "kind": "not-known"
+          },
           "records": 0,
           "source": "change feed processing errors",
           "state": "unavailable",
@@ -1763,6 +1781,9 @@
               {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "change feed scan sessions",
                 "state": "unavailable",
@@ -1771,6 +1792,9 @@
               {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "change feed processing errors",
                 "state": "unavailable",

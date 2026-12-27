@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::table_memory::TableMemoryCase;
 use crate::capture_fixtures::table_memory::table_memory_evidence;
 use culprit_model::{error::Result, limits::OperationGuard};
@@ -39,7 +40,7 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
             panic!()
         };
         let target = target.clone();
-        let fixture = LocalCaptureFixture::snapshot(source.clone(), records).await;
+        let fixture = LocalCaptureFixture::snapshot(source.clone(), records.clone()).await;
         assert_eq!(
             fixture.manifest.request.selection,
             culprit_core::facts::mssql::table_memory_selection(target.clone())
@@ -54,23 +55,17 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
             &reader,
             "local-evidence",
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory),
+            own_reports::table_memory::ANALYSIS,
         )
         .await
         .unwrap();
-        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::TableMemory(report)) =
-            analysis.report()
-        else {
-            panic!()
-        };
+        let LocalSnapshotReport::Engine(report) = analysis.report() else { panic!() };
+        let report = own_reports::table_memory::only(report);
         assert_eq!(report.original.as_ref().unwrap().target, *target);
         assert_eq!(analysis.original().read().description, source);
         assert_eq!(
             serde_json::to_value(report).unwrap(),
-            serde_json::to_value(
-                culprit_core::telemetry::table_memory_from_capture(analysis.original().read()).unwrap()
-            )
-            .unwrap()
+            serde_json::to_value(own_reports::table_memory::explained(&source, &records)).unwrap()
         );
         assert_eq!(report.source.state, source.observation.snapshot().unwrap().sources[0].state);
         assert_eq!(fixture.manifest.source_queries, 0);
@@ -87,38 +82,9 @@ async fn wrong_dataset_or_saved_connection_never_relabels_an_original_or_dispatc
     )
     .unwrap();
     let id = &fixture.manifest.capture.observation_id;
-    assert!(
-        analyze(
-            &reader,
-            "different-saved-connection",
-            id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory)
-        )
-        .await
-        .is_err()
-    );
-    assert!(
-        analyze(
-            &reader,
-            "local-evidence",
-            id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups
-            )
-        )
-        .await
-        .is_err()
-    );
-    assert!(
-        analyze(
-            &reader,
-            "local-evidence",
-            id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory)
-        )
-        .await
-        .is_ok()
-    );
+    assert!(analyze(&reader, "different-saved-connection", id, own_reports::table_memory::ANALYSIS).await.is_err());
+    assert!(analyze(&reader, "local-evidence", id, own_reports::columnstore_rowgroups::ANALYSIS).await.is_err());
+    assert!(analyze(&reader, "local-evidence", id, own_reports::table_memory::ANALYSIS).await.is_ok());
     assert_eq!(fixture.manifest.source_queries, 0);
 }
 #[tokio::test]
@@ -132,25 +98,9 @@ async fn missing_sealed_table_memory_body_fails_fresh_verification_without_a_cac
     )
     .unwrap();
     let id = &fixture.manifest.capture.observation_id;
-    let original = analyze(
-        &reader,
-        "local-evidence",
-        id,
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory),
-    )
-    .await
-    .unwrap();
+    let original = analyze(&reader, "local-evidence", id, own_reports::table_memory::ANALYSIS).await.unwrap();
     let file = fixture.manifest.files.iter().find(|file| file.stream == TelemetryStream::OperationalSamples).unwrap();
     std::fs::remove_file(fixture.capture_directory.join(&file.file)).unwrap();
-    assert!(
-        analyze(
-            &reader,
-            "local-evidence",
-            id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableMemory)
-        )
-        .await
-        .is_err()
-    );
+    assert!(analyze(&reader, "local-evidence", id, own_reports::table_memory::ANALYSIS).await.is_err());
     assert!(original.original().read().is_valid());
 }

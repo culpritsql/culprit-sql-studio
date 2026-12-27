@@ -107,7 +107,9 @@ LEFT JOIN sys.query_store_query q ON q.query_id=p.query_id"#
     )
 }
 pub fn runtime(step: HistoryStep, layout: &super::layout::NativeLayout) -> String {
-    let population = history_population(layout).projection("r");
+    let population = history_population(layout);
+    let forcing = population.forcing("CAST(p.is_forced_plan AS int)");
+    let population = population.projection("r");
     let metrics = crate::query_store::runtime_fields::columns(layout);
     let relation = super::runtime::relation(false);
     let page_server = super::page_server::columns(layout.page_server_reads, "r");
@@ -121,6 +123,7 @@ SELECT /* culprit */ r.plan_id,{population},r.execution_type,
 {page_server},
  CONVERT(varchar(40),first_execution_time,127) AS first_execution_at,
  CONVERT(varchar(40),r.last_execution_time,127) AS last_execution_at,
+ {forcing} AS is_forced,
 {definitions}{page}
 ORDER BY r.plan_id{group_order},r.execution_type OPTION(MAXDOP 1)"#
     )
@@ -147,9 +150,10 @@ pub mod definitions;
 /// Query Store's queries behind the database's missing-index requests: the optimizer's request groups name the
 /// query_hash of each query that asked (SQL Server 2019+, Azure SQL). DMVs and Query Store's catalog only.
 pub const MISSING_INDEX_ASKERS_SQL: &str = concat!(
-    "SELECT /* culprit */ TOP (@P1) qsq.query_id FROM sys.query_store_query qsq JOIN (SELECT DISTINCT q.query_hash",
-    crate::catalog::sql::database_missing_index_requests!(),
-    ") requests ON requests.query_hash = qsq.query_hash
+    crate::catalog::sql::database_missing_index_groups!(),
+    "SELECT /* culprit */ TOP (@P1) qsq.query_id FROM sys.query_store_query qsq JOIN (SELECT DISTINCT q.query_hash
+    FROM sys.dm_db_missing_index_group_stats_query q JOIN @groups mig ON mig.group_handle=q.group_handle
+    ) requests ON requests.query_hash = qsq.query_hash
     ORDER BY qsq.last_execution_time DESC, qsq.query_id ASC OPTION(MAXDOP 1)"
 );
 

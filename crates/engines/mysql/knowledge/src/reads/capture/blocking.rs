@@ -1,10 +1,28 @@
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
-// Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
-// paired data/metadata edges8 and paired selected participants4. PREPARE is always charged.
-const MAX_QUERIES: u32 = 33;
-// Explicit deep ticket endpoints each pay PREPARE + execute. The builtin path remains 33.
-pub const METADATA_MAX_QUERIES: u32 = 37;
+// The setup and both bounds, consumers+MDL2, exact root2,
+// paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
+// Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue. A server without a
+// list of metadata locks needs neither those nor the metadata edges4. A row can also belong to a transaction without a
+// session. One query more says what that is called, and without room for it the whole question would fail.
+pub const MAX_QUERIES: u32 =
+    SESSION_SETUP_QUERIES + metadata::IDENTITY_QUERIES + metadata::CLOSING_IDENTITY_QUERIES + 23 + QUERIES_BY_NAME;
+/// Paired texts4 and owners4. They are sent only if somebody waits in `GET_LOCK()` and the list doesn't have whoever has
+/// that lock, because somebody turned the list on after that, or because there is none. Then nothing else names the
+/// session that everybody waits for. A question of 47 queries, which would be 44 today, took 0.2 to 1.5 seconds on MariaDB
+/// 11.8 and MySQL 8.4 on a very busy machine. 1,000 other sessions that each had such a lock made no difference on 8.4.
+pub const QUERIES_BY_NAME: u32 = 8;
+/// PREPARE and execute.
+const ONE_READ: u32 = 2;
+/// What a question can't do without after its first look at the locks: the sessions, the second look at rows and at listed
+/// locks, the sessions once more, and the closing bound. Whoever is in the way of the request itself stays in the answer
+/// if there is no room for more.
+const KEPT_AT_THE_FIRST_LOOK: u32 = 3 * ONE_READ + KEPT_AT_THE_SECOND_LOOK;
+const KEPT_AT_THE_SECOND_LOOK: u32 = ONE_READ + metadata::CLOSING_IDENTITY_QUERIES;
+/// The status text, the session in front, and what it ran.
+const IN_A_LONG_QUEUE: u32 = 1 + 2 * ONE_READ;
+// Explicit deep ticket endpoints each pay PREPARE + execute.
+pub const METADATA_MAX_QUERIES: u32 = MAX_QUERIES + 4;
 const MAX_BYTES: u32 = 1024 * 1024;
 const MAX_SQL_BYTES: u32 = 64 * 1024;
 const STATEMENT_TIMEOUT_MS: u32 = 1000;
@@ -17,7 +35,7 @@ pub fn metadata_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded(requested, METADATA_MAX_QUERIES)
 }
 fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
-    let mut budget = requested.clone();
+    let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
     budget.max_queries = budget.max_queries.min(queries);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);
     budget.page_rows = budget.page_rows.min(MAX_BLOCKING_PARTICIPANTS);
@@ -41,24 +59,33 @@ use super::profile::CaptureHost;
 use crate::reads::{
     native::{
         self,
+        activity::row_waits::{read_status, show_status},
         metadata::{self, Metadata},
     },
-    session::{QueryRead, Rec, SameConnection, Value},
+    session::{QueryRead, Rec, SESSION_SETUP_QUERIES, SameConnection, Value, missing_reason},
 };
 use crate::{
     activity::MysqlActivityPoint,
     blocking_capture::{BlockingCapture, BlockingDetail as Detail},
+    innodb_transactions::gaps::ListGap,
+    lock_capture::status_holder::LockingTransaction,
     read_request::{BlockingRequest, blocking_session_id as session_id, native_thread},
 };
 use culprit_model::{
-    ObservationBounds, Result,
+    Counter, ObservationBounds, Result,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
-use culprit_protocol::{CollectionStop, activity::BlockingClosureStatus, request_work::RequestOrigin};
+use culprit_protocol::{
+    CollectionStop,
+    activity::{AnswerPart, BlockingClosureStatus, MissingPart, MissingReason},
+    request_work::RequestOrigin,
+};
 
 mod edges;
 mod metadata_context;
 mod participants;
+#[cfg(test)]
+pub(super) mod tests;
 
 struct Observation {
     frame: participants::Frame,
@@ -66,6 +93,12 @@ struct Observation {
     membership: FocusedRequestMembership,
     request_end: BlockingRequestState,
     status: BlockingClosureStatus,
+    /// Why somebody whom the answer doesn't name may have been in the way.
+    unnamed: Option<MissingReason>,
+    /// Whether the transactions of some sessions are missing, because the list of them isn't whole.
+    gap: Option<ListGap>,
+    /// Whether the locks were read without the whole list.
+    gap_of_locks: Option<ListGap>,
 }
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
@@ -77,21 +110,16 @@ pub async fn capture<R: QueryRead>(
     let detail = selection.detail();
     host.check_profile()?;
     let opening = reader.connection_generation();
-    let before = Box::new(Box::pin(metadata::activity(reader, host.target())).await?);
-    if matches!(detail, Detail::MetadataLocks)
-        && !super::profile::supported(before.connection.flavor, &before.connection.version)
-    {
-        return Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        ));
-    }
-    if !before.connection.performance_schema || !before.process_wide {
-        return Err(CollectionStop::SourceUnavailable.error());
+    let before = Box::new(Box::pin(metadata::activity(reader, host.target(), None)).await?);
+    if matches!(detail, Detail::MetadataLocks) {
+        let approved = selection.kind().declared().approved;
+        super::profile::check_release(approved, before.connection.flavor, &before.connection.version)?;
     }
     if let Some(profile) = host.profile() {
         profile.verify_metadata(&before)?;
     }
+    before.connection.require_performance_schema()?;
+    before.require_every_session()?;
     let generation =
         reader.connection_generation().filter(|id| *id > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     if opening.is_some_and(|old| old != generation) {
@@ -105,28 +133,27 @@ pub async fn capture<R: QueryRead>(
     if let Some(profile) = host.profile() {
         profile.bind_native(&initial, held.connection_generation())?;
     }
-    if !native::activity::instrumentation_enabled(&mut held).await?
-        || !native::locks::selected::instrumented(&mut held).await?
-    {
-        return Err(CollectionStop::SourceUnavailable.error());
+    if !native::activity::instrumentation_enabled(&mut held).await? {
+        return Err(crate::activity::statements_not_recorded().into_error());
+    }
+    let metadata_locks = native::locks::selected::instrumented(&mut held).await?;
+    if !metadata_locks && matches!(detail, Detail::MetadataLocks) {
+        return Err(without_metadata_locks());
     }
     if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&initial)) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let owner = host.owner();
     let grammar = owner.grammar();
-    let observed = match detail {
-        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, budget, grammar)).await?,
+    let mut observed = match detail {
+        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, budget, grammar, metadata_locks)).await?,
         Detail::MetadataLocks => {
             Box::pin(metadata_context::observe(&mut held, &before, focus, budget, grammar)).await?
         }
     };
-    let after = Box::pin(metadata::activity(&mut held, host.target())).await?;
+    let after = Box::pin(metadata::activity(&mut held, host.target(), Some(&before))).await?;
     let context = before.activity_context(&after)?;
-    if !after.process_wide
-        || !focus.matches_scope(&context)
-        || ObservationBounds::new(&observed.frame.at, &context.observed_until).is_none()
-    {
+    if !focus.matches_scope(&context) || ObservationBounds::new(&observed.frame.at, &context.observed_until).is_none() {
         return Err(CollectionStop::SourceChanged.error());
     }
     if let Some(profile) = host.profile() {
@@ -135,10 +162,34 @@ pub async fn capture<R: QueryRead>(
     if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&context)) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    observed.finish(detail, context, budget)
+    // Who waits for whom is complete and checked from here on. What follows only adds to it.
+    let mut failed = participants::add_texts(&mut held, &mut observed.frame, focus, budget, grammar).await?;
+    if failed.is_none() && matches!(observed.gap_of_locks, Some(ListGap::LeftOut { .. })) {
+        failed = Box::pin(in_a_long_queue(&mut held, &before, focus, budget, grammar, &mut observed)).await?;
+    }
+    let mut missing = observed.missing(failed);
+    // After a query that ran out of time, there can be no connection to ask on. After one that wasn't sent, there is.
+    let can_ask = failed.is_none_or(|reason| reason == MissingReason::LimitReached);
+    if can_ask && participants::waits_for_prepared(&observed.frame) {
+        if held.queries_left() == 0 {
+            missing.push(MissingPart { part: AnswerPart::TransactionName, reason: MissingReason::LimitReached });
+        } else {
+            let prepared = native::locks::prepared::read(&mut held, before.connection.flavor).await?;
+            participants::name_prepared(&mut observed.frame, &prepared);
+        }
+    }
+    observed.finish(detail, context, budget, missing)
 }
 
 impl Observation {
+    /// What the answer can't say, and why.
+    fn missing(&self, texts: Option<MissingReason>) -> Vec<MissingPart> {
+        let texts = texts.map(|reason| MissingPart { part: AnswerPart::Statements, reason });
+        let locks = self.unnamed.map(|reason| MissingPart { part: AnswerPart::Locks, reason });
+        let transactions = self.gap.map(|gap| MissingPart { part: AnswerPart::Transactions, reason: reason(gap) });
+        locks.into_iter().chain(transactions).chain(texts).collect()
+    }
+
     /// Preserve the traversal limit and original process even when no
     /// participant was returned. A focused read never asserts a full census.
     fn finish(
@@ -146,6 +197,7 @@ impl Observation {
         detail: Detail,
         context: culprit_protocol::NativeReadContext,
         budget: &CollectionBudget,
+        missing: Vec<MissingPart>,
     ) -> Result<BlockingCapture> {
         use culprit_model::{MeasurementScope, StateSourceCoverage};
         use culprit_protocol::{
@@ -180,6 +232,7 @@ impl Observation {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: count,
+            counted: Default::default(),
             observations: count,
             coverage,
         };
@@ -187,6 +240,8 @@ impl Observation {
             return Err(native::invalid());
         }
         Ok(BlockingCapture {
+            answers: Vec::new(),
+            missing,
             detail,
             frame: ActivityFrame { context, snapshot, rows: self.frame.rows },
             outcome: culprit_protocol::request_work::FocusedRequestOutcome {
@@ -199,19 +254,79 @@ impl Observation {
     }
 }
 
+fn without_metadata_locks() -> culprit_model::Error {
+    crate::lock_capture::metadata_locks_not_listed().into_error()
+}
+
+fn waits_for_metadata(row: &MysqlActivityPoint) -> bool {
+    crate::activity::waiting_on_lock(Some(&row.state), false) == Some(true)
+}
+
+fn reason(gap: ListGap) -> MissingReason {
+    match gap {
+        ListGap::Cut { listed, waiting } => MissingReason::CutList { listed, waiting },
+        ListGap::LeftOut { waiting } => MissingReason::LongQueue { waiting },
+    }
+}
+
+/// Why the answer may not name everybody who was in the way. Whoever is missing in InnoDB's list can have a row or wait for
+/// one. It says nothing about the lock of a request that waits for a table.
+fn missing_holder(
+    rosters: [&edges::Roster; 2],
+    looks: [&participants::Frame; 2],
+    focus: RequestOrigin<'_>,
+) -> Option<MissingReason> {
+    let missing = unnamed(rosters, looks, focus);
+    let lists_nobody = rosters.iter().all(|roster| roster.lists_nobody());
+    let waits_for_a_table = looks.iter().any(|look| look.rows.iter().any(waits_for_metadata));
+    let gap = rosters.iter().find_map(|roster| roster.gap());
+    gap.filter(|_| !waits_for_a_table && (missing.is_some() || lists_nobody)).map(reason).or(missing)
+}
+
+/// Whether somebody may be in the way whom the edges don't name, and why. If the request waits before and after they were
+/// read and the list has nobody in front of it, somebody took a lock that the server didn't record. A lock whose owner the
+/// server names in only one of the two readings is gone by the other.
+fn unnamed(
+    rosters: [&edges::Roster; 2],
+    looks: [&participants::Frame; 2],
+    focus: RequestOrigin<'_>,
+) -> Option<MissingReason> {
+    if rosters.iter().any(|roster| roster.cut_short()) {
+        return Some(MissingReason::LimitReached);
+    }
+    let has_unnamed = rosters.iter().all(|roster| roster.unnamed());
+    // Whoever only waits in front isn't the one that everybody waits for.
+    if has_unnamed && !rosters.iter().any(|roster| roster.names_a_holder()) {
+        return Some(MissingReason::UnlistedHolder);
+    }
+    if has_unnamed || rosters.iter().any(|roster| roster.unclear()) {
+        return Some(MissingReason::UnclearLock);
+    }
+    let waits = |look: &&participants::Frame| {
+        let same_statement = participants::request_state(look, focus) == BlockingRequestState::SameStatement;
+        let mut asked = look.rows.iter().filter(|row| participants::same_request(row, focus));
+        same_statement && asked.any(waits_for_metadata)
+    };
+    (rosters.iter().all(|roster| roster.lists_nobody()) && looks.iter().all(waits))
+        .then_some(MissingReason::UnlistedHolder)
+}
+
+/// InnoDB says who holds a row without the server's record of `metadata_locks`, which MariaDB doesn't keep by default.
+/// Only a request that waits for one of those locks can't be answered without it.
 async fn observe<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     focus: RequestOrigin<'_>,
     budget: &CollectionBudget,
     grammar: &culprit_model::dialect::GrammarProfile,
+    metadata_locks: bool,
 ) -> Result<Observation> {
     let sql_bytes = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / 8);
-    let root = participants::root(reader, meta, focus, true, sql_bytes, grammar).await?;
+    let root = participants::root(reader, meta, focus, sql_bytes, grammar).await?;
     let state = participants::request_state(&root, focus);
     if state != BlockingRequestState::SameStatement {
         return Ok(Observation {
-            frame: participants::Frame { rows: vec![], at: root.at, limited: root.limited },
+            frame: participants::Frame { rows: vec![], ..root },
             binding: if state == BlockingRequestState::Missing {
                 FocusedRequestBinding::ParticipantMissing
             } else {
@@ -220,33 +335,95 @@ async fn observe<R: QueryRead>(
             membership: FocusedRequestMembership::NotObserved,
             request_end: BlockingRequestState::NotRead,
             status: BlockingClosureStatus::NotRead,
+            unnamed: None,
+            gap: None,
+            gap_of_locks: None,
         });
     }
-    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
+    if !metadata_locks && root.rows.iter().any(waits_for_metadata) {
+        return Err(without_metadata_locks());
+    }
+    let record = edges::Record::of(metadata_locks, &root, grammar);
+    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, record, KEPT_AT_THE_FIRST_LOOK).await?;
     let selection = before.participants(focus, budget.max_snapshot_rows)?;
-    let first = participants::selected(reader, meta, &selection.ids, true, selection.ids.len()).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
-    let end = participants::selected(reader, meta, &selection.ids, true, selection.ids.len()).await?;
+    let first = participants::selected(reader, meta, &selection.ids, &root.at).await?;
+    let rosters =
+        edges::read_again(reader, meta, focus, budget.max_snapshot_rows, record, before, KEPT_AT_THE_SECOND_LOOK)
+            .await?;
+    let end = participants::selected(reader, meta, &selection.ids, &first.at).await?;
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);
-    let (frame, status) = edges::correlate(
-        root,
-        first,
-        &end,
-        edges::RosterPair { before, after },
-        selection.limited,
-        focus,
-        budget.max_snapshot_rows,
-    )?;
+    let unnamed = missing_holder([&rosters.before, &rosters.after], [&root, &end], focus);
+    let gap_of_locks = rosters.before.gap().or(rosters.after.gap());
+    let (frame, status) =
+        edges::correlate(root, first.clone(), &end, rosters, selection.limited, focus, budget.max_snapshot_rows)?;
+    let gap = participants::missing_transactions([&first, &end], &frame);
     Ok(Observation {
         frame,
         status,
+        unnamed,
+        gap,
+        gap_of_locks,
         request_end,
         binding: FocusedRequestBinding::Matched,
         membership: FocusedRequestMembership::Observed,
     })
 }
+
+/// So many wait for a row that the server was told to do without its lists. Its status text says who can have it, and one
+/// more look has what that session ran. It comes last, because on MySQL 5.7 nobody can limit its time on the server.
+async fn in_a_long_queue<R: QueryRead>(
+    reader: &mut R,
+    meta: &Metadata,
+    focus: RequestOrigin<'_>,
+    budget: &CollectionBudget,
+    grammar: &culprit_model::GrammarProfile,
+    observed: &mut Observation,
+) -> Result<Option<MissingReason>> {
+    if reader.queries_left() < IN_A_LONG_QUEUE {
+        return Ok(Some(MissingReason::LimitReached));
+    }
+    let status = match read_status(reader).await {
+        Ok(Some(status)) => status,
+        Ok(None) => return Ok(None),
+        Err(error) => return missing_reason(error).map(Some),
+    };
+    let (root, frame) = (session_id(&focus.actor.session.id)?, &mut observed.frame);
+    if !status.waiting.iter().any(|one| one.session == Some(root)) {
+        return Ok(None);
+    }
+    let mut failed = None;
+    let candidate = status.only_candidate();
+    let ahead = candidate.and_then(|one| one.session).filter(|ahead| *ahead != root);
+    if let Some(ahead) = ahead.filter(|ahead| !frame.rows.iter().any(|row| row.key.session.id == ahead.to_string())) {
+        let mut holder = match participants::selected(reader, meta, &[ahead], &frame.at).await {
+            Ok(holder) => holder,
+            Err(error) => return missing_reason(error).map(Some),
+        };
+        failed = participants::add_texts(reader, &mut holder, focus, budget, grammar).await?;
+        holder.rows.iter_mut().zip(candidate).for_each(|(row, one)| add_from_the_text(row, one));
+        let room = (budget.max_snapshot_rows as usize).saturating_sub(frame.rows.len());
+        frame.rows.extend(holder.rows.into_iter().take(room));
+    }
+    show_status(&status, &mut frame.rows);
+    if candidate.is_some() {
+        observed.unnamed = None;
+    }
+    Ok(failed)
+}
+
+/// What the text says about the transaction of the session in front. The server's list would say it as well.
+fn add_from_the_text(row: &mut MysqlActivityPoint, transaction: &LockingTransaction) {
+    if row.open_transactions.is_none() {
+        row.open_transactions = Some(1);
+        row.transaction_age_ms = transaction.age_seconds.map(|seconds| Counter::new(seconds.saturating_mul(1_000)));
+        if row.idle {
+            row.key.transaction = transaction.number.map(|number| number.to_string());
+        }
+    }
+}
+
 fn ordered(before: &str, after: &str) -> Result<()> {
     ObservationBounds::new(before, after).map(|_| ()).ok_or_else(|| CollectionStop::SourceChanged.error())
 }

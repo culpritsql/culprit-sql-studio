@@ -1,10 +1,17 @@
-//! Foreground requests, process list and InnoDB lock observations. A native wait is not a query attribution.
+//! Foreground requests, process list, open transactions and InnoDB lock observations. A native wait is not a query attribution.
 
-use culprit_model::{ClientName, Counter, EngineOwners, UtcInstant};
+use culprit_model::{
+    ClientName, Counter, EngineOwners, MaintenanceKind, UtcInstant, catalog_key,
+    error::{SourceRefusal, SwitchOn},
+};
+use culprit_mysql_portable::LOCK_WAIT_STATES;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::label;
+use crate::{
+    innodb_transactions::{self, lists::InnodbLists},
+    label,
+};
 
 pub type MysqlActivityPoint = culprit_protocol::activity::ActivityPoint<
     crate::session_context::MysqlSessionContext,
@@ -13,35 +20,140 @@ pub type MysqlActivityPoint = culprit_protocol::activity::ActivityPoint<
 
 pub const SOURCE: &str = "mysql-current-activity";
 
-const LOCK_WAIT_STATES: &[&str] = &[
-    "Waiting for commit lock",
-    "Waiting for table level lock",
-    "Waiting for event metadata lock",
-    "Waiting for global read lock",
-    "Waiting for schema metadata lock",
-    "Waiting for stored function metadata lock",
-    "Waiting for stored procedure metadata lock",
-    "Waiting for table metadata lock",
-    "Waiting for trigger metadata lock",
-];
-pub fn waiting_on_lock(state: Option<&str>, native_owner: bool) -> Option<bool> {
-    (native_owner || state.is_some_and(|state| LOCK_WAIT_STATES.iter().any(|known| state.eq_ignore_ascii_case(known))))
+/// "The thread is going to request or is waiting for an advisory lock requested with a `GET_LOCK()` call." An application
+/// can queue with it on purpose, so a poll doesn't call it blocked.
+/// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
+const APPLICATION_LOCK_STATE: &str = "User lock";
+
+pub(crate) fn waits_for_the_application(state: &str) -> bool {
+    state.eq_ignore_ascii_case(APPLICATION_LOCK_STATE)
+}
+
+/// "The thread has invoked a `SLEEP()` call." MariaDB has the same state.
+/// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
+pub const OWN_PAUSE_STATE: &str = "User sleep";
+
+/// `known_wait` if another source than the process list says so: InnoDB, or an owner that was read already.
+pub fn waiting_on_lock(state: Option<&str>, known_wait: bool) -> Option<bool> {
+    (known_wait || state.is_some_and(|state| LOCK_WAIT_STATES.iter().any(|known| state.eq_ignore_ascii_case(known))))
         .then_some(true)
 }
+
+/// A wait for a lock that no list of the server has, whatever is turned on.
+const TABLE_LEVEL_LOCK: &str = "Waiting for table level lock";
+
+/// Whether a session waits for one of the locks that `performance_schema.metadata_locks` can have, or for a flushed table.
+pub(crate) fn waits_for_metadata(state: &str) -> bool {
+    waiting_on_lock(Some(state), false).is_some() && !state.eq_ignore_ascii_case(TABLE_LEVEL_LOCK)
+}
+
+/// The names of these waits, as values of a query.
+pub(crate) fn metadata_wait_states() -> String {
+    let states = LOCK_WAIT_STATES.iter().filter(|state| waits_for_metadata(state));
+    states.map(|state| format!("'{state}'")).collect::<Vec<_>>().join(",")
+}
+
+/// Whether a statement can have worked for long before it waits like this. A change of a table copies the rows and waits at
+/// the end for whoever still uses the old ones, a procedure can wait in any of its statements, and a commit is the end of
+/// one. The process list only counts from the start of the statement, so nobody knows since when these wait. All others
+/// take their locks first.
+pub(crate) fn can_have_worked_before(state: &str, event: Option<&str>) -> bool {
+    const AT_THE_END: [&str; 2] = ["Waiting for backup lock", "Waiting for commit lock"];
+    const STATEMENTS: [&str; 8] = [
+        "alter_table",
+        "call_procedure",
+        "compound_sql",
+        "create_index",
+        "drop_index",
+        "execute_sql",
+        "optimize",
+        "repair",
+    ];
+    let statement = event.and_then(|event| event.strip_prefix("statement/sql/"));
+    AT_THE_END.iter().any(|end| state.eq_ignore_ascii_case(end))
+        || statement.is_some_and(|one| STATEMENTS.contains(&one))
+}
+
 pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread_type,t.NAME AS thread_name,t.INSTRUMENTED AS instrumented,
         e.EVENT_ID AS event_id, e.TIMER_START AS timer_start, e.TIMER_WAIT AS elapsed_ps, e.END_EVENT_ID AS end_event_id,
-        e.CURRENT_SCHEMA AS request_db, e.DIGEST AS query_hash,
+        e.CURRENT_SCHEMA AS request_db, e.DIGEST AS query_hash, e.EVENT_NAME AS statement_event,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
+
+/// Joins what each thread runs, or ran last. The list is read once, like InnoDB's open transactions.
+///
+/// While a session is inside a procedure, a function or a trigger, the server lists the statement that called it and every
+/// statement inside that still runs. The first one is the request of the client, and the others belong to it.
+const CURRENT_STATEMENT: &str =
+    "LEFT JOIN (SELECT THREAD_ID,EVENT_ID,TIMER_START,TIMER_WAIT,END_EVENT_ID,CURRENT_SCHEMA,DIGEST,EVENT_NAME
+          FROM performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0 LIMIT 100000) e
+          ON e.THREAD_ID=t.THREAD_ID";
+
+/// The columns with the number of sessions in the list, of all and of each kind.
+pub(crate) const SESSIONS: &str = "sessions";
+pub(crate) const LOCK_WAITING_SESSIONS: &str = "lock_waiting_sessions";
+pub(crate) const WAITING_SESSIONS: &str = "waiting_sessions";
+pub(crate) const RUNNING_SESSIONS: &str = "running_sessions";
+pub(crate) const LEFT_OPEN_SESSIONS: &str = "left_open_sessions";
+/// Every count has to use this one window by its name. MySQL copies the whole list into a temporary table for each
+/// `OVER()`, although they're all the same. With 2,000 sessions, a poll with five of them took 95 ms CPU instead of 50
+/// on 8.0.
+const EVERY_SESSION: &str = "every_session";
 
 /// Bind the database after establishing instrumentation on this session. The inclusion of a row
 /// does not make the census complete unless the host also proves process-wide visibility.
-pub fn instrumented_query(limit: u32) -> String {
-    format!("/* culprit */ SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
+///
+/// With `transactions` the answer also says who waits for a row and who has a transaction open. That needs PROCESS. The
+/// sessions that explain a block come first, so that a limit cuts off the others. The server counts each kind before
+/// the limit, so an incident can also end if the poll had to leave sessions out.
+///
+/// Both joined lists are read once, so don't join the tables themselves. MariaDB has no index on them, and reads each
+/// again for every session. With 3,000 open transactions a plain join took 1.4 to 2.7 s on average there and up to 3.9 s,
+/// where a poll has 1 s. This one took 22 to 24 ms. On MySQL 8.4 it's 41 ms instead of 164 to 288 ms.
+pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u32, transactions: bool) -> String {
+    let states = LOCK_WAIT_STATES.iter().map(|state| format!("'{state}'")).collect::<Vec<_>>().join(",");
+    let mut waits = format!("t.PROCESSLIST_STATE IN ({states})");
+    let columns;
+    let (mut join, mut holds) = (String::new(), String::new());
+    if transactions {
+        let lists = InnodbLists::of(flavor, version);
+        let gaps = innodb_transactions::gaps::waits_now_and_listed(lists);
+        columns = format!(", {}, {gaps}", innodb_transactions::columns());
+        join = innodb_transactions::join("t.PROCESSLIST_ID", lists);
+        waits = format!("trx.trx_state='{}' OR {waits}", innodb_transactions::LOCK_WAIT);
+        holds = "WHEN trx.trx_id IS NOT NULL THEN 1 ".into();
+    } else {
+        columns = format!(", {}", innodb_transactions::gaps::only_waits_now(flavor));
+    }
+    let oldest = if transactions { "trx.trx_started, " } else { "" };
+    let (mut count, mut window) = (String::new(), String::new());
+    if flavor.has_window_functions(version) {
+        window = format!("WINDOW {EVERY_SESSION} AS ()");
+        count = format!(", COUNT(*) OVER {EVERY_SESSION} AS {SESSIONS}");
+        if transactions {
+            let kinds = [
+                (LOCK_WAITING_SESSIONS, waits.clone()),
+                (WAITING_SESSIONS, format!("{waits} OR t.PROCESSLIST_STATE='{OWN_PAUSE_STATE}'")),
+                (RUNNING_SESSIONS, "t.PROCESSLIST_COMMAND<>'Sleep'".into()),
+                (LEFT_OPEN_SESSIONS, "t.PROCESSLIST_COMMAND='Sleep' AND trx.trx_id IS NOT NULL".into()),
+            ];
+            let counts =
+                |(name, is_one)| format!(", COUNT(CASE WHEN {is_one} THEN 1 END) OVER {EVERY_SESSION} AS {name}");
+            count.extend(kinds.map(counts));
+        }
+    }
+    format!(
+        "/* culprit */ SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
         t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
-        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}
-        FROM performance_schema.threads t LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID
+        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}{columns}{count}
+        FROM performance_schema.threads t
+        {CURRENT_STATEMENT}
+        {join}
         WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=?
-          AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID') LIMIT {limit}")
+          AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
+        {window}
+        ORDER BY CASE WHEN {waits} THEN 0 {holds}WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END,
+          {oldest}t.PROCESSLIST_ID LIMIT {limit}"
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -111,6 +223,12 @@ fn only_declared_native_lock_states_receive_a_positive() {
     for state in LOCK_WAIT_STATES {
         assert_eq!(waiting_on_lock(Some(state), false), Some(true), "{state}");
     }
+    for state in ["Waiting for backup lock", "waiting for foreign key metadata lock"] {
+        assert_eq!(waiting_on_lock(Some(state), false), Some(true), "{state}");
+    }
+    for state in ["updating", "User lock", "System lock", ""] {
+        assert!(waiting_on_lock(Some(state), false).is_none(), "{state}");
+    }
 }
 
 pub(crate) fn positive_id(value: &str) -> Option<u64> {
@@ -144,44 +262,70 @@ pub fn activity_statement_identity(
 pub fn selected_request_query(projection: &str, limit: usize) -> String {
     selected_query(projection, SelectedRows::Request, limit)
 }
+/// The sessions of a chain without their texts. `payload::texts_query` asks for those.
 pub fn selected_participants_query(
-    projection: &str,
     participants: usize,
     limit: usize,
+    lists: InnodbLists,
 ) -> culprit_model::Result<String> {
-    if participants == 0 || participants > culprit_protocol::MAX_BLOCKING_PARTICIPANTS as usize {
-        return Err(crate::invalid());
-    }
-    Ok(selected_query(projection, SelectedRows::Participants(participants), limit))
+    Ok(selected_query("NULL AS info", SelectedRows::Participants(chain_size(participants)?, lists), limit))
+}
+/// A chain has at least one session, and never more than an answer has room for.
+pub fn chain_size(participants: usize) -> culprit_model::Result<usize> {
+    let has_room = (1..=culprit_protocol::MAX_BLOCKING_PARTICIPANTS as usize).contains(&participants);
+    has_room.then_some(participants).ok_or_else(crate::invalid)
 }
 enum SelectedRows {
     Request,
-    Participants(usize),
+    Participants(usize, InnodbLists),
 }
 fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String {
-    let (selection, database, include_idle_holders) = match rows {
-        SelectedRows::Request => ("t.PROCESSLIST_ID=?".to_owned(), "t.PROCESSLIST_DB=? AND ", false),
-        SelectedRows::Participants(count) => {
-            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), "", true)
+    let (selection, database, lists) = match rows {
+        SelectedRows::Request => ("t.PROCESSLIST_ID=?".to_owned(), "t.PROCESSLIST_DB=? AND ", None),
+        SelectedRows::Participants(count, lists) => {
+            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), "", Some(lists))
         }
+    };
+    // Who holds a lock has a transaction open. An idle owner is recognized by it.
+    let (transaction, join) = if let Some(lists) = lists {
+        let gaps = innodb_transactions::gaps::waits_now_and_listed(lists);
+        (format!(", {}, {gaps}", innodb_transactions::columns()), innodb_transactions::join("t.PROCESSLIST_ID", lists))
+    } else {
+        (String::new(), String::new())
     };
     let live_statement =
         "(e.SQL_TEXT IS NULL OR (e.SQL_TEXT NOT LIKE '%/* culprit */%' AND e.SQL_TEXT NOT LIKE '%/* culprit:%'))";
     // A completed/idle statement is never acquiring SQL. Its session may nevertheless hold the exact native
     // grant sampled by the lock owner, including after a tagged fixture/control statement.
-    let statement = if include_idle_holders {
+    let statement = if lists.is_some() {
         format!("(t.PROCESSLIST_COMMAND='Sleep' OR e.END_EVENT_ID IS NOT NULL OR {live_statement})")
     } else {
         live_statement.into()
     };
-    format!("SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
+    format!(
+        "SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
         t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
-        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}, {projection}
-        FROM performance_schema.threads t LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID
+        t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}, {projection}{transaction}
+        FROM performance_schema.threads t
+        LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID AND e.NESTING_EVENT_LEVEL=0
+        {join}
         WHERE t.TYPE='FOREGROUND' AND {selection} AND t.PROCESSLIST_ID<>CONNECTION_ID()
           AND {database}t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
           AND t.PROCESSLIST_USER<>'system user'
-          AND {statement} LIMIT {limit}")
+          AND {statement} LIMIT {limit}"
+    )
+}
+
+/// The Performance Schema names each statement by its kind, also when its text isn't read.
+pub fn maintenance_event(event: &str) -> Option<MaintenanceKind> {
+    match event {
+        "statement/sql/create_index" => Some(MaintenanceKind::IndexCreate),
+        "statement/sql/optimize" => Some(MaintenanceKind::TableOptimize),
+        "statement/sql/analyze" => Some(MaintenanceKind::Statistics),
+        "statement/sql/repair" => Some(MaintenanceKind::TableRepair),
+        "statement/sql/check" => Some(MaintenanceKind::IntegrityCheck),
+        _ => None,
+    }
 }
 
 /// Performance Schema names encode their instrument class in the path. A lock protecting a redo
@@ -225,6 +369,22 @@ pub fn consumers_query(stages: bool) -> &'static str {
     }
 }
 
+/// Without [`ActivityConsumers::statements`] nobody knows which statement a session runs. MariaDB starts without the last
+/// of the three.
+pub fn statements_not_recorded() -> SourceRefusal {
+    SourceRefusal::switched_off_until(
+        "global_instrumentation, thread_instrumentation, events_statements_current (performance_schema.setup_consumers)",
+        SwitchOn::new(
+            catalog_key!("provider.mysql.switched_off.statements"),
+            Some(
+                "UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME IN ('global_instrumentation', \
+                 'thread_instrumentation', 'events_statements_current');",
+            ),
+            "performance_schema_consumer_events_statements_current=ON",
+        ),
+    )
+}
+
 pub struct ActivityConsumers {
     pub statements: bool,
     pub stages: Option<bool>,
@@ -252,7 +412,10 @@ pub fn decode_consumers(
 }
 
 /// Interactive process-list query with optional Performance Schema thread/statement generation joins.
-pub fn live_query(flavor: crate::reads::Flavor, actions: bool) -> String {
+///
+/// Every joined list is read once, as in the poll. With 3,000 open transactions it took 3.3 to 3.5 s on MariaDB and
+/// 0.2 s on MySQL 8.4 while it joined the tables themselves, and takes 25 to 33 ms this way.
+pub fn live_query(flavor: crate::reads::Flavor, version: &str, actions: bool) -> String {
     let extra = match flavor {
         crate::reads::Flavor::Mariadb => {
             "p.TIME_MS AS ms, p.PROGRESS AS progress, p.STAGE AS stage, p.MAX_STAGE AS max_stage"
@@ -261,20 +424,26 @@ pub fn live_query(flavor: crate::reads::Flavor, actions: bool) -> String {
     };
     let generations = if actions { format!(", {GENERATION_COLUMNS}") } else { String::new() };
     let joins = if actions {
-        "LEFT JOIN performance_schema.threads t ON t.PROCESSLIST_ID=p.ID
-         LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID"
+        format!(
+            "LEFT JOIN (SELECT THREAD_ID,TYPE,NAME,INSTRUMENTED,PROCESSLIST_ID FROM performance_schema.threads
+             LIMIT 100000) t ON t.PROCESSLIST_ID=p.ID
+             {CURRENT_STATEMENT}"
+        )
     } else {
-        ""
+        String::new()
     };
     format!(
         "SELECT p.ID AS id, p.USER AS user_name, p.HOST AS host, p.DB AS db, p.COMMAND AS command, p.TIME AS seconds,
              p.STATE AS state, p.INFO AS info, {extra},
-             TIMESTAMPDIFF(MICROSECOND,tx.trx_started,NOW(6))/1000 AS trx_ms{generations}
+             trx.trx_state AS trx_state, {age}/1000 AS trx_ms, {row_wait}/1000 AS row_wait_ms{generations}
              FROM information_schema.PROCESSLIST p
-             LEFT JOIN information_schema.INNODB_TRX tx ON tx.trx_mysql_thread_id=p.ID
+             {transaction}
              {joins}
              WHERE p.ID<>CONNECTION_ID() AND p.COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
-               AND p.USER<>'system user'"
+               AND p.USER<>'system user'",
+        age = crate::server_clock::age("MICROSECOND", "trx.trx_started"),
+        row_wait = crate::server_clock::age("MICROSECOND", "trx.trx_wait_started"),
+        transaction = innodb_transactions::join("p.ID", InnodbLists::of(flavor, version))
     )
 }
 
@@ -385,6 +554,22 @@ pub fn decode_progress_session(
 
 pub fn live_plan_supported(flavor: crate::reads::Flavor, version: &str) -> bool {
     flavor != crate::reads::Flavor::Mariadb || flavor.version_at_least(version, [10, 9, 0])
+}
+
+/// The server's "access denied". On a session that it has let in, it's about the plan of another login's statement.
+pub const ACCESS_DENIED: u32 = 1045;
+/// The statement has no plan: 3012 on MySQL, 1933 on MariaDB. A statement that waits for a table has none yet, and an
+/// `ALTER TABLE` never has one.
+pub const WITHOUT_A_PLAN: [u32; 2] = [3012, 1933];
+/// MySQL 5.7 has no error for a statement that still waits for its table. It answers with a plan, and this is all that it
+/// says: <https://github.com/mysql/mysql-server/blob/5.7/sql/opt_explain.cc>
+const NOT_READY: &str = "Plan isn't ready yet";
+
+/// Whether this answer to [`live_plan_sql`] only says that there's no plan yet.
+pub fn says_that_no_plan_is_ready(json: &str) -> bool {
+    let answer = serde_json::from_str::<serde_json::Value>(json);
+    let said = answer.as_ref().ok().and_then(|answer| answer.pointer("/query_block/message"));
+    said.and_then(serde_json::Value::as_str) == Some(NOT_READY)
 }
 
 pub fn live_plan_sql(flavor: crate::reads::Flavor, session: u64) -> String {

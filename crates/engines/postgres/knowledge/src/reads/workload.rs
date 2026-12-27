@@ -14,7 +14,7 @@ use culprit_protocol::{
     text_query::{ArrayParameter, QueryRead, query, query_one},
 };
 
-use knowledge::{cast_typed_placeholders, plannable};
+use knowledge::{MAX_SLOW_PLANS, cast_typed_placeholders, plannable};
 #[cfg(test)]
 use knowledge::{families_sql, query_stat};
 
@@ -74,7 +74,7 @@ async fn collect_with_base(
     let (plan_note, plans_withheld) = if probe.generic_plans() {
         match attach_plans(planner, client, &mut queries, &own, probe, options.plans).await {
             Ok(note) => (note, None),
-            Err(e) if stops_session(&e) => return Err(e),
+            Err(e) if stops_scan(&e) => return Err(e),
             Err(withheld) => (None, Some(withheld)),
         }
     } else {
@@ -97,6 +97,8 @@ async fn collect_with_base(
             window_hours,
             total_time_ms: total_ms,
             total_cpu_ms: None,
+            recorded_totals: None,
+            contributors: None,
             total_executions: total_calls,
             query_count: count,
             queries,
@@ -172,16 +174,16 @@ async fn attach_plans(
     }
     let mut order: Vec<usize> = (0..queries.len()).collect();
     order.sort_by(|a, b| queries[*b].total_time_ms.total_cmp(&queries[*a].total_time_ms));
-    let (mut attempted, mut planned, mut others) = (0u32, 0u32, 0u32);
+    let mut notes = knowledge::PlanCounts::default();
     for index in order {
-        if attempted >= budget {
+        if notes.attempted + notes.slow >= budget || notes.slow >= MAX_SLOW_PLANS {
             break;
         }
         let text = if probe.elevated {
             match own.get(&queries[index].id) {
                 Some(text) => text.as_str(),
                 None => {
-                    others += plannable(&queries[index].text).is_some() as u32;
+                    notes.others += plannable(&queries[index].text).is_some() as u32;
                     continue;
                 }
             }
@@ -189,10 +191,17 @@ async fn attach_plans(
             queries[index].text.as_str()
         };
         let Some(statement) = plannable(text) else { continue };
-        attempted += 1;
-        let Some(json) = generic_plan_json(planner, client, statement, probe).await? else { continue };
+        let json = match generic_plan_json(planner, client, statement, probe).await {
+            Err(error) if ran_out_of_time(&error) => {
+                notes.slow += 1;
+                continue;
+            }
+            read => read?,
+        };
+        notes.attempted += 1;
+        let Some(json) = json else { continue };
         if let Ok(mut plan) = crate::plan_capture::parse(&json, PlanKind::Generic, Some(statement)) {
-            crate::plan_tables::fill(client, &mut plan).await;
+            notes.without_table_sizes += !crate::plan_tables::fill(client, &mut plan).await as u32;
             if plan
                 .edit_portable(|plan| {
                     crate::plan_capture::mark_generic(plan);
@@ -204,10 +213,10 @@ async fn attach_plans(
                 continue;
             }
             queries[index].plan = Some(plan);
-            planned += 1;
+            notes.planned += 1;
         }
     }
-    Ok(knowledge::plan_notes(planned, attempted, others))
+    Ok(notes.message())
 }
 
 /// Run exactly one explain and release every temporary resource before returning.
@@ -217,11 +226,14 @@ pub trait WorkloadPlanner: Sync {
     -> Result<String>;
 }
 
-pub(super) fn stops_session(error: &Error) -> bool {
-    matches!(
-        CollectionStop::from_error(error),
-        CollectionStop::Cancelled | CollectionStop::TimedOut | CollectionStop::CancellationUnconfirmed
-    )
+/// The scan can't go on: somebody cancelled it, or a statement may still run. A statement that ran out of time has
+/// stopped, and the next read gets a new connection if that one is gone.
+pub(super) fn stops_scan(error: &Error) -> bool {
+    matches!(CollectionStop::from_error(error), CollectionStop::Cancelled | CollectionStop::CancellationUnconfirmed)
+}
+
+fn ran_out_of_time(error: &Error) -> bool {
+    CollectionStop::from_error(error) == CollectionStop::TimedOut
 }
 
 async fn generic_plan_json(
@@ -237,7 +249,7 @@ async fn generic_plan_json(
     let (version, elevated) = (probe.version_num, probe.elevated);
     match planner.plan(client, statement, version, elevated).await {
         Ok(json) => return Ok(Some(json)),
-        Err(error) if stops_session(&error) => return Err(error),
+        Err(error) if stops_scan(&error) || ran_out_of_time(&error) => return Err(error),
         Err(error) if !matches!(error.code, ErrorCode::InvalidInput | ErrorCode::QueryFailed) => return Ok(None),
         Err(_) => {}
     }
@@ -249,10 +261,13 @@ async fn generic_plan_json(
     };
     match planner.plan(client, rewritten, version, elevated).await {
         Ok(json) => Ok(Some(json)),
-        Err(error) if stops_session(&error) => Err(error),
+        Err(error) if stops_scan(&error) || ran_out_of_time(&error) => Err(error),
         Err(_) => Ok(None),
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 #[path = "workload/query_metrics_tests.rs"]

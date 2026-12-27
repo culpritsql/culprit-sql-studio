@@ -3,7 +3,7 @@ use culprit_model::coverage::StateSourceCoverage;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription};
 
 fn row() -> ActivityObservation {
-    serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"login"},"request":{"id":"0","generation":"request"}},"blocking_status":"unknown","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap()
+    serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"login"},"request":{"id":"0","generation":"request"}},"blocking_status":"unknown","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"420000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap()
 }
 fn snapshot(records: u32, complete: bool) -> ActivitySnapshotDescription {
     ActivitySnapshotDescription {
@@ -15,6 +15,7 @@ fn snapshot(records: u32, complete: bool) -> ActivitySnapshotDescription {
         scope: culprit_model::MeasurementScope::Database,
         population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         native_rows: records,
+        counted: Default::default(),
         observations: records,
         coverage: StateSourceCoverage::observed("activity".into(), records, complete),
     }

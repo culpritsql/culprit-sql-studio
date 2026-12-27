@@ -6,7 +6,8 @@ import type { LocalizedText } from "./LocalizedText";
 
 export type CheckAssessment = { check: CheckId, title: string, status: CheckStatus, 
 /**
- * Our sentence, with an engine's message inside it when a read failed.
+ * Our sentence, with an engine's message inside it when a read failed. A check that was assessed has one if it
+ * didn't only look at this database: what its answer is about, and for how long.
  */
 reason: LocalizedText | null, 
 /**

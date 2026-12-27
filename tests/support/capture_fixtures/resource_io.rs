@@ -77,7 +77,7 @@ pub fn resource_role_evidence_cases() -> Vec<(CollectionDescription, Vec<Telemet
 pub fn rbio_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (manifest, _) = fixture();
     let owner = culprit_core::telemetry::fixture::fixture_engine(manifest.source.target.engine());
-    let waits = culprit_core::native_spec(owner).wait_rules();
+    let waits = culprit_core::own_policies(&owner.id()).wait_rules;
     let names = [
         "RBIO_RG_STORAGE",
         "RBIO_RG_REPLICA",

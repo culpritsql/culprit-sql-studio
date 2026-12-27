@@ -1,7 +1,6 @@
 //! Bounded native context only: no raw source/endpoint, SQL, manifest or private authentication material.
 use crate::LocalSessionCensus;
 use culprit_model::error::Result;
-use culprit_model::plan::digest;
 use serde_json::{Value, json};
 
 use super::ENTRY_LIMIT;
@@ -16,7 +15,7 @@ pub(super) fn captured(analysis: &LocalSessionCensus) -> Result<Value> {
         .take(ENTRY_LIMIT)
         .map(|entry| {
             json!({
-                "reference":entry.reference.as_ref().map(|row|digest(row.record_id.as_bytes())),
+                "reference":entry.reference.as_ref().map(culprit_protocol::DiagnosticEvidenceRef::place),
                 "session":entry.activity.session.id,
                 "request":entry.activity.request.as_ref().map(|request|request.id.as_str()),
                 "scope":entry.scope,"idle":entry.idle,"title":entry.title,"state":entry.state,

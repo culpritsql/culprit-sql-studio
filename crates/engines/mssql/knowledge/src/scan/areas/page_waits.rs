@@ -45,11 +45,8 @@ pub async fn collect_from<R: SqlServerSession>(
                 &sources::PAGE_WAIT_TARGETS,
                 culprit_model::message!("provider.mssql.page_wait_targets.partial"),
             );
-            if captured.task_visibility_unavailable() {
-                coverage.partial(
-                    &sources::PAGE_WAIT_TARGETS,
-                    culprit_model::message!("provider.mssql.page_wait_targets.task_visibility_unavailable"),
-                );
+            if let Some(unread) = captured.unread_tasks() {
+                coverage.partial(&sources::PAGE_WAIT_TARGETS, unread.message());
             }
             if captured.limited {
                 coverage.partial(

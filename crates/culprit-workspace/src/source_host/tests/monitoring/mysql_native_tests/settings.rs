@@ -1,8 +1,11 @@
-//! Normal three-baseline enrollment, immutable original and actual queued ConfigCheck/Gold on the owned fixture.
+//! Normal enrollment of every baseline, immutable original and actual queued ConfigCheck/Gold on the owned fixture.
 
 use super::*;
-use culprit_model::derived_diagnosis::DerivedGuidance;
-use culprit_protocol::{CollectionStatus, OutboxLimits, SourcePartition, derived_diagnosis::DerivedFindingScope};
+use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedGuidance};
+use culprit_protocol::{
+    CollectionStatus, OutboxLimits, SourcePartition,
+    derived_diagnosis::{DerivedFindingScope, JUDGED_INPUT},
+};
 const EXPECTED_ENV: &str = "CULPRIT_NATIVE_MYSQL_SETTINGS_EXPECTED_SLOW_QUERY_LOG";
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 startup slow_query_log OFF/ON and actual production Settings policy"]
@@ -15,7 +18,7 @@ async fn prove(fixture: &mut BlockingFixture) {
     let directory = owned::automatic_directory().unwrap();
     let (config, workspace, plan) = configured(&fixture.specification, &directory);
     let inventory = plan.inventory.as_ref().unwrap();
-    assert_eq!(inventory.targets[0].schedules.len(), 3);
+    assert_eq!(inventory.targets[0].schedules.len(), BASELINES.len());
     for schedule in &inventory.targets[0].schedules {
         assert_eq!(schedule.every_seconds, default_period(&schedule.id), "{}", schedule.id);
     }
@@ -28,13 +31,13 @@ async fn prove(fixture: &mut BlockingFixture) {
     let mut events = Vec::new();
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        for _ in 0..3 {
+        for _ in BASELINES {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, Completion::Focused)).await;
         }
     }
     let mut schedules = events.iter().map(|event| event.schedule.as_str()).collect::<Vec<_>>();
     schedules.sort_unstable();
-    assert_eq!(schedules, ["mysql.activity", "mysql.deadlock-history", "mysql.settings"]);
+    assert_eq!(schedules, BASELINES);
     let selected = events.iter().find(|event| event.schedule == "mysql.settings").unwrap().capture.as_ref().unwrap();
     let mut source_queries = 0u32;
     for event in &events {
@@ -100,7 +103,10 @@ async fn prove(fixture: &mut BlockingFixture) {
         assert_eq!(finding.finding.title, culprit_model::t!("check.config.slow_query_log.title"));
         assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
         assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
-        assert!(finding.query.is_none() && finding.cause.is_none());
+        // Nobody is slowed by a log that is off, so the setting is a suggestion and not the cause of anything.
+        assert_eq!(finding.finding.confidence, culprit_model::finding::Confidence::Medium);
+        assert_eq!(finding.case.status, DerivedAttributionStatus::Unestablished);
+        assert!(finding.case.participants.is_empty());
         assert!(finding.inputs.iter().any(|reference| reference.capture_ref() == original.original));
     }
     let mut assessed = false;
@@ -115,7 +121,8 @@ async fn prove(fixture: &mut BlockingFixture) {
         let SourceObservation::DerivedDiagnosis(header) = &manifest.description.as_ref().unwrap().observation else {
             panic!()
         };
-        if header.inputs.iter().any(|input| input.capture == original.original) {
+        // A catalog that was read later takes the settings along. Only the first input is what was judged.
+        if header.inputs[usize::from(JUDGED_INPUT)].capture == original.original {
             assert!(header.input_read_complete);
             assert_eq!(header.finding_evaluations.assessment_count, 1);
             assert_eq!(header.finding_evaluations.assessments[0].scope, DerivedFindingScope::Settings);

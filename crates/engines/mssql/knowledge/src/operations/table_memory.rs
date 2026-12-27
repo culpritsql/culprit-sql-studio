@@ -1,8 +1,15 @@
 //! One selected native table's current XTP allocations. These are not row counts or pressure evidence.
+use crate::facts::{
+    MssqlFact,
+    selected::{SelectedRead, lent_read, selected_read},
+    snapshot::{FactIn, OwnSource},
+};
 use culprit_model::Counter;
-use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage, time::ObservationBounds};
+use culprit_model::{
+    ErrorCode, Result, SourceFailure, SourceState, StateSourceCoverage, locate_error, time::ObservationBounds,
+};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionStop, NativeReadContext, own_rows::HostRow, saved_report::OwnRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -39,14 +46,16 @@ impl TableMemoryCoverage for MssqlTableMemoryMetadata {
         if self.memory_optimized == Some(false) {
             return StateSourceCoverage::not_applicable(MSSQL_TABLE_MEMORY_SOURCE.into());
         }
-        let code = if self.dmv_permission == Some(false) || self.metadata_visible == Some(false) {
-            ErrorCode::PermissionDenied
+        let failure = if self.dmv_permission == Some(false) {
+            SourceFailure::missing(crate::rights::STATE)
+        } else if self.metadata_visible == Some(false) {
+            SourceFailure::missing(crate::rights::DEFINITION)
         } else if self.xtp_supported == Some(false) || !self.layout_available {
-            ErrorCode::Unsupported
+            ErrorCode::Unsupported.into()
         } else {
-            ErrorCode::QueryFailed
+            ErrorCode::QueryFailed.into()
         };
-        StateSourceCoverage::unavailable(MSSQL_TABLE_MEMORY_SOURCE.into(), code, None)
+        StateSourceCoverage::unavailable(MSSQL_TABLE_MEMORY_SOURCE.into(), failure, None)
     }
 
     fn is_valid(&self) -> bool {
@@ -146,6 +155,37 @@ impl MssqlTableMemory {
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
+}
+
+/// Where and when a capture read the memory of its table.
+pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
+    original(source).map(TableMemoryRead::into_context)
+}
+
+fn original(source: &impl OwnSource) -> Result<TableMemoryRead<'_>> {
+    let SelectedRead::TableMemory(read) = selected_read(source)? else {
+        return Err(culprit_model::locate_error!(invalid()));
+    };
+    Ok(read)
+}
+
+pub fn point_fits_source(point: &MssqlTableMemory, source: &impl OwnSource) -> bool {
+    original(source).is_ok_and(|read| read.contains(point))
+}
+
+pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<TableMemoryReport> {
+    lent_read(read, |original| {
+        let SelectedRead::TableMemory(original) = original else { return Err(locate_error!(invalid())) };
+        let point = match read.rows.as_slice() {
+            [] => None,
+            [row] => {
+                let MssqlFact::MssqlTableMemory(point) = row.own()? else { return Err(locate_error!(invalid())) };
+                Some(point.as_ref())
+            }
+            _ => return Err(locate_error!(invalid())),
+        };
+        original.explain(point, read.is_complete())
+    })
 }
 
 #[cfg(test)]

@@ -39,6 +39,10 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
 struct MaintenanceExtension(Finding);
 
 impl Check for MaintenanceExtension {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: self.0.check.clone(),
@@ -922,9 +926,10 @@ fn xid_age_is_judged_against_autovacuum_freeze_max_age() {
 
 fn with_pressure(mut s: Snapshot, signals: Vec<Signal>) -> Snapshot {
     s.pressure = Some(Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), signals, ..Default::default() },
+        base: culprit_model::resources::Pressure { signals, ..Default::default() },
         ..Default::default()
     });
+    culprit_core::dated_counters::counted_for(&mut s, 72.0);
     s
 }
 

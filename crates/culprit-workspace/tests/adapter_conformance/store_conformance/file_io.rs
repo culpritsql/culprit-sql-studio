@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, resources::FileIoCounters};
+use culprit_model::resources::FileIoCounters;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -100,7 +100,6 @@ pub async fn altered_queue_gauges_native_scope_or_read_counts_fail_receipts_befo
     let (source, records) = crate::capture_fixtures::file_io::file_io_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let details_column = column(&fixture, "Details");
     let selected = fixture
         .rows
@@ -123,18 +122,6 @@ pub async fn altered_queue_gauges_native_scope_or_read_counts_fail_receipts_befo
         let mut details: Value = serde_json::from_str(rows[selected][details_column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).expect("retained native file field") = replacement;
         rows[selected][details_column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                FAMILY,
-                EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened, "{pointer}");
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }

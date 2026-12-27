@@ -44,7 +44,7 @@ fn populations(membership: RuntimePopulationMembership) -> RuntimePopulationCata
         partitioned: true,
         requires_selection: false,
         populations: vec![RuntimePopulation {
-            identity: NativeIdentity { id: "one".into(), qualifiers: Default::default() },
+            identity: NativeIdentity::new("one"),
             label: message!("health.label.signal_wait"),
         }],
     }
@@ -101,19 +101,24 @@ fn an_index_is_maintained_unless_it_is_disabled() {
         },
         ..profile::PROFILE
     };
-    let prepared = |profile: &'static Profile, is_disabled, maintained| {
+    let read = |profile: &'static Profile, is_disabled, state, maintained| {
         let scan = ScanFixture::of(profile).table("orders", |_| {}).index("orders", "by_day", &["day"], |index| {
-            (index.is_disabled, index.maintained) = (is_disabled, maintained);
+            (index.is_disabled, index.state, index.maintained) = (is_disabled, state, maintained);
         });
         let mut fields = scan.admit().base().fields().clone();
         let index = fields.indexes.iter_mut().find(|index| index.name == "by_day").unwrap();
         prepare_index_state(index.is_disabled, &mut index.state, &mut index.maintained, profile, &fields.server);
         (index.state.unwrap(), index.maintained)
     };
+    let prepared = |profile, is_disabled, maintained| read(profile, is_disabled, None, maintained);
     assert_eq!(prepared(&DISABLES, false, None), (IndexState::Active, Some(true)));
     assert_eq!(prepared(&DISABLES, true, None), (IndexState::Disabled, Some(false)));
     assert_eq!(prepared(&INVALIDATES, true, None), (IndexState::Invalid, None));
     assert_eq!(prepared(&DISABLES, false, Some(false)), (IndexState::Active, Some(false)), "the engine said so");
+    for (state, disabled) in [(IndexState::Building, false), (IndexState::MaybeBuilding, true)] {
+        assert_eq!(read(&INVALIDATES, disabled, Some(state), None), (state, None), "only the read knows it");
+    }
+    assert_eq!(read(&INVALIDATES, true, Some(IndexState::Active), None), (IndexState::Invalid, None));
 }
 
 /// Lock time the source counted wrong is withdrawn from the statement, and from the list a slow log gives.
@@ -207,6 +212,7 @@ fn a_locked_check_says_what_is_missing() {
         "unread" => CheckEvidence::Unavailable(LocalizedText::engine("It failed.")),
         "foreign" => CheckEvidence::NotApplicable(LocalizedText::engine("No such thing here.")),
         "thin" => CheckEvidence::Insufficient(LocalizedText::engine("Too short.")),
+        "server" | "busy" => CheckEvidence::OfWholeServer(LocalizedText::engine("The whole server, 2 h.")),
         _ => CheckEvidence::Available,
     };
     let checks = [
@@ -217,6 +223,8 @@ fn a_locked_check_says_what_is_missing() {
         check("unread", &[]),
         check("foreign", &[]),
         check("thin", &[]),
+        check("server", &[]),
+        check("busy", &[]),
     ];
     let detection = detect(
         &checks,
@@ -240,8 +248,10 @@ fn a_locked_check_says_what_is_missing() {
     assert_eq!(of(&assessments, "unread").0, CheckStatus::Unavailable);
     assert_eq!(of(&assessments, "foreign").0, CheckStatus::NotApplicable);
     assert_eq!(of(&assessments, "thin").0, CheckStatus::InsufficientEvidence);
+    let of_the_server = (CheckStatus::Assessed, "The whole server, 2 h.".to_string(), 0);
+    assert_eq!(of(&assessments, "server"), of_the_server);
     let ran: Vec<_> = detection.findings.iter().map(|finding| finding.check.as_str()).collect();
-    assert_eq!(ran, ["partly", "fully", "thin"], "partial evidence can still show a problem");
+    assert_eq!(ran, ["partly", "fully", "thin", "server", "busy"], "partial evidence can still show a problem");
     let locked: Vec<_> =
         detection.locked.iter().map(|locked| (locked.check.id.as_str(), &locked.missing[..])).collect();
     assert_eq!(locked, [("sessions", &[Capability::Sessions][..]), ("history", &[Capability::PlanCache])]);
@@ -249,8 +259,13 @@ fn a_locked_check_says_what_is_missing() {
     // The report lists the first check's finding, and had no room for the second one's.
     assessments.iter_mut().find(|assessment| assessment.check.as_str() == "thin").unwrap().unlisted =
         vec![finding("thin", "orders").id];
-    finalize_check_assessments(&mut assessments, &detection.findings[..1], |finding| finding);
-    assert_eq!(of(&assessments, "partly").0, CheckStatus::Findings);
+    let listed: Vec<_> =
+        detection.findings.into_iter().filter(|finding| ["partly", "busy"].contains(&finding.check.as_str())).collect();
+    finalize_check_assessments(&mut assessments, &listed, |finding| finding);
+    assert_eq!(of(&assessments, "server"), of_the_server);
+    // Beside a finding, a reason says that something wasn't read.
+    assert_eq!(of(&assessments, "busy"), (CheckStatus::Findings, String::new(), 0));
+    assert_eq!(of(&assessments, "partly"), (CheckStatus::Findings, "One had no plan.".into(), 1));
     assert_eq!(of(&assessments, "thin").0, CheckStatus::Findings);
     assert_eq!(of(&assessments, "fully").0, CheckStatus::Assessed);
 }

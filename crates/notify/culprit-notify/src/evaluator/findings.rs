@@ -2,7 +2,7 @@
 use super::{AlertBatchInput, AlertEvaluator, finding_dedup_key, parse_utc, timestamp};
 use crate::{
     AlertCategory, AlertSeverity, AlertTransition, FindingAlertInput, SanitizedAlertEvent,
-    event::AlertFacts,
+    event::{AlertFacts, AlertedStatement, CaseStatement},
     store::{DeduplicationState, TrackedFinding},
 };
 use chrono::{DateTime, Utc};
@@ -54,16 +54,16 @@ impl<'a> Window<'a> {
 }
 
 enum FindingChange<'a> {
-    Triggered { query: Option<&'a str> },
+    Triggered { statement: Option<&'a CaseStatement> },
     Resolved { at: &'a str },
 }
 
 impl TrackedFinding {
     /// A recovery describes the same opening, including when a later capture used a different label.
     fn event<'a>(&'a self, (resource, id): (&str, &str), change: FindingChange<'a>) -> AlertFacts<'a> {
-        let (transition, severity, observed_at, culprit_query) = match change {
-            FindingChange::Triggered { query } => {
-                (AlertTransition::Triggered, AlertSeverity::High, self.last_window_until.as_str(), query)
+        let (transition, severity, observed_at, statement) = match change {
+            FindingChange::Triggered { statement } => {
+                (AlertTransition::Triggered, AlertSeverity::High, self.last_window_until.as_str(), statement)
             }
             FindingChange::Resolved { at } => (AlertTransition::Resolved, AlertSeverity::Info, at, None),
         };
@@ -77,7 +77,7 @@ impl TrackedFinding {
             database: self.database_name.as_deref(),
             environment: self.environment.as_deref(),
             observed_at,
-            culprit_query,
+            statement: statement.cloned().map(AlertedStatement::Case),
             availability: None,
         }
     }
@@ -143,7 +143,7 @@ impl AlertEvaluator {
                 &item.database_name,
                 &item.environment,
                 &item.title,
-                &item.query_sql,
+                &item.statement,
             )
         });
         windows.dedup_by(|a, b| a.until == b.until && a.key() == b.key());
@@ -216,7 +216,7 @@ impl AlertEvaluator {
         }
         let tracked = window.tracking(count, self.policy.min_consecutive_windows);
         if tracked.alerted {
-            let opening = FindingChange::Triggered { query: finding.query_sql.as_deref() };
+            let opening = FindingChange::Triggered { statement: finding.statement.as_ref() };
             emitted.push(self.publish(tracked.event(window.key(), opening)));
         }
         records.insert(finding.finding_id.clone(), tracked);

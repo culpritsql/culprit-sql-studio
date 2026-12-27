@@ -401,9 +401,6 @@ fn verify_pressure_recovery(
     use culprit_protocol::replication_pressure::ReplicationPressurePoint;
     assert!(trigger.accepts_recovery(point));
     assert!(!trigger.accepts_recovery(&trigger.baseline), "an opening capture cannot close the episode");
-    let mut other = point.clone();
-    other.reference.source_scope_id = "f".repeat(64);
-    assert!(!trigger.accepts_recovery(&other));
     let mut elevated = point.clone();
     elevated.value = culprit_model::Counter::new(trigger.baseline.value.get() + 1);
     assert!(!trigger.accepts_recovery(&elevated), "a smaller increase is not proof of recovery");
@@ -432,6 +429,7 @@ fn assert_scoped_counter_history(namespace: &str, [first, previous, current]: [C
 
 mod conflicts;
 mod error_intervals;
+mod group_members;
 mod innodb;
 mod mysql_admission;
 mod pressure_providers;

@@ -1,7 +1,7 @@
 //! Text pagination has no loader or cache: every slice follows the same exact authenticated native body/EOF read.
 use super::{
     DefinitionPayload, DeliveryProblem, DiagnosticEvidenceRef, Result, WarehouseArtifactQuery, WarehouseArtifactText,
-    WarehouseArtifactTextCursor, WarehouseArtifactTextRead, capacity, digest, invalid,
+    WarehouseArtifactTextCursor, WarehouseArtifactTextRead, capacity, invalid,
 };
 
 pub(super) struct ArtifactTextRead {
@@ -126,7 +126,8 @@ impl ArtifactTextRead {
         previous_character: Option<u32>,
         next_character: u32,
     ) -> Result<String> {
-        serde_json::to_vec(&(
+        // The reader gets it with the next piece.
+        culprit_protocol::capture_id(&(
             "warehouse-artifact-text-v1",
             &self.query.resource,
             &self.query.references,
@@ -139,7 +140,6 @@ impl ArtifactTextRead {
             previous_character,
             next_character,
         ))
-        .map(|value| digest(&value))
         .map_err(|_| invalid())
     }
 }

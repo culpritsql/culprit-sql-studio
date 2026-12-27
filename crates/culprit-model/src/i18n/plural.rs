@@ -20,7 +20,7 @@ struct Relation(char, u32, bool, Vec<(f64, f64)>);
 fn rules() -> &'static CardinalRules {
     static RULES: OnceLock<CardinalRules> = OnceLock::new();
     RULES.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../locales/.cldr/cardinals.json"))
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/cardinals.json")))
             .expect("checked-in Unicode cardinal rules")
     })
 }

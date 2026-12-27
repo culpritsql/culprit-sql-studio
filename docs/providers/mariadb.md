@@ -31,7 +31,22 @@ GRANT PROCESS, REPLICA MONITOR ON *.* TO 'culprit_reader'@'%';
 GRANT SELECT ON performance_schema.* TO 'culprit_reader'@'%';
 GRANT SELECT ON mysql.slow_log TO 'culprit_reader'@'%';
 GRANT SELECT ON `shop`.* TO 'culprit_reader'@'%';
+
+-- Optional: when InnoDB last counted the rows of each table, and how many pages each index has
+GRANT SELECT ON mysql.innodb_table_stats TO 'culprit_reader'@'%';
+GRANT SELECT ON mysql.innodb_index_stats TO 'culprit_reader'@'%';
+
+-- Optional: the triggers and the scheduled events of the schema
+GRANT TRIGGER, EVENT ON `shop`.* TO 'culprit_reader'@'%';
+
+-- Optional: the procedures and functions of the schema
+GRANT SELECT ON mysql.proc TO 'culprit_reader'@'%';
+
+-- Optional: what a delete or an update of a parent row does to the rows of a foreign key
+GRANT SHOW VIEW ON `shop`.* TO 'culprit_reader'@'%';
 ```
+
+`SELECT` on a schema doesn't show its triggers, events and procedures: the server leaves them out without an error. Culprit asks for the login's rights once for each connection. If one is missing, the report says that the list can be incomplete and names the right. `TRIGGER` and `EVENT` also let the login create and drop triggers and events, which Culprit never does. Leave out these two if nobody may have that right.
 
 ### Zero-restart workload setup when `performance_schema` is off
 
@@ -46,6 +61,25 @@ SET GLOBAL userstat = ON;
 
 Culprit presents these commands as guidance in `server.missing[]` and Studio—scans never execute `SET GLOBAL` themselves.
 
+### What the collector needs to name a blocker
+
+The collector's poll and its blocking investigation read `performance_schema`. MariaDB starts with it off, and with it on it doesn't record the current statements or the metadata locks. Set all three in the server's configuration:
+
+```ini
+[mariadb]
+performance_schema = ON
+performance_schema_consumer_events_statements_current = ON
+performance_schema_instrument = 'wait/lock/metadata/sql/mdl=ON'
+```
+
+- Without `performance_schema` the poll and the blocking investigation are refused, and the reason names the setting.
+- Without the current statements a request can't be told apart from the next one of the same session. The poll then starts no case, and the investigation names the switch.
+- Without the metadata locks the investigation still names who holds a row. It can't name who keeps others from a whole table.
+
+Culprit never switches any of them on by itself. The live view, a scan and an incident say what stays unknown without them, and what to put into the configuration. Without `performance_schema` they name all the lines at once, so that one restart is enough. The last two can also be switched on without a restart, and then the text has the statement for that. A lock that somebody took before stays invisible until it's released.
+
+MySQL 8.0 and 8.4 start with all three on, and MySQL 5.7 without the last one.
+
 ## Workload and plans
 
 | Capability | MariaDB source and behavior |
@@ -57,9 +91,17 @@ Culprit presents these commands as guidance in `server.missing[]` and Studio—s
 | Plan import & replay | Imports MariaDB `EXPLAIN` / `ANALYZE` JSON in Studio, CLI (`explain --query-id`), MCP `query_plan` and [explain.culpritsql.com](https://explain.culpritsql.com) |
 | Runtime spread | Digest min/avg/max, or exact percentiles and histograms computed directly from retained `mysql.slow_log` runs |
 
+`mysql.slow_log` has each run by the clock of the session that ran it. Culprit converts it by the server's `time_zone`, so a run of a session that chose another zone is off by the difference.
+
+In the hour that repeats when clocks go back, a local time of the server doesn't name one moment. The age of a transaction that began in that hour is unknown, and a run in the slow log can be off by an hour.
+
 ## Live activity and waits
 
 Live combines `information_schema.PROCESSLIST` (including MariaDB's sub-second `TIME_MS` precision and `STAGE` / `MAX_STAGE` progress for `ALTER TABLE` and `LOAD DATA`), `INNODB_TRX`, `INNODB_LOCK_WAITS` and `INNODB_LOCKS`.
+
+The collector's poll reads `INNODB_TRX` as well, because the process list calls a session that waits for a row "updating". Without `PROCESS` the server refuses that list: the poll goes on, but it can't tell who waits for a row or who has a transaction open, and says so.
+
+Culprit asks `SHOW GRANTS` once per connection what its login may do. Rights that a role gives count if the role is active, and a new connection starts with the default role of its login. So after `GRANT monitoring TO 'culprit_reader'@'%'`, also run `SET DEFAULT ROLE monitoring FOR 'culprit_reader'@'%'`. If the server doesn't answer, Culprit says that nobody knows whether it sees all sessions.
 
 - **Read-only transaction ID guard**: MariaDB 10.x assigns `trx_id = 0` to transactions that have not yet modified rows; Culprit matches waiting sessions through their requested lock descriptors rather than falsely linking unrelated `trx_id = 0` sessions.
 - **Running query plans (`SHOW ANALYZE`)**: On MariaDB **10.9+**, Live can inspect an executing statement's live plan via `SHOW ANALYZE FORMAT=JSON <id>`. Outside `prod` connections, `KILL QUERY` and `KILL` are available.

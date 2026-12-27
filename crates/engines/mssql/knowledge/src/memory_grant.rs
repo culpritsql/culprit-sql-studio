@@ -7,17 +7,22 @@ use crate::plan_cache::{
     },
     runtime::read::StatementSource,
 };
-use culprit_mssql_portable::reports::statements::StatementGrantReference;
-use std::{collections::BTreeSet, sync::LazyLock};
+use crate::read_sources::activity::STATEMENT_GRANTS;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Findings, MetricEvidence, MetricValue, Scan,
-    Tense, Verdict, Wording, Words, WorstCases, evidence::requirements::Requirement, workload_finding::number,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
+    Verdict, Wording, Words, WorstCases, evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::{
-    CaptureIdentity, Counter, Fix, Metric, MetricKey, Result, SectionProvenance, Severity, SourceState, Unit,
+    CaptureIdentity, Counter, Fix, Metric, MetricKey, OriginalDigest, Result, SectionProvenance, Severity, SourceId,
+    SourceState, Unit,
     finding::{
-        Actionability, Category, Confidence, FindingFacts, Subject, SubjectKind, VerificationBasis, WorkloadDependency,
+        Actionability, Category, Confidence, FindingFacts, OriginalRow, Subject, SubjectKind, VerificationBasis,
+        WorkloadDependency,
     },
     format,
     i18n::{Message, MessageValue},
@@ -34,6 +39,7 @@ struct RetainedEntry<'a> {
     snapshot_key: String,
     capture: &'a CaptureIdentity,
     entry_key: String,
+    entry_proof: OriginalDigest,
     grant: GrantEntry<'a>,
     qualified: bool,
     state: SourceState,
@@ -41,12 +47,14 @@ struct RetainedEntry<'a> {
 }
 
 impl RetainedEntry<'_> {
-    fn reference(&self) -> StatementGrantReference {
-        StatementGrantReference {
-            snapshot_key: self.snapshot_key.clone(),
-            observation_key: self.grant.observation_key.clone(),
+    fn original_row(&self) -> OriginalRow {
+        OriginalRow {
+            engine: crate::ID,
+            source: SourceId::from_static(STATEMENT_GRANTS.id),
             capture: self.capture.clone(),
-            identity: self.grant.row.context.identity.clone(),
+            named_by: self.grant.row.context.identity.columns(),
+            snapshot_key: self.snapshot_key.clone(),
+            observation_key: self.grant.name.clone().into_text(),
         }
     }
 }
@@ -63,8 +71,9 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::MemoryGrant,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[
-            Requirement::Source(crate::read_sources::activity::STATEMENT_GRANTS.id),
+            Requirement::Source(STATEMENT_GRANTS.id),
             Requirement::Incomplete(culprit_model::key!("evidence.statement_grants_historical")),
         ],
         || culprit_check_kit::CheckText {
@@ -92,17 +101,11 @@ impl<'a> MemoryGrantDiagnosis<'a> {
             .collect();
         Self(Contributed::new(origin, entries))
     }
-
-    pub fn run_with_receipts(
-        &self,
-        scan: &Scan<'_>,
-    ) -> Result<Findings<(culprit_check_kit::Finding, StatementGrantReference)>> {
-        culprit_check_kit::run_diagnosis_with(self, scan, |case| case.entry.reference())
-    }
 }
 
 fn retained_entries<'a>(read: RetainedGrantRead<'a>, outcome: Option<SourceState>) -> Option<Vec<RetainedEntry<'a>>> {
-    read.entries(true)?
+    read.entries(true)
+        .ok()?
         .into_iter()
         .filter(|entry| !entry.row.context.origin.is_culprit())
         .map(|entry| {
@@ -110,6 +113,7 @@ fn retained_entries<'a>(read: RetainedGrantRead<'a>, outcome: Option<SourceState
                 snapshot_key: read.snapshot_key.clone(),
                 capture: read.capture,
                 entry_key: entry.entry_key(&read.scope_key).ok()?,
+                entry_proof: entry.entry_proof(&read.scope_key).ok()?,
                 grant: entry,
                 qualified: read.qualified,
                 state: read.coverage.state,
@@ -150,17 +154,24 @@ impl<'a> Diagnosis for MemoryGrantDiagnosis<'a> {
                 .then_with(|| (&left.entry_key, &left.snapshot_key).cmp(&(&right.entry_key, &right.snapshot_key)))
         });
         let mut unique = BTreeSet::new();
+        let mut named = BTreeMap::<&str, u32>::new();
         Ok(cases
             .into_iter()
-            .filter(|(entry, _)| unique.insert(entry.entry_key.as_str()))
+            .filter(|(entry, _)| unique.insert(&entry.entry_proof))
             .map(|(entry, averages)| {
-                let subject_key = entry.entry_key.clone();
+                let before = named.entry(&entry.entry_key).or_default();
+                *before += 1;
+                let subject_key = match *before {
+                    1 => entry.entry_key.clone(),
+                    place => format!("{}-{place}", entry.entry_key),
+                };
                 let subject = Subject { kind: SubjectKind::Query, name: subject_key.clone() };
                 let metrics = metrics(entry.grant.row, averages);
                 let case = RecordedImbalance { entry: entry.clone(), averages };
                 let facts = FindingFacts {
                     focuses_plan_view: true,
                     workload_dependency: Some(WorkloadDependency::Independent),
+                    original_row: Some(Box::new(entry.original_row())),
                     ..Default::default()
                 };
                 let evidence =
@@ -244,7 +255,8 @@ impl StatementGrantStatistics {
     }
 }
 
-const MIN_RECORDED_EXECUTIONS: u64 = 5;
+/// Fewer runs don't say what a statement usually does.
+pub(crate) const MIN_RECORDED_EXECUTIONS: u64 = 5;
 const MIN_AVERAGE_GRANT_KIBIBYTES: u128 = 50 * 1024;
 const LOW_USE_DENOMINATOR: u128 = 4;
 

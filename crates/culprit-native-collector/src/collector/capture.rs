@@ -3,8 +3,10 @@
 pub(crate) use culprit_collector::capture::SOURCE_SHUTDOWN_TIMEOUT;
 #[cfg(test)]
 pub(crate) use culprit_collector::capture::collect_prepared;
+pub use culprit_collector::capture::{
+    Admits, CollectionAdmissionWindow, ReadAdmission, ReadStage, SOURCE_ADMISSION_START_WINDOW, time_is_over,
+};
 pub use culprit_collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory};
-pub use culprit_collector::capture::{CollectionAdmissionWindow, SOURCE_ADMISSION_START_WINDOW};
 #[cfg(any(test, feature = "test-support"))]
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::CollectionManifest;

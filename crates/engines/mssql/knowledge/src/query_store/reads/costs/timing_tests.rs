@@ -1,5 +1,7 @@
 use crate::query_store::compilation::{Compilation, MssqlCompilationStage, SYNAPSE_STAGE_TIMING_SENTINELS, columns};
-use crate::query_store::reads::costs::{compilation_snapshot_sql, compilation_sql};
+use crate::query_store::reads::costs::{
+    HEAVIEST_COMPILATIONS, RECORDED_COMPILATIONS, compilation_snapshot_sql, compilation_sql, heaviest_compilations_sql,
+};
 use crate::query_store::reads::fixture::compilation_row;
 use crate::row::{NativeRow, Val, replace};
 use culprit_model::Counter;
@@ -26,13 +28,39 @@ fn shared_projection_changes_only_columns_not_native_membership_caps_or_tagging(
     let selected = compilation_sql();
     let retained = compilation_snapshot_sql();
     assert!(selected.contains(&columns) && retained.contains(&columns));
-    assert!(selected.contains("q.query_id IN(SELECT") && selected.contains("@ids.nodes('/ids/id')"));
-    assert!(retained.contains("TOP (@P1)"));
+    assert!(selected.contains("WHERE q.query_id IN(SELECT query_id FROM @wanted)"), "{selected}");
+    assert_eq!(selected.matches("@ids.nodes('/ids/id')").count(), 1, "{selected}");
     for sql in [selected, retained] {
-        assert!(sql.contains("/* culprit */") && sql.contains("OPTION(MAXDOP 1)"));
+        assert!(sql.contains("/* culprit */") && sql.contains("OPTION(MAXDOP 1"));
         assert_eq!(sql.matches("FROM sys.query_store_query q").count(), 1);
         assert!(!sql.contains("sys.query_store_runtime_stats") && !sql.contains("CROSS JOIN"));
     }
+}
+
+#[test]
+fn the_statement_after_a_compile_wait_has_its_number_of_rows_in_the_text() {
+    let sql = heaviest_compilations_sql();
+    assert!(sql.starts_with("SELECT /* culprit */ TOP (21) "), "{sql}");
+    assert_eq!(HEAVIEST_COMPILATIONS, 20);
+    assert!(!sql.contains('@'), "a parameter makes SQL Server sort the whole hour: {sql}");
+    assert!(sql.contains(&columns()));
+    assert!(sql.ends_with(
+        "FROM sys.query_store_query q\nWHERE q.last_compile_start_time>=DATEADD(hour,-1,SYSDATETIMEOFFSET())\n\
+         ORDER BY q.last_compile_memory_kb DESC, q.query_id\nOPTION(MAXDOP 1)"
+    ));
+}
+
+/// With a nested loop, SQL Server looks through its newest entries again for every row.
+#[test]
+fn an_export_reads_the_queries_in_the_order_of_their_numbers() {
+    let sql = compilation_snapshot_sql();
+    assert!(sql.starts_with("SELECT /* culprit */ TOP (257) "), "{sql}");
+    assert_eq!(RECORDED_COMPILATIONS, 256);
+    assert!(!sql.contains('@'), "{sql}");
+    let picked = "FROM sys.query_store_query q\nWHERE q.query_id IN(SELECT TOP (257) i.query_id \
+                  FROM sys.query_store_query i ORDER BY i.query_id)\n";
+    assert!(sql.contains(picked), "{sql}");
+    assert!(sql.ends_with(")\nORDER BY q.query_id\nOPTION(MAXDOP 1,MERGE JOIN,HASH JOIN)"), "{sql}");
 }
 
 #[test]

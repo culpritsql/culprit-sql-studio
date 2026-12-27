@@ -1,6 +1,8 @@
 //! A source read is a new acquisition. Its focused source scope includes the question key,
 //! so neither the original capture nor the original scope can be the result's receipt.
-use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity};
+use crate::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext, NativeRecordIdentity,
+};
 use culprit_model::{EngineId, ObservationBounds, SourceState};
 
 /// Shared input for a native answer. The host authenticates the two exports and coverage.
@@ -72,7 +74,7 @@ impl DiagnosticCaptureRef {
             && ObservationBounds::new(&original.observed_until, &execution.observed_from).is_some()
     }
 
-    /// Use the original local member and process. Only this read must know its current database role.
+    /// The answer comes from the database, member and process of the original. Only the answer has to know the role.
     pub fn follows_local_read(
         &self,
         engine: EngineId,
@@ -81,7 +83,8 @@ impl DiagnosticCaptureRef {
         execution: &NativeReadContext,
     ) -> bool {
         self.follows_native_read(engine, basis, original, execution)
-            && execution.database_writable.is_some()
             && execution.same_local_database_owner(original)
+            && LocalResourceReadScope::from_context(execution)
+                .is_ok_and(|scope| scope.matches_original_context(original))
     }
 }

@@ -1,7 +1,9 @@
 //! The kinds of native read, what one row of the read table says, and the host-admitted request for a read.
 
 use crate::{
-    blocking_capture::BlockingDetail, paged_capture::MysqlSnapshotKind, reads::capture::recipes::Server,
+    blocking_capture::BlockingDetail,
+    paged_capture::MysqlSnapshotKind,
+    reads::capture::{member_log::MemberLog, profile::Releases, recipes::Server},
     resource_discovery::InstanceRead,
 };
 use culprit_model::{ActivityKey, NativeIdentity, Result, SharedResourceIdentity};
@@ -19,6 +21,7 @@ pub enum ReadKind {
     RuntimeDistributions,
     Jobs,
     Instance(InstanceRead),
+    GroupMemberLog,
     CurrentRequestWork,
     Snapshot(MysqlSnapshotKind),
 }
@@ -42,15 +45,17 @@ pub struct ReadDeclaration {
     pub version: u32,
     pub purpose: culprit_protocol::RecipePurpose,
     pub kind: ReadKind,
-    /// Whether the built-in safety policy signs the statements of this read.
-    pub guarded: bool,
+    /// The releases on which the built-in safety policy covers this read. It signs the statements of each of them.
+    pub approved: Releases,
     pub(crate) limit: fn(&CollectionBudget) -> CollectionBudget,
+    /// What the login needs. A refusal names it.
+    pub rights: &'static [culprit_model::error::DeclaredRight],
     pub(crate) statements: fn(&Self, Server<'_>) -> Result<Vec<String>>,
 }
 
 impl ReadDeclaration {
     pub fn is_profiled_baseline(&self) -> bool {
-        self.purpose == culprit_protocol::RecipePurpose::Baseline && self.guarded
+        self.purpose == culprit_protocol::RecipePurpose::Baseline && self.is_guarded()
     }
 
     /// The largest budget that a host can register for this read.
@@ -78,6 +83,7 @@ pub enum CaptureSelection {
     RuntimeDistributions,
     Jobs,
     Instance { identity: SharedResourceIdentity, read: InstanceRead },
+    GroupMemberLog(Box<MemberLog>),
     Paged(MysqlSnapshotKind),
 }
 
@@ -85,30 +91,28 @@ impl CaptureSelection {
     /// Resolve scope before constructing any reader. Every database read will
     /// ask for this schema in its native connection context.
     pub fn validate_target(&self, target: crate::reads::session::Target<'_>) -> Result<()> {
-        match self {
-            Self::Instance { identity, .. } => {
-                if !crate::instance::is_instance(identity) {
-                    return Err(culprit_model::Error::new(
-                        culprit_model::ErrorCode::Unsupported,
-                        culprit_model::message!("collection.unsupported"),
-                    ));
-                }
-            }
+        let server = match self {
+            Self::Instance { identity, .. } => identity,
+            Self::GroupMemberLog(read) => &read.server,
             Self::Activity
             | Self::DeadlockHistory { .. }
             | Self::Blocking(_)
             | Self::CurrentRequestWork(_)
             | Self::RuntimeDistributions
             | Self::Jobs
-            | Self::Paged(_) => {
-                target.requested_database()?;
-            }
-        }
-        Ok(())
+            | Self::Paged(_) => return target.requested_database().map(drop),
+        };
+        crate::instance::is_instance(server).then_some(()).ok_or_else(|| {
+            culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::message!("collection.unsupported"),
+            )
+        })
     }
 
-    pub fn permits_profile(&self) -> bool {
-        self.kind().declared().guarded
+    /// The releases that a built-in profile may read this on. None if no profile covers it.
+    pub fn approved(&self) -> Releases {
+        self.kind().declared().approved
     }
 
     fn kind(&self) -> ReadKind {
@@ -120,6 +124,7 @@ impl CaptureSelection {
             Self::RuntimeDistributions => ReadKind::RuntimeDistributions,
             Self::Jobs => ReadKind::Jobs,
             Self::Instance { read, .. } => ReadKind::Instance(*read),
+            Self::GroupMemberLog(_) => ReadKind::GroupMemberLog,
             Self::Paged(kind) => ReadKind::Snapshot(*kind),
         }
     }
@@ -158,7 +163,7 @@ impl BlockingRequest {
         }
     }
 
-    fn kind(&self) -> ReadKind {
+    pub(crate) fn kind(&self) -> ReadKind {
         match self.detail() {
             BlockingDetail::Blocking => ReadKind::Blocking,
             BlockingDetail::MetadataLocks => ReadKind::MetadataLocks,
@@ -211,5 +216,24 @@ mod tests {
         assert_eq!(progress_session_id(&u64::MAX.to_string()).unwrap(), u64::MAX);
         assert_eq!(blocking_session_id(&u32::MAX.to_string()).unwrap(), u64::from(u32::MAX));
         assert!(blocking_session_id(&(u64::from(u32::MAX) + 1).to_string()).is_err());
+    }
+
+    /// The question about a running statement's plan can't be prepared, so the session's number stands in its text.
+    #[test]
+    fn nothing_but_digits_gets_into_the_question_about_a_live_plan() {
+        use crate::{activity::live_plan_sql, reads::Flavor};
+        for value in
+            ["7; DROP TABLE orders", "7 OR 1=1", "7--", "7/**/", "0x7", "7e1", "\u{0667}", "\u{ff17}", "7\n", "7\0"]
+        {
+            assert!(progress_session_id(value).is_err(), "{value:?}");
+        }
+        for (flavor, question) in
+            [(Flavor::Mysql, "EXPLAIN FORMAT=JSON FOR CONNECTION "), (Flavor::Mariadb, "SHOW ANALYZE FORMAT=JSON FOR ")]
+        {
+            for value in ["7", "18446744073709551615"] {
+                let sql = live_plan_sql(flavor, progress_session_id(value).unwrap());
+                assert_eq!(sql.strip_prefix(question), Some(value));
+            }
+        }
     }
 }

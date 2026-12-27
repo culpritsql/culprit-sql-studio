@@ -3,8 +3,9 @@ use culprit_model::engine_owners::{ErasedEngineOwners, SharedEvidence};
 
 use culprit_model::{
     EngineId, EngineOwners,
+    catalog::{StatisticsInfo, TableStat},
     finding::Confidence,
-    plan::{PlanInsight, PlanWarning},
+    plan::{PlanInsight, PlanWarning, PortablePlan},
 };
 use std::sync::Arc;
 
@@ -26,6 +27,19 @@ pub trait NativeWarning: ErasedEngineOwners<EngineId> + Send + Sync {
         None
     }
     fn word(&self, context: &Wording<'_>, query: &str, tense: &str) -> Words;
+}
+
+/// A plan with its statement, and what else of the scan a warning about it needs.
+#[derive(Clone, Copy)]
+pub struct WarnedPlan<'a> {
+    pub plan: &'a PortablePlan,
+    /// The scan's name for the statement.
+    pub statement: &'a str,
+    pub parameters: Option<&'a str>,
+    /// What the rules for the plans of every engine found in it.
+    pub insights: &'a [PlanInsight],
+    pub statistics: &'a [StatisticsInfo],
+    pub tables: &'a [TableStat],
 }
 
 #[derive(Clone, EngineOwners)]

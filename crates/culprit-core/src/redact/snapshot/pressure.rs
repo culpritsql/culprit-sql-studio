@@ -1,5 +1,5 @@
 use super::{Snapshot, SnapshotShare};
-use crate::redact::{connection_outcomes, pressure, redact_activity_context_for_sharing, replication, resources};
+use crate::redact::{connection_outcomes, pressure, replication, resources};
 use crate::waits::PressureNative;
 use culprit_model::{error::Result, i18n::Message};
 
@@ -39,21 +39,14 @@ impl SnapshotShare<'_> {
             |native| &mut native.wait_counters,
             crate::source_id::WAITS,
             culprit_model::message!("view.wait_counters.invalid"),
-            |read| culprit_protocol::redact::redact_wait_counters(read, self.profile.id, self.wait_rules),
+            |read| culprit_protocol::redact::redact_wait_counters(read, self.profile.id, self.own.wait_rules),
         );
     }
 
     pub(super) fn resource_counters(&self, shared: &mut Snapshot) {
-        project_read(
-            shared,
-            |native| &mut native.instance_resources,
-            culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
-            culprit_model::message!("view.instance_resources.invalid"),
-            culprit_mssql::redact::redact_instance_resources,
-        );
         let Some(pressure) = &mut shared.pressure else { return };
         let Some(counters) = pressure.native.resource_counters.take() else { return };
-        match self.redaction.resource_counters(counters) {
+        match self.own.counters.sharing.share(counters) {
             Ok(cleaned) => pressure.native.resource_counters = Some(cleaned),
             Err(gaps) => {
                 for gap in gaps {
@@ -63,17 +56,7 @@ impl SnapshotShare<'_> {
         }
     }
 
-    pub(super) fn log_rates_and_connections(&self, shared: &mut Snapshot) {
-        project_read(
-            shared,
-            |native| &mut native.configured_log_rates,
-            culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
-            culprit_model::message!("view.configured_log_rates.invalid"),
-            |mut read| {
-                culprit_mssql::redact::redact_configured_log_rates(&mut read)?;
-                Ok(read)
-            },
-        );
+    pub(super) fn connection_history(&self, shared: &mut Snapshot) {
         project_read(
             shared,
             |native| &mut native.connection_outcomes,
@@ -83,48 +66,20 @@ impl SnapshotShare<'_> {
         );
     }
 
-    pub(super) fn pressure_and_retention(&self, shared: &mut Snapshot) {
-        let Some(pressure) = &mut shared.pressure else {
-            return;
-        };
-        let database = &self.original.server.database;
-        pressure::redact(&mut pressure.base, database, self.profile);
-        project_read(
-            shared,
-            |native| &mut native.retention,
-            culprit_postgres_knowledge::retention::RetentionCoverage::SOURCE,
-            culprit_model::message!("view.cleanup.invalid"),
-            |retention| retention.redact_for_sharing(database),
-        );
-    }
-
-    pub(super) fn memory_grants(&self, shared: &mut Snapshot) {
-        let grammar = self.profile.grammar();
-        project_read(
-            shared,
-            |native| &mut native.request_memory,
-            crate::source_id::CURRENT_REQUEST_MEMORY,
-            culprit_model::message!("view.request_memory.invalid_capture"),
-            |mut grants| {
-                grants.share_for_database(&self.original.server.database, |request| {
-                    request.redact_for_grammar(grammar);
-                    redact_activity_context_for_sharing(request);
-                })?;
-                Ok(grants)
-            },
-        );
+    pub(super) fn measured_pressure(&self, shared: &mut Snapshot) {
         if let Some(pressure) = &mut shared.pressure {
-            self.redaction.statement_grants(&mut pressure.native.grants, grammar);
+            pressure::redact(&mut pressure.base, &self.original.server.database, self.profile, self.own);
         }
     }
 
     pub(super) fn replication(&self, shared: &mut Snapshot) {
+        let known = self.own.replication.as_ref().and_then(|own| own.known_property);
         project_read(
             shared,
             |native| &mut native.replication,
             crate::source_id::REPLICATION,
             culprit_model::message!("view.replication.invalid"),
-            |read| replication::redact(read, |name| self.replication_property.is_some_and(|known| known(name))),
+            |read| replication::redact(read, |name| known.is_some_and(|known| known(name))),
         );
     }
 }

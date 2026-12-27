@@ -34,6 +34,7 @@ fn measurement(query: &QueryDefinition, plan: Option<NativeDefinitionReference>)
         executions: culprit_model::Counter::new(1),
         metrics: vec![],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     })

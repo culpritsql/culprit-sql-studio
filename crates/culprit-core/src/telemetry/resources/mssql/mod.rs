@@ -1,12 +1,9 @@
+#[cfg(test)]
 use super::{CollectionDescription, SourceObservation};
 
-mod managed_instance;
-pub use managed_instance::{
-    CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, RecordedManagedInstanceResourceRead,
-    managed_instance_observation,
-};
+#[cfg(test)]
+mod managed_instance_tests;
 mod readable_member;
-pub use readable_member::readable_resource_observation;
 
 #[cfg(test)]
 fn assert_history_binding(source: &CollectionDescription, expected: bool) {
@@ -27,5 +24,5 @@ fn assert_history_binding(source: &CollectionDescription, expected: bool) {
     } else {
         assert!(completed.is_err());
     }
-    assert_eq!(fact.published_history(header).is_ok(), expected);
+    assert_eq!(fact.published_history(header).is_some(), expected);
 }

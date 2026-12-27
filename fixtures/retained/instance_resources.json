@@ -117,21 +117,24 @@
     {
       "stream": "resource-samples",
       "data": {
-        "kind": "managed-instance",
+        "kind": "engine",
         "sample": {
-          "started_at": "2020-01-01T06:00:00.000000000Z",
-          "ended_at": "2020-01-01T06:00:15.000000000Z",
-          "avg_cpu_percent": "12.34",
-          "virtual_core_count": "8",
-          "reserved_storage_mb": "1048576",
-          "storage_space_used_mb": "9007199254740992.25",
-          "io_request": "9007199254740993",
-          "io_bytes_read": "9223372036854775807",
-          "io_bytes_written": "0",
-          "resource_type": "managed_instance",
-          "resource_name": "private-mi-service-name",
-          "sku": "General Purpose",
-          "hardware_generation": null
+          "engine": "mssql",
+          "interval": {
+            "started_at": "2020-01-01T06:00:00.000000000Z",
+            "ended_at": "2020-01-01T06:00:15.000000000Z",
+            "avg_cpu_percent": "12.34",
+            "virtual_core_count": "8",
+            "reserved_storage_mb": "1048576",
+            "storage_space_used_mb": "9007199254740992.25",
+            "io_request": "9007199254740993",
+            "io_bytes_read": "9223372036854775807",
+            "io_bytes_written": "0",
+            "resource_type": "managed_instance",
+            "resource_name": "private-mi-service-name",
+            "sku": "General Purpose",
+            "hardware_generation": null
+          }
         }
       }
     }

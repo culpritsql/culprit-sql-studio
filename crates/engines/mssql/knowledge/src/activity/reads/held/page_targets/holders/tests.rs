@@ -5,7 +5,7 @@ use crate::activity::reads::held::page_targets::fixture::{context, header, reade
 use crate::request_work::page_waits::holders::PageTaskHolderRelation;
 use crate::request_work::page_waits::writers::PageWriterTargetState;
 use crate::request_work::page_waits::{MappedPageIdentity, PageWaitRelation, PageWaitRequestState, PageWaitResolution};
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
@@ -47,6 +47,7 @@ async fn holder_lookup() -> HolderLookup {
             observed_at: base_origin.observed_at,
             actor: &page.request.key,
             statement_identity: base_origin.statement_identity,
+            code: base_origin.code,
         }
         .into_owned(),
         epoch: base.epoch,
@@ -185,7 +186,7 @@ async fn original_or_final_owner_context_change_stops_publication_without_anothe
 #[tokio::test]
 async fn terminal_budget_or_cancel_stops_have_no_followup_native_work_and_keep_close_ownership() {
     let focus = holder_lookup().await;
-    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::QueryLimit] {
+    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
         let mut supplied = replies();
         supplied[10] = Err(ReadError::Stopped(stop));
         supplied.truncate(11);
@@ -196,13 +197,16 @@ async fn terminal_budget_or_cancel_stops_have_no_followup_native_work_and_keep_c
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
         assert_eq!(native.session().closed, 1);
     }
-    let mut native = crate::activity::reads::held::page_targets::fixture::reader_with_native(
-        FakeRead::new(replies()).with_query_limit(10),
-    );
-    let error = native.read_page_task_holders(&focus, native_wire_size).await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
-    assert_eq!(native.query_count(), 10);
-    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    // The eleventh query brings the text. Without the checks after it, the answer proves nothing.
+    for limit in [10, 11] {
+        let mut native = crate::activity::reads::held::page_targets::fixture::reader_with_native(
+            FakeRead::new(replies()).with_query_limit(limit),
+        );
+        let error = native.read_page_task_holders(&focus, native_wire_size).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
+        assert_eq!(native.query_count(), limit);
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[tokio::test]
@@ -217,6 +221,7 @@ async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamp
         observed_at: origin.observed_at,
         actor: origin.actor,
         statement_identity: origin.statement_identity,
+        code: origin.code,
     }
     .into_owned();
     let mut native = reader(Vec::new());
@@ -232,6 +237,7 @@ async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamp
         observed_at: origin.observed_at,
         actor: origin.actor,
         statement_identity: Some(&invalid_identity),
+        code: None,
     }
     .into_owned();
     assert!(native.read_page_task_holders(&bad_locator, native_wire_size).await.is_err());
@@ -463,4 +469,36 @@ async fn duplicate_native_task_rows_cannot_hide_a_changed_page_wait_or_reported_
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
         assert_eq!(native.session().closed, 1);
     }
+}
+
+#[tokio::test]
+async fn a_number_that_the_waiter_or_the_holder_lacks_is_named_once_and_the_answer_stays() {
+    let focus = holder_lookup().await;
+    let bad = |row: &NativeRow, column| replace(row, &[(column, Val::Int(-1))]);
+    let waiter = bad(&task_row(), "request_cpu_ms");
+    let owner = bad(&metadata(43), "request_cpu_ms");
+    let mut supplied = replies();
+    supplied[1] = Ok(point(&waiter, &[bad(&owner, "request_writes")]));
+    supplied[13] = Ok(point(&waiter, &[owner]));
+    let mut native = reader(supplied);
+    let read = native.read_page_task_holders(&focus, native_wire_size).await.unwrap().read;
+    for point in [&read.observation.before, &read.observation.after] {
+        assert_eq!(point.holder.request.as_ref().unwrap().request_counters.as_ref().unwrap().cpu_ms, None);
+    }
+    let coverage = read.coverage();
+    assert_eq!(coverage.unread_counts, [lacks("request_cpu_ms", 1), lacks("request_writes", 1)]);
+    assert!(coverage.is_valid());
+}
+
+/// The answer has no holder here, so it can't say what the holder lacks.
+#[tokio::test]
+async fn a_holder_that_the_answer_does_not_show_lacks_nothing() {
+    let focus = holder_lookup().await;
+    let owner = replace(&metadata(43), &[("request_cpu_ms", Val::Int(-1))]);
+    let mut supplied = replies();
+    supplied[13] = Ok(point(&task_row(), &[owner.clone(), owner]));
+    let mut native = reader(supplied);
+    let read = native.read_page_task_holders(&focus, native_wire_size).await.unwrap().read;
+    assert!(read.observation.before.holder.request.is_some() && read.observation.after.holder.request.is_none());
+    assert!(read.coverage().unread_counts.is_empty());
 }

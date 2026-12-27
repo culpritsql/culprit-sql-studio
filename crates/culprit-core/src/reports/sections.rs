@@ -3,13 +3,14 @@
 #[cfg(test)]
 export_bindings!(SectionSet, ReportSection,);
 
+use super::own::EngineReport;
 use crate::SnapshotDraft;
+use crate::engines::{owns_generic_section, permits_generic_section};
+use culprit_check_kit::own_reports::OwnReport;
 use culprit_check_kit::sections::DetailSection;
 use culprit_checks::views::sections as checks;
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
 use culprit_mssql::report_sections as sql_server;
-use culprit_mysql_knowledge::report_sections as mysql;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -25,8 +26,19 @@ pub struct SectionSet(Vec<ReportSection>);
 pub enum ReportSection {
     Generic(Box<GenericSection>),
     Jobs(Box<JobsSection<JobEntryRow>>),
-    Shared { header: Box<SectionHeader>, detail: SharedDetail },
-    Native { header: Box<SectionHeader>, detail: NativeDetail },
+    Shared {
+        header: Box<SectionHeader>,
+        detail: SharedDetail,
+    },
+    Native {
+        header: Box<SectionHeader>,
+        detail: NativeDetail,
+    },
+    /// A report that only its own engine has.
+    Engine {
+        header: Box<SectionHeader>,
+        detail: EngineReport,
+    },
 }
 
 impl ReportSection {
@@ -34,7 +46,7 @@ impl ReportSection {
         match self {
             Self::Generic(section) => &section.header,
             Self::Jobs(section) => &section.header,
-            Self::Shared { header, .. } | Self::Native { header, .. } => header,
+            Self::Shared { header, .. } | Self::Native { header, .. } | Self::Engine { header, .. } => header,
         }
     }
 
@@ -48,7 +60,8 @@ impl ReportSection {
             Self::Generic(_) => {
                 return id != culprit_check_kit::sections::JOBS_SECTION_ID
                     && !SharedDetail::declares(id)
-                    && !NativeDetail::declares(id);
+                    && !NativeDetail::declares(id)
+                    && !EngineReport::ids().any(|own| own == id);
             }
             Self::Jobs(section) => {
                 if !header.limitations.iter().all(culprit_model::LocalizedText::source_matches_text)
@@ -56,8 +69,7 @@ impl ReportSection {
                 {
                     return false;
                 }
-                let sections = crate::engines::native_spec_for_id(&header.provenance.engine).sections();
-                let Some(declaration) = sections.jobs_declaration() else { return false };
+                let Some(declaration) = crate::own_policies(&header.provenance.engine).jobs else { return false };
                 return declaration
                     .checked_title(
                         &culprit_model::i18n::ReportText::from(&header.title),
@@ -72,6 +84,9 @@ impl ReportSection {
             }
             Self::Shared { detail, .. } => detail.header(header.provenance.clone(), Some(header)),
             Self::Native { detail, .. } => detail.header(header.provenance.clone(), Some(header)),
+            Self::Engine { detail, .. } => {
+                detail.header(DetailSection::new(detail.id(), header.provenance.clone(), Some(header)))
+            }
         };
         reconstructed.is_ok_and(|expected| expected == *header)
     }
@@ -82,6 +97,23 @@ impl ReportSection {
             Self::Jobs(_) => culprit_check_kit::sections::JOBS_SECTION_ID,
             Self::Shared { detail, .. } => detail.id(),
             Self::Native { detail, .. } => detail.id(),
+            Self::Engine { detail, .. } => detail.id(),
+        }
+    }
+}
+
+impl EngineReport {
+    pub fn bind(self, origin: SectionProvenance) -> Result<ReportSection> {
+        match self.into_labels() {
+            // It brings its own header, and only the host knows which scan it was.
+            Ok(mut section) => {
+                section.header.provenance = origin;
+                Ok(ReportSection::Generic(section))
+            }
+            Err(detail) => {
+                let header = Box::new(detail.header(DetailSection::new(detail.id(), origin, None))?);
+                Ok(ReportSection::Engine { header, detail })
+            }
         }
     }
 }
@@ -89,9 +121,7 @@ impl ReportSection {
 /// Whether the section's engine declares it, with the keys that its values may have. A section that comes from an
 /// extension has no such declaration.
 pub fn is_declared_section(section: &GenericSection) -> bool {
-    crate::engines::native_spec_for_id(&section.header.provenance.engine)
-        .sections()
-        .claims_generic_section(&section.header.id)
+    owns_generic_section(crate::own_policies(&section.header.provenance.engine), &section.header.id)
 }
 
 impl SnapshotDraft {
@@ -137,6 +167,14 @@ impl SectionSet {
         })
     }
 
+    /// The reports that only the scan's own engine has, in the order of the report.
+    pub fn engine_reports(&self) -> impl Iterator<Item = &EngineReport> {
+        self.iter().filter_map(|section| match section {
+            ReportSection::Engine { detail, .. } => Some(detail),
+            _ => None,
+        })
+    }
+
     pub fn section(&self, id: &str) -> Option<&GenericSection> {
         self.generic().find(|section| section.header.id == id)
     }
@@ -165,7 +203,7 @@ impl SectionSet {
 
     pub(crate) fn is_bound_to(&self, snapshot: &SnapshotDraft) -> bool {
         let mut ids = std::collections::BTreeSet::new();
-        let sections = crate::engines::native_spec_for_id(&snapshot.server.engine).sections();
+        let own = crate::own_policies(&snapshot.server.engine);
         self.0.iter().all(|section| {
             let header = section.header();
             let origin = &header.provenance;
@@ -175,7 +213,7 @@ impl SectionSet {
                 && origin.scan_id.as_deref() == Some(snapshot.id.as_str())
                 && origin.taken_at.as_str() == snapshot.taken_at
                 && origin.database == snapshot.identity
-                && sections.permits_generic_section(&header.id)
+                && permits_generic_section(own, &header.id)
         })
     }
 }
@@ -268,31 +306,9 @@ details! {
 
 details! {
     Native, NativeDetail {
-        counter_ratios => CounterRatios(Box<culprit_mssql_portable::reports::performance::CounterRatioReport>) via sql_server,
-        index_configuration => IndexConfiguration(Vec<crate::IndexConfigurationReport>) via sql_server,
-        indexed_views => IndexedViews(Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>) via sql_server,
-        numa_nodes => NumaNodes(Vec<culprit_mssql::resources::instance::report::InstanceResourceReport>) via sql_server,
-        table_full_text => TableFullText(Box<culprit_mssql_portable::reports::catalog::TableFullTextReport>) via sql_server,
-        table_temporal => TableTemporal(Box<culprit_mssql_portable::reports::catalog::TableTemporalReport>) via sql_server,
-        instance_resources => InstanceResources(Box<culprit_mssql::resources::instance::report::InstanceResourceReport>) via sql_server,
-        storage => Storage(Box<culprit_mssql::resources::space::report::StorageReport>) via sql_server,
-        performance_counters => PerformanceCounters(Vec<culprit_mssql::resources::performance::report::PerformanceCounterReport>) via sql_server,
-        table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>) via sql_server,
-        group_replication => GroupReplication(Vec<culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport>) via mysql,
-        galera => Galera(Vec<culprit_mysql_knowledge::replication_reports::galera::GaleraReport>) via mysql,
-        full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>) via sql_server,
-        database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>) via sql_server,
-        managed_instance_resources => ManagedInstanceResources(Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>) via sql_server,
         completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>) via sql_server,
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>) via sql_server,
-        memory_failures => MemoryFailures(Box<crate::retained_failure_report::RetainedFailureReport>) via sql_server,
-        request_memory => RequestMemory(Box<MemoryParticipantsReport>) via sql_server,
-        session_memory => SessionMemory(Box<MemoryParticipantsReport>) via mysql,
         page_waits => PageWaits(Box<culprit_mssql::request_work::page_waits::report::PageWaitReport>) via sql_server,
-        task_space => TaskSpace(Box<culprit_mssql_portable::reports::task_space::TaskSpaceReport>) via sql_server,
         query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>) via sql_server,
-        compiler_admission => CompilerAdmission(Box<culprit_mssql_portable::reports::admission::CompilerAdmissionReport>) via sql_server,
-        cdc => Cdc(Vec<culprit_mssql::operations::cdc::CdcReport>) via sql_server,
-        change_feed => ChangeFeed(Vec<culprit_mssql::operations::change_feed::ChangeFeedReport>) via sql_server,
     }
 }

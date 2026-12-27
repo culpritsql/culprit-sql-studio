@@ -99,6 +99,7 @@ interruptions!(Scripted);
 /// The same promises on real servers, in the containers dev/smoke-providers.py owns.
 mod live {
     use super::*;
+    use crate::leaving::{Leaves, Leaving};
     use culprit_model::{ErrorCode, limits::PREVIEW_TIMEOUT};
     use culprit_protocol::CollectionStop;
     use std::{
@@ -128,12 +129,20 @@ mod live {
         table
     }
 
+    async fn asleep(observer: &Provider) -> i64 {
+        let sql = "SELECT count(*) AS asleep FROM pg_stat_activity WHERE wait_event = 'PgSleep'";
+        observer.run(sql, 1).await.unwrap().rows[0][0].as_i64().unwrap()
+    }
+
     /// Only one test here makes a statement sleep. A cursor's statement isn't in the server's list under its own text.
     async fn until_asleep(observer: &Provider, expected: i64) {
-        let sql = "SELECT count(*) AS asleep FROM pg_stat_activity WHERE wait_event = 'PgSleep'";
         let deadline = Instant::now() + Duration::from_secs(4);
-        while observer.run(sql, 1).await.unwrap().rows != [[expected]] {
-            assert!(Instant::now() < deadline, "never saw {expected} asleep");
+        loop {
+            let seen = asleep(observer).await;
+            if seen == expected {
+                break;
+            }
+            assert!(Instant::now() < deadline, "never saw {expected} asleep, and last {seen:?}");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
@@ -165,19 +174,24 @@ mod live {
             "WITH changed AS (UPDATE {table} SET id = id + 10 RETURNING id)
              SELECT pg_sleep(20) FROM (SELECT count(*) FROM changed) AS every_row"
         );
-        for (sql, writes) in [(read, false), (change, true)] {
+        let cases =
+            [Leaves::AtOnce, Leaves::WithTheAnswer].map(|leaves| [(leaves, &read, false), (leaves, &change, true)]);
+        for (leaves, sql, writes) in cases.into_iter().flatten() {
             let provider = provider();
-            let owner = provider.clone();
-            let statement = sql.clone();
-            let mut task = tokio::spawn(async move {
+            let (owner, statement) = (provider.clone(), sql.clone());
+            let mut leaving = Leaving::start(leaves, async move {
                 if writes { owner.execute(&statement, 10).await } else { owner.run(&statement, 10).await }
             });
             tokio::select! {
                 () = until_asleep(&observer, 1) => {}
-                ended = &mut task => panic!("{sql} ended by itself: {ended:?}"),
+                ended = &mut leaving.running => panic!("{sql} ended by itself: {ended:?}"),
             }
-            task.abort();
-            assert!(task.await.unwrap_err().is_cancelled());
+            if leaving.leave(sql).await {
+                assert_eq!(asleep(&observer).await, 0, "{sql}: the server has said that it ended");
+                assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+                assert_eq!(provider.run("SELECT 1", 1).await.unwrap().rows, [[1]], "the connection can be used again");
+                continue;
+            }
             until_asleep(&observer, 0).await;
             assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "nobody waited for the proof");
             let refused = provider.run("SELECT 1", 1).await.unwrap_err();

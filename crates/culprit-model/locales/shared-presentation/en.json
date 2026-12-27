@@ -35,7 +35,6 @@
   "common.weekday.wed": "Wed",
   "common.widen_index.clustered": "{index} is the table's clustered index: it already holds every column, so there is nothing to include in it.",
   "common.widen_index.held": "{index} already has these keys and includes {columns}.",
-  "common.widen_index.primary_key": "{index} enforces the primary key, and SQL Server won't change a constraint's index to include columns.",
   "core.engines.log.transaction_log": "log",
   "core.engines.log.wal": "WAL",
   "core.engines.log_written.transaction_log": "Log written",

@@ -1,50 +1,59 @@
-use crate::DocdbRead;
+use crate::{DocdbRead, family::rights};
 use culprit_model::{Capability, Source};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 pub const TABLES: Source = Source {
     name: culprit_model::coverage::sources::TABLES,
     reads: culprit_model::key!("provider.yugabyte.source.tables"),
     delivers: &[Capability::TableStats, Capability::Statistics],
+    needs: rights::OPEN,
 };
 pub const INDEXES: Source = Source {
     name: culprit_model::coverage::sources::INDEXES,
     reads: culprit_model::key!("provider.yugabyte.source.indexes"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 pub const SIZES: Source = Source {
     name: culprit_model::coverage::sources::SIZES,
     reads: culprit_model::key!("provider.yugabyte.source.sizes"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 pub const STORAGE: Source = Source {
     name: culprit_model::coverage::sources::TABLE_STORAGE,
     reads: culprit_model::key!("provider.yugabyte.source.storage"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 pub const COLUMNS: Source = Source {
     name: culprit_model::coverage::sources::COLUMNS,
     reads: culprit_model::key!("provider.yugabyte.source.columns"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 pub const FOREIGN_KEYS: Source = Source {
     name: culprit_model::coverage::sources::FOREIGN_KEYS,
     reads: culprit_model::key!("provider.yugabyte.source.foreign_keys"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 pub const CONSTRAINTS: Source = Source {
     name: culprit_model::coverage::sources::CONSTRAINTS,
     reads: culprit_model::key!("provider.yugabyte.source.constraints"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 pub const WORKLOAD: Source = Source {
     name: culprit_model::coverage::sources::WORKLOAD,
     reads: culprit_model::key!("provider.yugabyte.source.workload"),
     delivers: &[Capability::StatementStats],
+    needs: rights::ALL_STATS,
 };
 pub const COSTS: Source = Source {
     name: culprit_model::coverage::sources::QUERY_COSTS,
     reads: culprit_model::key!("provider.yugabyte.source.costs"),
     delivers: &[],
+    needs: rights::ALL_STATS,
 };
 pub const PLAN_HISTORY: Source = DocdbRead::PlanHistory.source();
 pub const ACTIVITY_HISTORY: Source = DocdbRead::ActivityHistory.source();
@@ -55,6 +64,7 @@ pub const SETTINGS: Source = Source {
     name: culprit_model::coverage::sources::SETTINGS,
     reads: culprit_model::key!("provider.yugabyte.source.settings"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 pub const INDEX_USAGE: Source = DocdbRead::IndexUsage.source();
 pub const ALL: &[Source] = &[
@@ -82,7 +92,8 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     described: ALL,
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
     others: &[],
-    retained_plans: None,
+    retained_plans: Some(PLAN_HISTORY),
+    query_history: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
         session_memory: &[],
@@ -92,6 +103,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         native_failures: &[],
         shared_resources: &[Source::SHARED_RESOURCE_DETAILS.name],
     },
+    in_app: &[],
 };
 
 #[cfg(test)]

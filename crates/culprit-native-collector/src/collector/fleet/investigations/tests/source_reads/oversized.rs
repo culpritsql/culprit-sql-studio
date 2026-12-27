@@ -1,7 +1,7 @@
 //! A busy hour of Query Store has more rows than the queue takes back from the archive.
 
 use super::archive::{Archive, has_left, open_incidents};
-use super::query_history::{fixture_with, retired_episode};
+use super::query_history::{failing_statement, fixture_with, follow_failing_hour};
 use super::*;
 use crate::capture_fixtures::busy_query_history::busy_query_history;
 use crate::collector::delivery::recovery::RecoveryStore as _;
@@ -37,7 +37,8 @@ async fn a_question_about_a_busy_hour_that_left_the_queue_is_answered_once_acros
         assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap(), "the question is already queued");
     }
     archive.answer(&mut runtime).await;
-    let (_, answered) = retired_episode(&runtime.fixture.outbox, &incident).await;
+    let answered = failing_statement(&runtime.fixture.outbox).await;
+    assert_eq!(answered.id, incident.id);
     assert_eq!(answered.analysis, DiagnosticAnalysisStatus::Recorded);
     assert_eq!(answered.first, incident.first);
     assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap());
@@ -67,7 +68,9 @@ async fn a_busy_hour_that_only_the_archive_still_has_gets_the_same_diagnosis() {
     let (policies, stop) = (runtime.policies(), CancellationToken::new());
     assert_eq!(analyze_pending(&mut cold, &policies, &stop, 10, Some(&archive.store)).await.unwrap(), 1);
     assert_eq!(analyze_pending(&mut cold, &policies, &stop, 10, Some(&archive.store)).await.unwrap(), 0);
-    let after = open_incidents(&cold).await.pop().unwrap();
+    let sample = &before.first.capture.observation_id;
+    follow_failing_hour(&mut cold, &runtime.fixture.inventory, sample, &runtime.fixture.backend.activity).await;
+    let after = failing_statement(&cold).await;
     assert_eq!((&after.id, &after.signal, &after.first), (&before.id, &before.signal, &before.first));
 }
 

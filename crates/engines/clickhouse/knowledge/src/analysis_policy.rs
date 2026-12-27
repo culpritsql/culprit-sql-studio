@@ -9,13 +9,17 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy::DEFAUL
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &culprit_clickhouse_portable::ID,
-    opt_in_checks: &[SharedCheck::ChattyQuery],
+    opt_in_checks: &[SharedCheck::ChattyQuery, SharedCheck::NetworkWait, SharedCheck::SlowStorage],
     connection_churn: None,
     statements: StatementPolicy::EMPTY,
+    recorded_statements: None,
     large_value_advice: None,
+    large_value_storage: None,
+    audit_log: None,
     assess_statistics: |_| Default::default(),
     foreign_key_words: ForeignKeyWords::NONE,
-    new_index_cost: None,
+    new_index_cost: |_| None,
+    turn_on_page_checksums: None,
     modify_existing_index: crate::guidance::modify_existing_index,
     plan: &PLAN_ANALYSIS_POLICY,
     brief_rules: &culprit_clickhouse_portable::BRIEF_RULES,
@@ -27,8 +31,10 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
+    declared: crate::reads::SOURCES,
     settings_sources: &[],
     operational_sources: &[],
+    room_for_requests: None,
     per_node_index_usage_source: None,
     counts_cancelled_runs: false,
     plan_cache_source: None,

@@ -51,7 +51,7 @@ test("native read bounds can be shown without leaking the source owner and faile
   expect(html).toContain("2026-11-16T10:00:01Z");
   expect(html).not.toContain("private-read-route-canary");
   const report = healthReportFixture({ snapshot: { server: { engine: "mssql" }, sources: [{ source: COMPILER_ADMISSION_SOURCE, state: "unavailable", reason: { text: "Native compiler permission denied." } }] } });
-  const failed = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+  const failed = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(failed).toContain(t("view.compiler_admission.title"));
   expect(failed).toContain("Native compiler permission denied.");
   expect(failed).not.toContain(t("ui.health.empty"));

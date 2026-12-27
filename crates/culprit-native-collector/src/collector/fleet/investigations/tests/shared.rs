@@ -1,5 +1,6 @@
 //! Shared execution is separately qualified; its result still belongs to the original database incident.
 
+use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_mssql::request_work::page_waits::{PageWaitRequestState, PageWaitResolution};
@@ -76,7 +77,7 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
         intent.selection().unwrap(),
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(_), partition: Some(_) })
+            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait { .. }, partition: Some(_) })
         }
     ));
     let original = runtime.fixture.outbox.diagnostic_evidence(intent.focus.parent()).await.unwrap();
@@ -137,19 +138,11 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
     assert_eq!(episode.scope.target, intent.focus.target().clone());
     assert_eq!(episode.scope.partition, intent.focus.activity_participant().unwrap().partition);
     assert_eq!(episode.latest, intent.focus.parent().clone());
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!((episode.lifecycle, &episode.recovery), (DiagnosticLifecycle::Active, &None), "others may wait soon");
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-    assert_eq!(
-        episode.recovery,
-        Some(DiagnosticRecoveryProof::FocusedParticipantGone {
-            capture: capture.clone(),
-            parent: Box::new(intent.focus.parent().clone()),
-        })
-    );
     assert!(episode.report.is_none());
     assert!(!episode.has_owed_question());
-    assert!(!episode.retained_in_checkpoint());
     let checkpoints =
         runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     assert!(checkpoints.next_cursor.is_none());
@@ -172,8 +165,12 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
     assert_eq!(database.input, capture);
     assert_eq!(
         database.episodes,
-        database_before.episodes.iter().filter(|prior| prior.id != episode.id).cloned().collect::<Vec<_>>(),
-        "only the completed non-owed episode leaves the working head; its exact revision remains in history"
+        database_before
+            .episodes
+            .iter()
+            .map(|prior| if prior.id == episode.id { episode.clone() } else { prior.clone() })
+            .collect::<Vec<_>>(),
+        "the answer changes no other incident"
     );
     assert_eq!(runtime.fixture.outbox.diagnostic_evidence(intent.focus.parent()).await.unwrap(), original);
     assert_eq!(runtime.fixture.outbox.diagnostic_evidence(owner).await.unwrap(), owner_before);
@@ -221,7 +218,15 @@ async fn database_outside_scope_result_can_progress_to_a_distinct_explicit_share
     let shared_intent = only_intent(&runtime).await;
     assert!(shared_intent.shared_owner.is_some());
     assert_eq!(shared_intent.episode_id, database_intent.episode_id);
-    assert_eq!(shared_intent.focus, database_intent.focus);
+    let of_a_page = |focus: &DiagnosticFocus| match focus {
+        DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, waiters })) => {
+            (focus.clone(), waiters.clone())
+        }
+        other => panic!("{other:?}"),
+    };
+    let (asked_page, asked_texts) = of_a_page(&database_intent.focus);
+    assert!(asked_texts.is_some());
+    assert_eq!(of_a_page(&shared_intent.focus), (asked_page, None), "the first answer has the texts already");
     assert_ne!(shared_intent.episode_stage_key().unwrap(), database_intent.episode_stage_key().unwrap());
     assert_ne!(shared_intent.key().unwrap(), database_intent.key().unwrap());
     runtime.fixture.backend.focus_request = PageWaitRequestState::Missing;
@@ -333,20 +338,24 @@ async fn shared_receipt_cannot_exceed_the_selected_baseline_budget() {
 }
 
 /// A poll of the database that saw every session, and the request was gone.
+/// Nobody waits for the page for more than fifteen minutes. The last of these polls ends its incident.
 async fn poll_after_the_end(runtime: &mut Runtime) -> CaptureIdentity {
-    let mut recovered = runtime.fixture.backend.activity.clone();
-    let SourceObservation::Activity { snapshot: frame, .. } = &mut recovered.source.observation else { panic!() };
-    frame.observed_from = "2020-01-01T12:00:00.100Z".into();
-    frame.at = "2020-01-01T12:00:00.200Z".into();
-    frame.observed_until = "2020-01-01T12:00:00.300Z".into();
-    frame.native_rows = 0;
-    frame.observations = 0;
-    frame.coverage = StateSourceCoverage::collected(recovered.source.source.clone(), 0);
-    recovered.records.clear();
-    let poll = capture_frame(&mut runtime.fixture.outbox, recovered).await;
     let policies = runtime.policies();
-    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
-    poll
+    let mut last = None;
+    for minute in (2..=16).step_by(2) {
+        let mut recovered = runtime.fixture.backend.activity.clone();
+        let SourceObservation::Activity { snapshot: frame, .. } = &mut recovered.source.observation else { panic!() };
+        frame.observed_from = format!("2020-01-01T12:{minute:02}:00.100Z");
+        frame.at = format!("2020-01-01T12:{minute:02}:00.200Z");
+        frame.observed_until = format!("2020-01-01T12:{minute:02}:00.300Z");
+        frame.native_rows = 0;
+        frame.observations = 0;
+        frame.coverage = StateSourceCoverage::collected(recovered.source.source.clone(), 0);
+        recovered.records.clear();
+        last = Some(capture_frame(&mut runtime.fixture.outbox, recovered).await);
+        drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
+    }
+    last.unwrap()
 }
 
 #[tokio::test]
@@ -490,7 +499,7 @@ async fn a_shared_only_runner_retires_consumed_completed_work_after_its_first_fr
     let journal = FleetJournal::open(&directory.path().join("fleet"), &inventory, "one").await.unwrap();
     let cancellation = CancellationToken::new();
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
-    runner.initialize(&cancellation, |_| Ok(())).await.unwrap();
+    runner.initialize(true, |_| Ok(())).await.unwrap();
     let restored = runner.scheduler.focused_state(&job.key).unwrap();
     assert!(!runner.investigations.route_available(&restored.job), "cold queue metadata supplies no native binding");
     assert_eq!(journal.focused_intents().await.unwrap(), vec![intent.clone()]);

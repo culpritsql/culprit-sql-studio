@@ -1,9 +1,12 @@
-use super::aws::rds_judge;
-use super::azure::azure_judge;
+use super::aws::{published, rds_judge, rds_signals};
+use super::azure::{Refusal, azure_judge, azure_signals};
 use super::*;
-use culprit_model::cloud::{CloudPoint, ThrottleKind};
-use culprit_model::{EngineId, cloud::CloudSignals};
+use crate::test_support::NoIo;
+use culprit_model::EngineId;
+use culprit_model::cloud::ThrottleKind;
 use culprit_portable_roster::engine_ids;
+use serde_json::json;
+use std::sync::{Arc, Mutex};
 
 fn info(engine: EngineId, host: &str, database: Option<&str>) -> CloudConnection {
     crate::test_support::connection("x", engine, host, database)
@@ -53,16 +56,33 @@ fn a_fetch_said_in_another_language_is_not_reused() {
 }
 
 #[test]
-fn the_azure_adapter_knows_every_declared_resource_type() {
+fn the_azure_adapter_knows_the_service_of_every_engine() {
+    let mut services = Vec::new();
     for engine in culprit_portable_roster::builtin_roster().engines() {
-        if let Some(resource_type) = engine.spec().azure_discovery().map(|azure| azure.resource_type) {
-            assert!(
-                super::azure::DatabaseKind::from_resource_type(resource_type).is_some(),
-                "{} declares an unknown Azure resource type: {resource_type}",
-                engine.id()
-            );
-        }
+        let Some(azure) = engine.spec().azure_discovery() else { continue };
+        services.push(match target(&info(engine.id(), &format!("shop.{}", azure.host_suffix), Some("orders"))) {
+            Some(Target::AzureSql { .. }) => "sql".to_owned(),
+            Some(Target::AzureFlexible { service, .. }) => {
+                format!("{} {} {:?}", service.resource_type, service.label, service.io)
+            }
+            other => panic!("{} has no readable service: {other:?}", engine.id()),
+        });
     }
+    services.sort();
+    assert_eq!(
+        services,
+        [
+            "microsoft.dbformysql/flexibleservers Azure Database for MySQL ConsumptionUsed",
+            "microsoft.dbforpostgresql/flexibleservers Azure Database for PostgreSQL OperationsUsed",
+            "sql"
+        ]
+    );
+}
+
+fn flexible_target(engine: EngineId) -> Target {
+    let roster = culprit_portable_roster::builtin_roster();
+    let suffix = roster.resolve(&engine).unwrap().spec().azure_discovery().unwrap().host_suffix;
+    target(&info(engine, &format!("shop.{suffix}"), None)).unwrap()
 }
 
 #[test]
@@ -81,9 +101,14 @@ fn hosts_map_to_cloud_resources() {
         Some(Target::AzureSql { server: "contoso".into(), database: "orders".into() })
     );
     assert_eq!(target(&info(engine_ids::MSSQL, "contoso.database.windows.net", Some("o'rders"))), None);
+    let service = FlexibleService {
+        resource_type: "microsoft.dbforpostgresql/flexibleservers".into(),
+        label: "Azure Database for PostgreSQL".into(),
+        io: FlexibleIoMetric::OperationsUsed,
+    };
     assert_eq!(
         target(&info(engine_ids::POSTGRES, "pg1.postgres.database.azure.com", Some("app"))),
-        Some(Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "pg1".into() })
+        Some(Target::AzureFlexible { service, server: "pg1".into() })
     );
     assert_eq!(target(&info(engine_ids::POSTGRES, "localhost", None)), None);
     assert_eq!(target(&info(engine_ids::POSTGRES, "db.example.com", None)), None);
@@ -188,11 +213,12 @@ fn zero_credit_balance_warns_without_asserting_query_throttling() {
         allocated_gb: Some(20.0),
         ..Default::default()
     };
-    let mut raw = std::collections::BTreeMap::new();
-    raw.insert("cpu".to_string(), points(&[30.0, 25.0, 20.0, 20.0, 20.0, 20.0]));
-    raw.insert("credits".to_string(), points(&[12.0, 3.0, 0.0, 0.0, 0.0, 0.2]));
-    raw.insert("riops".to_string(), points(&[50.0, 60.0, 70.0, 80.0, 90.0, 100.0]));
-    raw.insert("wiops".to_string(), points(&[5.0, 5.0, 5.0, 5.0, 5.0, 5.0]));
+    let raw = series_of(&[
+        ("cpu", &[30.0, 25.0, 20.0, 20.0, 20.0, 20.0]),
+        ("credits", &[12.0, 3.0, 0.0, 0.0, 0.0, 0.2]),
+        ("riops", &[50.0, 60.0, 70.0, 80.0, 90.0, 100.0]),
+        ("wiops", &[5.0, 5.0, 5.0, 5.0, 5.0, 5.0]),
+    ]);
     let s = rds_judge(&resource, raw, 1_791_720_000.0, 1_791_721_800.0, 300);
     assert_eq!(s.episodes.len(), 1, "{:?}", s.episodes);
     let e = &s.episodes[0];
@@ -216,11 +242,9 @@ fn azure_sql_at_its_log_rate_limit() {
         sku_tier: Some("GeneralPurpose".into()),
         ..Default::default()
     };
-    let mut raw = std::collections::BTreeMap::new();
-    raw.insert("cpu_percent".to_string(), points(&[40.0, 45.0, 50.0]));
-    raw.insert("log_write_percent".to_string(), points(&[60.0, 99.0, 100.0]));
+    let raw = series_of(&[("cpu_percent", &[40.0, 45.0, 50.0]), ("log_write_percent", &[60.0, 99.0, 100.0])]);
     let target = Target::AzureSql { server: "contoso".into(), database: "orders".into() };
-    let s = azure_judge(&target, &resource, raw, vec![], 1_791_720_000.0, 1_791_720_900.0, 300);
+    let s = azure_judge(&target, &resource, raw, None, 1_791_720_000.0, 1_791_720_900.0, 300);
     assert_eq!(s.episodes.len(), 1);
     assert_eq!(s.episodes[0].kind, ThrottleKind::LogRate);
     assert_eq!(s.episodes[0].status, culprit_model::resources::SignalStatus::Watch);
@@ -230,10 +254,9 @@ fn azure_sql_at_its_log_rate_limit() {
 
 #[test]
 fn azure_allocated_memory_is_visible_without_asserting_a_shortage() {
-    let target = Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "shop".into() };
-    let mut raw = std::collections::BTreeMap::new();
-    raw.insert("memory_percent".to_string(), points(&[100.0, 100.0, 100.0]));
-    let s = azure_judge(&target, &Resource::default(), raw, vec![], 1_791_720_000.0, 1_791_720_900.0, 300);
+    let target = flexible_target(engine_ids::POSTGRES);
+    let raw = series_of(&[("memory_percent", &[100.0, 100.0, 100.0])]);
+    let s = azure_judge(&target, &Resource::default(), raw, None, 1_791_720_000.0, 1_791_720_900.0, 300);
     assert!(s.series("memory_percent").is_some());
     assert!(s.episodes.is_empty(), "a full cache does not establish memory pressure");
 }
@@ -265,8 +288,8 @@ fn words(s: &CloudSignals) -> Vec<String> {
     out
 }
 
-fn series_of(values: &[(&str, &[f64])]) -> std::collections::BTreeMap<String, Vec<CloudPoint>> {
-    values.iter().map(|(id, v)| (id.to_string(), points(v))).collect()
+fn series_of(values: &[(&str, &[f64])]) -> Answers {
+    values.iter().map(|(id, v)| (id.to_string(), Answer { points: points(v), status: None })).collect()
 }
 
 /// A provisioned, burstable RDS instance at every limit CloudWatch shows, and two others that hold the remaining words.
@@ -363,29 +386,13 @@ fn azure_cases() -> Vec<CloudSignals> {
             &Target::AzureSql { server: "contoso".into(), database: "orders".into() },
             &sql,
             sql_raw,
-            vec![],
+            None,
             start,
             end,
             300,
         ),
-        azure_judge(
-            &Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "shop".into() },
-            &flexible,
-            flexible_raw,
-            vec![],
-            start,
-            end,
-            300,
-        ),
-        azure_judge(
-            &Target::AzureFlexible { engine: engine_ids::MYSQL, server: "shop".into() },
-            &Resource::default(),
-            mysql_raw,
-            vec![],
-            start,
-            end,
-            300,
-        ),
+        azure_judge(&flexible_target(engine_ids::POSTGRES), &flexible, flexible_raw, None, start, end, 300),
+        azure_judge(&flexible_target(engine_ids::MYSQL), &Resource::default(), mysql_raw, None, start, end, 300),
     ]
 }
 
@@ -439,6 +446,7 @@ fn cloud_signals_say_what_was_measured_in_english() {
             "limit IOPS: baseline 100 IOPS (3 per GB)",
             "episode CPUCreditBalance: CPU credits ran out",
             "detail CPUCreditBalance: The credit balance was zero in samples over 15 min. In standard mode, demand above its 20% CPU baseline is limited; unlimited mode can keep bursting. Credit balance alone does not establish longer query times.",
+            "note: CloudWatch returned no data points for Storage burst balance, Read latency, Write latency, DB load, Freeable memory, Connections and Free storage, so Culprit couldn't judge this part.",
             "note: From CloudWatch, one point per 5 min.",
             "tier: db.t3.small (burstable, 2 vCPUs) · gp2, 20 GB",
             "summary: In the 15 min up to Sun 12:15 UTC: CPU credits ran out once (15 min, still going).",
@@ -515,6 +523,7 @@ fn cloud_signals_say_what_was_measured_in_english() {
             "limit io_consumption_percent: tier limit",
             "episode io_consumption_percent: Storage IOPS were near their limit",
             "detail io_consumption_percent: IOPS reached 98% of this tier's limit in recorded samples over 15 min. Near a limit leaves little headroom; actual throttling or query delay is not measured by this percentage.",
+            "note: Azure Monitor returned no data points for CPU, Memory, Storage used and Connections, so Culprit couldn't judge this part.",
             "note: From Azure Monitor, one point per 5 min.",
             "tier: ",
             "summary: In the 15 min up to Sun 12:15 UTC: storage IOPS were near their limit once (15 min, still going).",
@@ -544,4 +553,349 @@ async fn a_database_outside_the_cloud_says_which_ones_have_metrics_in_english() 
              for PostgreSQL/MySQL (*.database.windows.net, *.database.azure.com) endpoints"
         )
     );
+}
+
+/// A cloud CLI that says `answers` one after the other, and keeps what it was asked.
+struct Cli {
+    answers: Mutex<Vec<std::result::Result<Value, &'static str>>>,
+    asked: Mutex<Vec<Vec<String>>>,
+}
+
+impl Cli {
+    fn new(answers: Vec<std::result::Result<Value, &'static str>>) -> Arc<Self> {
+        Arc::new(Self { answers: Mutex::new(answers), asked: Mutex::default() })
+    }
+
+    fn next(&self, args: &[&str]) -> std::result::Result<Vec<u8>, &'static str> {
+        self.asked.lock().unwrap().push(args.iter().map(|arg| arg.to_string()).collect());
+        self.answers.lock().unwrap().remove(0).map(|answer| answer.to_string().into_bytes())
+    }
+
+    /// The metrics each `az monitor metrics list` asked for.
+    fn metrics(&self) -> Vec<Vec<String>> {
+        let named = |args: &Vec<String>| {
+            let names = args.iter().skip_while(|arg| *arg != "--metrics").skip(1);
+            names.take_while(|arg| !arg.starts_with("--")).cloned().collect()
+        };
+        self.asked.lock().unwrap().iter().map(named).collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl culprit_auth::CommandClient for Cli {
+    async fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
+        Ok(self.next(args).unwrap())
+    }
+}
+
+#[async_trait::async_trait]
+impl culprit_auth::CommandRunner for Cli {
+    async fn output(&self, args: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        let answer = self.next(args);
+        Ok(std::process::Output {
+            status: std::process::ExitStatus::from_raw(if answer.is_ok() { 0 } else { 256 }),
+            stderr: answer.as_ref().err().map(|text| text.as_bytes().to_vec()).unwrap_or_default(),
+            stdout: answer.unwrap_or_default(),
+        })
+    }
+}
+
+const START: f64 = 1_791_720_000.0;
+
+/// One of CloudWatch's `MetricDataResults`.
+fn result(id: &str, status: &str, values: &[f64]) -> Value {
+    let times: Vec<_> = points(values).into_iter().map(|point| point.at).collect();
+    json!({ "Id": id, "StatusCode": status, "Timestamps": times, "Values": values })
+}
+
+async fn cloudwatch(resource: Resource, results: Vec<Value>) -> CloudSignals {
+    let resource = Resource { region: Some("eu-west-1".into()), instance: Some("shop".into()), ..resource };
+    let client = crate::AwsCloud::new(Cli::new(vec![Ok(json!({ "MetricDataResults": results }))]));
+    rds_signals(&client, &resource, START, START + 900.0).await.unwrap()
+}
+
+fn plain_rds() -> Resource {
+    Resource {
+        class: Some("db.m5.large".into()),
+        storage_type: Some("gp3".into()),
+        allocated_gb: Some(100.0),
+        iops: Some(3000.0),
+        insights: true,
+        ..Default::default()
+    }
+}
+
+const PLAIN_RDS: [(&str, f64); 9] = [
+    ("cpu", 20.0),
+    ("riops", 5.0),
+    ("wiops", 5.0),
+    ("rlat", 0.001),
+    ("wlat", 0.001),
+    ("load", 0.5),
+    ("mem", 1e9),
+    ("conns", 5.0),
+    ("storage", 50e9),
+];
+
+const RESOLUTION: &str = "From CloudWatch, one point per 1 min.";
+
+// A metric CloudWatch has for every such instance is named when it stays silent. One that this instance doesn't have,
+// or that only some sizes have, isn't.
+#[tokio::test]
+async fn an_rds_answer_names_the_metrics_without_data() {
+    let quiet = |silent: &'static [&str]| {
+        let results = PLAIN_RDS.iter().filter(move |(id, _)| !silent.contains(id));
+        let mut results: Vec<_> = results.map(|(id, value)| result(id, "Complete", &[*value; 3])).collect();
+        results.extend(["credits", "surplus", "burst", "ebsio", "ebsbytes"].map(|id| result(id, "Complete", &[])));
+        cloudwatch(plain_rds(), results)
+    };
+    let whole = quiet(&[]).await;
+    assert_eq!(whole.notes, [RESOLUTION]);
+    assert!(whole.summary.starts_with("No sustained resource-limit warnings in the available"), "{}", whole.summary);
+
+    let partly = quiet(&["wiops", "storage"]).await;
+    let missing =
+        "CloudWatch returned no data points for Write IOPS and Free storage, so Culprit couldn't judge this part.";
+    assert_eq!(partly.notes, [missing, RESOLUTION]);
+    assert!(partly.summary.starts_with("No sustained resource-limit warnings for the 15 min"), "{}", partly.summary);
+    assert!(partly.summary.ends_with("The notes name what it couldn't."), "{}", partly.summary);
+}
+
+#[tokio::test]
+async fn an_rds_answer_tells_cloudwatchs_own_status_of_each_metric() {
+    let mut results: Vec<_> = PLAIN_RDS.iter().map(|(id, value)| result(id, "Complete", &[*value; 3])).collect();
+    results[0] = json!({ "Id": "cpu", "StatusCode": "InternalError" });
+    results[3] = result("rlat", "PartialData", &[0.001]);
+    results[8] = result("storage", "InternalError", &[50e9]);
+    // It applies to some sizes only, so its silence says nothing, but a failure does.
+    results.push(result("ebsio", "Forbidden", &[]));
+    // An instance without credits misses nothing here.
+    results.push(result("credits", "Forbidden", &[]));
+    let signals = cloudwatch(plain_rds(), results).await;
+    assert_eq!(
+        signals.notes,
+        [
+            "CloudWatch answered `Forbidden` for EBS IO balance, so Culprit may have missed a limit reached there.",
+            "CloudWatch answered `InternalError` for CPU and Free storage, so Culprit may have missed a limit reached \
+             there.",
+            "CloudWatch answered `PartialData` for Read latency, so Culprit may have missed a limit reached there.",
+            RESOLUTION
+        ]
+    );
+    assert!(signals.summary.ends_with("The notes name what it couldn't."), "{}", signals.summary);
+}
+
+#[tokio::test]
+async fn the_pages_of_a_long_cloudwatch_answer_are_one_answer() {
+    let mut results: Vec<_> = PLAIN_RDS.iter().map(|(id, value)| result(id, "Complete", &[*value; 3])).collect();
+    let all = points(&[20.0; 3]);
+    let page = |status: &str, points: &[CloudPoint]| {
+        let times: Vec<_> = points.iter().map(|point| &point.at).collect();
+        json!({ "Id": "cpu", "StatusCode": status, "Timestamps": times, "Values": vec![20.0; points.len()] })
+    };
+    results[0] = page("PartialData", &all[..2]);
+    results.push(page("Complete", &all[2..]));
+    let signals = cloudwatch(plain_rds(), results).await;
+    assert_eq!(signals.series("CPUUtilization").unwrap().points.len(), 3);
+    assert_eq!(signals.notes, [RESOLUTION]);
+}
+
+#[test]
+fn cloudwatch_metrics_apply_by_class_and_storage() {
+    let resource = |class: &str, storage: &str, gb: f64| Resource {
+        class: Some(class.into()),
+        storage_type: Some(storage.into()),
+        allocated_gb: Some(gb),
+        ..Default::default()
+    };
+    let burstable = resource("db.t3.small", "gp2", 999.0);
+    let steady = resource("db.m5.large", "gp2", 1000.0);
+    let aurora = resource("db.r5.large", "aurora-iopt1", 1.0);
+    let unknown = Resource::default();
+    let told = |id: &str| [&burstable, &steady, &aurora, &unknown].map(|resource| published(id, resource));
+    assert_eq!(told("credits"), [Some(true), Some(false), Some(false), Some(false)]);
+    assert_eq!(told("surplus"), [None, Some(false), Some(false), Some(false)]);
+    assert_eq!(told("burst"), [Some(true), None, Some(false), None]);
+    assert_eq!(told("storage"), [Some(true), Some(true), Some(false), None]);
+    assert_eq!(told("ebsio"), [None; 4]);
+    assert_eq!(told("ebsbytes"), [None; 4]);
+    assert_eq!(told("load"), [Some(false); 4]);
+    assert_eq!(published("load", &plain_rds()), Some(true));
+    assert_eq!(told("cpu"), [Some(true); 4]);
+}
+
+#[test]
+fn an_rds_metric_without_a_known_limit_is_named() {
+    let raw = || {
+        let measured: Vec<_> = PLAIN_RDS.iter().map(|(id, value)| (*id, [*value; 3])).collect();
+        series_of(&measured.iter().map(|(id, values)| (*id, values.as_slice())).collect::<Vec<_>>())
+    };
+    let judged = |resource: Resource| rds_judge(&resource, raw(), START, START + 900.0, 60).notes;
+    assert_eq!(judged(plain_rds()), [RESOLUTION]);
+    let unknown =
+        "This instance's limit for IOPS, DB load and Free storage isn't known, so Culprit couldn't judge this part.";
+    for (iops, allocated_gb) in [(None, None), (Some(0.0), Some(0.0))] {
+        let class = Some("db.serverless".into());
+        assert_eq!(judged(Resource { class, iops, allocated_gb, ..plain_rds() }), [unknown, RESOLUTION]);
+    }
+    // A gp2 volume has no provisioned limit that could be missing.
+    assert_eq!(judged(Resource { storage_type: Some("gp2".into()), iops: None, ..plain_rds() }).len(), 2);
+}
+
+/// What `az monitor metrics list` says of `metrics`, each with one status and three equal values.
+fn monitor(metrics: &[(&str, &str, Option<f64>)]) -> std::result::Result<Value, &'static str> {
+    let metric = |(name, status, value): &(&str, &str, Option<f64>)| {
+        let data: Vec<_> = value.map(|value| points(&[value; 3])).unwrap_or_default();
+        let data: Vec<_> = data.iter().map(|p| json!({ "timeStamp": p.at, "average": p.value })).collect();
+        json!({ "name": { "value": name }, "errorCode": status, "timeseries": [{ "data": data }] })
+    };
+    Ok(json!({ "value": metrics.iter().map(metric).collect::<Vec<_>>() }))
+}
+
+fn sql_target() -> Target {
+    Target::AzureSql { server: "contoso".into(), database: "orders".into() }
+}
+
+async fn azure_monitor(cli: &Arc<Cli>, target: &Target, tier: &str) -> Result<CloudSignals> {
+    let client = crate::AzureCloud::new(cli.clone(), Arc::new(NoIo), Arc::new(NoIo));
+    let resource =
+        Resource { azure_id: Some("/subscriptions/x".into()), sku_tier: Some(tier.into()), ..Default::default() };
+    azure_signals(&client, target, &resource, START, START + 900.0).await
+}
+
+const REFUSED_NAME: &str = "ERROR: (BadRequest) Failed to find metric configuration for provider: Microsoft.Sql, \
+                            resource Type: servers/databases, metric: workers_percent, Valid metrics: cpu_percent";
+const AZURE_RESOLUTION: &str = "From Azure Monitor, one point per 1 min.";
+
+// The second request asks for less. The note names what it asked for and what stays open, and speaks of the tier only
+// when Azure refused a metric's name.
+#[tokio::test]
+async fn after_a_refusal_azure_says_what_it_really_shows() {
+    let skipped =
+        "Culprit asked again for CPU only, so this says nothing about Data IO, Log writes, Workers and Sessions.";
+    for (error, reason) in [
+        (REFUSED_NAME, "Some metrics aren't published for this tier."),
+        ("ERROR: (ServiceUnavailable) Try again", "Azure Monitor couldn't answer the request for all metrics."),
+    ] {
+        let cli = Cli::new(vec![Err(error), monitor(&[("cpu_percent", "Success", Some(5.0))])]);
+        let signals = azure_monitor(&cli, &sql_target(), "Basic").await.unwrap();
+        assert_eq!(cli.metrics()[1], ["cpu_percent"]);
+        assert_eq!(signals.series.len(), 1);
+        assert_eq!(signals.notes, [format!("{reason} {skipped}"), AZURE_RESOLUTION.into()]);
+        assert!(signals.summary.ends_with("The notes name what it couldn't."), "{}", signals.summary);
+    }
+
+    let flexible = flexible_target(engine_ids::POSTGRES);
+    let some = [("cpu_percent", "Success", Some(5.0)), ("memory_percent", "Success", Some(5.0))];
+    for (tier, skipped) in
+        [("Burstable", "IOPS used, CPU credits and Connections"), ("GeneralPurpose", "IOPS used and Connections")]
+    {
+        let cli = Cli::new(vec![Err(REFUSED_NAME), monitor(&some)]);
+        let signals = azure_monitor(&cli, &flexible, tier).await.unwrap();
+        assert_eq!(cli.metrics()[1], ["cpu_percent", "memory_percent", "storage_percent"]);
+        assert_eq!(
+            signals.notes,
+            [
+                format!(
+                    "Some metrics aren't published for this tier. Culprit asked again for CPU, Memory and Storage used \
+                     only, so this says nothing about {skipped}."
+                ),
+                "Azure Monitor returned no data points for Storage used, so Culprit couldn't judge this part.".into(),
+                AZURE_RESOLUTION.into()
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_smaller_azure_request_is_only_worth_it_when_sign_in_and_permission_are_fine() {
+    for (error, code) in [
+        ("ERROR: (AuthorizationFailed) The client can't read", ErrorCode::PermissionDenied),
+        ("ERROR: Please run 'az login'", ErrorCode::AuthFailed),
+    ] {
+        let cli = Cli::new(vec![Err(error)]);
+        assert_eq!(azure_monitor(&cli, &sql_target(), "Basic").await.unwrap_err().code, code);
+        assert_eq!(cli.metrics().len(), 1);
+    }
+    let cli = Cli::new(vec![Err(REFUSED_NAME), Err("ERROR: (ServiceUnavailable) Try again")]);
+    assert_eq!(azure_monitor(&cli, &sql_target(), "Basic").await.unwrap_err().code, ErrorCode::QueryFailed);
+}
+
+#[tokio::test]
+async fn an_azure_answer_names_the_metrics_without_data() {
+    let answer = |credits| {
+        monitor(&[
+            ("cpu_percent", "Success", Some(5.0)),
+            ("memory_percent", "Success", Some(5.0)),
+            ("disk_iops_consumed_percentage", "Success", None),
+            ("cpu_credits_remaining", "Success", credits),
+            ("storage_percent", "InternalServerError", None),
+            ("active_connections", "Success", Some(5.0)),
+        ])
+    };
+    let flexible = flexible_target(engine_ids::POSTGRES);
+    let failed = "Azure Monitor answered `InternalServerError` for Storage used, so Culprit may have missed a limit reached there.";
+    for (tier, credits, silent) in [
+        ("Burstable", None, "IOPS used and CPU credits"),
+        ("Burstable", Some(5.0), "IOPS used"),
+        ("GeneralPurpose", None, "IOPS used"),
+    ] {
+        let signals = azure_monitor(&Cli::new(vec![answer(credits)]), &flexible, tier).await.unwrap();
+        let missing =
+            format!("Azure Monitor returned no data points for {silent}, so Culprit couldn't judge this part.");
+        assert_eq!(signals.notes, [missing, failed.into(), AZURE_RESOLUTION.into()]);
+        assert!(signals.summary.ends_with("The notes name what it couldn't."), "{}", signals.summary);
+    }
+}
+
+#[test]
+fn an_azure_answer_without_any_data_still_says_what_was_refused() {
+    let signals = azure_judge(
+        &sql_target(),
+        &Resource::default(),
+        Answers::new(),
+        Some(Refusal::MetricName),
+        START,
+        START + 900.0,
+        60,
+    );
+    assert_eq!(signals.notes.len(), 3, "{:?}", signals.notes);
+    assert_eq!(signals.notes[0], "Azure Monitor returned no data points for this period.");
+    assert!(signals.notes[1].starts_with("Some metrics aren't published for this tier."), "{}", signals.notes[1]);
+    assert!(signals.summary.starts_with("No cloud measurements were available"), "{}", signals.summary);
+}
+
+// An answer that can't be read isn't an answer without data.
+#[tokio::test]
+async fn an_unreadable_answer_of_the_cloud_is_an_error() {
+    let resource = Resource { region: Some("eu-west-1".into()), instance: Some("shop".into()), ..plain_rds() };
+    let cpu = |time: Value| json!([{ "Id": "cpu", "StatusCode": "Complete", "Timestamps": [time], "Values": [5.0] }]);
+    for (answer, reason) in [
+        (json!({}), "missing field `MetricDataResults`"),
+        (json!({ "MetricDataResults": cpu(json!(1_791_720_000)) }), "invalid type: integer `1791720000`"),
+        (json!({ "MetricDataResults": cpu(json!("noon")) }), "noon"),
+    ] {
+        let client = crate::AwsCloud::new(Cli::new(vec![Ok(answer)]));
+        let error = rds_signals(&client, &resource, START, START + 900.0).await.unwrap_err();
+        assert!(error.message.starts_with(&format!("Unexpected AWS CLI output: {reason}")), "{}", error.message);
+    }
+
+    let cpu = |time: &str| json!([{ "name": { "value": "cpu_percent" }, "timeseries": [{ "data": [{ "timeStamp": time }] }] }]);
+    for (answer, reason) in [(json!({}), "missing field `value`"), (json!({ "value": cpu("noon") }), "noon")] {
+        let cli = Cli::new(vec![Ok(answer)]);
+        let error = azure_monitor(&cli, &sql_target(), "Basic").await.unwrap_err();
+        assert!(error.message.starts_with(&format!("Unexpected Azure CLI output: {reason}")), "{}", error.message);
+        assert_eq!(cli.metrics().len(), 1);
+    }
+    // A minute without a measurement is no mistake, and neither is a metric without a series.
+    let quiet = json!([{ "name": { "value": "workers_percent" }, "timeseries": null }]);
+    for value in [cpu("2026-10-11T12:00:00Z"), quiet] {
+        let signals =
+            azure_monitor(&Cli::new(vec![Ok(json!({ "value": value }))]), &sql_target(), "Basic").await.unwrap();
+        assert_eq!(signals.notes[0], "Azure Monitor returned no data points for this period.");
+    }
 }

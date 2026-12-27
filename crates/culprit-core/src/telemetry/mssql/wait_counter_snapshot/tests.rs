@@ -1,5 +1,4 @@
-use super::{CollectionDescription, SnapshotDataset, WaitCounterSnapshot};
-use crate::telemetry::NativeDataset;
+use crate::telemetry::{CollectionDescription, NativeDataset, SnapshotDataset, WaitCounterSnapshot};
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{MeasurementScope, coverage::SourceState, time::ResetMarker};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
@@ -25,7 +24,7 @@ fn row() -> WaitCounterObservation {
 }
 fn read() -> WaitCounterSnapshot {
     WaitCounterSnapshot {
-        pool_current: None,
+        scope: None,
         context: Some(
             ObservationReadContext::collector(SystemTime::UNIX_EPOCH, SystemTime::UNIX_EPOCH + Duration::from_secs(1))
                 .unwrap(),
@@ -60,7 +59,7 @@ fn exact_counts_and_checked_resource_time_survive_roundtrip_without_a_native_clo
     let decoded: WaitCounterSnapshot = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
     assert_eq!(original, decoded);
     let mut missing = serde_json::to_value(&original).unwrap();
-    assert!(missing.as_object_mut().unwrap().remove("pool_current").unwrap().is_null());
+    assert!(missing.as_object_mut().unwrap().remove("scope").unwrap().is_null());
     assert!(serde_json::from_value::<WaitCounterSnapshot>(missing).is_err());
     assert_eq!(decoded.observations[0].waiting_tasks_count, culprit_model::Counter::new(9_007_199_254_740_993));
     assert_eq!(
@@ -88,8 +87,8 @@ fn duplicate_canonical_source_and_wait_type_cannot_gain_identity_from_changed_sc
             "scope" => another.scope = MeasurementScope::Database,
             "reset" => another.reset = ResetMarker::Generation("other".into()),
             _ => {
-                another.mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-                    .wait_rules()
+                another.mechanism = crate::own_policies(&culprit_portable_roster::engine_ids::MSSQL)
+                    .wait_rules
                     .mechanism("RBIO_RG_STORAGE")
             }
         }
@@ -102,7 +101,7 @@ fn duplicate_canonical_source_and_wait_type_cannot_gain_identity_from_changed_sc
 #[test]
 fn native_declared_population_body_gaps_and_unavailable_empty_sources_remain_independent() {
     let source = source();
-    let mut read = source.wait_counter_snapshot(vec![], false).unwrap();
+    let mut read = source.wait_counters(vec![], false).unwrap();
     assert_eq!(read.sources[0].records, 1);
     assert_eq!(read.context.as_ref().unwrap().native().unwrap().target, source.target);
     read.read_complete = true;
@@ -126,16 +125,15 @@ fn foreign_headers_sources_and_native_mechanisms_fail_without_repair() {
         panic!()
     };
     frame.dataset = SnapshotDataset::Operational;
-    assert!(source.wait_counter_snapshot(vec![row()], true).is_err());
+    assert!(source.wait_counters(vec![row()], true).is_err());
     let mut read = read();
     read.observations[0].source = "foreign".into();
     assert!(!read.is_valid());
     read.observations[0] = row();
     read.observations[0].wait_type = "RBIO_RG_STORAGE".into();
     assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_none());
-    read.observations[0].mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-        .wait_rules()
-        .mechanism("RBIO_RG_STORAGE");
+    read.observations[0].mechanism =
+        crate::own_policies(&culprit_portable_roster::engine_ids::MSSQL).wait_rules.mechanism("RBIO_RG_STORAGE");
     assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::POSTGRES).is_none());
     read.sources.push(read.sources[0].clone());
@@ -166,15 +164,15 @@ fn named_population_and_source_bounds_fail_closed_without_discarding_a_declared_
 #[test]
 fn a_foreign_database_cannot_supply_a_sql_server_wait_counter_snapshot() {
     let mut source = source();
-    assert!(source.wait_counter_snapshot(vec![row()], true).is_ok());
+    assert!(source.wait_counters(vec![row()], true).is_ok());
     source.target =
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "db", "owned.invalid", 5432, None)
             .into();
     assert!(source.partition.is_valid_for(&source.target));
     assert!(!crate::telemetry::WaitCounterBinding::fits_source(&row(), &source));
-    assert!(source.wait_counter_snapshot(vec![row()], true).is_err());
+    assert!(source.wait_counters(vec![row()], true).is_err());
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::collected(crate::source_id::WAITS.into(), 0)];
-    assert!(source.wait_counter_snapshot(Vec::new(), true).is_err());
+    assert!(source.wait_counters(Vec::new(), true).is_err());
 }

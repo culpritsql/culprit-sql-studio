@@ -37,7 +37,7 @@ fn selected_parser_supplies_typed_node_context_without_copying_cached_runtime_or
     let native = plan(crate::activity::reads::held::current_execution_profile_fixture::XML);
     let result = selected(&native, Some("0123456789ABCDEF"), &rows(), crate::test_support::engine().grammar());
     let MssqlExecutionOperators::Observed { context, plan_sha256, nodes } = result else { panic!() };
-    assert_eq!(context.identity.plan_generation, "4");
+    assert_eq!(context.unwrap().identity.plan_generation, "4");
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0].kind, culprit_model::plan::NodeKind::Scan);
     assert_eq!(nodes[0].parallel, Some(true));
@@ -101,4 +101,25 @@ fn unknown_or_foreign_query_and_ambiguous_native_statement_or_node_never_choose_
         selected(&plan(&duplicate), Some("0123456789ABCDEF"), &rows(), crate::test_support::engine().grammar()),
         MssqlExecutionOperators::Unavailable { .. }
     ));
+}
+
+/// Without a row in sys.dm_exec_query_stats, the request's own query hash finds the statement in the plan.
+#[test]
+fn a_plan_without_a_finished_run_is_matched_by_the_hash_of_the_request() {
+    let xml = crate::activity::reads::held::current_execution_profile_fixture::XML;
+    let native = MssqlCurrentRequestPlan::NoFinishedRun {
+        observed_from: "2020-01-01T06:00:00.2Z".into(),
+        observed_until: "2020-01-01T06:00:00.7Z".into(),
+        origin: culprit_model::workload::StatementOrigin::Application,
+        plan: crate::request_work::original::redact_showplan_payload_in(xml, crate::test_support::engine().grammar()),
+    };
+    let found = |hash| selected(&native, hash, &rows(), crate::test_support::engine().grammar());
+    for hash in ["0123456789ABCDEF", "0x0123456789abcdef"] {
+        let MssqlExecutionOperators::Observed { context, nodes, .. } = found(Some(hash)) else { panic!("{hash}") };
+        assert!(context.is_none());
+        assert_eq!(nodes.len(), 1);
+    }
+    for hash in [None, Some("0000000000000000"), Some("FEDCBA9876543210")] {
+        assert!(matches!(found(hash), MssqlExecutionOperators::Unavailable { .. }), "{hash:?}");
+    }
 }

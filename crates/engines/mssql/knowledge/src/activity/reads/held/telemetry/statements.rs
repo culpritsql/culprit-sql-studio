@@ -1,7 +1,7 @@
 //! Current statement and execution profile reads complete their authority checks during acquisition.
 use super::{ActivityReader, HeldRequest, SqlServerSession};
 use crate::request_work::{
-    execution_profile::{MAX_EXECUTION_PROFILE_ROWS, NativeExecutionFocus, NativeExecutionPoint},
+    execution_profile::{ExecutionProfileRead, MAX_EXECUTION_PROFILE_ROWS, NativeExecutionFocus},
     original::{MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, NativeCurrentWorkRead},
     workers::MAX_WORKER_TASKS,
 };
@@ -30,10 +30,11 @@ pub fn execution_budget(caller: &CollectionBudget) -> CollectionBudget {
 
 #[async_trait::async_trait]
 impl HeldRequest for NativeExecutionFocus {
-    type Frame = Box<NativeExecutionPoint>;
+    type Frame = ExecutionProfileRead;
     type Proof = ();
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        Ok((reader.read_current_execution_profile(self).await?, ()))
+        let point = reader.read_current_execution_profile(self).await?;
+        Ok((ExecutionProfileRead { point, unread_counts: reader.unread_of_record() }, ()))
     }
 }
 const MAX_READER_QUERIES: u32 = 10;

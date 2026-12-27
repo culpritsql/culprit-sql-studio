@@ -13,13 +13,16 @@ fn row(fields: &[(&str, Option<&str>)]) -> Row {
 
 fn probe() -> Probe {
     Probe {
-        ash_request_ids: true,
-        now: "2026-11-16T10:00:00Z".into(),
-        started: Some(STARTED.into()),
-        version: "2025.2.0.0".into(),
-        compatibility: 150002,
-        database: "shop".into(),
-        oid: 16384,
+        identity: crate::probe::Identity {
+            now: "2026-11-16T10:00:00Z".into(),
+            started: Some(STARTED.into()),
+            version: "2025.2.0.0".into(),
+            compatibility: 150002,
+            database: "shop".into(),
+            oid: 16384,
+            statement_role: None,
+        },
+        ash_requests: crate::probe::AshRequests::WithSession,
         node: Some(NODE.into()),
         cluster: false,
         global: false,
@@ -28,7 +31,6 @@ fn probe() -> Probe {
         statement_info: true,
         metrics: false,
         rpc_metrics: false,
-        statement_role: None,
     }
 }
 
@@ -169,13 +171,17 @@ async fn multiple_contexts_unknown_or_changed_members_processes_and_partial_read
                 ])])
             }
             "missing-member" => probe.node = None,
-            "missing-process" => probe.started = None,
+            "missing-process" => probe.identity.started = None,
             "member" => reader.replies[3] = Ok(epoch("11111111111111111111111111111111", STARTED)),
             "process" => reader.replies[3] = Ok(epoch(NODE, "2026-11-16T09:00:00Z")),
             _ => reader.notice_on = Some(3),
         }
-        let result =
-            read(&mut reader, &probe, 5, &mut Coverage::default(), crate::reads::fixture_owner().spec()).await.unwrap();
+        let mut coverage = Coverage::default();
+        let result = read(&mut reader, &probe, 5, &mut coverage, crate::reads::fixture_owner().spec()).await.unwrap();
+        if matches!(changed, "member" | "warning") {
+            let why = culprit_model::message!("provider.yugabyte.coverage.contributors_changed");
+            assert!(coverage.finish().2.iter().any(|note| note.message.source() == Some(&why)), "{changed}");
+        }
         assert_eq!(reader.calls.len(), 4, "{changed}");
         assert_eq!(result.queries[0].executions, 2.0, "existing positive runtime remains retained");
         assert!(result.queries[0].temporary_work.is_none(), "{changed}");
@@ -227,8 +233,8 @@ async fn legacy_layout_and_restricted_optional_reset_metadata_keep_qualified_nat
         probe.statement_info = false;
         let mut reader = reader(statement(&[]));
         if legacy {
-            probe.version = "2024.2.0.0".into();
-            probe.compatibility = 110002;
+            probe.identity.version = "2024.2.0.0".into();
+            probe.identity.compatibility = 110002;
             let native_columns = columns()
                 .into_iter()
                 .filter_map(|column| {
@@ -300,7 +306,8 @@ async fn absent_reset_metadata_never_bypasses_either_native_member_or_process_gu
 }
 
 #[tokio::test]
-async fn typed_terminal_stops_cannot_trigger_optional_reset_fallback_or_followup_native_work() {
+async fn a_stopped_read_costs_only_its_own_answer_and_is_never_repeated() {
+    use culprit_model::{SourceOutcome, SourceState, coverage::same_source};
     use culprit_protocol::CollectionStop;
     for info_available in [false, true] {
         for at in 0..4 {
@@ -316,11 +323,33 @@ async fn typed_terminal_stops_cannot_trigger_optional_reset_fallback_or_followup
                 probe.statement_info = info_available;
                 let mut reader = reader(statement(&[]));
                 reader.replies[at] = Err(stop.error());
-                let result =
-                    read(&mut reader, &probe, 5, &mut Coverage::default(), crate::reads::fixture_owner().spec()).await;
-                assert!(result.is_none(), "{info_available}:{at}:{stop:?}");
-                assert_eq!(reader.calls.len(), at + 1, "{info_available}:{at}:{stop:?}");
-                assert_eq!(reader.replies.len(), 3 - at, "no retry or unplanned owner query");
+                let mut coverage = Coverage::default();
+                let result = read(&mut reader, &probe, 5, &mut coverage, crate::reads::fixture_owner().spec()).await;
+                let case = format!("{info_available}:{at}:{stop:?}");
+                let sources = coverage.outcomes();
+                let stopped = |source: culprit_model::Source| {
+                    let own = |outcome: &&SourceOutcome| same_source(&outcome.source, source.name);
+                    let outcome = sources.iter().find(own).expect(&case);
+                    !matches!(outcome.state, SourceState::Collected | SourceState::Empty)
+                };
+                // The first and the last read say since when the counters run. The two in between are the statements.
+                if at == 0 || at == 3 {
+                    let workload = result.expect(&case);
+                    assert_eq!(workload.queries.len(), 1, "{case}");
+                    assert!(workload.queries[0].native_identity.is_none(), "{case}");
+                    assert!(!workload.counter_set.unwrap().complete, "{case}");
+                    assert!(stopped(DocdbRead::CounterEpochs.source()), "{case}");
+                    let why = culprit_model::message!("provider.yugabyte.coverage.epochs_incomplete");
+                    let changed = culprit_model::message!("provider.yugabyte.coverage.contributors_changed");
+                    let notes = coverage.finish().2;
+                    assert!(notes.iter().any(|note| note.message.source() == Some(&why)), "{case}");
+                    assert!(!notes.iter().any(|note| note.message.source() == Some(&changed)), "{case}");
+                    assert!(reader.replies.is_empty(), "{case}");
+                } else {
+                    assert!(result.is_none(), "{case}");
+                    assert_eq!(reader.replies.len(), 3 - at, "no retry or unplanned owner query");
+                }
+                assert!(stopped(super::sources::WORKLOAD), "{case}");
             }
         }
     }
@@ -368,6 +397,7 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
                 )
                 .unwrap(),
                 total: "total_exec_time",
+                epoch: None,
             });
             let meta = crate::reads::native::metadata::Metadata {
                 node: NODE.into(),
@@ -381,7 +411,8 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
                 ),
                 probe,
             };
-            let sql = layout.query(&meta.probe, false, 6, 1024, crate::reads::fixture_owner().grammar()).unwrap();
+            let grammar = crate::reads::fixture_owner().grammar();
+            let sql = layout.query(&meta.probe, false, None, 6, 1024, grammar).unwrap();
             for metric in METRICS {
                 assert_eq!(sql.contains(&format!("s.{}::text", metric.column)), metric.enabled(instruments));
             }

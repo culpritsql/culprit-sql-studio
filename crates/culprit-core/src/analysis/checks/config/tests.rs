@@ -237,7 +237,11 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
         let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let supported = owners.contains(&engine.id());
         assert_eq!(registration.engines.contains(&engine.id()), supported);
-        let check = crate::native_spec(source.engine()).checks().configuration(source).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+        let supplied = culprit_check_kit::Contributions::default();
+        let scan = inputs.scan(&supplied).unwrap();
+        let context = super::CheckContext::new(source, &scan).unwrap();
+        let check = super::own::settings_check(&context).unwrap();
         assert_eq!(check.is_some(), supported);
         if let Some(check) = check {
             let declaration = check.declaration();
@@ -248,14 +252,6 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
             for owner in roster.engines() {
                 assert_eq!(declaration.applies(owner, &[]), engine.id() == owner.id());
             }
-        }
-        for other in owners.iter().filter(|id| **id != engine.id()) {
-            let evaluator = crate::native_spec(roster.require(other).unwrap());
-            assert!(
-                evaluator.checks().configuration(source).is_err(),
-                "{other:?} accepted settings for {:?}",
-                engine.id()
-            );
         }
     }
 }
@@ -282,8 +278,8 @@ fn rcsi_uses_the_admitted_read_not_a_same_scan_copy_with_different_lock_hints() 
     locked.workload.as_mut().unwrap().queries[0].text = "SELECT id FROM dbo.jobs WITH (UPDLOCK)".into();
 
     let roster = culprit_portable_roster::builtin_roster();
-    let source = crate::ResolvedSnapshot::resolve(&initial, &roster).unwrap();
-    let diagnosis = crate::native_spec(source.engine()).checks().configuration(source).unwrap().unwrap();
+    use culprit_check_kit::Check as _;
+    let diagnosis = culprit_mssql::config_check::MssqlConfigDiagnosis;
     let summary = |snapshot: &Snapshot| {
         let admitted = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(admitted).unwrap();
@@ -390,6 +386,11 @@ fn query_store_read_only_says_why() {
     set(&mut s, "query_store_options.readonly_reason", "131072");
     let f = found(&check_config(&s), "config:query-store").cloned().unwrap();
     assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("QUERY_CAPTURE_MODE = AUTO"));
+    // Its own setting. That can be on purpose, but nothing is recorded all the same.
+    set(&mut s, "query_store_options.readonly_reason", "0");
+    let f = found(&check_config(&s), "config:query-store").cloned().unwrap();
+    assert_eq!(f.severity, Severity::Low);
+    assert!(f.summary.contains("on purpose") && !f.summary.contains("reason code"), "{}", f.summary);
 }
 
 #[test]
@@ -498,7 +499,6 @@ fn buffer_pool_snapshot(hit: f64, reads: f64) -> Snapshot {
     set(&mut s, "innodb_buffer_pool_size", &(8u64 * 1024 * 1024 * 1024).to_string());
     s.pressure = Some(Pressure {
         base: culprit_model::resources::Pressure {
-            uptime_hours: Some(72.0),
             signals: vec![
                 Signal::new("buffer-pool-hit", "hit", hit, SignalUnit::Percent, SignalScope::SinceStartup),
                 Signal::new("buffer-pool-reads", "reads", reads, SignalUnit::PerSecond, SignalScope::SinceStartup),
@@ -507,6 +507,7 @@ fn buffer_pool_snapshot(hit: f64, reads: f64) -> Snapshot {
         },
         ..Default::default()
     });
+    crate::dated_counters::counted_for(&mut s, 72.0);
     s
 }
 
@@ -680,51 +681,54 @@ fn mysql_restart_settings_on_a_managed_server() {
 }
 
 #[test]
-fn sqlite_foreign_keys_off_when_declared_and_recorded() {
-    let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/sqlite-demo.json")).unwrap();
-    let check = |draft: &Snapshot| {
-        use culprit_check_kit::Check as _;
-        let owner = crate::analysis::checks::signals::test_access(draft).resolved();
-        let snapshot = crate::Snapshot::try_from(draft.clone()).unwrap();
-        let contributions = culprit_check_kit::Contributions::default();
-        let scan = culprit_check_kit::Scan::open(
-            snapshot.base(),
-            owner,
-            &contributions,
-            crate::engines::builtin_analysis_policies(),
-        )
-        .unwrap();
-        culprit_sqlite_knowledge::checks::ConfigDiagnosis
-            .run(&scan)
-            .unwrap()
-            .listed
-            .into_iter()
-            .map(Finding::from)
-            .collect::<Vec<_>>()
+fn sqlite_rows_that_break_a_foreign_key_are_named_and_a_shared_copy_hides_their_ids() {
+    use culprit_protocol::own_scan::ScanFacts;
+    use culprit_sqlite_knowledge::{
+        evidence::SqliteFact,
+        foreign_keys::{BrokenForeignKey, BrokenForeignKeys},
     };
-    assert!(!s.foreign_keys.is_empty());
-    assert!(found(&check(&s), "config:sqlite-foreign-keys").is_none());
-    set(&mut s, "foreign_keys", "0");
-    let out = check(&s);
-    let f = found(&out, "config:sqlite-foreign-keys").expect("foreign_keys off");
-    assert!(f.title.contains("PRAGMA foreign_keys is OFF"), "{}", f.title);
-    assert!(granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("PRAGMA foreign_keys = ON;"));
-    set(&mut s, "foreign_keys", "1");
-    assert!(found(&check(&s), "config:sqlite-foreign-keys").is_none());
+    let mut s = fixture("sqlite-demo.json");
+    assert!(found(&check_config(&s), "config:sqlite-foreign-keys").is_none(), "declared keys alone are no problem");
+    let key = BrokenForeignKey {
+        table: "orders".into(),
+        columns: vec!["customer_id".into()],
+        parent: "customers".into(),
+        rows: 2,
+        more: false,
+        row_ids: vec!["4711".into(), "4712".into()],
+    };
+    let broken = BrokenForeignKeys { keys: vec![key] };
+    s.set_own_fact(SqliteFact::BrokenForeignKeys(Box::new(broken)).into()).unwrap();
+    let finding = found(&check_config(&s), "config:sqlite-foreign-keys").unwrap().clone();
+    assert_eq!(finding.severity, Severity::Medium);
+    assert!(serde_json::to_string(&finding).unwrap().contains("4711, 4712"), "{finding:?}");
+    let sql = granted_fix(&s, finding.fix.as_ref().unwrap()).unwrap();
+    assert!(sql.contains("PRAGMA foreign_key_check"), "{sql}");
+
+    let shared = crate::test_support::shared(&s);
+    let text = serde_json::to_string(&shared).unwrap();
+    assert!(!text.contains("4711") && text.contains("customer_id"), "a row ID can be a key's value");
+    let keys = &ScanFacts::<SqliteFact>::facts(&shared).find_map(SqliteFact::broken_foreign_keys).unwrap().keys;
+    assert_eq!((keys[0].rows, keys[0].table.as_str()), (2, "orders"));
 }
 
 #[test]
 fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
     let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
-    pg.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
-    pg.pressure.as_mut().unwrap().signals.push(culprit_model::resources::Signal::new(
+    let filled = culprit_model::resources::Signal::new(
         "wal-buffers-full",
         "WAL buffer full writes",
         30_000.0,
         culprit_model::resources::SignalUnit::Count,
         culprit_model::waits::SignalScope::SinceStartup,
-    ));
+    );
     set(&mut pg, "wal_buffers", "16MB");
+    // PostgreSQL doesn't say how long it runs. The counter has a time of its own, and without it nobody knows the rate.
+    for (counted, is_found) in [(None, false), (Some(24.0), true), (Some(48.0), false)] {
+        pg.pressure.get_or_insert_with(Default::default).signals = vec![filled.clone().counted_for(counted)];
+        assert_eq!(found(&check_config(&pg), "config:wal_buffers").is_some(), is_found, "{counted:?}");
+    }
+    pg.pressure.as_mut().unwrap().signals = vec![filled.counted_for(Some(24.0))];
     let out = check_config(&pg);
     let f = found(&out, "config:wal_buffers").expect("wal_buffers finding");
     assert!(f.title.contains("WAL buffers filled 30K times"), "{}", f.title);
@@ -733,14 +737,14 @@ fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
     assert!(found(&check_config(&pg), "config:wal_buffers").is_none());
 
     let mut my = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
-    my.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
-    my.pressure.as_mut().unwrap().signals.push(culprit_model::resources::Signal::new(
+    my.pressure.get_or_insert_with(Default::default).signals.push(culprit_model::resources::Signal::new(
         "buffer-pool-wait-free",
         "Buffer pool free-page waits",
         500.0,
         culprit_model::resources::SignalUnit::Count,
         culprit_model::waits::SignalScope::SinceStartup,
     ));
+    crate::dated_counters::counted_for(&mut my, 24.0);
     let out = check_config(&my);
     let f = found(&out, "config:innodb_buffer_pool_wait_free").expect("innodb_buffer_pool_wait_free finding");
     assert!(f.title.contains("Queries waited 500 times for a clean buffer-pool page"), "{}", f.title);
@@ -754,21 +758,24 @@ fn postgres_config_uses_the_same_settings_role_not_probe_replica_or_session_perm
         set(&mut snapshot, culprit_model::catalog::REPLICA_SETTING, if writable { "standby" } else { "primary" });
         snapshot.server.read_only_session = writable;
         record_settings_acquisition(&mut snapshot, writable);
-        let original = serde_json::to_vec(&crate::facts::postgres::settings_read(&snapshot)).unwrap();
+        let original = serde_json::to_vec(&culprit_postgres_knowledge::facts::scan::settings(&snapshot)).unwrap();
         let findings = check_config(&snapshot);
         assert_eq!(found(&findings, "config:autovacuum").is_some(), writable);
         assert_eq!(snapshot.setting("autovacuum").unwrap().value, "off");
         let saved = serde_json::to_vec(&snapshot).unwrap();
         let restored: Snapshot = serde_json::from_slice(&saved).unwrap();
         assert_eq!(found(&check_config(&restored), "config:autovacuum").is_some(), writable);
-        assert_eq!(serde_json::to_vec(&crate::facts::postgres::settings_read(&restored)).unwrap(), original);
+        assert_eq!(
+            serde_json::to_vec(&culprit_postgres_knowledge::facts::scan::settings(&restored)).unwrap(),
+            original
+        );
     }
 }
 
 #[test]
 fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintenance_advice() {
     use culprit_postgres_knowledge::settings::cohort::{
-        PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit,
+        PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsRead,
     };
     let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut snapshot, "autovacuum", "off");
@@ -781,27 +788,23 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
     assert!(found(&check_config(&snapshot), "config:autovacuum").is_none());
     set_observed_postgres_setting(&mut snapshot, "autovacuum", "off");
     let PostgresSettingsAcquisition::Completed { context } =
-        &crate::facts::postgres::settings_read(&snapshot).unwrap().acquisition
+        &culprit_postgres_knowledge::facts::scan::settings(&snapshot).unwrap().acquisition
     else {
         panic!()
     };
     let before = context.clone();
     let mut after = context.clone();
     after.database_writable = Some(false);
-    crate::facts::postgres::settings_read_mut(&mut snapshot).unwrap().acquisition =
+    culprit_postgres_knowledge::facts::scan::settings_mut(&mut snapshot).unwrap().acquisition =
         PostgresSettingsAcquisition::Unqualified {
             before: Some(before),
             after: Some(after),
             reason: PostgresSettingsAcquisitionGap::SourceChanged,
         };
     assert!(found(&check_config(&snapshot), "config:autovacuum").is_none());
-    assert!(
-        snapshot
-            .postgres_configuration()
-            .unwrap()
-            .limitations
-            .contains(&PostgresSettingsAdviceLimit::UnqualifiedAcquisition)
-    );
+    let read = culprit_postgres_knowledge::facts::scan::settings(&snapshot);
+    let advice = PostgresSettingsRead::advice(read, snapshot.identity.as_ref());
+    assert!(advice.limitations.contains(&PostgresSettingsAdviceLimit::UnqualifiedAcquisition));
     assert!(matches!(
         {
             let snapshot: &crate::SnapshotDraft = &snapshot;
@@ -822,7 +825,7 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
 }
 
 fn set_observed_postgres_setting(snapshot: &mut Snapshot, name: &str, value: &str) {
-    let read = crate::facts::postgres::settings_read_mut(snapshot).expect("recorded native settings");
+    let read = culprit_postgres_knowledge::facts::scan::settings_mut(snapshot).expect("recorded native settings");
     let setting = read.observations.iter_mut().find(|setting| setting.name == name).expect("recorded setting");
     setting.value_in_use = Some(value.into());
 }

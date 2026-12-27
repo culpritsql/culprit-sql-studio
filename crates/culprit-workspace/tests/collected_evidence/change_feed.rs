@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::change_feed::ChangeFeedCase;
 use crate::capture_fixtures::change_feed::change_feed_evidence;
+use crate::capture_fixtures::own_reports;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::CaptureIdentity;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -15,19 +16,20 @@ async fn original_change_feed_progress_errors_gaps_and_native_unknowns_replay_wi
         let capture =
             fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
         assert_operational_capture(&capture, &source, &rows);
-        let a = culprit_workspace::collected_resources::change_feed(&capture).unwrap();
+        let a = own_reports::change_feed::replayed(&capture);
+        let report = own_reports::change_feed::only(&a.report);
         assert_eq!(a.context.source, source);
-        assert_eq!(a.report.context.as_ref().unwrap().target, source.target);
-        assert_eq!(a.report.context.as_ref().unwrap().partition, source.partition);
+        assert_eq!(report.context.as_ref().unwrap().target, source.target);
+        assert_eq!(report.context.as_ref().unwrap().partition, source.partition);
         assert_eq!(a.context.records.len(), rows.len());
-        assert_eq!(a.report.sources, source.observation.snapshot().unwrap().sources);
+        assert_eq!(report.sources, source.observation.snapshot().unwrap().sources);
         if case == ChangeFeedCase::Empty {
-            assert!(a.report.entries.is_empty());
-            assert!(a.report.limitations.contains(&culprit_model::t!("view.change_feed.limit.delivery")));
+            assert!(report.entries.is_empty());
+            assert!(report.limitations.contains(&culprit_model::t!("view.change_feed.limit.delivery")));
         }
         if case == ChangeFeedCase::UnknownTask {
             assert!(
-                a.report
+                report
                     .entries
                     .iter()
                     .filter(|e| e.kind == culprit_model::sections::change_capture::ChangeCaptureEntryKind::Error)
@@ -46,10 +48,11 @@ async fn missing_change_feed_body_retains_original_native_population_and_withdra
     let capture =
         fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
-    let a = culprit_workspace::collected_resources::change_feed(&capture).unwrap();
-    assert_eq!(a.report.source_state, culprit_model::coverage::SourceState::Partial);
-    assert_eq!(a.report.sources[2].records, 2);
-    assert!(!a.report.read_complete);
+    let a = own_reports::change_feed::replayed(&capture);
+    let report = own_reports::change_feed::only(&a.report);
+    assert_eq!(report.source_state, culprit_model::coverage::SourceState::Partial);
+    assert_eq!(report.sources[2].records, 2);
+    assert!(!report.read_complete);
 }
 #[tokio::test]
 async fn change_feed_cannot_borrow_cdc_dataset_coherent_foreign_engine_or_changed_source_bounds() {

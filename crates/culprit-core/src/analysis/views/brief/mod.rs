@@ -16,7 +16,7 @@ pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> culprit
     let plans = CheckEngines::Admitted(snapshot.roster()).plans();
     let s = &report.wire().snapshot;
     let wait_source =
-        crate::native_spec(owner).waits().history.wait_source(s.workload.as_ref().and_then(Workload::kind));
+        crate::own_policies(&owner.id()).waits.history.wait_source(s.workload.as_ref().and_then(Workload::kind));
     let (owner_rules, all_rules) = snapshot.policies().brief_rules_with_owner(owner);
     let input = BriefInput {
         connection: &s.connection,
@@ -46,6 +46,7 @@ pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> culprit
             culprit_checks::heavy_query::idle_time(wait_source, q, profile.statement_metrics().reads)
                 .map(|idle| idle.kind())
         },
+        case: finding.facts.case.as_deref(),
     };
     // The local brief is a private view. An enclosing publication may impose a stricter disclosure.
     let disclosure =

@@ -15,7 +15,7 @@ use culprit_model::{
     Fix, Profile, Result, ServerInfo, SettingChange, Severity, SnapshotBase, Unit, WorkloadKind, catalog_key,
     finding::{Category, Confidence, FindingCause},
     format,
-    resources::signal_id,
+    resources::{Pressure, signal_id},
     t,
     time::RATE_MIN_HOURS,
 };
@@ -131,8 +131,9 @@ fn buffer_pool(base: &SnapshotBase) -> Option<Case> {
         return None;
     }
     let pressure = base.fields().pressure.as_ref()?;
-    pressure.uptime_hours.filter(|hours| hours.is_finite() && *hours >= RATE_MIN_HOURS)?;
-    let hit = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::BUFFER_POOL_HIT)).map(|s| s.value)?;
+    let hits = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::BUFFER_POOL_HIT))?;
+    hits.hours_at_most(base.fields().taken_at.as_str()).filter(|hours| *hours >= RATE_MIN_HOURS)?;
+    let hit = hits.value;
     if hit >= 99.0 {
         return None;
     }
@@ -161,10 +162,11 @@ fn health(base: &SnapshotBase) -> Vec<Case> {
         out.push(Case::DigestLength { truncated });
     }
     if let Some(pressure) = &base.fields().pressure
-        && let Some(waits) =
-            pressure.signal(&culprit_model::MetricKey::from_static("buffer-pool-wait-free")).map(|signal| signal.value)
-        && let Some(rate) = counter_rate_per_day(pressure.uptime_hours, waits).filter(|r| *r >= 240.0)
+        && let Some(signal) = pressure.signal(&culprit_model::MetricKey::from_static("buffer-pool-wait-free"))
+        && let Some(rate) = counter_rate_per_day(signal.hours_at_most(base.fields().taken_at.as_str()), signal.value)
+        && rate >= 240.0
     {
+        let waits = signal.value;
         let severity = if rate >= 2_400.0 || waits >= 1_000.0 { Severity::Medium } else { Severity::Low };
         out.push(Case::BufferPoolWaitFree { waits, severity });
     }
@@ -526,7 +528,7 @@ impl Diagnosis for ConfigDiagnosis {
         let clock = CounterClock::observed(
             &fields.server,
             fields.workload.as_ref(),
-            fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+            fields.pressure.as_ref().and_then(Pressure::counted_from),
             fields.taken_at.as_str(),
             profile,
         );

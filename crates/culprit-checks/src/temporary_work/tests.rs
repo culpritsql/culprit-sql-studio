@@ -1,6 +1,6 @@
 use super::*;
 use culprit_check_kit::test_support::{ScanFixture, findings};
-use culprit_model::{Counter, finding::Finding, workload::QueryStat};
+use culprit_model::{Counter, finding::Finding, resources::SignalUnit, workload::QueryStat};
 
 fn tables(created: u64, disk: Option<u64>, passes: Option<u64>) -> StatementTemporaryWork {
     StatementTemporaryWork::TableCreation {
@@ -24,6 +24,25 @@ fn only_work_that_reached_disk_is_reported() {
     assert!(!told(tables(9, None, None)));
     assert!(told(tables(9, Some(1), Some(0))));
     assert!(told(tables(9, None, Some(1))));
+}
+
+/// What the whole database wrote stands beside the statement, where the server counts it and there is something.
+#[test]
+fn the_temporary_files_of_the_whole_database_stand_beside_the_statement() {
+    let caveats = |bytes: Option<f64>| {
+        let mut scan =
+            ScanFixture::healthy().query("report", "SELECT id FROM app.orders ORDER BY placed_at", |query| {
+                query.temporary_work = Some(tables(9, Some(1), None));
+            });
+        if let Some(bytes) = bytes {
+            scan = scan.signal(signal_id::TEMP_BYTES, bytes, SignalUnit::Bytes);
+        }
+        findings(&scan.admit(), &TemporaryWorkDiagnosis).remove(0).caveats
+    };
+    assert_eq!(caveats(Some(0.0)), caveats(None));
+    let with = caveats(Some(3.0 * 1024.0 * 1024.0 * 1024.0));
+    assert_eq!(with.len(), caveats(None).len() + 1);
+    assert!(with.last().unwrap().ends_with(", by the whole database: 3.0 GB."), "{with:?}");
 }
 
 /// A statement that no longer runs is history.

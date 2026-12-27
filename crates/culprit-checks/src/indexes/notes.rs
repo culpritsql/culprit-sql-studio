@@ -4,9 +4,8 @@
 
 use super::catalog::{CatalogReview, IndexFinding, too_new};
 use culprit_check_kit::counter_period::CounterPeriod;
-use culprit_model::catalog::ForeignKey;
+use culprit_model::catalog::{ForeignKey, IndexUsageScope};
 use culprit_model::finding::{ForeignKeyIndex, IndexNote};
-use culprit_model::i18n::{self, Arg, CatalogKey};
 use culprit_model::{FindingId, IndexState, Severity, format, t};
 use std::collections::HashMap;
 
@@ -16,7 +15,6 @@ use std::collections::HashMap;
 pub fn index_notes(
     catalog: &CatalogReview<'_>,
     since: &str,
-    required_foreign_key_note: Option<CatalogKey<'static>>,
     findings: &[impl crate::refine::RefinableFinding],
 ) -> Vec<IndexNote> {
     let links = super::catalog::finding_links(findings);
@@ -42,19 +40,12 @@ pub fn index_notes(
                 finding,
             });
         };
-        if row.index.is_disabled {
-            note(disabled(row.index.state, row.index.maintained), IndexFinding::Invalid.link(&links, row.index));
+        if row.index.is_disabled || row.index.is_unfinished() {
+            note(out_of_use(row.index.state, row.index.maintained), IndexFinding::Invalid.link(&links, row.index));
         } else if row.index.reads == Some(0.0)
             && !row.index.is_primary_key
             && row.index.partition_of.is_none()
-            && let Some(text) = unread(
-                catalog,
-                position,
-                since,
-                required_foreign_key_note,
-                unused[position],
-                covered[position].is_some(),
-            )
+            && let Some(text) = unread(catalog, position, since, unused[position], covered[position].is_some())
         {
             let finding = if unused[position] { IndexFinding::Unused.link(&links, row.index) } else { None };
             note(text, finding);
@@ -71,11 +62,14 @@ pub fn index_notes(
     out
 }
 
-/// What a disabled index is to the optimizer and to writes.
-fn disabled(state: Option<IndexState>, maintained: Option<bool>) -> String {
+/// What an index that no query can use is to the optimizer and to writes.
+fn out_of_use(state: Option<IndexState>, maintained: Option<bool>) -> String {
     match state {
         Some(IndexState::Invisible) => t!("view.index_notes.invisible"),
         Some(IndexState::Ignored) => t!("view.index_notes.ignored"),
+        Some(IndexState::Building) => t!("view.index_notes.building"),
+        Some(IndexState::MaybeBuilding) => t!("view.index_notes.maybe_building"),
+        Some(IndexState::Incomplete) => t!("view.index_notes.incomplete"),
         Some(IndexState::Invalid) => match maintained {
             None => t!("view.index_notes.invalid"),
             Some(true) => t!("view.index_notes.invalid_maintained"),
@@ -89,14 +83,7 @@ fn disabled(state: Option<IndexState>, maintained: Option<bool>) -> String {
 /// also backs, as that finding's caveat does); otherwise why not: it serves a foreign key or uniqueness, it may be new,
 /// the counters haven't run a week, it holds the rows, it costs too little or its size is unknown. Nothing when a
 /// wider index covers it, or when it replaces another: the note at the one to drop says what to do.
-fn unread(
-    catalog: &CatalogReview<'_>,
-    position: usize,
-    since: &str,
-    required_foreign_key_note: Option<CatalogKey<'static>>,
-    unused: bool,
-    covered: bool,
-) -> Option<String> {
+fn unread(catalog: &CatalogReview<'_>, position: usize, since: &str, unused: bool, covered: bool) -> Option<String> {
     if catalog.usage.scope.is_none() {
         return Some(t!("view.index_notes.incomplete_read_members"));
     }
@@ -117,17 +104,16 @@ fn unread(
         });
     }
     if let Some(fk) = backing {
-        return Some(match required_foreign_key_note {
-            Some(note_key) => {
-                i18n::t(note_key, &[("since", Arg::Text(since.to_owned())), ("key", Arg::Text(fk.name.clone()))])
-            }
-            None => t!(
+        return Some(if catalog.foreign_keys_need_an_index() {
+            t!("view.index_notes.foreign_key_required", since = since, key = &fk.name)
+        } else {
+            t!(
                 "view.index_notes.foreign_key_scan",
                 since = since,
                 key = &fk.name,
                 parent = &fk.ref_table,
                 table = row.index.table.as_str()
-            ),
+            )
         });
     }
     if row.index.is_unique {
@@ -139,10 +125,10 @@ fn unread(
     if covered || catalog.usage.unread(row.index, catalog.taken_at) {
         return None;
     }
-    // The date of all counters says nothing about the age of one index.
+    // The date of all counters says nothing about the age of one index. Nodes that count for themselves have no such date.
     let all_restarted = own.is_none()
         && row.index.created_at_latest == row.index.counters_since
-        && !catalog.profile.per_node_index_usage_resets();
+        && catalog.usage.scope != Some(IndexUsageScope::ObservedMembers);
     Some(if too_new(row.index, catalog.taken_at) && !all_restarted {
         match row.index.created_at_latest.as_deref().map(|c| format::friendly_date(c, catalog.taken_at)) {
             Some(date) => t!("view.index_notes.new_since", date = date),

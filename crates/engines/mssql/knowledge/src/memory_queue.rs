@@ -28,6 +28,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = kit::declaration(
         MssqlCheck::MemoryQueue,
         Category::Configuration,
+        crate::who::MEMORY,
         &[Requirement::CurrentDatabaseQueue(signal_id::MEMORY_GRANTS_PENDING)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.memory_queue.info.title"),
@@ -65,7 +66,7 @@ impl Diagnosis for MemoryQueueDiagnosis {
         let wrap = |basis| MemoryQueue {
             database: &scan.server().database,
             workload,
-            hours: fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+            hours: grant_waits(scan).map(|(_, hours)| hours),
             engine_label,
             basis,
         };
@@ -128,8 +129,17 @@ struct AggregateQueue {
     confidence: Confidence,
 }
 
+/// Memory grants alone (RESOURCE_SEMAPHORE), from the wait totals since the server started, and the hours of these. The
+/// Memory category also holds allocation waits (CMEMTHREAD, MEMORY_ALLOCATION_EXT), which no grant change helps.
+fn grant_waits(scan: &Scan<'_>) -> Option<(f64, f64)> {
+    let fields = scan.base().fields();
+    let (pressure, taken_at) = (fields.pressure.as_ref()?, fields.taken_at.as_str());
+    crate::resources::scan_pressure::signals::dated_wait(scan.server(), pressure, signal_id::GRANT_WAIT_MS, taken_at)
+}
+
 fn aggregate_queues(scan: &Scan<'_>) -> Vec<AggregateQueue> {
-    let window = DatabaseWaitWindow::for_scan(scan);
+    let granted = grant_waits(scan);
+    let window = DatabaseWaitWindow::for_scan(scan, granted.map(|(_, hours)| hours));
     let windowed = matches!(window, DatabaseWaitWindow::Workload(_));
     let fields = scan.base().fields();
     let total =
@@ -143,17 +153,10 @@ fn aggregate_queues(scan: &Scan<'_>) -> Vec<AggregateQueue> {
     let share = total.filter(|total| *total > 0.0).map(|total| memory / total);
     // A share needs an amount behind it: 6% of a few seconds of waiting over hours is nobody queueing.
     let pressure = fields.pressure.as_ref();
-    let uptime = pressure.and_then(|pressure| pressure.uptime_hours);
     let memory_per_hour = window.hours().map(|h| memory / h);
     let history = share.is_some_and(|share| share >= 0.05) && memory_per_hour.is_some_and(|m| m >= MINUTE_MS);
-    // Memory grants alone (RESOURCE_SEMAPHORE), from the wait totals since the server started. The Memory category
-    // also holds allocation waits (CMEMTHREAD, MEMORY_ALLOCATION_EXT), which no grant change helps.
-    let grant_ms = pressure
-        .and_then(|readings| {
-            crate::resources::scan_pressure::signals::startup_wait_ms(scan.server(), readings, signal_id::GRANT_WAIT_MS)
-        })
-        .unwrap_or(0.0);
-    let grants_per_hour = uptime.filter(|hours| *hours >= culprit_model::time::RATE_MIN_HOURS).map(|h| grant_ms / h);
+    let grant_ms = granted.map_or(0.0, |(waited, _)| waited);
+    let grants_per_hour = granted.map(|(waited, hours)| waited / hours);
     let instance = !scan.server().on(Platform::AzureSqlDatabase);
     let grants = !instance && grants_per_hour.is_some_and(|g| g >= MINUTE_MS);
     let pending = pressure

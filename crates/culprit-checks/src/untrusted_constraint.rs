@@ -34,6 +34,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::UntrustedConstraint,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Source(culprit_model::coverage::sources::CONSTRAINTS)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.untrusted_constraint.info.title"),

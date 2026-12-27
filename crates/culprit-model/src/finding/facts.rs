@@ -33,7 +33,24 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub deadlock_group: Option<crate::plan::deadlock::DeadlockGroup>,
+    /// The incidents that tell one by one of what the finding says came back, the newest first. Only the newest ones have
+    /// room.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::Digest>>", optional)]
+    pub incidents: Vec<crate::Digest>,
     pub lock_wait: Option<FindingLockWait>,
+    /// The whole statement that the finding is about, as its source recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recorded_statement: Option<Box<FindingStatement>>,
+    /// The hour that the finding is about, if only samples say how long the statement was active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sampled_hour: Option<Box<crate::workload::sampled::SampledHour>>,
+    /// Set only when the finding is an early warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outlook: Option<crate::outlook::Outlook>,
     pub plan_change: Option<FindingPlanChange>,
     /// Alternate wording from the same diagnosis, used only while composing findings.
     #[serde(skip)]
@@ -47,6 +64,15 @@ pub struct FindingFacts {
     pub bloat: Option<FindingBloat>,
     pub log_write: Option<FindingLogWrite>,
     pub large_rows: Option<FindingLargeRows>,
+    /// What the numbers say about the one query of the finding. `None` if they say something else than how much it did, such
+    /// as the shape of its plan. Used only while the finding gets its case.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub query_part: Option<QueryPart>,
+    /// The share of all recorded run time that this query had, if the finding is about its run time. It has the same use.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub query_share: Option<Box<crate::workload::share::RecordedShare>>,
     /// Private source identity used only to issue the original allocation receipt during synthesis.
     #[serde(skip)]
     #[ts(skip)]
@@ -124,6 +150,35 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rule_id: Option<String>,
+    /// The row of the engine's own read that the check judged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub original_row: Option<Box<OriginalRow>>,
+}
+
+/// The one row of an engine's own read that a finding is about. What the row has beyond the finding, such as the whole
+/// text of its statement, is only there, so a reader looks the row up by this.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct OriginalRow {
+    pub engine: crate::EngineId,
+    pub source: crate::SourceId,
+    /// The read that has the row.
+    pub capture: crate::CaptureIdentity,
+    /// The columns that tell the row from the others of its read, as the server gave them.
+    pub named_by: std::collections::BTreeMap<String, crate::NativeValue>,
+    /// How the engine's own section of the report names the read and the row.
+    pub snapshot_key: String,
+    pub observation_key: String,
+}
+
+impl OriginalRow {
+    /// What names the row stays, so that a shared copy of the finding opens the row in the shared copy of the scan. The
+    /// text of the statement is only in that row.
+    pub fn hide_secrets(&mut self) {
+        let Self { engine: _, source: _, capture, named_by: _, snapshot_key: _, observation_key: _ } = self;
+        capture.hide_secrets();
+    }
 }
 
 /// The recipe behind each text of a finding: the catalog message and its typed arguments. Sharing hides private
@@ -352,6 +407,9 @@ pub trait RecordedFindingMessages {
     fn finding_rule_id(&self) -> Option<&str> {
         None
     }
+
+    /// Why the finding is an early warning, if it's one.
+    fn finding_outlook(&self) -> Option<&crate::outlook::Outlook>;
 }
 
 impl<Facts: RecordedFindingMessages> super::Finding<Facts> {
@@ -386,6 +444,10 @@ impl RecordedFindingMessages for FindingFacts {
 
     fn finding_rule_id(&self) -> Option<&str> {
         self.rule_id.as_deref()
+    }
+
+    fn finding_outlook(&self) -> Option<&crate::outlook::Outlook> {
+        self.outlook.as_ref()
     }
 }
 
@@ -458,6 +520,36 @@ pub enum FindingRole {
     HeapTable,
     OverIndexed,
     LockEscalations,
+}
+
+impl FindingRole {
+    /// Whether the finding compares a query with how it ran before, or with other runs of it.
+    pub fn compares_runs(self) -> bool {
+        match self {
+            Self::Regression | Self::PlanRegression | Self::UnstableQuery => true,
+            Self::HeavyQuery
+            | Self::ChattyQuery
+            | Self::ParameterSensitive
+            | Self::LockTime
+            | Self::FilteredScan
+            | Self::MissingIndex
+            | Self::UnindexedForeignKey
+            | Self::MissingHistogram
+            | Self::StaleStats
+            | Self::TuningAdvice
+            | Self::PlanInsights
+            | Self::CompilePressure
+            | Self::HeldCleanup
+            | Self::ReplicaLag
+            | Self::TableBloat
+            | Self::LogVolume
+            | Self::TierLimit
+            | Self::ScanHeavy
+            | Self::HeapTable
+            | Self::OverIndexed
+            | Self::LockEscalations => false,
+        }
+    }
 }
 
 /// Typed action class of a finding's `fix.sql`.
@@ -543,6 +635,16 @@ pub enum FindingRuntimeVariation {
     RuntimeTail,
 }
 
+/// What the numbers of a finding say about its one query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum QueryPart {
+    /// Its source measured that it did the work that the finding is about.
+    DidTheWork { basis: crate::workload::family::FamilyBasis },
+    /// It failed, or it waited for something that others had. Nothing says that the query is the reason.
+    HadTheTrouble,
+}
+
 /// Evidence used to relate findings, independent of a check's public naming convention.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -618,6 +720,23 @@ pub enum NothingToCheck {
     UntilItReturns,
     /// The table is too small for the change to matter yet.
     WhileSmall,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct FindingStatement {
+    /// All queries that are this statement, with their plans and what each of them did.
+    pub statement: crate::workload::family::StatementFamily,
+    /// Every kind of work of which it did most, the largest share first.
+    pub shares: Vec<crate::workload::share::RecordedShare>,
+    /// The same over the hours of the last day that were read as a whole. Also a kind of work of which it did most only in
+    /// all of them together, if it had a large part of it in this hour too. The largest share is the first.
+    pub over_day: Vec<crate::workload::share::RecordedShare>,
+    /// `None` also when nobody compared the hours.
+    pub call_pattern: Option<crate::workload::share::CallPattern>,
+    /// So many plans of the listed queries aren't in their lists, because a saved finding has no room for them.
+    pub omitted_plans: u32,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]

@@ -1,5 +1,5 @@
 //! One inventory of definition payloads and their locations in the native export contract.
-use culprit_protocol::{DefinitionContentKind, DefinitionReference};
+use culprit_protocol::{DefinitionContentKind, DefinitionReference, StatementPayload};
 
 use super::{ObjectDefinitionFact, TelemetryRecord, TuningFact};
 use culprit_model::plan::DefinitionPayload;
@@ -43,7 +43,8 @@ impl TelemetryRecord {
                 Some(plan_reference(culprit_protocol::query_definitions::PlanDefinition::PAYLOAD_POINTER, &row.plan))
             }
             Self::Activity(row) => {
-                Some(sql_reference(culprit_protocol::activity::ACTIVITY_STATEMENT_POINTER, &row.statement))
+                let (field, text) = row.recorded_text();
+                Some(sql_reference(format!("{}/{field}", culprit_protocol::activity::ACTIVITY_RECORD_POINTER), text))
             }
             Self::Operational(row) => return row.body.definition_fields().into_iter(),
             Self::Tuning(row) => return row.fact.definition_fields().into_iter(),

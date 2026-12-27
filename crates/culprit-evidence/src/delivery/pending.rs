@@ -1,6 +1,10 @@
 //! What the archive still owes: ranges that the warehouse doesn't have, and captures without their first diagnosis.
 //! Historical native commits remain retained after analytical publication.
-use super::{contract::valid_digest, recovery::RecoveryOrder};
+use super::{
+    contract::{Contract, valid_digest},
+    evidence::range_id_for,
+    recovery::RecoveryOrder,
+};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -11,20 +15,16 @@ use std::ops::Bound::{Excluded, Included};
 
 /// New captures wait at this many rows. An outage of the warehouse makes one, and so does each range that was set aside.
 pub const MAX_UNPUBLISHED_ROWS: usize = 20_000;
-const MAX_UNDIAGNOSED: usize = 20_000;
+/// So many captures may wait for their first diagnosis.
+pub const MAX_UNDIAGNOSED: usize = 20_000;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingRanges {
     /// The first and the last commit of each row without a gap. `commits/…` says which range a commit was.
     unpublished: BTreeMap<u64, u64>,
-    undiagnosed: BTreeMap<u64, Undiagnosed>,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Undiagnosed {
-    range_id: String,
-    input: DiagnosticCaptureRef,
+    /// The range of each capture that waits for its first diagnosis, by its commit. The range names the capture.
+    undiagnosed: BTreeMap<u64, String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,9 +53,10 @@ impl PendingRanges {
             is_row
         });
         let mut ids = BTreeSet::new();
-        let undiagnosed = self.undiagnosed.iter().all(|(order, entry)| {
-            *order != 0 && valid_digest(&entry.range_id) && ids.insert(&entry.range_id) && entry.input.is_valid()
-        });
+        let undiagnosed = self
+            .undiagnosed
+            .iter()
+            .all(|(order, range_id)| *order != 0 && valid_digest(range_id) && ids.insert(range_id));
         if !rows || !undiagnosed || self.undiagnosed.len() > MAX_UNDIAGNOSED {
             return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.pending_ranges.entries"));
         }
@@ -68,12 +69,13 @@ impl PendingRanges {
     pub fn unpublished(&self) -> u64 {
         self.unpublished.iter().map(|(first, last)| last - first + 1).sum()
     }
-    pub fn diagnostic_input_pending(&self, input: &DiagnosticCaptureRef) -> Result<bool> {
+    pub fn diagnostic_input_pending(&self, contract: &Contract, input: &DiagnosticCaptureRef) -> Result<bool> {
         self.validate()?;
         if !input.is_valid() {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        Ok(self.undiagnosed.values().any(|entry| &entry.input == input))
+        let input = range_id_for(contract, &input.capture)?;
+        Ok(self.undiagnosed.values().any(|range_id| *range_id == input))
     }
     pub fn latest_order(&self) -> u64 {
         let unpublished = self.unpublished.last_key_value().map_or(0, |(_, last)| *last);
@@ -118,15 +120,11 @@ impl PendingRanges {
             if self.undiagnosed.len() >= MAX_UNDIAGNOSED {
                 return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
-            let input = DiagnosticCaptureRef {
-                capture: manifest.capture.clone(),
-                manifest_sha256: manifest.capture_manifest_sha256.clone(),
-                source_scope_id: D::captured_range(&manifest.source)?.scope_id,
-            };
-            self.undiagnosed.insert(order, Undiagnosed { range_id: manifest.range_id.clone(), input });
+            self.undiagnosed.insert(order, manifest.range_id.clone());
         }
         if let Some(parent) = completed_parent {
-            self.undiagnosed.retain(|_, entry| &entry.input != parent);
+            let parent = range_id_for(&manifest.contract, &parent.capture)?;
+            self.undiagnosed.retain(|_, range_id| *range_id != parent);
         }
         self.validate()
     }
@@ -163,7 +161,7 @@ impl PendingRanges {
         let (order, phase) = (RecoveryOrder::OldestFirst, PendingPhase::Diagnostics);
         let cursor = self.cursor(cursor, limit, store_id, committed_order, order, phase)?;
         let waiting = self.undiagnosed.range((Excluded(cursor.after), Included(cursor.upper))).map(|(order, _)| *order);
-        cut(cursor, limit, waiting, |order| self.undiagnosed[&order].range_id.clone())
+        cut(cursor, limit, waiting, |order| self.undiagnosed[&order].clone())
     }
     fn cursor(
         &self,
@@ -227,6 +225,15 @@ mod tests {
     }
     fn page(pending: &PendingRanges, cursor: Option<&str>, order: RecoveryOrder) -> (Vec<u64>, Option<String>) {
         pending.page(cursor, 1, &digest(b"store"), 9, order).unwrap()
+    }
+
+    #[test]
+    fn a_waiting_capture_needs_one_positive_order_and_a_unique_range_digest() {
+        let id = digest(b"original");
+        for entries in [vec![(0, id.clone())], vec![(1, "damaged".into())], vec![(1, id.clone()), (2, id)]] {
+            let pending = PendingRanges { undiagnosed: entries.into_iter().collect(), ..Default::default() };
+            assert!(pending.validate().is_err());
+        }
     }
 
     #[test]

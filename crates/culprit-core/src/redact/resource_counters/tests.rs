@@ -69,7 +69,8 @@ fn other() -> NativeCounterSet {
 fn snapshot(points: Vec<NativeCounterSet>) -> Snapshot {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::MEMORY_CLERKS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     }];
@@ -86,7 +87,11 @@ fn a_shared_scan_keeps_memory_clerks_beside_the_other_counters() {
     let original = snapshot(vec![clerk(), other()]);
     let shared = shared(&original);
     assert_eq!(counters(&shared), counters(&original));
-    let source = shared.sources.iter().find(|source| source.source == crate::source_id::MEMORY_CLERKS).unwrap();
+    let source = shared
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_mssql::read_sources::resources::MEMORY_CLERKS.id)
+        .unwrap();
     assert_eq!(source.state, SourceState::Collected);
 }
 
@@ -101,8 +106,14 @@ fn counters_that_are_not_valid_leave_a_gap_for_each_area() {
         let copy = shared(&snapshot(sets));
         assert!(counters(&copy).is_none());
         for (source, reason) in [
-            (crate::source_id::MEMORY_CLERKS, culprit_model::message!("collected.memory_clerks.invalid")),
-            (crate::source_id::PERFORMANCE_COUNTERS, culprit_model::message!("view.counter_ratios.invalid")),
+            (
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
+                culprit_model::message!("collected.memory_clerks.invalid"),
+            ),
+            (
+                culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+                culprit_model::message!("view.counter_ratios.invalid"),
+            ),
         ] {
             let gap = copy.sources.iter().find(|row| row.source == source).unwrap();
             assert_eq!(gap.state, SourceState::Unavailable);
@@ -133,7 +144,7 @@ fn another_engines_scan_gets_no_gap_for_sql_servers_memory_clerks() {
     let shared = shared(&pg);
     // PostgreSQL must NOT strip the clerk-shaped NativeCounterSet or record an MSSQL memory-clerks gap.
     assert_eq!(shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap().len(), 2);
-    assert!(!shared.sources.iter().any(|s| s.source == crate::source_id::MEMORY_CLERKS));
+    assert!(!shared.sources.iter().any(|s| s.source == culprit_mssql::read_sources::resources::MEMORY_CLERKS.id));
     // PostgreSQL must NOT rewrite a source named like an MSSQL topology source to Unavailable.
     let repl = shared.pressure.as_ref().unwrap().native.replication.as_ref().unwrap();
     assert_eq!(repl.sources[0].state, SourceState::NotApplicable);

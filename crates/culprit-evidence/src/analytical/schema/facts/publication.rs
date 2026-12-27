@@ -1,13 +1,8 @@
 //! Analytical facts keep full native details in recovery when their encoded size exceeds the inline budget.
 
 use super::{Deadlock, NativeFact, Operational, cell};
-use crate::analytical::payloads::preview;
-use culprit_model::{
-    MeasurementScope, Result,
-    error_detail::DeliveryProblem,
-    locate_error,
-    plan::{REDACTION_VERSION, digest},
-};
+use crate::analytical::payloads::{Shown, text_in_details};
+use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, locate_error, plan::digest};
 use culprit_protocol::{DeadlockEvent, ObservedSourceId};
 use serde_json::{Value, json};
 
@@ -77,27 +72,11 @@ fn tagged_payload(tagged: &Value) -> Result<(String, Value)> {
 }
 
 impl Deadlock {
+    /// A long statement is normal, and whoever reads the row during an incident needs all of it. So only a graph that has
+    /// no room keeps the beginnings, and the row says so.
     pub fn from_event(row: &DeadlockEvent) -> Result<Self> {
-        let mut processes = serde_json::to_value(&row.processes)
-            .map_err(|_| locate_error!(invalid(), "evidence.deadlock_projection.processes_serialize"))?;
-        for (process, native) in processes
-            .as_array_mut()
-            .ok_or_else(|| locate_error!(invalid(), "evidence.deadlock_projection.processes_shape"))?
-            .iter_mut()
-            .zip(&row.processes)
-        {
-            process["statement"] = match &native.statement {
-                Some(text) => {
-                    let mut reference = serde_json::Map::new();
-                    reference.insert("sha256".to_owned(), json!(digest(text.as_bytes())));
-                    reference.extend(preview(text));
-                    reference.insert("redaction_version".to_owned(), json!(REDACTION_VERSION));
-                    Value::Object(reference)
-                }
-                None => Value::Null,
-            };
-        }
-        let detail = detail(json!({"processes":processes,"resources":row.resources}))?;
+        let whole = detail(deadlock_details(row, Shown::Whole)?)?;
+        let detail = if whole.is_inline() { whole } else { detail(deadlock_details(row, Shown::Beginning)?)? };
         Ok(Self {
             event_position: json!(row.position),
             file_id: json!(row.file_id),
@@ -115,11 +94,32 @@ impl Deadlock {
     }
 }
 
+fn deadlock_details(row: &DeadlockEvent, much: Shown) -> Result<Value> {
+    let mut processes = serde_json::to_value(&row.processes)
+        .map_err(|_| locate_error!(invalid(), "evidence.deadlock_projection.processes_serialize"))?;
+    for (process, native) in processes
+        .as_array_mut()
+        .ok_or_else(|| locate_error!(invalid(), "evidence.deadlock_projection.processes_shape"))?
+        .iter_mut()
+        .zip(&row.processes)
+    {
+        process["statement"] = native.statement.as_deref().map_or(Value::Null, |text| text_in_details(text, much));
+    }
+    Ok(json!({"processes":processes,"resources":row.resources}))
+}
+
 struct Detail {
     state: Value,
     sha256: Value,
     value: Value,
 }
+
+impl Detail {
+    fn is_inline(&self) -> bool {
+        !self.value.is_null()
+    }
+}
+
 fn detail(details: Value) -> Result<Detail> {
     if !(details.is_object() || details.is_array()) {
         return Err(locate_error!(invalid(), "evidence.row_preparation.detail_shape"));

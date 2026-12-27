@@ -84,12 +84,17 @@ impl TeamsSink {
                 "facts": facts
             }),
         ];
-        if let Some(query) = &event.culprit_query {
+        if let Some(statement) = &event.statement {
+            body.push(json!({
+                "type": "TextBlock",
+                "wrap": true,
+                "text": format!("**{}:**", statement.label())
+            }));
             body.push(json!({
                 "type": "TextBlock",
                 "fontType": "Monospace",
                 "wrap": true,
-                "text": markdown_text(query)
+                "text": markdown_text(statement.sql())
             }));
         }
         if let Some(action) = &event.developer_action {
@@ -166,7 +171,7 @@ mod tests {
     use culprit_notify::{
         AlertCategory, AlertSeverity, AlertTransition, NotificationSink, ObservedHttpResponse, OutboundHttpResponse,
         RecordedTransport, RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt,
-        test_support::StaticSecretCredentials,
+        test_support::{StaticSecretCredentials, responsible},
     };
     use serde_json::{Value, json};
     use tokio_util::sync::CancellationToken;
@@ -195,7 +200,7 @@ mod tests {
             environment: Some("production".into()),
             headline: "Query q12 regressed 3.8x".into(),
             summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
-            culprit_query: Some("SELECT * FROM Orders WHERE CustomerId = ?".into()),
+            statement: Some(responsible("SELECT * FROM Orders WHERE CustomerId = ?")),
             victim_summary: None,
             developer_action: Some("Compare plans 68 and 69.".into()),
             verification: None,
@@ -233,7 +238,7 @@ mod tests {
         let event: RedactedAlertEvent = serde_json::from_value(json!({
             "dedup_key": "shop", "category": "incident", "transition": "resolved", "severity": "high",
             "engine": "postgres", "resource_alias": NAME, "database_name": NAME, "environment": null,
-            "headline": "", "summary": "", "culprit_query": null, "victim_summary": null, "developer_action": null,
+            "headline": "", "summary": "", "statement": null, "victim_summary": null, "developer_action": null,
             "verification": null, "observed_at": "2026-11-25T12:00:00Z", "deep_link": null,
         }))
         .unwrap();

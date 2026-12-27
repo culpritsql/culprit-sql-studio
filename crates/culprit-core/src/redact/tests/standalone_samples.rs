@@ -1,14 +1,13 @@
 //! A standalone native sample can be carried directly by a snapshot without an aggregate wrapper.
 use super::{SnapshotDraft, redact_snapshot_in};
-use crate::{
-    Observation, ObservationBody, ResolvedSnapshot,
-    facts::{EngineFact, MysqlFact, mysql},
-};
+use crate::{Observation, ObservationBody, ResolvedSnapshot, facts::EngineFact};
+use culprit_check_kit::incident_limit::FailureWeight;
 use culprit_model::{
     MeasurementScope, NativeIdentity,
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
     native_counters::NativeCounterSet,
 };
+use culprit_mysql_knowledge::facts::{MysqlFact, scan};
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 
 const PRIVATE: &str = "sample-private-3bd72d";
@@ -38,7 +37,7 @@ fn error_row() -> MysqlErrorLogObservation {
         logged_at: "2020-01-01T01:02:03.000001Z".into(),
         thread_id: Some("12".into()),
         priority: "Error".into(),
-        error_code: None,
+        error_code: Some("MY-012519".into()),
         subsystem: Some("Server".into()),
         message: Some(PRIVATE.into()),
     }
@@ -64,17 +63,17 @@ fn a_bare_row_does_not_hide_the_owning_reads_redacted_failure_evidence() {
         vec![error_row()],
     )
     .unwrap();
-    mysql::set_error_log(&mut snapshot, Some(read)).unwrap();
+    scan::set_error_log(&mut snapshot, Some(read)).unwrap();
     snapshot.observations.push(error_sample());
 
     let shared = share(&snapshot);
-    let read = mysql::error_log(&shared).expect("the owning read remains available");
+    let read = scan::error_log(&shared).expect("the owning read remains available");
     assert!(read.is_valid());
     assert_eq!(read.observations.len(), 1);
-    assert!(read.observations[0].establishes_failure());
+    assert!(matches!(read.observations[0].incident_weight(), Some(FailureWeight::Once(_))));
     assert_eq!(read.observations[0].message, None);
     assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
-    assert_eq!(mysql::error_log(&snapshot).unwrap().observations, [error_row()]);
+    assert_eq!(scan::error_log(&snapshot).unwrap().observations, [error_row()]);
 }
 
 #[test]
@@ -111,6 +110,7 @@ fn catalog_sample_does_not_publish_native_identifiers_or_open_properties() {
             properties: [("owner".into(), PRIVATE.into())].into(),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         },
         counters: NativeCounterSet {
             identity,

@@ -3,18 +3,14 @@ use culprit_check_kit::test_support::{ScanFixture, findings};
 use culprit_model::{finding::Finding, resources::SignalUnit};
 
 fn connections(used: f64, peak: Option<f64>, seconds_ago: Option<f64>) -> Finding {
-    let mut scan = ScanFixture::healthy().pressure(|pressure| pressure.uptime_hours = Some(30.0)).signal(
-        signal_id::CONNECTIONS,
-        used,
-        SignalUnit::Percent,
-    );
+    let mut scan = ScanFixture::healthy().signal(signal_id::CONNECTIONS, used, SignalUnit::Percent);
     if let Some(peak) = peak {
-        scan = scan.signal(signal_id::MAX_USED_CONNECTIONS, peak, SignalUnit::Percent);
+        scan = scan.total(signal_id::MAX_USED_CONNECTIONS, peak, SignalUnit::Percent);
     }
     if let Some(seconds) = seconds_ago {
         scan = scan.signal(signal_id::MAX_USED_CONNECTIONS_AGO, seconds, SignalUnit::Seconds);
     }
-    findings(&scan.admit(), &WorkerPressureDiagnosis::bind(None, WordsPolicy::NEUTRAL)).remove(0)
+    findings(&scan.admit(), &WorkerPressureDiagnosis::bind(None, WorkerPressureWords::default())).remove(0)
 }
 
 /// Near the limit now is what counts. A busiest moment is told only when it has passed.
@@ -26,7 +22,7 @@ fn connections_near_their_limit_now_come_before_the_busiest_moment() {
         t!("check.worker_pressure.title.limit_ago", engine = "Database", ago = format::duration(seconds * 1_000.0))
     };
     assert_eq!(connections(84.0, Some(100.0), Some(60.0)).title, ago(60.0));
-    let since = uptime_words(Some(30.0), "Database", false);
+    let since = uptime_words(Some(ScanFixture::WINDOW_HOURS), "Database", false);
     let title = t!("check.worker_pressure.title.limit_since", engine = "Database", since = since);
     assert_eq!(connections(84.0, Some(100.0), None).title, title);
 
@@ -47,13 +43,14 @@ fn queue(waiting: f64, total: Option<f64>, history: bool) -> Finding {
     let queue = WorkerQueue {
         waiting,
         total,
+        hours: Some(30.0),
         per_hour: Some(1_000.0),
         history,
         severity: Severity::Medium,
         confidence: Confidence::High,
     };
-    let scan = ScanFixture::healthy().pressure(|pressure| pressure.uptime_hours = Some(30.0)).admit();
-    let check = WorkerPressureDiagnosis::bind(Some(scan.contributed(queue)), WordsPolicy::NEUTRAL);
+    let scan = ScanFixture::healthy().admit();
+    let check = WorkerPressureDiagnosis::bind(Some(scan.contributed(queue)), WorkerPressureWords::default());
     findings(&scan, &check).remove(0)
 }
 

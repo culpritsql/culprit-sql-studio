@@ -1,5 +1,6 @@
 //! What holds for every section of labels and values, whichever one it is.
 use super::*;
+use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::{
     configured_log_rates::configured_log_rate_evidence_cases,
     hyperscale_log_components::hyperscale_log_component_evidence_cases,
@@ -8,21 +9,20 @@ use crate::capture_fixtures::{
     suspect_pages::{SuspectPageHistoryCase, suspect_page_history_evidence},
     tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},
 };
-use culprit_core::analysis::labelled::labelled;
-use culprit_core::facts::mssql::saved_section;
+use culprit_mssql::{facts::scan::saved_section, own_reports::MssqlReport};
 use culprit_mssql_portable::capture::LabelledSection;
 use std::collections::BTreeSet;
 
 /// The names under which the rows of a section hold a text: names, IDs, states, clocks and counts, all of the server's own.
 /// A shared copy of the scan shows these rows as they were read. So before a name is added here, somebody has to be sure
 /// that its text can't come from a table or a statement.
-fn texts(section: LabelledSection) -> (&'static [&'static str], Vec<TelemetryRecord>) {
+fn texts(section: &str) -> (&'static [&'static str], Vec<TelemetryRecord>) {
     match section {
-        LabelledSection::SuspectPages => (
-            &["active_rows", "database", "key", "kind", "observed_at", "read", "retained_rows", "scope", "source"],
+        "suspect_pages" => (
+            &["active_rows", "database", "engine", "key", "kind", "observed_at", "retained_rows", "scope", "source"],
             suspect_page_history_evidence(SuspectPageHistoryCase::RepairedOnly).1,
         ),
-        LabelledSection::ConfiguredLogRates => (
+        "configured_log_rates" => (
             &[
                 "database_id",
                 "database_incarnation",
@@ -39,11 +39,12 @@ fn texts(section: LabelledSection) -> (&'static [&'static str], Vec<TelemetryRec
             ],
             configured_log_rate_evidence_cases().remove(0).1,
         ),
-        LabelledSection::HyperscaleLogComponents => (
+        "hyperscale_log_components" => (
             &[
                 "catchup_distance_bytes",
                 "catchup_rate_bps",
                 "component_id",
+                "configured_max_log_rate_bps",
                 "current_max_log_rate_bps",
                 "database_id",
                 "database_incarnation",
@@ -59,7 +60,7 @@ fn texts(section: LabelledSection) -> (&'static [&'static str], Vec<TelemetryRec
             ],
             hyperscale_log_component_evidence_cases().remove(0).1,
         ),
-        LabelledSection::MemoryClerks => (
+        "memory_clerks" => (
             &[
                 "aggregation",
                 "id",
@@ -78,7 +79,7 @@ fn texts(section: LabelledSection) -> (&'static [&'static str], Vec<TelemetryRec
             ],
             memory_clerk_evidence(MemoryClerkCase::SharedInstance).1,
         ),
-        LabelledSection::TempdbMetadataMemory => (
+        "tempdb_metadata_memory" => (
             &[
                 "database_created",
                 "database_id",
@@ -103,10 +104,11 @@ fn texts(section: LabelledSection) -> (&'static [&'static str], Vec<TelemetryRec
             ],
             tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved).1,
         ),
-        LabelledSection::PoolSettings => (
+        "pool_settings" => (
             &["default_source", "name", "namespace", "native_source", "nature", "scope", "source", "unit", "value"],
             pool_settings_evidence(PoolSettingsCase::Exact).1,
         ),
+        other => panic!("say which texts the rows of {other} hold, and why everybody may see them"),
     }
 }
 
@@ -127,15 +129,15 @@ fn collect_texts(value: &serde_json::Value, name: &str, found: &mut BTreeSet<Str
 fn a_new_text_in_the_rows_of_a_section_needs_a_decision_before_it_is_shared() {
     let mut allowed = Vec::new();
     let mut found = Vec::new();
-    for &section in LabelledSection::ALL {
-        let (names, records) = texts(section);
+    for section in MssqlReport::LABELS {
+        let (names, records) = texts(section.id);
         let rows = records.iter().map(|record| serde_json::to_value(record).unwrap()["data"].take());
-        let rows = rows.filter(|row| row["source"].as_str().unwrap() == labelled(section).decl.source);
+        let rows = rows.filter(|row| row["source"].as_str().unwrap() == section.source);
         let mut texts = BTreeSet::new();
         rows.for_each(|row| collect_texts(&row, "", &mut texts));
-        assert!(!texts.is_empty(), "{section:?}: a row names at least its source");
-        allowed.push((section, names.iter().map(|name| (*name).to_owned()).collect()));
-        found.push((section, texts));
+        assert!(!texts.is_empty(), "{}: a row names at least its source", section.id);
+        allowed.push((section.id, names.iter().map(|name| (*name).to_owned()).collect()));
+        found.push((section.id, texts));
     }
     assert_eq!(found, allowed);
 }
@@ -149,14 +151,14 @@ async fn two_sections_stay_apart_in_one_scan_and_in_its_saved_report() {
     let tempdb = clerks.next(source, rows).await;
     let (_home, workspace, _) = clerks.workspace(snapshots(), SourceShutdown::Quiescent);
     let (first, second, cancellation) = (clerks.outbox.delivery(), tempdb.outbox.delivery(), CancellationToken::new());
-    let inputs =
-        [(&clerks, &first, LabelledSection::MemoryClerks), (&tempdb, &second, LabelledSection::TempdbMetadataMemory)]
-            .map(|(captured, delivery, section)| CompletedCaptureScanInput {
-                analysis: CompletedCaptureAnalysis::new(LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(section),
-                )),
-                ..captured.input(delivery, &cancellation)
-            });
+    let inputs = [
+        (&clerks, &first, own_reports::memory_clerks::ANALYSIS),
+        (&tempdb, &second, own_reports::tempdb_metadata_memory::ANALYSIS),
+    ]
+    .map(|(captured, delivery, analysis)| CompletedCaptureScanInput {
+        analysis: CompletedCaptureAnalysis::new(analysis),
+        ..captured.input(delivery, &cancellation)
+    });
     let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_captures(
@@ -171,13 +173,14 @@ async fn two_sections_stay_apart_in_one_scan_and_in_its_saved_report() {
     .await
     .unwrap();
     let reopened = workspace.reports().at("shop", &report.snapshot.id).unwrap();
-    for (section, captured) in
-        [(LabelledSection::MemoryClerks, &clerks), (LabelledSection::TempdbMetadataMemory, &tempdb)]
-    {
+    for (section, id, captured) in [
+        (LabelledSection::MemoryClerks, "memory_clerks", &clerks),
+        (LabelledSection::TempdbMetadataMemory, "tempdb_metadata_memory", &tempdb),
+    ] {
         for report in [&*report, &reopened] {
             let read = saved_section(&report.snapshot, section).unwrap();
             assert_eq!(&read.description, captured.source(), "{section:?}");
-            let shown = report.sections.section(labelled(section).decl.id).unwrap();
+            let shown = report.sections.section(id).unwrap();
             assert_eq!(shown.header.status, culprit_model::SectionStatus::Collected, "{section:?}");
         }
     }

@@ -111,7 +111,7 @@ pub(super) fn message_token(key: super::CatalogKey<'_>, arguments: &[(&str, supe
             super::Arg::Text(text) => resolve(parts, text),
         };
         // Checks that pick one of several sentences hand each the same arguments.
-        let used = super::english_argument_names(super::catalog_key_text(key)).unwrap_or_default();
+        let used = super::english_argument_names(key).unwrap_or_default();
         let arguments = arguments.iter().filter(|(name, _)| used.contains(*name));
         let arguments: Vec<_> = arguments.map(|(name, argument)| (*name, value(argument))).collect();
         Message::catalog(key, &arguments).into()

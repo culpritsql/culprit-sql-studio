@@ -21,7 +21,7 @@ use culprit_mssql::plan_cache::{
     runtime::CachedStatementContext,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, Twins};
 use culprit_protocol::query_definitions::{
     NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition, QueryDefinition,
 };
@@ -208,7 +208,10 @@ pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<Tel
     second.statement = cached_payload_sql(&sql);
     second.context.source_text_bytes = second.statement.source_utf16_bytes;
     second.estimated_plan = cached_payload_plan(&join_xml);
-    for definition in [&first, &second] {
+    // Without their handles the two look the same, so the reader numbers them.
+    let mut twins = Twins::default();
+    for definition in [&mut first, &mut second] {
+        twins.number(&mut definition.context.identity).unwrap();
         let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else {
             panic!("valid native XML")
         };
@@ -234,6 +237,7 @@ pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<Tel
 pub fn object_definition_retained_input_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x11223344".into(),
             sql_handle: "0x55667788".into(),
             statement_start_bytes: 0,
@@ -294,6 +298,7 @@ pub fn object_definition_retained_input_evidence() -> (CollectionDescription, Ve
 fn cached_definition() -> MssqlCachedDefinition {
     let context = CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x01020304".into(),
             sql_handle: "0x05060708".into(),
             statement_start_bytes: 0,
@@ -341,7 +346,7 @@ fn cached_payload_plan(raw: &str) -> MssqlCachedPayload {
 fn cached_payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(raw.as_bytes())),
+        native_sha256: Some(digest(raw.as_bytes()).into()),
         payload,
     }
 }
@@ -518,6 +523,7 @@ fn generic_case(engine: EngineId) -> (CollectionDescription, Vec<TelemetryRecord
         identity: NativeIdentity::new("native-object-1").qualified("generation", "catalog-1"),
         object_type: "index".into(),
         properties: [("unique".into(), "1".into())].into(),
+        digests: Default::default(),
         definition: Some(CatalogExpression::sql_for_grammar(
             "CREATE INDEX items_value ON items(value)",
             roster.require(&engine).unwrap().grammar(),
@@ -596,6 +602,7 @@ mod tests {
             sha256: culprit_model::Digest::sha256(SQL.as_bytes()),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            is_cut: false,
         };
         let record = TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(

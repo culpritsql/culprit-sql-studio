@@ -225,7 +225,8 @@ async fn permission_failure_of_one_native_family_preserves_other_facts_and_never
     assert_eq!(io.queries(), 13);
     let outcome = read.sources.iter().find(|source| source.source == MSSQL_AGENT_JOBS_SOURCE).unwrap();
     assert_eq!(outcome.state, SourceState::Unavailable);
-    assert_eq!(outcome.error_code, Some(ErrorCode::PermissionDenied));
+    let table = culprit_model::SourceFailure::missing(&["SELECT ON msdb.dbo.sysjobs"]);
+    assert_eq!(outcome.failure(), Some(table), "only what this family reads");
     assert_eq!(outcome.records, 0);
     assert!(read.observations.iter().any(|row| matches!(row.row, crate::agent_jobs::AgentRow::History(_))));
 }

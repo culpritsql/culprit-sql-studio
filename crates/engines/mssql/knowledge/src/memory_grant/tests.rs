@@ -9,6 +9,7 @@ fn remembered(sql: &str, runs: u64, granted_kb: u64, used_kb: u64) -> StatementG
     StatementGrantStatistics {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x01".into(),
                 sql_handle: "0x02".into(),
                 statement_start_bytes: 0,
@@ -47,7 +48,8 @@ fn reserved(runs: u64, granted_kb: u64, used_kb: u64) -> Vec<Finding> {
         snapshot_key: "read".into(),
         capture: &CaptureIdentity { observation_id: "read".into(), revision: None },
         entry_key: "orders".into(),
-        grant: GrantEntry { row: &row, observation_key: "orders".into() },
+        entry_proof: culprit_model::Digest::sha256(b"orders").into(),
+        grant: GrantEntry { row: &row, name: row.context.identity.row_name().unwrap() },
         qualified: true,
         state: SourceState::Collected,
         outcome: None,

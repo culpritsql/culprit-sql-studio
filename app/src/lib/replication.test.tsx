@@ -25,7 +25,7 @@ test("Health and the shared legacy panel retain unavailable native explanations 
   for (const name of ["unavailable", "partial", "empty"]) {
     const view = replicationReport(name);
     const report = replicationOnlyReport(view);
-    const health = renderToStaticMarkup(<HealthTab pressure={null} resources={[]} report={report} engineLabel="SQL Server" />);
+    const health = renderToStaticMarkup(<HealthTab pressure={null} resources={[]} report={report} />);
     const panel = renderToStaticMarkup(<Replication replicas={[]} report={report} />);
     expect(health).toContain(view.title);
     expect(health).toContain(view.summary);
@@ -85,7 +85,7 @@ test("Hyperscale topology retains all native roles and nullable parent meaning w
   const fields = replicationFields(view);
   expect(fields.filter((field) => field.key === "role_code").map((field) => field.value).sort()).toEqual(["0", "1", "2", "3"]);
   expect(fields.filter((field) => field.key === "parent_replica_id" && field.value != null)).toHaveLength(1);
-  const html = renderToStaticMarkup(<HealthTab pressure={null} resources={[]} report={replicationOnlyReport(view)} engineLabel="SQL Server" />);
+  const html = renderToStaticMarkup(<HealthTab pressure={null} resources={[]} report={replicationOnlyReport(view)} />);
   expect(html).toContain(view.summary);
   expect(html).not.toContain("sig-dot good");
   const nulls = replicationReport("mssql_hyperscale_nulls");

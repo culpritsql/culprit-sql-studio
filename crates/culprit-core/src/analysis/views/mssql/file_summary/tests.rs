@@ -1,17 +1,22 @@
-use super::{StorageRead, explain};
+use crate::telemetry::StorageRead;
 use culprit_model::Counter;
 use culprit_model::coverage::SourceState;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::error_detail::CollectionStop;
-use culprit_model::t;
+use culprit_model::{storage_summary::StorageFileSummary, t};
 use culprit_mssql::resources::files::StorageFileSizeBasis;
 use culprit_mssql::resources::files::{MssqlDatabaseFile, MssqlDatabaseFileProfile};
-use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
+use culprit_mssql::{
+    resources::space::read::{StoragePoint, StorageSample},
+    storage_file_census,
+    test_support::storage::read,
+};
 use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
 
-fn read() -> StorageRead {
-    crate::analysis::views::storage::tests::read()
+fn explain(read: &StorageRead) -> Option<Box<StorageFileSummary>> {
+    storage_file_census::explain(&read.file_census()?)
 }
+
 fn file(read: &mut StorageRead) -> &mut MssqlDatabaseFile {
     let StoragePoint::DatabaseFile(file) = &mut read.observations[1].body else { unreachable!() };
     file
@@ -169,7 +174,7 @@ fn mixed_native_database_ids_or_census_clocks_withdraw_all_counts_while_preservi
         }
         let original = read.clone();
         assert!(read.is_valid());
-        let report = crate::analysis::views::storage::explain(&read).unwrap();
+        let report = culprit_mssql::resources::space::report::explain(&read).unwrap();
         let summary = report.file_summary.unwrap();
         assert!(summary.data_file_count.is_none(), "{case}");
         assert_eq!(report.entries.len(), 3);
@@ -208,7 +213,7 @@ fn valid_large_original_census_uses_checked_wide_page_sums_before_any_presentati
         add_file(&mut read, &id.to_string(), 0, 2_147_483_647, Some(0));
     }
     assert!(read.is_valid());
-    let report = crate::analysis::views::storage::explain(&read).unwrap();
+    let report = culprit_mssql::resources::space::report::explain(&read).unwrap();
     assert_eq!(report.presented_rows, 256);
     assert!(report.entries_limited);
     let summary = report.file_summary.unwrap();
@@ -224,7 +229,7 @@ fn missing_log_body_does_not_withdraw_a_separately_complete_original_file_census
     read.sources.push(StateSourceCoverage::collected(crate::source_id::LOG_CAPACITY.into(), 1));
     read.read_complete = false;
     assert!(read.is_valid());
-    let report = crate::analysis::views::storage::explain(&read).unwrap();
+    let report = culprit_mssql::resources::space::report::explain(&read).unwrap();
     assert_eq!(report.source_state, SourceState::Partial);
     assert_eq!(report.native_rows, 4);
     assert_eq!(report.observed_rows, 3);

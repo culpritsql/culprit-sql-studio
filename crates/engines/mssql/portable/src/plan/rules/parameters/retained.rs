@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::plan::sql::{includes_parameter, parameter_name};
-use culprit_model::plan_facts::{PlanParameterComparison, PlanParameterContext};
+use culprit_model::plan_facts::PlanParameterContext;
 use culprit_model::{GrammarProfile, sql::lexer::readings_for_grammar};
 use culprit_model::{engine_access::PlanView, plan::NativePlanFacts};
 
@@ -23,7 +23,7 @@ pub fn retained_parameter_mechanism<F: NativePlanFacts>(view: PlanView<'_, F>) -
     let policy = view.policy();
     let context = plan.facts.parameter_context.as_ref().filter(|context| context.is_valid())?;
     let cx = Cx::new(plan, &policy);
-    if !cx.node_ids_unique || !has_runtime_evidence(&cx) {
+    if !cx.nodes.iter().any(|node| node.has_run()) {
         return None;
     }
     let lookup_nodes: std::collections::BTreeSet<u32> = cx
@@ -36,16 +36,8 @@ pub fn retained_parameter_mechanism<F: NativePlanFacts>(view: PlanView<'_, F>) -
     if !lookup_nodes.is_empty() {
         return Some(RetainedParameterMechanism::CachedLookup { lookup_nodes });
     }
-    let seek_nodes: std::collections::BTreeSet<u32> = cx
-        .nodes
-        .iter()
-        .filter_map(|node| {
-            let access = bound_access_mismatch(&cx, node)?;
-            (access.parameter.comparison == PlanParameterComparison::DifferentRepresentation
-                && access.parameter.integer_values_equal != Some(true))
-            .then_some(node.id)
-        })
-        .collect();
+    let seek_nodes: std::collections::BTreeSet<u32> =
+        cx.nodes.iter().filter(|node| access_mismatch(&cx, node).is_some()).map(|node| node.id).collect();
     if !seek_nodes.is_empty() {
         return Some(RetainedParameterMechanism::UnderestimatedSeek { seek_nodes });
     }
@@ -71,15 +63,6 @@ pub fn retained_parameter_mechanism<F: NativePlanFacts>(view: PlanView<'_, F>) -
     (!scan_nodes.is_empty()).then_some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes })
 }
 
-fn has_runtime_evidence(cx: &Cx) -> bool {
-    cx.nodes.iter().any(|node| {
-        node.act_rows.is_some_and(|rows| rows.is_finite() && rows >= 0.0)
-            && node
-                .act_executions
-                .is_some_and(|executions| executions.is_finite() && executions >= 1.0 && executions.fract() == 0.0)
-    })
-}
-
 fn cached_selective_scan(node: &PlanNode, context: &PlanParameterContext, grammar: &GrammarProfile) -> bool {
     if node.kind != NodeKind::Scan
         || !node.children.is_empty()
@@ -91,11 +74,12 @@ fn cached_selective_scan(node: &PlanNode, context: &PlanParameterContext, gramma
         return false;
     }
     let Some(predicate) = node.predicate.as_deref() else { return false };
-    let Some(actual_accessed) = node.facts().access_rows.and_then(|rows| rows.actual_total).filter(|v| exact_count(*v))
+    let Some(actual_accessed) =
+        node.facts().access_rows.and_then(|rows| rows.actual_total).filter(|v| is_unrounded_count(*v))
     else {
         return false;
     };
-    let Some(actual_output) = node.act_rows.filter(|v| exact_count(*v)) else { return false };
+    let Some(actual_output) = node.act_rows.filter(|v| is_unrounded_count(*v)) else { return false };
     actual_accessed >= MANY_RUNS
         && actual_accessed >= MISESTIMATE_FACTOR * actual_output.max(1.0)
         && node.est_rows.is_finite()

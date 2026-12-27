@@ -92,6 +92,7 @@ fn explicit_nullable_acquisition_field_and_curated_summary_preserve_codes_withou
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        measured_loads: Default::default(),
         templates: vec![],
         native_session_work: None,
     };

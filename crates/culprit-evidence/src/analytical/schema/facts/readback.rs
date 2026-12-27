@@ -1,9 +1,9 @@
 //! Restore only the public details of an inline fact. The native owner resolves any
 //! source-bound references before the native record and its receipt are validated.
-use super::{NativeFact, ObjectVersion, Operational, ReadCell};
-use crate::analytical::payloads::PayloadInventory;
+use super::{Deadlock, NativeFact, ObjectVersion, Operational, ReadCell};
+use crate::analytical::payloads::{PayloadInventory, whole_text};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream};
+use culprit_protocol::{DeadlockEvent, DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream};
 use serde_json::{Value, json};
 
 enum FactColumns<'row> {
@@ -109,6 +109,40 @@ impl Operational<ReadCell<'_>> {
             _ => return Err(locate_error!(invalid())),
         }
         Ok(data)
+    }
+}
+
+impl Deadlock {
+    /// The event as the server recorded it. Only a graph that had no room in its row is whole only in the recovery store.
+    pub fn decode(values: &serde_json::Map<String, Value>) -> Result<Decoded<DeadlockEvent>> {
+        let row = Self::read(values);
+        if row.detail_state.text()? != "inline" {
+            return Ok(Decoded::Unavailable(EvidenceGapReason::DetailInRecovery));
+        }
+        let mut details = row.details.value()?.clone();
+        let processes = details.get_mut("processes").and_then(Value::as_array_mut);
+        for process in processes.ok_or_else(|| locate_error!(invalid()))? {
+            let statement = process.get_mut("statement").ok_or_else(|| locate_error!(invalid()))?;
+            if !statement.is_null() {
+                *statement = match whole_text(statement)? {
+                    Some(text) => json!(text),
+                    None => return Ok(Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)),
+                };
+            }
+        }
+        let event = json!({
+            "position": row.event_position.text()?,
+            "file_id": row.file_id.text()?,
+            "file_offset": row.file_offset.text()?,
+            "graph_ordinal": row.graph_ordinal.value()?,
+            "at": row.event_at.text()?,
+            "processes": details["processes"].take(),
+            "resources": details["resources"].take(),
+            "pattern": row.pattern.text()?,
+        });
+        serde_json::from_value(event)
+            .map(|event| Decoded::Record(Box::new(event)))
+            .map_err(|_| locate_error!(invalid()))
     }
 }
 

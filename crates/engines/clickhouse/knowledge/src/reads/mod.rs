@@ -11,11 +11,13 @@ mod identity;
 mod live;
 mod parameters;
 mod query_log;
+mod reach;
 mod recipes;
 mod recorded;
 mod recorded_plans;
 mod rows;
 mod scan;
+pub mod shown;
 pub mod source_id;
 mod validation;
 pub use capture::{ActivityFocus, ActivityFrame, Capture, CaptureReader, CaptureSelection, OperationalCapture};
@@ -27,9 +29,10 @@ pub use parameters::{
     worker_pool_admission,
 };
 pub use query_log::{ComparedPeriods, FamilyPeriods, HISTORY_WORDING};
+pub use reach::{Effort, Reach};
 pub use recipes::{
-    Availability, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind, SCAN_SOURCES, recipes,
-    scan_health_reads,
+    Availability, DECLARED_READS, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind,
+    SCAN_SOURCES, recipes, scan_health_reads,
 };
 pub use recorded::{
     MAX_RETENTION_PARTS, MAX_SAMPLE_PLAN_BYTES, compare_terminal_plans, keeps_retention_context,
@@ -37,13 +40,13 @@ pub use recorded::{
 };
 pub use recorded_plans::sample_examples;
 pub use rows::{
-    ColumnRow, ExampleRow, ExecutionRow, FamilyRow, LiveProcessRow, PlanAvailabilityRow, ProcessRow, ServerVersionRow,
-    TableRow, TerminalPlanRow, TimelineRow,
+    ColumnRow, ExampleRow, ExecutionRow, FailureRow, FamilyRow, LiveProcessRow, PlanAvailabilityRow, ProcessRow,
+    ServerVersionRow, TableRow, TerminalPlanRow, TimelineRow,
 };
 pub use scan::acquire;
 pub use validation::{
     CheckedCapture, ClickHouseDataset, NativeRow, Operational, QualifiedOperationalPoint, ReadScope, check_capture,
-    check_operational, check_operational_header, operational_row_matches, qualify_operational,
+    check_operational, check_operational_header, operational_point_fits, operational_row_matches, qualify_operational,
 };
 
 use crate::evidence::*;
@@ -58,6 +61,10 @@ pub const PLAN_AVAILABILITY_SQL: &str = concat!(
     ") AS owner"
 );
 
+/// Everybody who may read `system.processes` sees the requests of all logins, unless a row policy hides them. Only the
+/// plan says that without a further right: with such a policy it has a filter that nobody asked for.
+pub const PROCESS_POLICY_SQL: &str = "/* culprit */ EXPLAIN PLAN json=1 SELECT user FROM system.processes";
+
 /// Render the estimate command for a statement already admitted by the host.
 pub fn explain_statement(statement: &str) -> String {
     format!("EXPLAIN PLAN json=1, indexes=1 {statement}")
@@ -66,6 +73,13 @@ pub fn explain_statement(statement: &str) -> String {
 /// ClickHouse 25.9+ accepts the pruning-plan HTTP output setting when explaining a query.
 pub fn supports_pruning_plan_output(version: &str) -> bool {
     culprit_model::version_at_least(version, [25, 9, 0])
+}
+
+/// Whether a read may give up waiting for a locked table. On 23.8.4 that lets the statement that waits before it change
+/// the table while another read still holds the lock. 24.8.14, 25.8.33, 26.8.36 and 26.11.5 keep it out. Older versions
+/// than the first of these weren't tested, so they count as unsafe, and so does a version that isn't known.
+pub fn can_give_up_a_lock(version: &str) -> bool {
+    version.starts_with(|first: char| first.is_ascii_digit()) && culprit_model::version_at_least(version, [24, 8, 14])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +121,7 @@ pub struct Read {
     pub target: Target,
     pub usage: Use,
     pub row_limit: u32,
+    pub reach: Reach,
     pub sharing: Sharing,
     decode_health: Option<health::HealthDecoder>,
 }
@@ -145,10 +160,15 @@ pub trait Session: Sync {
         statement: &'static str,
         parameters: Parameters,
     ) -> impl Future<Output = Result<Vec<T>>> + Send {
-        async move { decode_response(&self.query(statement, parameters).await?) }
+        async move { decode_response(&self.query(statement, parameters, Reach::STATE).await?) }
     }
 
-    fn query(&self, statement: &'static str, parameters: Parameters) -> impl Future<Output = Result<Vec<u8>>> + Send;
+    fn query(
+        &self,
+        statement: &'static str,
+        parameters: Parameters,
+        reach: Reach,
+    ) -> impl Future<Output = Result<Vec<u8>>> + Send;
 }
 
 pub fn decode_response<T: DeserializeOwned>(bytes: &[u8]) -> Result<Vec<T>> {
@@ -161,12 +181,20 @@ pub fn decode_response<T: DeserializeOwned>(bytes: &[u8]) -> Result<Vec<T>> {
     Ok(response.data)
 }
 
+/// The name by which the checks know the timings of the disks. They come with the minutes of the node's activity.
+pub const DISK_TIMINGS: Source = Source {
+    name: culprit_model::coverage::sources::FILE_LATENCY,
+    reads: catalog_key!("provider.clickhouse.source.disk_timings"),
+    delivers: &[],
+    needs: ActivityMinutes::READ.source.needs,
+};
+
 async fn query_rows<D: DeclaredRead>(
     session: &impl Session,
     statement: &'static str,
     parameters: Parameters,
 ) -> Result<Vec<D::DriverRow>> {
-    session.rows(statement, parameters).await
+    decode_response(&session.query(statement, parameters, D::READ.reach).await?)
 }
 
 macro_rules! health_decoder {
@@ -181,11 +209,20 @@ macro_rules! health_decoder {
     };
 }
 
+macro_rules! reach {
+    () => {
+        Reach::STATE
+    };
+    ($rows:literal) => {
+        Reach::log($rows)
+    };
+}
+
 macro_rules! reads {
     ($(
-        $marker:ident: $name:ident, $key:expr, [$($delivers:ident),*],
+        $marker:ident: $name:ident, $key:expr, [$($delivers:ident),*], $right:literal,
         $wire:ty => $row:ty, $target:ident, $usage:ident $(($rank:literal))?, $max:expr, $share:ident,
-        [$($sql:expr),+ $(,)?];
+        [$($sql:expr),+ $(,)?] $(, log($rows:literal))?;
     )+) => {
         $(
             pub struct $marker;
@@ -204,11 +241,13 @@ macro_rules! reads {
                         name: source_id::$name,
                         reads: $key,
                         delivers: &[$(Capability::$delivers),*],
+                        needs: &[shown::declared($right)],
                     },
                     statements: &[$($sql),+],
                     target: Target::$target,
                     usage: Use::$usage$(($rank))?,
                     row_limit: $max,
+                    reach: reach!($($rows)?),
                     sharing: Sharing::$share,
                     decode_health: health_decoder!($wire, $usage),
                 };
@@ -216,84 +255,117 @@ macro_rules! reads {
         )+
 
         pub const READS: &[Read] = &[$($marker::READ),+];
-        pub const SOURCES: &[Source] = &[$($marker::READ.source),+];
+        // The minute read also supplies the shared storage-latency source. It needs no additional query.
+        pub const SOURCES: &[Source] = &[$($marker::READ.source),+, DISK_TIMINGS];
     };
 }
 
 reads! {
     Tables: TABLES, catalog_key!("provider.clickhouse.source.tables"), [TableStats],
+    "SHOW TABLES",
     TableRow => TableRow, Database, Scan, 1024, Measurements, [include_str!("sql/tables.sql")];
     Columns: COLUMNS, catalog_key!("provider.clickhouse.source.columns"), [],
+    "SHOW COLUMNS",
     ColumnRow => ColumnRow, Database, Scan, 8192, Measurements, [include_str!("sql/columns.sql")];
     WorkloadLog: WORKLOAD, catalog_key!("provider.clickhouse.history"), [TerminalQueryLog],
-    FamilyRow => ClickHouseQueryFamily, Database, Scan, 500, Projection, [include_str!("sql/workload.sql")];
+    "SELECT ON system.query_log",
+    FamilyRow => ClickHouseQueryFamily, Database, Scan, 500, Projection, [include_str!("sql/workload.sql")], log(2_500_000);
     LogTimeline: CLICKHOUSE_TIMELINE, catalog_key!("provider.clickhouse.source.timeline"), [],
-    TimelineRow => TimelineRow, Database, Scan, 72 * 33, Measurements, [include_str!("sql/timeline.sql")];
+    "SELECT ON system.query_log",
+    TimelineRow => TimelineRow, Database, Scan, 72 * 33, Measurements, [include_str!("sql/timeline.sql")], log(6_000_000);
     NodeMinutes: CLICKHOUSE_NODE_MINUTES, catalog_key!("provider.clickhouse.source.node_minutes"), [],
+    "SELECT ON system.asynchronous_metric_log",
     ClickHouseNodeMinute => ClickHouseNodeMinute, DatabaseOrNode, OperationalAndNode(0), 128, Observation,
     [include_str!("sql/node_minutes.sql")];
     WorkerPool: CLICKHOUSE_WORKER_POOL_WINDOW, catalog_key!("provider.clickhouse.source.worker_pool_window"), [],
+    "SELECT ON system.metric_log",
     ClickHouseWorkerPoolMinute => ClickHouseWorkerPoolWindow, Node, NodeHealth, 5, Observation,
     [include_str!("sql/worker_pool_window.sql")];
     ActivityMinutes: CLICKHOUSE_ACTIVITY_MINUTES, catalog_key!("provider.clickhouse.source.activity_minutes"), [],
+    "SELECT ON system.metric_log",
     ClickHouseActivityMinute => ClickHouseActivityMinute, Database, Operational(1), 128, Observation,
     [include_str!("sql/activity_minutes.sql")];
     DiskSpace: CLICKHOUSE_DISK_SPACE, catalog_key!("provider.clickhouse.source.disk_space"), [],
+    "SELECT ON system.disks",
     ClickHouseDiskSpace => ClickHouseDiskSpace, Database, Operational(2), 128, Observation,
     [include_str!("sql/disk_space.sql")];
     PartMinutes: CLICKHOUSE_PART_MINUTES, catalog_key!("provider.clickhouse.source.part_minutes"), [],
+    "SELECT ON system.part_log",
     ClickHousePartsMinute => ClickHousePartsMinute, Database, Operational(3), 128, Observation,
     [include_str!("sql/part_minutes.sql")];
     LiveProcesses: CLICKHOUSE_LIVE, catalog_key!("provider.clickhouse.live"), [Sessions],
+    "SELECT ON system.processes",
     LiveProcessRow => LiveProcessRow, Database, Activity, 200, Projection,
     [include_str!("sql/live.sql")];
     ViewEvents: CLICKHOUSE_VIEW_EVENTS, catalog_key!("provider.clickhouse.source.view_events"), [],
+    "SHOW TABLES + SELECT ON system.query_views_log",
     ClickHouseViewEvent => ClickHouseViewEvent, Database, Operational(12), 128, Observation,
-    [include_str!("sql/view_events.sql")];
+    [include_str!("sql/view_events.sql")], log(2_000_000);
     WorkerExecutions: CLICKHOUSE_WORKER_EXECUTIONS, catalog_key!("provider.clickhouse.source.worker_executions"), [],
+    "SELECT ON system.query_log",
     ClickHouseWorkerExecution => ClickHouseWorkerExecution, Database, Operational(13), 128, Observation,
-    [include_str!("sql/worker_executions.sql")];
+    [include_str!("sql/worker_executions.sql")], log(40_000_000);
     DistributedRegressions: CLICKHOUSE_DISTRIBUTED_REGRESSIONS, catalog_key!("provider.clickhouse.source.distributed_regressions"), [],
+    "SHOW TABLES + SELECT ON system.query_log",
     ClickHouseDistributedRegression => ClickHouseDistributedRegression, Database, Operational(14), 128, Observation,
-    [include_str!("sql/distributed_regressions.sql")];
+    [include_str!("sql/distributed_regressions.sql")], log(8_000_000);
     ExecutionPressure: CLICKHOUSE_EXECUTION_PRESSURE, catalog_key!("provider.clickhouse.source.execution_pressure"), [],
+    "SELECT ON system.query_log",
     ClickHouseExecutionPressure => ClickHouseExecutionPressure, Database, Operational(15), 128, Observation,
-    [include_str!("sql/execution_pressure.sql")];
+    [include_str!("sql/execution_pressure.sql")], log(10_000_000);
     Failures: CLICKHOUSE_FAILURES, catalog_key!("provider.clickhouse.source.failures"), [],
-    ClickHouseFailure => ClickHouseFailure, Database, Operational(4), 128, Observation,
-    [include_str!("sql/failures.sql")];
+    "SELECT ON system.query_log",
+    FailureRow => ClickHouseFailure, Database, Operational(4), 128, Observation,
+    [include_str!("sql/failures.sql")], log(30_000_000);
     Parts: CLICKHOUSE_PARTS, catalog_key!("provider.clickhouse.source.parts"), [],
+    "SHOW TABLES + SELECT ON system.parts",
     ClickHouseParts => ClickHouseParts, Database, Operational(5), 128, Observation, [include_str!("sql/active_parts.sql")];
+    PartLimits: CLICKHOUSE_PART_LIMITS, catalog_key!("provider.clickhouse.source.part_limits"), [],
+    "SHOW TABLES + SELECT ON system.merge_tree_settings + parts + replicated_merge_tree_settings",
+    ClickHousePartLimit => ClickHousePartLimit, Database, Operational(16), 128, Observation,
+    [include_str!("sql/part_limits.sql")];
     Merges: CLICKHOUSE_MERGES, catalog_key!("provider.clickhouse.source.merges"), [],
+    "SHOW TABLES + SELECT ON system.merges",
     ClickHouseMerge => ClickHouseMerge, Database, Operational(6), 128, Observation, [include_str!("sql/merges.sql")];
     Mutations: CLICKHOUSE_MUTATIONS, catalog_key!("provider.clickhouse.source.mutations"), [],
+    "SHOW TABLES + SELECT ON system.mutations",
     ClickHouseMutation => ClickHouseMutation, Database, Operational(7), 128, Observation, [include_str!("sql/mutations.sql")];
     Replicas: CLICKHOUSE_REPLICAS, catalog_key!("provider.clickhouse.source.replicas"), [],
+    "SHOW TABLES + SELECT ON system.replicas",
     ClickHouseReplica => ClickHouseReplica, Database, Operational(8), 128, Observation, [include_str!("sql/replicas.sql")];
     ReplicationQueue: CLICKHOUSE_REPLICATION_QUEUE, catalog_key!("provider.clickhouse.source.replication_queue"), [],
+    "SHOW TABLES + SELECT ON system.replication_queue",
     ClickHouseReplicationTask => ClickHouseReplicationTask, Database, Operational(9), 128, Observation,
     [include_str!("sql/replication_queue.sql")];
     DistributionQueue: CLICKHOUSE_DISTRIBUTION_QUEUE, catalog_key!("provider.clickhouse.source.distribution_queue"), [],
+    "SHOW TABLES + SELECT ON system.distribution_queue",
     ClickHouseDistributedQueue => ClickHouseDistributedQueue, Database, Operational(10), 128, Observation,
     [include_str!("sql/distribution_queue.sql")];
     AsyncInserts: CLICKHOUSE_ASYNC_INSERTS, catalog_key!("provider.clickhouse.source.async_inserts"), [],
+    "SELECT ON system.asynchronous_insert_log",
     ClickHouseAsyncInsert => ClickHouseAsyncInsert, Database, Operational(11), 128, Observation,
-    [include_str!("sql/async_inserts.sql")];
+    [include_str!("sql/async_inserts.sql")], log(2_000_000);
     RecordedExecution: CLICKHOUSE_EXECUTION, catalog_key!("provider.clickhouse.source.execution"), [],
+    "SELECT ON system.query_log",
     ExecutionRow => ClickHouseExecution, RecordedRequest, Recorded, 1, Observation, [include_str!("sql/execution.sql")];
     QueryMetrics: CLICKHOUSE_QUERY_METRICS, catalog_key!("provider.clickhouse.source.query_metrics"), [],
+    "SELECT ON system.query_metric_log",
     ClickHouseQuerySample => ClickHouseQuerySample, RecordedRequest, Recorded, 128, Observation,
     [include_str!("sql/query_samples.sql")];
     PartHistory: CLICKHOUSE_PART_HISTORY, catalog_key!("provider.clickhouse.source.part_history"), [],
+    "SELECT ON system.part_log",
     ClickHousePartEvent => ClickHousePartEvent, RecordedRequest, Recorded, 128, Observation, [include_str!("sql/part_history.sql")];
     PartRetention: CLICKHOUSE_PART_RETENTION, catalog_key!("provider.clickhouse.source.part_retention"), [],
+    "SHOW TABLES + SELECT ON system.parts",
     ClickHousePartRetention => ClickHousePartRetention, RecordedRequest, Recorded, 16, Observation,
     [include_str!("sql/part_retention.sql")];
     PlanComparison: CLICKHOUSE_PLAN_COMPARISON, catalog_key!("provider.clickhouse.source.plan_comparison"), [],
+    "SHOW DATABASES + SELECT ON system.query_log",
     TerminalPlanRow => ClickHousePlanComparison, RecordedRequest, Recorded, 1, Observation,
     [PLAN_AVAILABILITY_SQL, include_str!("sql/recorded_plans.sql")];
     QueryFamilies: CLICKHOUSE_QUERY_FAMILIES, catalog_key!("provider.clickhouse.scope"), [],
-    FamilyRow => ClickHouseQueryFamily, Database, QueryFamilies, 128, Observation, [include_str!("sql/workload.sql")];
+    "SELECT ON system.query_log",
+    FamilyRow => ClickHouseQueryFamily, Database, QueryFamilies, 128, Observation, [include_str!("sql/workload.sql")], log(2_500_000);
 }
 
 /// Current request and live activity have a distinct driver projection from the interactive live list.

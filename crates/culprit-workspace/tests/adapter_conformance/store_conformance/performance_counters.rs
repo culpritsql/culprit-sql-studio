@@ -4,7 +4,7 @@ use culprit_mssql::resources::performance::{MssqlResourceGovernorCounterSet, res
 
 use super::*;
 use crate::capture_fixtures::performance_counters::PerformanceCounterCase;
-use culprit_model::{error_detail::DeliveryProblem, native_counters::CounterUnit};
+use culprit_model::native_counters::CounterUnit;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -89,7 +89,7 @@ pub async fn missing_counter_set_body_retains_original_native_coverage_and_an_un
     let rows = fixture
         .rows
         .iter()
-        .filter(|row| row[column] != culprit_core::source_id::PERFORMANCE_COUNTERS)
+        .filter(|row| row[column] != culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
         .cloned()
         .collect();
     fixture.replies(vec![rows]);
@@ -129,20 +129,7 @@ pub async fn changed_value_native_type_instance_or_read_clock_cannot_borrow_orig
         let mut details: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = value;
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[EvidenceFamily::OperationalSamples],
-                EvidenceReadBudget::default(),
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }
 
@@ -246,7 +233,6 @@ pub async fn original_governor_sets_roundtrip_native_ids_nullable_context_and_ex
             .collect::<Vec<_>>();
         assert_eq!(sets.len(), if matches!(case, Case::Denied | Case::NoRows) { 0 } else { 2 });
         for set in sets {
-            assert!(resource_governor_fits_source(set, &source));
             let metadata = MssqlResourceGovernorCounterSet::from_sample(set).unwrap().context();
             assert_eq!(metadata.native_pool_id.as_deref(), if case == Case::Unmapped { None } else { Some("2") });
             assert!(set.counters.iter().all(|counter| counter.reset == culprit_model::ResetMarker::Unknown));
@@ -304,18 +290,5 @@ pub async fn changed_common_base_cannot_reinterpret_an_authenticated_original_fr
         changed = true;
     }
     assert!(changed, "tamper the actual native base, not an unrelated row");
-    fixture.replies(vec![rows]);
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-    let error = fixture
-        .reader()
-        .read_capture(
-            &fixture.range,
-            &[EvidenceFamily::OperationalSamples],
-            EvidenceReadBudget::default(),
-            Some(fixture.recovery.as_ref()),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+    assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
 }

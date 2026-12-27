@@ -10,6 +10,20 @@ pub(in crate::source_host::tests::monitoring) struct NativeHistory {
     pub first: Box<DiagnosticEpisode>,
     pub latest: Box<DiagnosticEpisode>,
     pub references: Vec<DiagnosticEvidenceRef>,
+    /// Those of them that tell a reader something new.
+    news: Vec<DiagnosticEvidenceRef>,
+}
+impl NativeHistory {
+    /// The journal keeps every step of an incident, and only a step with news gets an analysis.
+    #[track_caller]
+    pub fn has_an_analysis_of_each_news_and_of_nothing_else(&self, incidents: &[DerivedIncident]) {
+        let of_this_one = incidents.iter().filter(|incident| incident.entry.episode_id == self.first.id);
+        let mut analyzed: Vec<_> = of_this_one.map(|incident| incident.revision_reference.key().unwrap()).collect();
+        let mut news: Vec<_> = self.news.iter().map(|reference| reference.key().unwrap()).collect();
+        analyzed.sort_unstable();
+        news.sort_unstable();
+        assert_eq!(analyzed, news, "of {} steps", self.references.len());
+    }
 }
 pub(in crate::source_host::tests::monitoring) fn for_episode(
     rows: &[RetainedRevision],
@@ -40,6 +54,7 @@ pub(in crate::source_host::tests::monitoring) fn for_episode(
         first: Box::new(first_row.revision.episode.clone()),
         latest: Box::new(latest.revision.episode.clone()),
         references: ordered.values().map(|row| row.reference.clone()).collect(),
+        news: ordered.values().filter(|row| row.revision.episode.is_news()).map(|row| row.reference.clone()).collect(),
     })
 }
 fn invalid() -> culprit_model::error::Error {

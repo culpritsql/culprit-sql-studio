@@ -102,6 +102,7 @@ impl<'a> Scan<'a> {
         let dir = self.dir.clone();
         // What the database dated itself since the previous scan (schema, settings), for the change timeline.
         let summary_dir = dir.clone();
+        let mut auxiliary_notes = Vec::new();
         let selectors = std::iter::once(&requested)
             .chain(populations.iter())
             .map(|snapshot| snapshot.options.as_ref().and_then(|options| options.workload_population.clone()))
@@ -109,12 +110,16 @@ impl<'a> Scan<'a> {
         let previous = self
             .blocking
             .run(move || {
-                selectors
+                Ok(selectors
                     .iter()
                     .map(|population| reports::latest_selected_summary(&summary_dir, None, population.as_ref()))
-                    .collect::<Result<Vec<_>>>()
+                    .collect::<Vec<_>>())
             })
-            .await?;
+            .await?
+            .into_iter()
+            // This scan replaces a pointer it can't read. Until then it has nothing to compare with, and says why.
+            .map(|previous| auxiliary_read("previous-scan", previous, &mut auxiliary_notes).map(Option::flatten))
+            .collect::<Result<Vec<_>>>()?;
         let since = previous
             .iter()
             .map(|previous| UtcInstant::parse(&previous.as_ref()?.taken_at).ok())
@@ -136,7 +141,6 @@ impl<'a> Scan<'a> {
                 provider.recorded_changes_in(&since, culprit_model::engine_access::EngineAccess::admitted(self.engine))
             )
         );
-        let mut auxiliary_notes = Vec::new();
         let deadlocks = auxiliary_read("deadlocks", deadlocks, &mut auxiliary_notes)?;
         crate::ensure_source_quiet(provider)?;
         let recorded = auxiliary_read("changes", recorded, &mut auxiliary_notes)?.unwrap_or_default();
@@ -233,10 +237,7 @@ impl CollectedPopulationScan {
         evidence.attach(&mut self.requested.snapshot)
     }
 
-    pub(crate) fn attach_cloud_posture(
-        &mut self,
-        result: Result<culprit_model::posture::PostureSnapshot>,
-    ) -> Result<()> {
+    pub(crate) fn attach_cloud_posture(&mut self, result: Result<culprit_cloud::CloudPosture>) -> Result<()> {
         apply_cloud_posture(&mut self.requested.snapshot, &result)?;
         for population in &mut self.populations {
             apply_cloud_posture(&mut population.snapshot, &result)?;
@@ -312,28 +313,23 @@ fn record_unreported_optional_sources_in(
     }
 }
 
-fn apply_cloud_posture(
-    snapshot: &mut Snapshot,
-    result: &Result<culprit_model::posture::PostureSnapshot>,
-) -> Result<()> {
+fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_cloud::CloudPosture>) -> Result<()> {
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         posture::POSTURE_SOURCE,
     };
     match result {
-        Ok(cloud_posture) => {
-            if cloud_posture.has_any_observation() {
-                snapshot.posture_or_insert_default()?.merge(cloud_posture.clone());
-                if let Some(existing) = snapshot.sources.iter_mut().find(|s| s.source == POSTURE_SOURCE) {
-                    existing.state = SourceState::Collected;
-                    existing.reason = None;
-                } else {
-                    snapshot.sources.push(SourceOutcome {
-                        source: culprit_model::SourceId::parse(POSTURE_SOURCE).expect("a valid source identifier"),
-                        state: SourceState::Collected,
-                        reason: None,
-                    });
-                }
+        Ok(cloud) => {
+            if cloud.facts.has_any_observation() {
+                snapshot.posture_or_insert_default()?.merge(cloud.facts.clone());
+                let source = culprit_model::SourceId::parse(POSTURE_SOURCE).expect("a valid source identifier");
+                answer_for_the_database(
+                    snapshot,
+                    SourceOutcome { source, state: SourceState::Collected, reason: None },
+                );
+            }
+            for outcome in &cloud.sources {
+                answer_for_the_database(snapshot, outcome.clone());
             }
         }
         Err(e) if e.code == ErrorCode::Unsupported => {}
@@ -354,6 +350,15 @@ fn apply_cloud_posture(
         }
     }
     Ok(())
+}
+
+/// The cloud says more about a read than a database that couldn't answer, also when it only knows the reason better.
+fn answer_for_the_database(snapshot: &mut Snapshot, outcome: culprit_model::coverage::SourceOutcome) {
+    match snapshot.sources.iter_mut().find(|known| known.source == outcome.source) {
+        Some(known) if known.state == culprit_model::coverage::SourceState::Collected => {}
+        Some(known) => *known = outcome,
+        None => snapshot.sources.push(outcome),
+    }
 }
 
 /// All native work has ended. Analysis and persistence cannot reopen a provider.
@@ -454,6 +459,35 @@ mod tests {
     }
 
     #[test]
+    fn the_cloud_answers_for_a_database_that_cannot_know_and_never_against_one_that_does() {
+        use culprit_model::{
+            LocalizedText, SourceId,
+            coverage::{SourceOutcome, SourceState},
+            posture::{AUDIT_TRAIL_SOURCE, PostureSnapshot},
+        };
+        let outcome = |state, reason: Option<&str>| SourceOutcome {
+            source: SourceId::parse(AUDIT_TRAIL_SOURCE).unwrap(),
+            state,
+            reason: reason.map(LocalizedText::engine),
+        };
+        let scanned = |database: SourceOutcome, auditing_enabled, cloud: SourceOutcome| {
+            let mut snapshot = recorded(engine_ids::MSSQL);
+            snapshot.sources.push(database);
+            let facts = PostureSnapshot { auditing_enabled, ..Default::default() };
+            apply_cloud_posture(&mut snapshot, &Ok(culprit_cloud::CloudPosture { facts, sources: vec![cloud] }))
+                .unwrap();
+            let told = snapshot.source_outcome(AUDIT_TRAIL_SOURCE).unwrap().clone();
+            (snapshot.posture().and_then(|posture| posture.auditing_enabled), told)
+        };
+        let outside = || outcome(SourceState::Unavailable, Some("outside"));
+        let known = || outcome(SourceState::Collected, None);
+        let refused = || outcome(SourceState::Unavailable, Some("refused"));
+        assert_eq!(scanned(outside(), Some(false), known()), (Some(false), known()));
+        assert_eq!(scanned(outside(), None, refused()), (None, refused()));
+        assert_eq!(scanned(known(), None, refused()), (None, known()));
+    }
+
+    #[test]
     fn relabelled_scan_backstop_inputs_do_not_pass_admission() {
         for engine in [engine_ids::CLICKHOUSE, engine_ids::YUGABYTE, engine_ids::MSSQL, engine_ids::MYSQL] {
             let mut snapshot = recorded(engine_ids::POSTGRES);
@@ -513,19 +547,14 @@ mod tests {
         };
 
         assert!(scan.finish(workspace.connections().durable_routes(), route,).await.is_err());
-        assert_eq!(reports::report_ids(&dir), ["20261110T080000Z"]);
+        assert_eq!(reports::report_ids(&dir).unwrap(), ["20261110T080000Z"]);
     }
 
     #[test]
     fn clickhouse_backstop_accounts_for_all_opt_ins_with_empty_result_and_no_collector_exercised() {
         let engine = engine_ids::CLICKHOUSE;
         for &opt_in in SnapshotOptIn::ALL {
-            assert!(
-                culprit_core::native_spec(crate::fixture_admission::fixture_engine(&engine))
-                    .scan()
-                    .opt_in_sources(opt_in)
-                    .is_empty()
-            );
+            assert!(opt_in.sources_of(&engine).is_empty());
         }
         assert_empty_collector_backstop(engine);
     }
@@ -540,12 +569,7 @@ mod tests {
                 SnapshotOptIn::RequestMemory => &[CURRENT_REQUEST_MEMORY],
                 _ => &[],
             };
-            assert_eq!(
-                culprit_core::native_spec(crate::fixture_admission::fixture_engine(&engine))
-                    .scan()
-                    .opt_in_sources(opt_in),
-                expected
-            );
+            assert_eq!(opt_in.sources_of(&engine), expected);
         }
         assert_empty_collector_backstop(engine);
     }
@@ -631,10 +655,10 @@ mod tests {
         let expected = snapshot.sources.clone();
         for source in [
             culprit_core::source_id::CURRENT_REQUEST_MEMORY,
-            culprit_core::source_id::SESSION_MEMORY,
-            culprit_core::source_id::PAGE_WAIT_TARGETS,
-            culprit_core::source_id::TASK_SPACE,
-            culprit_core::source_id::MEMORY_FAILURES,
+            culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name,
+            culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id,
+            culprit_mssql::read_sources::activity::TASK_SPACE.id,
+            culprit_mssql::read_sources::resources::MEMORY_FAILURES.id,
             culprit_core::source_id::NATIVE_FAILURES,
         ] {
             let outcome = snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap();
@@ -693,18 +717,19 @@ mod tests {
 
     #[test]
     fn a_single_native_outcome_accounts_for_the_opt_in_without_its_sibling_sources() {
-        use culprit_core::{
-            SnapshotOptIn,
-            source_id::{MEMORY_CLERKS, SCHEDULERS, SHARED_MEMORY_ALLOCATIONS},
-        };
+        use culprit_core::SnapshotOptIn;
         use culprit_model::coverage::{SourceOutcome, SourceState};
-        use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
+        use culprit_mssql::{
+            read_sources::resources::{MEMORY_CLERKS, SCHEDULERS},
+            resources::instance::INSTANCE_RESOURCES_SOURCE,
+        };
         use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+        use culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS;
         use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE;
         let cases = [
             (engine_ids::POSTGRES, SnapshotOptIn::SharedResources, SHARED_MEMORY_ALLOCATIONS),
-            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, MEMORY_CLERKS),
-            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, SCHEDULERS),
+            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, MEMORY_CLERKS.id),
+            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, SCHEDULERS.id),
             (engine_ids::MSSQL, SnapshotOptIn::SharedResources, INSTANCE_RESOURCES_SOURCE),
             (engine_ids::POSTGRES, SnapshotOptIn::NativeFailures, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE),
             (engine_ids::MYSQL, SnapshotOptIn::NativeFailures, MYSQL_SCHEDULED_EVENTS_SOURCE),
@@ -756,7 +781,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
         let owner = roster.require(&engine_ids::MYSQL).unwrap();
         snapshot.sources.clear();
-        culprit_core::facts::mysql::set_error_log(
+        culprit_mysql_knowledge::facts::scan::set_error_log(
             &mut snapshot,
             Some(MysqlErrorLogSnapshot {
                 source: "embedding-native-diagnostics".into(),
@@ -774,7 +799,6 @@ mod tests {
 
     #[test]
     fn an_unrelated_source_spelling_cannot_qualify_a_missing_native_observation() {
-        use culprit_core::source_id;
         use culprit_model::coverage::{SourceOutcome, SourceState};
         let mut snapshot = recorded(engine_ids::POSTGRES);
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
@@ -788,7 +812,11 @@ mod tests {
         let options = SnapshotOptions { collect_session_memory: true, ..Default::default() };
         record_unreported_optional_sources_in(&mut snapshot, &options, owner);
         assert!(snapshot.sources.contains(&unrelated));
-        let native = snapshot.sources.iter().find(|outcome| outcome.source == source_id::SESSION_MEMORY).unwrap();
+        let native = snapshot
+            .sources
+            .iter()
+            .find(|outcome| outcome.source == culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name)
+            .unwrap();
         assert_eq!(native.state, SourceState::Unavailable);
         assert!(native.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
     }

@@ -1,10 +1,15 @@
 //! The advisor presents one cleanup per covered, overlapping, unused or invalid index.
 //! Catalog decisions and reversible SQL are shared with the diagnoses that supply the links.
 use super::same_table;
+use crate::index_changes::{IndexChange, IndexChanges};
 use crate::indexes::catalog::{CatalogReview, IndexFinding, SearchIndex};
-use culprit_check_kit::{counter_period::CounterPeriod, index_findings::links::CatalogLinks};
+use culprit_check_kit::{
+    counter_period::CounterPeriod,
+    index_findings::{IndexRemoval, links::CatalogLinks},
+};
+use culprit_model::catalog::TableStat;
 use culprit_model::reports::advice::{CleanupKind, IndexCandidate, IndexCleanup};
-use culprit_model::{AdviceSql, IndexState, ServerInfo, format, t};
+use culprit_model::{IndexState, ServerInfo, format, t};
 use std::collections::HashSet;
 
 pub fn index_cleanups<'a>(
@@ -12,22 +17,21 @@ pub fn index_cleanups<'a>(
     server: &ServerInfo,
     since: &str,
     candidates: &[IndexCandidate],
-    table_kind: impl Fn(&str, &str) -> Option<&'a str>,
+    changes: Option<&IndexChanges<'_>>,
+    table: impl Fn(&SearchIndex<'_>) -> Option<&'a TableStat>,
     links: &CatalogLinks<'_>,
 ) -> Vec<IndexCleanup> {
     let profile = catalog.profile;
     let Ok(server) = profile.server_policy(server) else { return Vec::new() };
-    let hide = |row: &SearchIndex<'_>| {
-        row.reversible_cleanup(profile, server, table_kind(row.index.schema.as_str(), row.index.table.as_str()))
-    };
+    let table_kind = |row: &SearchIndex<'_>| table(row).and_then(|table| table.kind.as_deref());
+    let hide = |row: &SearchIndex<'_>| row.reversible_cleanup(profile, server, table_kind(row));
     let unread_since = catalog.usage.say(since);
     // Beside the reason, because some readers get no caveats.
     let look_elsewhere =
         |reason: String| [reason].into_iter().chain(catalog.usage.elsewhere(1)).collect::<Vec<_>>().join(" ");
     let own_period =
         |row: &SearchIndex<'_>| CounterPeriod::of_index(row.index, catalog.taken_at, catalog.usage.watched_days);
-    let drop_sql =
-        |row: &SearchIndex<'_>| row.drop_sql(profile, table_kind(row.index.schema.as_str(), row.index.table.as_str()));
+    let gone = |row: &SearchIndex<'_>| row.removal(profile, table_kind(row));
     let mut cleanups = Vec::new();
     let mut listed = HashSet::new();
     for &(position, keeper) in catalog.covered() {
@@ -51,7 +55,7 @@ pub fn index_cleanups<'a>(
             kind,
             Some(other),
             reason,
-            if keeper_unused { hide(row).sql } else { drop_sql(row) },
+            if keeper_unused { hide(row).removal } else { gone(row) },
             caveats,
             IndexFinding::Duplicate.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
@@ -73,7 +77,7 @@ pub fn index_cleanups<'a>(
             CleanupKind::Overlap,
             Some(other),
             look_elsewhere(reason),
-            catalog.usage.allow(hide(row)).sql,
+            catalog.usage.allow(hide(row)).removal,
             vec![t!("view.advisor.cleanup.overlap_caveat", index = row.index.name.as_str())],
             IndexFinding::Overlapping.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
@@ -104,7 +108,7 @@ pub fn index_cleanups<'a>(
             CleanupKind::Unused,
             None,
             look_elsewhere(reason),
-            catalog.usage.allow(hide(row)).sql,
+            catalog.usage.allow(hide(row)).removal,
             backs.into_iter().collect(),
             IndexFinding::Unused.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
@@ -112,8 +116,7 @@ pub fn index_cleanups<'a>(
     if catalog.usage.covers_week() && profile.inactive_index_state(server) == IndexState::Invalid {
         for row in &catalog.rows {
             if !row.index.is_disabled
-                || row.index.is_primary_key
-                || row.index.partition_of.is_some()
+                || !culprit_check_kit::index_findings::may_go(row.index)
                 || listed.contains(&row.identity())
                 || being_widened(row, candidates)
             {
@@ -130,12 +133,19 @@ pub fn index_cleanups<'a>(
                 CleanupKind::Unused,
                 None,
                 reason,
-                drop_sql(row),
+                gone(row),
                 Vec::new(),
                 IndexFinding::Invalid.link(links, row.index).map(culprit_model::FindingId::into_string),
             ));
         }
     }
+    for (row, cleanup) in &mut cleanups {
+        if let Some(changes) = changes.filter(|_| cleanup.sql.is_some()) {
+            let reason = std::mem::take(&mut cleanup.reason).to_string();
+            cleanup.reason = changes.beside(reason, &IndexChange::Existing(vec![row.index]), table(row)).into();
+        }
+    }
+    let mut cleanups: Vec<_> = cleanups.into_iter().map(|(_, cleanup)| cleanup).collect();
     cleanups.sort_by(|a, b| b.size_bytes.unwrap_or(0.0).total_cmp(&a.size_bytes.unwrap_or(0.0)));
     cleanups
 }
@@ -158,16 +168,16 @@ fn being_widened(row: &SearchIndex<'_>, candidates: &[IndexCandidate]) -> bool {
     })
 }
 
-fn cleanup(
-    row: &SearchIndex<'_>,
+fn cleanup<'r>(
+    row: &'r SearchIndex<'r>,
     kind: CleanupKind,
     keeper: Option<&SearchIndex<'_>>,
     reason: String,
-    sql: Option<AdviceSql>,
+    removal: IndexRemoval,
     caveats: Vec<String>,
     finding_id: Option<String>,
-) -> IndexCleanup {
-    IndexCleanup {
+) -> (&'r SearchIndex<'r>, IndexCleanup) {
+    let entry = IndexCleanup {
         kind,
         schema: row.index.schema.clone(),
         table: row.index.table.clone(),
@@ -178,9 +188,10 @@ fn cleanup(
         size_bytes: row.index.size_bytes,
         reads: row.index.reads,
         writes: row.index.writes,
-        reason: reason.into(),
-        sql: sql.map(Into::into),
+        reason: removal.advise(reason).into(),
+        sql: removal.sql.map(Into::into),
         caveats: caveats.into_iter().map(Into::into).collect(),
         finding_id,
-    }
+    };
+    (row, entry)
 }

@@ -76,6 +76,15 @@ fn default_digest_keeps_its_anchor_and_baseline_across_interleaved_selected_scan
     assert_eq!(digest.taken_at, latest.snapshot.taken_at);
     assert_eq!(digest.since.unwrap().taken_at, "2026-11-01T10:00:00Z");
     assert!(digest.measurement.unwrap().population.is_none());
+
+    // Without the newest summary an older scan would pass for today's.
+    let (newest, _) = save(&paths, "2026-11-01T14:00:00Z", None);
+    let summary = newest.with_extension("summary.json");
+    std::fs::write(&summary, "{").unwrap();
+    let error = service
+        .digest(crate::DigestOptions { name: Some("shop"), report: None, since: None, top: 5, top_queries: 5 })
+        .unwrap_err();
+    assert!(error.message.contains(&summary.display().to_string()), "{}", error.message);
 }
 
 #[test]
@@ -411,11 +420,9 @@ fn digest_preserves_single_report_redacted_output() {
 
 #[test]
 fn digest_preserves_plan_owner_priority_after_structural_preflight() {
-    use culprit_core::{
-        Observation, ObservationBody,
-        facts::{EngineFact, PostgresFact},
-    };
+    use culprit_core::{Observation, ObservationBody, facts::EngineFact};
     use culprit_model::lookup_observer::observe_policy;
+    use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_postgres_knowledge::maintenance::FreezeAge;
 
     let home = tempfile::tempdir().unwrap();
@@ -780,8 +787,12 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
             "namespace" => reference.acquisition.namespace = value,
             "clock" => reference.acquisition.observed_from = value,
             "native" => {
-                let JobExecutionIdentity::TimescaleHistory(
-                    culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity { run_id, .. },
+                let JobExecutionIdentity::Postgres(
+                    culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleRunIdentity::History(
+                        culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity {
+                            run_id, ..
+                        },
+                    ),
                 ) = &mut reference.native
                 else {
                     panic!("expected Timescale history");
@@ -854,7 +865,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
             culprit_model::parse_utc_instant(run.occurred_at.as_ref().unwrap().as_str()).unwrap(),
             culprit_model::parse_utc_instant(&event.at).unwrap(),
         );
-        assert_eq!(reopened.evidence.as_ref().unwrap().recorded_changes, [event.clone()]);
+        assert_eq!(reopened.evidence.as_ref().unwrap().recorded_changes, std::slice::from_ref(&event));
         assert!(reopened.provenance.collection.unwrap().completed_at.is_none());
     }
 }
@@ -988,11 +999,8 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
 fn add_mismatched_native_observation(snapshot: &mut Snapshot) {
     use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase;
     use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_evidence;
-    use culprit_core::{
-        ObservationBody,
-        facts::{EngineFact, PostgresFact},
-        telemetry::TelemetryRecord,
-    };
+    use culprit_core::{ObservationBody, facts::EngineFact, telemetry::TelemetryRecord};
+    use culprit_postgres_knowledge::facts::PostgresFact;
 
     let (_, mut records) = readable_secondary_evidence(ReadableSecondaryCase::PostgresRelation);
     let TelemetryRecord::Operational(mut observation) = records.remove(0) else { panic!("native sample") };
@@ -1143,6 +1151,6 @@ fn duplicate_saved_id_blocks_named_report_readers_and_history() {
     std::fs::write(&cfg, good).unwrap();
     assert!(service.latest("shop", Default::default()).unwrap().is_some());
     assert!(service.at("shop", &report.snapshot.id).is_ok());
-    assert_eq!(service.history("shop").unwrap().len(), 1);
+    assert_eq!(service.history("shop").unwrap().reports.len(), 1);
     assert_eq!(service.directory("shop").unwrap(), paths.reports_dir("shop"));
 }

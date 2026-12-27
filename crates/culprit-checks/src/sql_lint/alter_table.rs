@@ -3,10 +3,10 @@
 use culprit_check_kit::index_findings::{create_statement_index_sql_in, subject};
 use culprit_check_kit::severity_score as base_score;
 use culprit_check_kit::sql_lint::{
-    AlterTableRuleContext, GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, LintTable, SqlLintContribution,
-    SqlLintOutcome, compact_sql, established_table, find_table, is_large_table, lint_finding, parse_paren_list,
-    push_table_metrics, split_top_level_commas, table_bytes, table_matches, table_rows, table_size_label,
-    unquote_ident_for_grammar,
+    AlterTableClause, AlterTableRuleContext, GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, LintTable,
+    SqlLintContribution, SqlLintOutcome, compact_sql, established_table, find_table, is_large_table, lint_finding,
+    parse_paren_list, push_table_metrics, split_top_level_commas, table_bytes, table_matches, table_rows,
+    table_size_label, unquote_ident_for_grammar,
 };
 use culprit_model::dialect::strip_direction;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
@@ -51,14 +51,24 @@ pub(super) fn check_alter_table(
         fk_rewrite: rewrite.fk.as_ref(),
         before_count,
     };
-    let rule_ctx = AlterTableRuleContext { statement: ctx, table, table_token: scope.table_token, before_count };
+    let clauses: Vec<_> = split_top_level_commas(&ctx.tokens[pos + 1..], &ctx.upper[pos + 1..])
+        .into_iter()
+        .map(|(tokens, upper)| AlterTableClause {
+            tokens,
+            upper,
+            rewrites_table: check_alter_table_action(&scope, tokens, upper, outcome),
+        })
+        .collect();
 
-    for (clause_tokens, clause_upper) in split_top_level_commas(&ctx.tokens[pos + 1..], &ctx.upper[pos + 1..]) {
-        check_alter_table_action(&scope, &rule_ctx, clause_tokens, clause_upper, outcome);
-    }
-
-    for rule in ctx.contribution.alter_table_post_rules {
-        rule(&rule_ctx, outcome);
+    let changed = AlterTableRuleContext {
+        statement: ctx,
+        table,
+        table_token: scope.table_token,
+        clauses: &clauses,
+        before_count,
+    };
+    for rule in ctx.contribution.alter_table_rules {
+        rule(&changed, outcome);
     }
 }
 
@@ -71,27 +81,23 @@ struct AlterTableScope<'a> {
     before_count: usize,
 }
 
+/// Whether the clause writes every row of a large table again.
 fn check_alter_table_action(
     scope: &AlterTableScope<'_>,
-    rule_ctx: &AlterTableRuleContext<'_>,
     tokens: &[String],
     upper: &[String],
     outcome: &mut SqlLintOutcome,
-) {
+) -> bool {
     check_foreign_key_clause(scope, tokens, upper, outcome);
     check_drop_or_rename_column(scope, tokens, upper, outcome);
     check_add_not_null_without_default(scope, tokens, upper, outcome);
 
     if !is_large_table(scope.table) {
-        return;
+        return false;
     }
 
     check_add_volatile_default(scope, tokens, upper, outcome);
-    let had_rewrite = check_column_type_rewrite(scope, tokens, upper, outcome);
-
-    for rule in scope.ctx.contribution.alter_table_clause_rules {
-        rule(rule_ctx, tokens, upper, had_rewrite, outcome);
-    }
+    check_column_type_rewrite(scope, tokens, upper, outcome)
 }
 
 fn check_foreign_key_clause(

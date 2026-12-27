@@ -8,17 +8,17 @@ import type { DeadlockReport } from "../gen/DeadlockReport";
 import type { CompileHistory } from "../gen/CompileHistory";
 import type { Engine } from "../gen/Engine";
 import type { IndexStat } from "../gen/IndexStat";
+import type { OriginalRow } from "../gen/OriginalRow";
 import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { SourceState } from "../gen/SourceState";
-import type { StatementGrantReference } from "../gen/StatementGrantReference";
 import type { TableStat } from "../gen/TableStat";
 import type { WindowTelemetry } from "../gen/WindowTelemetry";
 import { admitEngine, ENGINES } from "../lib/engines";
 import type { EngineAdapters } from "../lib/engine-adapters";
 import * as registry from "./engine-registry";
 
-export type StatementGrantProps = { snapshot: Snapshot; reference: StatementGrantReference };
+export type OriginalRowProps = { snapshot: Snapshot; reference: OriginalRow };
 export type SchemaTableProps = { report: Report; table: TableStat; sourceState: SourceState | null };
 
 export type EnginePanels = {
@@ -35,7 +35,8 @@ export type EnginePanels = {
   QueryWork?: ComponentType<{ query: QueryStat; target: DatabaseIdentity | null }>;
   /** What the engine counted about compiling a statement, for the shared table of its costs. */
   compileHistory?: (query: QueryStat) => CompileHistory | undefined;
-  StatementGrantPanel?: ComponentType<StatementGrantProps>;
+  /** What the row that a finding judged has beyond the finding. */
+  OriginalRowPanel?: ComponentType<OriginalRowProps>;
   FindingEvidence?: ComponentType<FindingEvidenceProps>;
   schemaTableHeading?: (table: TableStat) => { badge: string | null; counts: ReactNode };
   SchemaTableFacts?: ComponentType<TableSignalProps>;
@@ -127,7 +128,7 @@ export function NativeSchemaIndexRows({ report, index, sourceState }: { report: 
   return Rows ? <Rows report={report} index={index} sourceState={sourceState} /> : null;
 }
 
-export function CachedGrantStatement(props: StatementGrantProps) {
-  const Panel = enginePanels(props.snapshot.server.engine)?.StatementGrantPanel;
+export function OriginalRowEvidence(props: OriginalRowProps) {
+  const Panel = enginePanels(props.snapshot.server.engine)?.OriginalRowPanel;
   return Panel ? <Panel {...props} /> : null;
 }

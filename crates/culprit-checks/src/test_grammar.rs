@@ -59,7 +59,8 @@ pub(crate) const fn test_grammar(
         maintenance: None,
         redact_template_leads: &[],
         redact_ddl_modifiers: &[],
-        declares_parameters: None,
+        redact_definition_kinds: &[],
+        own_syntax: None,
         redact_explain_forms: &[],
         redact_explain_paren_options: &[],
         redact_known_non_template_leads: &[],
@@ -78,5 +79,10 @@ pub(crate) static BRACKET_GRAMMAR: GrammarProfile =
     test_grammar(IdentifierQuote::BracketDoubling, true, false, HashLineComment::Disabled);
 pub(crate) static DOUBLE_GRAMMAR: GrammarProfile =
     test_grammar(IdentifierQuote::DoubleQuoteDoubling, false, false, HashLineComment::Disabled);
+/// It knows these statements, so it hides only their values. The others don't know any, and hide the whole text.
+pub(crate) static STATEMENT_GRAMMAR: GrammarProfile = GrammarProfile {
+    redact_template_leads: &["SELECT", "INSERT", "UPDATE"],
+    ..test_grammar(IdentifierQuote::DoubleQuoteDoubling, false, false, HashLineComment::Disabled)
+};
 pub(crate) static BACKTICK_GRAMMAR: GrammarProfile =
     test_grammar(IdentifierQuote::BacktickDoubling, false, true, HashLineComment::Always);

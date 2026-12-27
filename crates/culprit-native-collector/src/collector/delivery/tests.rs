@@ -289,10 +289,10 @@ async fn a_mismatched_receipt_quarantines_the_range_and_reports_the_rule() {
     let result = driver.step(id, &owner, waiting.retry_at_ms.parse().unwrap()).await;
     let error = result.as_ref().unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.receipt.matches_manifest"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("delivery.receipt.matches_manifest"));
     let status = journal.status(id).await.unwrap();
     assert_eq!(status.phase, DeliveryPhase::Quarantined);
-    assert_eq!(status.quarantine_rule.unwrap().as_str(), "delivery.receipt.matches_manifest");
+    assert_eq!(status.quarantine_rule.unwrap().to_string(), "delivery.receipt.matches_manifest");
 
     let health = crate::collector::health::tests::health();
     health.delivery(&result).unwrap();
@@ -345,7 +345,7 @@ async fn a_staged_payload_lost_before_commit_cannot_advance_the_recovery_checkpo
     }
     std::fs::remove_file(directory.join(&manifest.batches[0].object)).unwrap();
     let refused = commit_staged(&store, &owner, None, manifest, &staged).await.err().unwrap();
-    assert_eq!(refused.diagnostic().and_then(|it| it.locator()), Some("delivery.object_store.payload.exists"));
+    assert_eq!(refused.diagnostic().and_then(|it| it.locator_in_test()), Some("delivery.object_store.payload.exists"));
     assert!(store.checkpoint_head().await.unwrap().is_none());
     assert!(store.checkpoint("db/resource-history").await.unwrap().is_none());
 }

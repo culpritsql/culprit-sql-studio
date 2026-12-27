@@ -1,8 +1,6 @@
 {
   "_meta": {},
   "health.cleanup_holder": "A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan.",
-  "health.explain.buffer_pool_hit": "The share of reads served by InnoDB's buffer pool across the whole server. A miss ratio alone does not establish a memory shortage in this database.",
-  "health.explain.cache_hit": "Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage.",
   "health.explain.checkpoints_requested": "Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.",
   "health.explain.compiles_per_batch": "New plan compilations compared with batches across the server. Compilation is normal; the ratio alone does not establish pressure in this database.",
   "health.explain.deadlocks": "A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.",
@@ -10,7 +8,6 @@
   "health.explain.max_used_connections": "The busiest moment since these counters started, compared with today's limit. This does not establish a connection shortage now.",
   "health.explain.new_connections": "The historical rate of new connections. A busy application can use a pool and still open connections; the rate alone does not prove pooling is missing.",
   "health.explain.page_life": "A server cache counter at the scan's instant. There is no universal healthy number of seconds; cache size, workload and measured I/O matter.",
-  "health.explain.pooled_reuse": "SQL Server's recorded connection resets compared with new logins, across the server. Some pools reuse a connection without resetting it, so this does not prove whether the application pools connections.",
   "health.explain.rollbacks": "Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests.",
   "health.explain.row_lock_avg": "An average across the whole server's recorded row-lock waits, not a current wait. The lock findings use the amount of waiting too.",
   "health.explain.session_length": "Average session lifetime over the statistics period. Session length alone does not measure connection overhead or request latency.",

@@ -1,8 +1,7 @@
 //! The saved route and observation share one authenticated manifest envelope.
 use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
-use culprit_model::{CaptureIdentity, Error, Result, locate_error};
+use culprit_model::{CaptureIdentity, Error, ErrorDetail, Result, locate_error};
 use serde::{Deserialize, Serialize};
-const MISMATCH: &str = "outbox.receipt.saved_binding_matches";
 
 /// The immutable saved connection and its exact generation at collection admission.
 #[derive(Clone, Copy, Debug)]
@@ -90,5 +89,5 @@ pub fn sealed_manifest_value<Manifest: Serialize>(value: &ManifestRead<Manifest>
 }
 
 pub fn is_capture_binding_mismatch(error: &Error) -> bool {
-    error.diagnostic().and_then(|diagnostic| diagnostic.locator()) == Some(MISMATCH)
+    error.detail == Some(ErrorDetail::Outbox(OutboxProblem::OtherBinding))
 }

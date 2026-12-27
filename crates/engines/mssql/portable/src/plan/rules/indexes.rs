@@ -31,7 +31,7 @@ pub(super) fn output_columns(n: &PlanNode) -> Vec<String> {
 }
 
 fn lookups(n: &PlanNode) -> f64 {
-    n.act_executions.unwrap_or(n.est_executions).max(rows_out(n))
+    n.act_executions.unwrap_or(n.est_executions).max(n.rows_out())
 }
 
 fn many_lookups(n: &PlanNode) -> bool {
@@ -217,8 +217,8 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
                 Some(n) => message!(
                     "insight.missing_index_hint.detail_read",
                     table = &table,
-                    n = rows_read(n),
-                    rows = MessageValue::Count(rows_read(n)),
+                    n = n.rows_read_or_out(),
+                    rows = MessageValue::Count(n.rows_read_or_out()),
                     op = &n.op,
                     leaf = &leaf
                 ),
@@ -276,7 +276,7 @@ pub(super) fn eager_spool(cx: &Cx) -> Vec<Draft> {
             .filter(|k| is_column_operand(k))
             .collect();
         let include = output_columns(n);
-        let rows = n.children.first().map_or(0.0, rows_out);
+        let rows = n.children.first().map_or(0.0, PlanNode::rows_out);
         let impact = cx.subtree(n);
         let mut d = Draft::new(MssqlPlanRule::EagerSpool.id(), InsightArea::Index, impact, vec![n.id]);
         d.index_subject_node = first_object_node(n).map(|subject| subject.id);
@@ -309,7 +309,7 @@ pub(super) fn eager_spool(cx: &Cx) -> Vec<Draft> {
         };
         // Nothing to create on a table the plan doesn't name.
         if let Some(input) = relational_input_for_target(n, table.as_deref()) {
-            d.fix = statistics::relational_input_advice(input, &leaf);
+            d.fix = table_inputs::advice(input, &leaf);
             d.verify = message!("insight.relational_input.verify");
         } else {
             d.fix_sql = first_object_node(n).and_then(|node| {

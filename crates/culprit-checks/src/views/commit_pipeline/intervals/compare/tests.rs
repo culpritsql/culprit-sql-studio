@@ -34,7 +34,7 @@ fn capture(id: &str) -> DiagnosticCaptureRef {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: "0".repeat(64),
+        manifest_sha256: "0".repeat(64).into(),
         source_scope_id: "1".repeat(64),
     }
 }
@@ -49,6 +49,7 @@ fn report() -> CommitPipelineReport<()> {
     let words: ReportText = culprit_model::message!("view.commit_pipeline.verify").into();
     CommitPipelineReport {
         original: DiagnosticEvidenceRef {
+            origin: Default::default(),
             capture,
             manifest_sha256,
             source_scope_id,
@@ -56,7 +57,7 @@ fn report() -> CommitPipelineReport<()> {
             native_key: NativeRecordIdentity::Activity(actor.clone()),
             batch_id: "batch".into(),
             record_id: "record".into(),
-            payload_sha256: "2".repeat(64),
+            payload_sha256: "2".repeat(64).into(),
             representation_version: 1,
             row_ordinal: 0,
         },
@@ -127,7 +128,7 @@ fn only_two_captures_with_time_between_them_are_compared() {
 }
 
 fn member() -> SharedResourceIdentity {
-    let native = |id: &str| NativeIdentity { id: id.into(), qualifiers: Default::default() };
+    let native = |id: &str| NativeIdentity::new(id);
     SharedResourceIdentity {
         engine: profile::ID,
         kind: SharedResourceKind::Instance,
@@ -184,7 +185,7 @@ fn compared(
     let captures = ["a", "b"].map(capture);
     let reference = report.original.clone();
     let sets = [&before, &after].map(|read| NativeCounterSet {
-        identity: NativeIdentity { id: "log".into(), qualifiers: Default::default() },
+        identity: NativeIdentity::new("log"),
         scope: read.scope,
         counters: Vec::new(),
         ratios: Vec::new(),

@@ -5,6 +5,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::OverlappingIndex,
         Category::Indexes,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::IndexCatalog, Requirement::IndexHistory],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.overlapping_index.info.title"),
@@ -29,7 +30,8 @@ pub struct OverlappingIndex<'s> {
     lead: &'s str,
     reads: f64,
     wider_reads: f64,
-    size: f64,
+    /// None if nobody knows it.
+    size: Option<f64>,
     /// The foreign key the barely-read index also supports.
     foreign_key: Option<&'s ForeignKey>,
     severity: Severity,
@@ -57,7 +59,7 @@ impl<'s> OverlappingIndex<'s> {
             lead: index.key_names()[0],
             reads: index.reads.unwrap_or(0.0),
             wider_reads: wider.reads.unwrap_or(0.0),
-            size,
+            size: index.size_bytes,
             foreign_key,
             severity,
             score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(6.0),
@@ -84,7 +86,7 @@ pub(super) fn decide<'s>(o: OverlappingIndex<'s>) -> Decision<IndexCase<Overlapp
         o.wider_reads,
         Unit::Count,
     ));
-    decision.metrics.push(IndexMetric::said(key!("common.metric.size"), o.size, Unit::Bytes));
+    decision.metrics.extend(IndexMetric::size(o.size));
     decision.facts.table = Some(table_name.clone());
     decision.facts.catalog_refs = vec![
         CatalogObjectRef::Index { schema: a.schema.clone(), table: a.table.clone(), index: a.name.clone() },
@@ -98,7 +100,7 @@ pub(super) fn decide<'s>(o: OverlappingIndex<'s>) -> Decision<IndexCase<Overlapp
             name: fk.name.clone(),
         });
     }
-    decision.facts.fix_kind = o.cleanup.sql.as_ref().map(|_| o.cleanup.role);
+    decision.facts.fix_kind = o.cleanup.removal.sql.as_ref().map(|_| o.cleanup.role);
     decision.finish(o)
 }
 
@@ -141,12 +143,18 @@ pub(super) fn word_overlapping(o: &OverlappingIndex<'_>) -> Words {
     .chain(o.usage.elsewhere(1))
     .collect::<Vec<_>>()
     .join(" ");
-    set_label(&mut words, t!("check.overlapping_index.impact", size = format::bytes(o.size)));
-    words.fix = Some(Fix {
-        summary: t!("check.overlapping_index.fix", index = &a.name, wider = &b.name),
-        sql: o.cleanup.sql.clone().map(Into::into),
-        cost: Some(t!("check.overlapping_index.fix_cost", size = format::bytes(o.size))),
-    });
+    let size = o.size.map(format::bytes);
+    let label = size.as_ref().map(|size| t!("check.overlapping_index.impact", size = size));
+    set_label(&mut words, label.unwrap_or_else(|| t!("check.overlapping_index.impact.unsized")));
+    words.fix =
+        Some(Fix {
+            summary: o.cleanup.removal.advise(t!("check.overlapping_index.fix", index = &a.name, wider = &b.name)),
+            sql: o.cleanup.removal.sql.clone().map(Into::into),
+            cost: Some(size.map_or_else(
+                || cheaper_writes(&table_name),
+                |size| t!("check.overlapping_index.fix_cost", size = size),
+            )),
+        });
     words.verify = vec![t!(
         "check.overlapping_index.verify",
         index = &a.name,

@@ -1,4 +1,8 @@
-use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
+use crate::facts::scan::OwnScan;
+use culprit_check_kit::{
+    own_reports::ReportContext,
+    sections::{GenericDecl, SectionTitle, read_between},
+};
 use culprit_model::{
     Coverage, GenericSection, Result, SectionBody, SectionCell, SectionProvenance, SectionReason, SectionValue,
     SourceOutcome, SourceState, catalog_key, message,
@@ -6,7 +10,7 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, ObservationFrame};
 
 use super::{READ, SOURCE, SuspectPagesRead, SuspectPagesScope};
-use crate::labelled::ScannedRows;
+use crate::snapshot_facts::MssqlSnapshotFacts;
 
 pub const SECTION: GenericDecl = GenericDecl {
     id: SOURCE,
@@ -67,7 +71,6 @@ pub fn build_section(
 
 pub fn from_scan(origin: SectionProvenance, database_name: &str, read: &SuspectPagesRead) -> Result<GenericSection> {
     if origin.engine != crate::ID
-        || origin.scan_id.is_none()
         || !matches!(&read.description.scope, SuspectPagesScope::Scan { .. })
         || read.description.target.database().is_none_or(|database| {
             database.database != database_name || origin.database.as_ref().is_some_and(|identity| database != identity)
@@ -95,22 +98,20 @@ pub fn from_retained(read: &SuspectPagesRead) -> Result<GenericSection> {
 }
 
 /// The rows that the scan read, or why it has none.
-pub(crate) fn explain_scanned(scanned: &ScannedRows<'_>) -> Result<Option<GenericSection>> {
-    let Some(read) = scanned.suspect_pages else {
-        return scanned
-            .outcome
-            .filter(|_| scanned.scan.engine == crate::ID)
-            .map(|outcome| coverage_only(scanned.scan.clone(), outcome))
-            .transpose();
+pub(crate) fn explain_scanned(context: &ReportContext<'_>, scan: &impl OwnScan) -> Result<Option<GenericSection>> {
+    let facts: Option<&MssqlSnapshotFacts> = scan.lend();
+    let (origin, outcome) = (context.section_origin()?, context.source(SOURCE));
+    let Some(read) = facts.and_then(|facts| facts.suspect_pages.as_ref()) else {
+        return outcome.map(|outcome| coverage_only(origin, outcome)).transpose();
     };
-    if !read.rows.is_empty() && scanned.outcome.is_some_and(|outcome| outcome.state == SourceState::Unavailable) {
+    if !read.rows.is_empty() && outcome.is_some_and(|outcome| outcome.state == SourceState::Unavailable) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    from_scan(scanned.scan.clone(), scanned.database, read).map(Some)
+    from_scan(origin, &context.server.database, read).map(Some)
 }
 
 fn coverage_only(origin: SectionProvenance, source: &SourceOutcome) -> Result<GenericSection> {
-    if origin.engine != crate::ID || origin.scan_id.is_none() || source.source != SOURCE {
+    if origin.engine != crate::ID || source.source != SOURCE {
         return Err(CollectionStop::InvalidPage.error());
     }
     let mut coverage = Coverage::default();

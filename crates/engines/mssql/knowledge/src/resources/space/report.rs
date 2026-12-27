@@ -12,9 +12,12 @@ use culprit_protocol::{CollectionStop, CollectionTarget, ObservationReadContext}
 
 use super::{
     OperationalSpace, SpaceAllocationKind, StoragePopulation,
-    allocations::{tempdb_log_explanation, tempdb_log_free_bytes},
+    allocations::{fullness, tempdb_log_explanation, tempdb_log_free_bytes},
 };
-use crate::resources::files::{MssqlDatabaseFile, StorageFileSizeBasis};
+use crate::{
+    resources::files::{MssqlDatabaseFile, StorageFileSizeBasis},
+    storage_file_census,
+};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.storage.title"));
@@ -28,9 +31,28 @@ pub type StorageReport = culprit_mssql_portable::reports::storage::StorageReport
     culprit_protocol::ObservationReadContext,
 >;
 
+use super::read::StorageRead;
 pub use super::read::{StorageObservationRow, StorageRow};
 
-pub fn render(
+pub fn explain(read: &StorageRead) -> Result<StorageReport> {
+    if !read.is_valid() {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    let mut rows: Vec<_> = read.observations.iter().map(|row| row.storage_row()).collect();
+    fullest_first(&mut rows);
+    let file_summary = read.file_census().and_then(|census| storage_file_census::explain(&census));
+    render(read.target.clone(), read.context.clone(), &read.sources, &rows, read.read_complete, file_summary)
+}
+
+/// A report names a part of a long list, so it starts where room runs out. Rows that nobody can compare keep their order.
+fn fullest_first(rows: &mut [StorageObservationRow<'_>]) {
+    rows.sort_by(|one, other| {
+        let ((room, allocated), (other_room, other_allocated)) = (fullness(one.row), fullness(other.row));
+        other_room.total_cmp(&room).then(other_allocated.total_cmp(&allocated))
+    });
+}
+
+fn render(
     target: CollectionTarget,
     context: ObservationReadContext,
     native_sources: &[StateSourceCoverage],
@@ -242,129 +264,4 @@ fn basis(basis: StorageFileSizeBasis) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_model::{DatabaseIdentity, ErrorCode, FileKind};
-    use culprit_protocol::{NativeReadContext, SourcePartition};
-
-    fn target() -> CollectionTarget {
-        DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into()
-    }
-
-    fn context() -> ObservationReadContext {
-        ObservationReadContext::Native {
-            context: Box::new(NativeReadContext {
-                target: target(),
-                partition: SourcePartition::Target,
-                observed_from: "2026-01-01T00:00:00Z".into(),
-                observed_until: "2026-01-01T00:00:01Z".into(),
-                database_writable: Some(true),
-            }),
-        }
-    }
-
-    fn log_space() -> OperationalSpace {
-        OperationalSpace {
-            kind: FileKind::Log,
-            population: StoragePopulation::DatabaseTransactionLog,
-            observed_at: "2026-01-01T00:00:00Z".into(),
-            database: Some("shop".into()),
-            scope: FileScope::Database,
-            native_name: None,
-            total_bytes: Some(Counter::new(1_048_576)),
-            used_bytes: Some(Counter::new(524_288)),
-            limit_bytes: None,
-            growth_enabled: Some(true),
-            reuse_wait: Some("NOTHING".into()),
-            parts: vec![],
-        }
-    }
-
-    /// A complete read of these sources, with `rows` log files from the first of them.
-    fn read(sources: &[StateSourceCoverage], rows: usize) -> StorageReport {
-        let space = log_space();
-        let keys = (0..rows).map(|n| n.to_string()).collect::<Vec<_>>();
-        let rows = keys.iter().map(|key| StorageObservationRow {
-            source: "log-space",
-            key,
-            row: StorageRow::OperationalSpace(&space),
-        });
-        render(target(), context(), sources, &rows.collect::<Vec<_>>(), true, None).unwrap()
-    }
-
-    #[test]
-    fn a_storage_read_names_each_of_its_own_sources_once() {
-        use crate::pressure_checks::allocation::{FILE_CAPACITY_SOURCE, LOG_CAPACITY_SOURCE};
-        let accepted = |target: CollectionTarget, sources: &[StateSourceCoverage], rows: &[&str]| {
-            let space = log_space();
-            let rows = rows.iter().map(|&source| {
-                Some(StorageObservationRow { source, key: "1", row: StorageRow::OperationalSpace(&space) })
-            });
-            crate::resources::space::read::is_valid(&target, &context(), sources, rows, true)
-        };
-        let collected = |source: &str, rows| StateSourceCoverage::collected(source.into(), rows);
-        let own = collected(LOG_CAPACITY_SOURCE, 1);
-        assert!(accepted(target(), std::slice::from_ref(&own), &[LOG_CAPACITY_SOURCE]));
-        assert!(accepted(target(), &[own.clone(), collected(FILE_CAPACITY_SOURCE, 0)], &[LOG_CAPACITY_SOURCE]));
-        assert!(!accepted(target(), &[], &[]));
-        assert!(!accepted(target(), &[own.clone(), own.clone()], &[LOG_CAPACITY_SOURCE]));
-        assert!(!accepted(target(), &[own.clone(), collected("another-source", 0)], &[LOG_CAPACITY_SOURCE]));
-        let mut damaged = own.clone();
-        damaged.complete_scope = false;
-        assert!(!accepted(target(), &[damaged], &[LOG_CAPACITY_SOURCE]), "it can't be collected and incomplete");
-        assert!(!accepted(target(), std::slice::from_ref(&own), &[]), "a row is missing from a finished read");
-        assert!(!accepted(target(), std::slice::from_ref(&own), &[FILE_CAPACITY_SOURCE]));
-        let another = DatabaseIdentity::server(crate::ID, "orders", "sql.internal", 1433, None).into();
-        assert!(!accepted(another, &[own], &[LOG_CAPACITY_SOURCE]));
-    }
-
-    #[test]
-    fn a_source_that_could_not_be_read_is_not_an_empty_one() {
-        let log = |rows| StateSourceCoverage::collected("log-space".into(), rows);
-        let denied = |source: &str| StateSourceCoverage::unavailable(source.into(), ErrorCode::PermissionDenied, None);
-        let absent = |source: &str| StateSourceCoverage::not_applicable(source.into());
-        for (sources, rows, state) in [
-            (vec![log(1)], 1, SourceState::Collected),
-            (vec![log(0)], 0, SourceState::Empty),
-            (vec![log(1), denied("file-space")], 1, SourceState::Partial),
-            (vec![log(1), absent("file-space")], 1, SourceState::Collected),
-            (vec![denied("log-space"), denied("file-space")], 0, SourceState::Unavailable),
-            (vec![absent("log-space"), absent("file-space")], 0, SourceState::NotApplicable),
-            (vec![absent("log-space"), denied("file-space")], 0, SourceState::Partial),
-        ] {
-            let report = read(&sources, rows);
-            assert_eq!(report.source_state, state, "{sources:?}");
-            let recorded = report.summary == t!("view.storage.summary.recorded");
-            assert_eq!(recorded, rows > 0, "{sources:?}");
-        }
-    }
-
-    #[test]
-    fn a_report_that_shows_only_the_first_files_says_so() {
-        for (rows, cut) in [(MAX_STORAGE_ENTRIES, false), (MAX_STORAGE_ENTRIES + 1, true)] {
-            let report = read(&[StateSourceCoverage::collected("log-space".into(), rows as u32)], rows);
-            assert_eq!(report.presented_rows as usize, MAX_STORAGE_ENTRIES);
-            assert_eq!(report.entries_limited, cut);
-            assert_eq!(report.limitations.contains(&t!("view.storage.limit.presentation")), cut);
-        }
-    }
-
-    #[test]
-    fn renders_database_log_and_partial_read_limitations() {
-        let space = log_space();
-        let coverage = StateSourceCoverage::collected("log-space".into(), 2);
-        let report = render(
-            target(),
-            context(),
-            &[coverage],
-            &[StorageObservationRow { source: "log-space", key: "k1", row: StorageRow::OperationalSpace(&space) }],
-            false,
-            None,
-        )
-        .unwrap();
-        assert_eq!(report.source_state, SourceState::Partial);
-        assert_eq!(report.entries.len(), 1);
-        assert_eq!(report.entries[0].title, t!("view.storage.population.log"));
-        assert!(report.limitations.contains(&t!("view.storage.limit.read")));
-    }
-}
+mod tests;

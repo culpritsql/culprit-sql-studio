@@ -62,13 +62,13 @@ pub fn task_space_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryR
             records: records.len() as u32,
             sources: vec![if state == culprit_model::SourceState::Unavailable {
                 StateSourceCoverage::unavailable(
-                    culprit_core::source_id::TASK_SPACE.into(),
+                    culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
                     culprit_model::ErrorCode::PermissionDenied,
                     None,
                 )
             } else {
                 StateSourceCoverage::observed(
-                    culprit_core::source_id::TASK_SPACE.into(),
+                    culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
                     records.len() as u32,
                     state != culprit_model::SourceState::Partial,
                 )
@@ -98,7 +98,7 @@ fn observation(execution: &str) -> TaskSpaceObservation {
     );
     request.statement_identity = Some(NativeIdentity::new("native-task-sql-handle"));
     TaskSpaceObservation {
-        source: culprit_core::source_id::TASK_SPACE.into(),
+        source: culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
         observed_at: "2020-01-01T12:00:00.250000000Z".into(),
         task: TaskSpaceIdentity {
             session_id: request.key.session.id.clone(),

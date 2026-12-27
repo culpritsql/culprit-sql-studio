@@ -3,10 +3,11 @@ use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, writers::MssqlPageWritePlanProof,
 };
@@ -30,7 +31,7 @@ pub(super) struct WriterInvestigation {
 }
 
 impl WriterInvestigation {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let files = Files::create(
             crate::collector::capture::test_capture_admission(),
@@ -105,6 +106,7 @@ impl WriterInvestigation {
                     source: FocusSourceState::Matched,
                     request: PageWaitRequestState::SameStatement,
                     wait: PageWaitRelation::OriginalObserved,
+                    waiters: None,
                 }),
             }),
         );
@@ -134,35 +136,30 @@ impl WriterInvestigation {
         for (candidate, row) in focus.candidates.iter_mut().zip(&input.rows[1..]) {
             candidate.parent = row.reference.clone();
         }
-        let contexts = files.page_writer_contexts(&focus).unwrap();
-        assert_eq!(contexts.len(), 2, "all original MARS contexts are retained, including candidate overlap");
+        let selected = culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWaitWritersSelection(Box::new(focus.clone())),
+        );
+        let poll = files.verify_built_from(&selected).unwrap().unwrap();
         let page_rows = page_input.original_rows();
-        let mut explained = analyze_diagnostic_page_wait(
+        let explained = analyze_diagnostic_own_answer(
             &page_input.source,
             &page_input.parent,
             &page_rows,
             page_input.checkpoint.as_ref().unwrap(),
             "2020-01-01T12:00:01Z",
             None,
-            None,
+            Some(&poll.activity_frame().unwrap()),
         )
         .unwrap();
-        for revision in &mut explained.revisions {
-            let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { blocking_contexts, .. })) =
-                &mut revision.episode.report
+        for revision in &explained.revisions {
+            let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
+                blocking_contexts,
+                ..
+            }))) = &revision.episode.report
             else {
                 continue;
             };
-            *blocking_contexts = contexts.clone();
-            for context in &contexts {
-                if !revision.inputs.contains(context) {
-                    revision.inputs.push(context.clone());
-                }
-            }
-            revision.id = revision.expected_id().unwrap();
-            let episode =
-                explained.checkpoint.episodes.iter_mut().find(|episode| episode.id == revision.episode.id).unwrap();
-            *episode = revision.episode.clone();
+            assert_eq!(blocking_contexts.len(), 2, "all MARS contexts are kept, also those that are candidates");
         }
         files
             .commit_diagnostics(
@@ -195,7 +192,7 @@ impl WriterInvestigation {
         let intent = DiagnosticInvestigationIntent::new(
             episode,
             &recipe,
-            DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
+            DiagnosticFocus::own(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
                 focus: Box::new(focus.clone()),
             }),
             &component,
@@ -220,12 +217,16 @@ impl WriterInvestigation {
         Self { root, files, original, page, focus, intent, source, records }
     }
 
-    pub(super) fn native(&mut self) -> CaptureIdentity {
-        let request = CollectionRequest {
+    pub(super) fn request(&self) -> CollectionRequest {
+        CollectionRequest {
             subject: self.intent.subject(),
             selection: self.intent.selection().unwrap(),
             budget: self.intent.qualification.budget().clone(),
-        };
+        }
+    }
+
+    pub(super) fn native(&mut self) -> CaptureIdentity {
+        let request = self.request();
         seal(
             &mut self.files,
             request,
@@ -235,15 +236,16 @@ impl WriterInvestigation {
         )
     }
 
-    fn proposal(&self, input: &DiagnosticInput) -> DiagnosticUpdate {
+    pub(super) fn proposal(&self, input: &DiagnosticInput) -> DiagnosticUpdate {
         let rows = input.original_rows();
-        let analyzed = analyze_diagnostic_page_writers(
+        let analyzed = analyze_diagnostic_own_answer(
             &input.source,
             &input.parent,
             &rows,
             input.checkpoint.as_ref().unwrap(),
             "2020-01-01T12:00:03Z",
             Some(&self.intent),
+            None,
         )
         .unwrap();
         assert_eq!(analyzed.revisions.len(), 1);
@@ -320,8 +322,8 @@ fn reservation_authenticates_the_original_page_and_entire_native_roster_before_a
     for field in ["page", "candidate", "statement", "generation", "scope", "role"] {
         let mut focus = fixture.focus.clone();
         match field {
-            "page" => focus.page.payload_sha256 = digest(b"substituted original mapped page"),
-            "candidate" => focus.candidates[0].parent.payload_sha256 = digest(b"substituted original candidate"),
+            "page" => focus.page.payload_sha256 = digest(b"substituted original mapped page").into(),
+            "candidate" => focus.candidates[0].parent.payload_sha256 = digest(b"substituted original candidate").into(),
             "statement" => focus.candidates[0].statement_identity.id = "another-original-statement".into(),
             "generation" => {
                 focus.candidates[0].key.request.as_mut().unwrap().generation = "recycled-native-request".into();
@@ -370,9 +372,12 @@ fn durable_writer_reports_keep_page_candidates_and_all_historical_contexts_witho
     let update = fixture.proposal(&input);
     let revision = &update.revisions[0];
     let report = revision.episode.report.as_ref().unwrap();
-    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
-        page, candidates, blocking_contexts, ..
-    }) = report
+    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
+        page,
+        candidates,
+        blocking_contexts,
+        ..
+    })) = report
     else {
         unreachable!()
     };
@@ -416,19 +421,19 @@ fn omitted_or_substituted_writer_roles_cannot_commit_or_lose_original_contexts()
         let input = fixture.files.diagnostic_input(&native.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         let mut update = fixture.proposal(&input);
         let revision = &mut update.revisions[0];
-        let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+        let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
             page,
             candidates,
             blocking_contexts,
             ..
-        })) = &mut revision.episode.report
+        }))) = &mut revision.episode.report
         else {
             unreachable!()
         };
         match field {
             "page" => {
                 let input = revision.inputs.iter_mut().find(|input| **input == **page).unwrap();
-                page.payload_sha256 = digest(b"a different mapped native page");
+                page.payload_sha256 = digest(b"a different mapped native page").into();
                 // Keep one consistent substituted receipt so that only the authenticated original exposes the change.
                 *input = page.as_ref().clone();
             }
@@ -478,11 +483,7 @@ fn failed_pre_authentication_writer_attempt_retains_full_question_and_both_paren
         outcome: DiagnosticInvestigationOutcome::Admitted,
     };
     fixture.event(admitted.clone(), true, "2020-01-01T12:00:01.100000000Z");
-    let request = CollectionRequest {
-        subject: fixture.intent.subject(),
-        selection: fixture.intent.selection().unwrap(),
-        budget: fixture.intent.qualification.budget().clone(),
-    };
+    let request = fixture.request();
     let owner = DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap();
     let reservation = fixture.files.reserve("fixture", &request).unwrap();
     let capture = reservation.entry.identity.clone();
@@ -614,8 +615,11 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
     let analyzed = cold.diagnostic_input(&writer.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     let report =
         analyzed.checkpoint.as_ref().unwrap().episodes.iter().find_map(|episode| episode.report.as_ref()).unwrap();
-    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { candidates, blocking_contexts, .. }) =
-        report
+    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
+        candidates,
+        blocking_contexts,
+        ..
+    })) = report
     else {
         panic!("writer stage must remain attached to its original database episode")
     };

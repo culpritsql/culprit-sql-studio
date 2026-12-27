@@ -5,16 +5,20 @@ pub mod catalog;
 pub mod connect;
 pub mod executor;
 pub mod generic;
+mod lost_read;
+mod observation;
 pub mod policy;
 pub mod read;
 pub mod results;
 pub mod rows;
+pub mod safety;
 pub mod trust;
 
 pub use connect::{COLLECTOR, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state};
 use culprit_pgwire::{ObservedSession, rows::Row};
 pub use executor::SqlExecutor;
-pub use policy::{GenericPlan, PlanPolicy, PreparedPlan, WirePolicy};
+pub use observation::observe;
+pub use policy::{GenericPlan, LostReadPolicy, PlanPolicy, PreparedPlan, WirePolicy};
 pub use read::{
     ApplicationReadScope, ArrayParameter, BorrowedQuery, NativeRead, NativeReadFailure, NativeResult, QueryRead,
     ReadSession, query as read_query, query_bounded as read_query_bounded, query_one as read_query_one,

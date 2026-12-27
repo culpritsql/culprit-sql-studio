@@ -24,7 +24,7 @@ pub use evaluator::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, AvailabilityAlertInput, FindingAlertInput,
     IncidentAlertInput, RegressionAlertInput,
 };
-pub use event::{RedactedAlertEvent, SanitizedAlertEvent};
+pub use event::{AlertedStatement, CaseStatement, RedactedAlertEvent, SanitizedAlertEvent};
 pub use store::{
     DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore, MemoryDeduplicationStore,
     PendingRouteDelivery,

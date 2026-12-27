@@ -1,4 +1,6 @@
 use super::*;
+use culprit_check_kit::incident_limit::Extent;
+use std::time::Duration;
 
 pub const CLICKHOUSE_SLOW_VIEW_MS: u64 = 1000;
 
@@ -104,7 +106,6 @@ impl ClickHouseReplica {
 }
 impl ClickHouseReplicationTask {
     pub(crate) fn postponement_message(&self) -> culprit_model::i18n::Message {
-        use culprit_model::i18n::MessageValue;
         let reason = match self.postpone_reason {
             Some(ClickHousePostponement::RetryBackoff) => culprit_model::message!("provider.clickhouse.postpone.retry"),
             Some(ClickHousePostponement::ConflictingPart) => {
@@ -122,7 +123,7 @@ impl ClickHouseReplicationTask {
             "provider.clickhouse.postpone.task",
             task = self.task_type.as_str(),
             entry = self.node_name.as_str(),
-            count = MessageValue::Count(self.num_postponed as f64),
+            count = self.num_postponed,
             reason = reason
         )
     }
@@ -132,7 +133,8 @@ pub const CLICKHOUSE_REGRESSION_MIN_RUNS: u64 = 5;
 pub const CLICKHOUSE_REGRESSION_FACTOR: f64 = 2.;
 pub const CLICKHOUSE_REGRESSION_DELTA_MS: u64 = 1000;
 
-/// Adjacent equal windows of successful coordinator executions, with exact terminal examples when retained.
+/// Adjacent equal windows of successful coordinator executions, with exact terminal examples when retained. They are
+/// `CLICKHOUSE_RECENT_WINDOW` long, or shorter where the log had too much for one read.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 pub struct ClickHouseDistributedRegression {
@@ -161,6 +163,18 @@ impl ClickHouseDistributedRegression {
             ended_us: *ended_us,
         }
     }
+    /// How much more time the later runs took than as many of the earlier ones. Shorter windows show no more than that, so
+    /// they need as much of it as the usual ones.
+    pub(super) fn more_time(&self) -> Extent {
+        let usual = self.earlier_ms as f64 / self.earlier_runs as f64 * self.recent_runs as f64;
+        let more = Duration::from_secs_f64((self.recent_ms as f64 - usual).max(0.0) / 1_000.0);
+        let window = self.window().max(CLICKHOUSE_RECENT_WINDOW).to_std().unwrap_or_default();
+        Extent::more_in_an_hour(more, window)
+    }
+    /// How long each of the two windows is.
+    pub(super) fn window(&self) -> TimeDelta {
+        TimeDelta::microseconds(self.until_us.saturating_sub(self.boundary_us))
+    }
     pub fn request(&self) -> ClickHouseRequestIdentity {
         self.witness(&self.example)
     }
@@ -168,12 +182,12 @@ impl ClickHouseDistributedRegression {
         self.earlier_example.as_ref().map(|example| self.witness(example))
     }
     pub(super) fn is_valid(&self) -> bool {
-        const WINDOW_US: i64 = 15 * 60 * 1_000_000;
         self.family.parse::<u64>().is_ok()
             && self.from_us > 0
             && self.request().is_valid()
-            && self.boundary_us.checked_sub(self.from_us) == Some(WINDOW_US)
-            && self.until_us.checked_sub(self.boundary_us) == Some(WINDOW_US)
+            && self.boundary_us > self.from_us
+            && self.boundary_us.checked_sub(self.from_us) == self.until_us.checked_sub(self.boundary_us)
+            && self.window() <= CLICKHOUSE_RECENT_WINDOW
             && (self.boundary_us..self.until_us).contains(&self.example.2)
             && self
                 .earlier_request()

@@ -8,6 +8,9 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+#[cfg(test)]
+#[path = "../../../../../tests/support/leaving.rs"]
+mod leaving;
 pub(crate) use culprit_pgwire_host::connect;
 pub(crate) use culprit_pgwire_host::generic;
 use culprit_postgres_knowledge::reads::locks;
@@ -60,7 +63,9 @@ use culprit_pgwire_host::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
 use culprit_postgres_knowledge::backend_activity::LiveSessions;
 pub use culprit_postgres_knowledge::statements::workload::{leading_keyword, plannable};
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
-use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec, query_definitions::seen::SeenStatements};
+use culprit_read::LastRead;
+use std::sync::Arc;
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
 pub fn component_version() -> ComponentVersion {
@@ -83,6 +88,9 @@ pub struct PostgresProvider {
     connector: Connector,
     executor: SqlExecutor,
     environment: Environment,
+    last_statements: capture::LastStatements,
+    /// What the reads before have learned, wherever the host keeps it.
+    seen: LastRead<dyn SeenStatements>,
 }
 
 impl PostgresProvider {
@@ -111,6 +119,8 @@ impl PostgresProvider {
             executor: SqlExecutor::with_connector(spec, connector.clone()),
             connector,
             environment: spec.environment,
+            last_statements: Default::default(),
+            seen: Default::default(),
         })
     }
 
@@ -125,6 +135,25 @@ impl PostgresProvider {
 impl PostgresProvider {
     pub fn source_shutdown(&self) -> SourceShutdown {
         self.connector.source_shutdown()
+    }
+
+    pub fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.connector.journal_sessions(journal);
+    }
+
+    pub fn remember_statements(&self, seen: Arc<dyn SeenStatements>) {
+        self.seen.set(seen);
+    }
+
+    pub(crate) fn seen_statements(&self) -> Option<Arc<dyn SeenStatements>> {
+        self.seen.get()
+    }
+
+    pub async fn lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        self.connector.check_lost_read(sessions).await
     }
 
     pub fn engine(&self) -> Engine {
@@ -171,11 +200,11 @@ impl PostgresProvider {
         sessions::interrupt(&self.connector, self.environment, target, action).await
     }
 
-    pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
+    pub async fn lock_waits(&self) -> Result<culprit_protocol::activity::ListedLocks<std::convert::Infallible>> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let mut query = culprit_pgwire_host::BorrowedQuery(session.client());
         let outcome = session.work(locks::lock_waits(&mut query)).await;
-        session.finish(outcome).await
+        session.finish(outcome).await.map(culprit_protocol::activity::ListedLocks::without_cost)
     }
 
     pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::DeadlockReport> {
@@ -185,7 +214,7 @@ impl PostgresProvider {
         reader.finish(result).await
     }
 
-    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_postgres_knowledge::scan::CatalogChange>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_model::catalog::CatalogChangeEvent>> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = recorded::changes(&mut reader, since).await;

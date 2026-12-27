@@ -1,13 +1,13 @@
 //! What each pressure finding says, word for word, in every shape it takes: its messages come from locales/en.json,
 //! and moving them there must not change a word of English.
 
-use super::startup_wait;
 use super::{
     Finding, HeldCleanupCheck, MINUTE_MS, Pressure, SignalUnit, checkpoint_pressure, compile_pressure, format,
     memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
+use super::{started, startup_wait};
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::PRESSURE;
+use crate::analysis::checks::builtins;
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
 use culprit_model::Counter;
@@ -18,7 +18,10 @@ use culprit_model::{
     catalog::Setting,
     resources::{OpenTransaction, Signal},
 };
-use culprit_mssql::resources::scan_pressure::signals::{pending_grants_signal, threadpool_now_signal};
+use culprit_mssql::{
+    facts::scan::edit_statement_grants,
+    resources::scan_pressure::signals::{pending_grants_signal, threadpool_now_signal},
+};
 
 /// Every word a finding shows, a part a line, with what it concludes beside: what these tests pin.
 pub(crate) fn words(snapshot: &Snapshot, f: &Finding) -> String {
@@ -72,10 +75,10 @@ pub(crate) fn pin(scenarios: Vec<(&str, String)>, expected: &[(&str, &str)]) {
 fn with_signals(engine: culprit_model::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
     s.pressure = Some(Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), signals, ..Default::default() },
+        base: culprit_model::resources::Pressure { signals, ..Default::default() },
         ..Default::default()
     });
-    s
+    started(s, 72.0)
 }
 
 fn sig(key: &str, value: f64) -> Signal {
@@ -85,11 +88,6 @@ fn sig(key: &str, value: f64) -> Signal {
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| x.name != name);
     s.settings.push(Setting { name: name.into(), value: value.into(), default_value: None, scope: "server".into() });
-}
-
-fn uptime(mut s: Snapshot, hours: f64) -> Snapshot {
-    s.pressure.as_mut().unwrap().uptime_hours = Some(hours);
-    s
 }
 
 fn azure(mut s: Snapshot) -> Snapshot {
@@ -121,16 +119,14 @@ fn stopped(s: &mut Snapshot) {
 
 #[test]
 fn every_pressure_check_describes_itself() {
-    let said: Vec<String> = PRESSURE
-        .iter()
-        .map(|c| {
-            let info = {
-                let roster = culprit_portable_roster::builtin_roster();
-                crate::analysis::registry::RegisteredCheck::builtin(*c)
-                    .info_in(culprit_model::CheckEngines::Admitted(&roster))
-            };
-            format!("{}: {}: {}", info.id, info.title, info.description)
-        })
+    // Each engine lists its own ones, so take all that run after the deadlocks and before storage.
+    let roster = culprit_portable_roster::builtin_roster();
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
+    let said: Vec<String> = builtins()
+        .map(|check| check.info_in(engines))
+        .skip_while(|info| info.id != "memory-grant")
+        .take_while(|info| info.id != "storage-capacity")
+        .map(|info| format!("{}: {}: {}", info.id, info.title, info.description))
         .collect();
     pin(vec![("infos", said.join("\n"))], INFOS);
 }
@@ -178,8 +174,8 @@ fn compile_pressure_words() {
     pin(
         vec![
             ("days", said_kit(compile_pressure, &compiles(true))),
-            ("hours", said_kit(compile_pressure, &uptime(compiles(false), 30.0))),
-            ("minutes", said_kit(compile_pressure, &uptime(compiles(false), 1.2))),
+            ("hours", said_kit(compile_pressure, &started(compiles(false), 30.0))),
+            ("minutes", said_kit(compile_pressure, &started(compiles(false), 1.2))),
         ],
         COMPILE_PRESSURE,
     );
@@ -219,16 +215,19 @@ fn memory_grant_words() {
     let mut named = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![pending_grants_signal(6.0)]);
     crate::analysis::statement_grant_fixture::install(&mut named);
     let mut last_balanced = named.clone();
-    let row = &mut last_balanced.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.last_grant_kibibytes = Some(Counter::new(102_400));
-    row.last_used_kibibytes = Some(Counter::new(61_440));
-    row.min_grant_kibibytes = Some(Counter::new(102_400));
+    edit_statement_grants(&mut last_balanced, |reads| {
+        let row = &mut reads[0].observations[0];
+        row.last_grant_kibibytes = Some(Counter::new(102_400));
+        row.last_used_kibibytes = Some(Counter::new(61_440));
+        row.min_grant_kibibytes = Some(Counter::new(102_400));
+    });
     let mut unknown = named.clone();
-    let read = &mut unknown.pressure.as_mut().unwrap().native.grants[0];
-    read.description.partition = culprit_protocol::SourcePartition::InstanceLocal { member: None, epoch: None };
-    read.observations[0].statement = culprit_model::plan::DefinitionPayload::Unavailable {
-        reason: culprit_model::plan::PayloadUnavailable::Restricted,
-    };
+    edit_statement_grants(&mut unknown, |reads| {
+        reads[0].description.partition = culprit_protocol::SourcePartition::InstanceLocal { member: None, epoch: None };
+        reads[0].observations[0].statement = culprit_model::plan::DefinitionPayload::Unavailable {
+            reason: culprit_model::plan::PayloadUnavailable::Restricted,
+        };
+    });
     let words = |snapshot: &Snapshot| {
         let finding = memory_grant(snapshot).remove(0);
         // Exact native identity and read isolation are asserted in scope_tests; these pins isolate user wording.
@@ -287,7 +286,7 @@ fn row_lock_waits_words() {
         wait_ms: Some(q.total_time_ms * 0.8),
         tasks: None,
     }];
-    let server = uptime(
+    let server = started(
         with_signals(
             culprit_portable_roster::engine_ids::MYSQL,
             vec![sig("row-lock-waits", 90.0), sig("row-lock-avg", 1500.0), sig("row-lock-time", 135_000.0)],
@@ -331,13 +330,20 @@ fn memory_queue_words() {
     let hours = windowed.workload.as_ref().unwrap().window_hours.unwrap();
     let windowed = memory_waits(windowed, 20.0 * MINUTE_MS * hours * 4.0);
     // The instance's totals since it started, with queries queueing now.
-    let shared = memory_waits(pending(2.0), 72.0 * 30.0 * MINUTE_MS * 10.0);
-    // On Azure SQL Database the totals since the start are the database's.
-    let mut database = memory_waits(
-        azure(with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![])),
+    let nobody_granted = |scope| startup_wait("grant-wait-ms", 0.0, scope);
+    let queueing = vec![pending_grants_signal(2.0), nobody_granted(MeasurementScope::Server)];
+    let shared = memory_waits(
+        with_signals(culprit_portable_roster::engine_ids::MSSQL, queueing),
         72.0 * 30.0 * MINUTE_MS * 10.0,
     );
-    database.pressure.as_mut().unwrap().signals.clear();
+    // On Azure SQL Database the totals since the start are the database's.
+    let database = memory_waits(
+        azure(with_signals(
+            culprit_portable_roster::engine_ids::MSSQL,
+            vec![nobody_granted(MeasurementScope::Database)],
+        )),
+        72.0 * 30.0 * MINUTE_MS * 10.0,
+    );
     pin(
         vec![
             ("one-pending", said_kit(memory_queue, &pending(1.0))),
@@ -450,7 +456,7 @@ fn held_cleanup_words() {
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let supplied = culprit_check_kit::Contributions::default();
         let scan = inputs.scan(&supplied).unwrap();
-        let diagnosis = super::held_cleanup::bind(source, scan.base()).unwrap();
+        let diagnosis = super::held_cleanup::bind(source, scan.base());
         let findings = diagnosis
             .decide(&scan)
             .unwrap()
@@ -573,6 +579,7 @@ fn held_cleanup_words() {
 const INFOS: &[(&str, &str)] = &[(
     "infos",
     r#"memory-grant: Recorded memory grant/use imbalance: Native cache entries whose recorded mean grant is large relative to mean use. These lifetime counters do not identify a current pressure cause.
+query-spills: Statements that keep running out of memory: Statements that needed more memory than SQL Server had reserved for them, and wrote the rest to tempdb. Counts from five runs and 64 MB a run on average.
 memory-queue: Queries waiting in line for memory: Waiting for memory takes a real amount of time (a minute an hour or more), or queries in this database were queueing for a memory grant when the scan ran.
 compile-pressure: Instance compilation context: Shared compilation counters provide context for this database's literal query families; measured Query Store costs establish its compilation impact.
 compile-queue: Compiler admission: Requests in this database delayed by compiler admission, with recent per-query compile-memory evidence where available.
@@ -583,7 +590,8 @@ held-cleanup: A long open transaction holds cleanup back: The transaction that h
 network-wait: Queries with recorded network waits: Statements with material recorded network waits. These totals do not by themselves identify a slow client, transport problem or responsible component.
 tier-limit: Resource use near the cloud tier's limits: Azure SQL Database resources (CPU, data IO, log writes, workers) persistently near their limits in the available selected-period samples.
 checkpoint-pressure: Requested checkpoints: The server's requested checkpoints, with the possible causes and the evidence needed before changing WAL settings.
-row-lock-waits: Transactions waiting for row locks: InnoDB row-lock waits add up to real time (a minute an hour or more across the server), from long transactions or updates that scan instead of using an index."#,
+row-lock-waits: Transactions waiting for row locks: InnoDB row-lock waits add up to real time (a minute an hour or more across the server), from long transactions or updates that scan instead of using an index.
+metadata-lock-waits: Sessions waiting for metadata locks: Waits for metadata locks add up to real time (a minute an hour or more across the server), often because an open transaction holds up a change to a table."#,
 )];
 const CHECKPOINT_PRESSURE: &[(&str, &str)] = &[
     (
@@ -1054,7 +1062,7 @@ verify: Re-scan: the oldest open transaction should be minutes old, not hours."#
         "mssql-wrote",
         r#"held-cleanup:71 · Medium · High · OptionalImprovement · score 22.00
 title: Session 71 has kept a transaction with uncommitted changes open for 1 h
-summary: Work logged in this database remains uncommitted. Log growth also depends on SQL Server's reported reuse wait. It comes from billing-worker. Keep transactions short.
+summary: Work logged in this database remains uncommitted. Log growth also depends on the reuse wait that the server reports. It comes from billing-worker. Keep transactions short.
 impact: open 1 h
 metric: Open for
 fix: Find out what the application does in that session and make it commit or roll back promptly; transactions should never wait on a person or a slow call. After checking it is safe, a DBA can end the session, which rolls its transaction back.
@@ -1067,7 +1075,7 @@ verify: Re-scan: the oldest open transaction should be minutes old, not hours."#
         "mssql-snapshot-writer",
         r#"held-cleanup:72 · Medium · High · OptionalImprovement · score 22.00
 title: Session 72 has kept a transaction with uncommitted changes open for 1 h
-summary: This transaction uses row versions. The database's version-store size does not measure bytes retained by this transaction. Work logged in this database remains uncommitted. Log growth also depends on SQL Server's reported reuse wait. It comes from billing-worker. Keep transactions short.
+summary: This transaction uses row versions. The database's version-store size does not measure bytes retained by this transaction. Work logged in this database remains uncommitted. Log growth also depends on the reuse wait that the server reports. It comes from billing-worker. Keep transactions short.
 impact: open 1 h
 metric: Open for
 fix: Find out what the application does in that session and make it commit or roll back promptly; transactions should never wait on a person or a slow call. After checking it is safe, a DBA can end the session, which rolls its transaction back.
@@ -1172,7 +1180,7 @@ verify: Re-scan: the oldest open transaction should be minutes old, not hours."#
         "mysql-history",
         r#"held-cleanup:104 · Medium · Medium · OptionalImprovement · score 22.00
 title: A transaction in session 104 has been open for 2 h; check its locks and read view
-summary: InnoDB keeps old versions of changed rows until the oldest read view that might need them closes. Transaction age and isolation level do not establish whether this transaction has acquired that read view, or how much undo it retains. Inspect its read view and locks before attributing whole-server purge history to it. InnoDB's undo history (the whole server's) is 2.1M undo logs long now. It runs in database billing. It comes from billing-worker.
+summary: InnoDB keeps old versions of changed rows until the oldest read view that might need them closes. Transaction age and isolation level do not establish whether this transaction has acquired that read view, or how much undo it retains. Inspect its read view and locks before attributing whole-server purge history to it. The undo history of the whole server is 2.1M undo logs long now. It runs in database billing. It comes from billing-worker.
 impact: open 2 h
 metric: Open for
 fix: Find out what the application does in that session and make it commit or roll back promptly; transactions should never wait on a person or a slow call. After checking it is safe, a DBA can end the session, which rolls its transaction back.

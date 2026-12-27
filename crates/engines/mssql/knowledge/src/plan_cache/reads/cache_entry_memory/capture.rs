@@ -44,6 +44,7 @@ impl crate::session::FrozenDeclaration for Capture {
         self.original = None;
         let before = Context::read(io, &self.host, self.port).await?;
         before.require_azure_primary()?;
+        before.require_server()?;
         if !before.is_qualified()
             || culprit_protocol::database_resource_id(&before.activity.database)?
                 != self.focus.context.target.telemetry_id()?

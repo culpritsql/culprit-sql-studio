@@ -1,28 +1,31 @@
 //! List authenticated published observations without a source database, native factory or current identity.
 use super::{
     ArchiveDomain, EvidenceService, EvidenceSession,
-    session::{MetadataAccounting, ReadFence, SessionUsage},
+    session::{KnownArchive, ReadFence, SessionUsage},
     target,
 };
-use culprit_evidence::analytical::evidence::CollectedEvidenceMetrics;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
 use culprit_evidence::analytical::evidence::PublishedResourceContent;
 use culprit_evidence::analytical::evidence::PublishedResourceHint;
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
+use culprit_evidence::analytical::evidence::WindowAnalyses;
+use culprit_evidence::analytical::evidence::WindowArrival;
 use culprit_evidence::analytical::evidence::resource_namespace_id;
+use culprit_evidence::analytical::evidence::{CollectedEvidenceMetrics, DamagedRowSet, intact};
+use culprit_evidence::analytical::evidence::{WindowParts, WindowPartsQuery};
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::{
     analytical::{evidence::EvidenceCaptureMetadata, publication::PublishedSource},
-    delivery::object_store::TypedRecoveryReader,
     reader_contract::archive::ArchiveSource,
 };
-use culprit_model::{ErrorDetail, ObservationBounds, Result, error_detail::DeliveryProblem};
+use culprit_model::{ErrorDetail, ObservationBounds, Result, UtcInstant, error_detail::DeliveryProblem};
 use culprit_protocol::{
     IncidentDatabaseSelector, PublishedDatabaseResource, PublishedResourceGap, PublishedResourceRequest,
     PublishedResourceSelector, PublishedResourceTime, PublishedResources, TelemetryRange, WarehouseWindowQuery,
 };
+use std::future::Future;
 use tokio_util::sync::CancellationToken;
 
 impl<D: ArchiveDomain> EvidenceService<D> {
@@ -35,18 +38,13 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         self.session(budget, cancellation)?.resources(request).await
     }
 }
-impl<D: ArchiveDomain> EvidenceSession<'_, D> {
+impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     pub(super) async fn validate_resource_selector(&mut self, selector: &PublishedResourceSelector) -> Result<()> {
+        let archive = self.archive();
         self.perform(
             |_| selector.validate(),
             |service, budget, fence| async move {
-                let accounting = MetadataAccounting::new(
-                    service.recovery.clone(),
-                    budget.max_queries,
-                    budget.max_proof_bytes,
-                    fence.clone(),
-                );
-                let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
+                let (recovery, accounting) = archive.open(budget, &fence).await?;
                 if resource_namespace_id(&service.contract, recovery.id())? != selector.namespace_id {
                     return Err(DeliveryProblem::DestinationChanged.error());
                 }
@@ -73,59 +71,109 @@ impl<D: ArchiveDomain> EvidenceSession<'_, D> {
         clock: PublishedResourceClock,
         content: PublishedResourceContent,
     ) -> Result<SelectedPublications<D>> {
+        let archive = self.archive();
         self.perform(
             |budget| {
                 request.validate()?;
                 budget.validate()
             },
-            |service, budget, fence| async move {
-                discover(service, request, database, clock, content, budget, fence).await
+            |_, budget, fence| async move {
+                discover(&archive, request, database, clock, content, budget, fence).await
             },
         )
         .await
     }
 
-    /// One more warehouse query, bounded to the publications of this database since the start of the window.
-    pub(super) async fn unanalyzed_intervals(&mut self, request: &WarehouseWindowQuery) -> Result<u32> {
+    /// How much of the window has arrived. One warehouse query, whatever the size of the archive.
+    pub(super) async fn window_arrival(&mut self, request: &WarehouseWindowQuery) -> Result<WindowArrival> {
+        let selection = PublishedResourceRequest { page_rows: 1, after: None, ..selection_of(request) };
+        self.ask(request, selection, PublishedResourceContent::QueryHistory, |service, query, budget| async move {
+            let (arrival, metrics) = service.reader.window_arrival(&service.contract, &query, budget).await?;
+            Ok((arrival, SessionUsage { metrics, candidate_rows: 0 }))
+        })
+        .await
+    }
+
+    /// What was read about the window besides its query history, the most useful captures first.
+    pub(super) async fn window_parts(
+        &mut self,
+        request: &WarehouseWindowQuery,
+        catalogs_as_of: Vec<UtcInstant>,
+    ) -> Result<WindowParts> {
+        let selection = PublishedResourceRequest { page_rows: 1, after: None, ..selection_of(request) };
+        self.ask(request, selection, PublishedResourceContent::All, |service, window, budget| async move {
+            let query = WindowPartsQuery { window, catalogs_as_of };
+            let parts = service.reader.window_parts(&service.contract, &query, budget).await?;
+            let usage = SessionUsage { metrics: parts.metrics.clone(), candidate_rows: parts.charged_candidate_rows };
+            Ok((parts, usage))
+        })
+        .await
+    }
+
+    /// Which analyses answer this window, the worst case first, and the key of a cursor into their list.
+    pub(super) async fn window_analyses(&mut self, request: &WarehouseWindowQuery) -> Result<(WindowAnalyses, String)> {
+        let selection = selection_of(request);
+        self.ask(request, selection, PublishedResourceContent::DerivedDiagnosis, |service, query, budget| async move {
+            let page = service.reader.window_analyses(&service.contract, &query, budget).await?;
+            let usage = SessionUsage { metrics: page.metrics.clone(), candidate_rows: page.charged_candidate_rows };
+            Ok(((page, query.key(&service.contract)?), usage))
+        })
+        .await
+    }
+
+    /// A question about the window itself. The recovery store is opened for its name, which every publication carries.
+    async fn ask<T, Asking>(
+        &mut self,
+        request: &WarehouseWindowQuery,
+        selection: PublishedResourceRequest,
+        content: PublishedResourceContent,
+        ask: impl FnOnce(&'a EvidenceService<D>, PublishedResourceQuery, EvidenceReadBudget) -> Asking,
+    ) -> Result<T>
+    where
+        Asking: Future<Output = Result<(T, SessionUsage)>>,
+    {
+        let archive = self.archive();
         self.perform(
             |budget| budget.validate(),
             |service, budget, fence| async move {
-                let accounting = MetadataAccounting::new(
-                    service.recovery.clone(),
-                    budget.max_queries,
-                    budget.max_proof_bytes,
-                    fence.clone(),
-                );
-                let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
+                let (recovery, accounting) = archive.open(budget, &fence).await?;
                 let query = PublishedResourceQuery {
-                    selection: PublishedResourceRequest {
-                        as_of: request.as_of.clone(),
-                        window: Some(request.window.clone()),
-                        after: None,
-                        page_rows: 1,
-                    },
+                    selection,
                     recovery_store_id: recovery.id().into(),
                     database: Some(request.resource.database.clone()),
                     clock: PublishedResourceClock::NativeWindowCandidates,
-                    content: PublishedResourceContent::QueryHistory,
+                    content,
+                    rules: D::current_rules(),
                 };
                 fence.check()?;
-                let (intervals, metrics) =
-                    service.reader.unanalyzed_intervals(&service.contract, &query, budget).await?;
-                let mut usage = SessionUsage { metrics, candidate_rows: 0 };
+                let (answer, mut usage) = ask(service, query, budget).await?;
                 usage.include_metadata(accounting.work()?.bytes)?;
-                Ok((intervals, usage))
+                Ok((answer, usage))
             },
         )
         .await
     }
 }
+
+pub(super) fn selection_of(request: &WarehouseWindowQuery) -> PublishedResourceRequest {
+    PublishedResourceRequest {
+        as_of: request.as_of.clone(),
+        window: Some(request.window.clone()),
+        after: request.after.clone(),
+        page_rows: request.page_rows,
+    }
+}
+
 pub(super) struct SelectedPublications<D: ArchiveDomain> {
+    /// Of a cursor into this selection.
+    pub(super) selection_key: String,
     pub(super) report: PublishedResources<D::Collection>,
     pub(super) metadata: Vec<EvidenceCaptureMetadata<D>>,
+    /// The report names them too. Whoever reads on adds its own.
+    pub(super) damaged: DamagedRowSet,
 }
 async fn discover<D: ArchiveDomain>(
-    service: &EvidenceService<D>,
+    archive: &KnownArchive<'_, D>,
     selection: &PublishedResourceRequest,
     database: Option<IncidentDatabaseSelector>,
     clock: PublishedResourceClock,
@@ -133,16 +181,16 @@ async fn discover<D: ArchiveDomain>(
     budget: EvidenceReadBudget,
     fence: ReadFence,
 ) -> Result<(SelectedPublications<D>, SessionUsage)> {
-    let accounting =
-        MetadataAccounting::new(service.recovery.clone(), budget.max_queries, budget.max_proof_bytes, fence.clone());
+    let service = archive.service;
     // The actual namespace is learned from its bounded authoritative root, never a config label or candidate row.
-    let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
+    let (recovery, accounting) = archive.open(budget, &fence).await?;
     let request = PublishedResourceQuery {
         selection: selection.clone(),
         recovery_store_id: recovery.id().into(),
         database,
         clock,
         content,
+        rules: D::current_rules(),
     };
     fence.check()?;
     let page = service.reader.resource_candidates(&service.contract, &request, budget).await?;
@@ -150,10 +198,15 @@ async fn discover<D: ArchiveDomain>(
     let mut resources = Vec::new();
     let mut selected_metadata = Vec::new();
     let mut gaps = Vec::new();
+    let mut damaged = page.damaged;
     for hint in page.candidates {
         fence.check()?;
-        let range = match reopen(&recovery, &hint.position.range_id).await {
-            Ok(range) => range,
+        let range = match intact(reopen(&recovery, &hint.position.range_id).await) {
+            Ok(Some(range)) => range,
+            Ok(None) => {
+                damaged.insert_capture(&hint.position.range_id, Some(&hint.collected_until));
+                continue;
+            }
             Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
                 gaps.push(PublishedResourceGap::OriginalUnavailable);
                 continue;
@@ -163,7 +216,8 @@ async fn discover<D: ArchiveDomain>(
         if !culprit_evidence::analytical::evidence::matches_resource_hint(&hint, &range)?
             || !content.accepts_source(&range.manifest().source)
         {
-            return Err(DeliveryProblem::Integrity.error());
+            damaged.insert_capture(&hint.position.range_id, Some(&hint.collected_until));
+            continue;
         }
         let mut acquisition = request.selection.clone();
         if clock == PublishedResourceClock::NativeWindowCandidates {
@@ -177,16 +231,18 @@ async fn discover<D: ArchiveDomain>(
         fence.check()?;
         let metadata = service.reader.read_metadata(&range, metadata_budget).await?;
         usage.record(metadata.metrics())?;
-        if !metadata.is_read_complete() {
+        if !metadata.is_published() {
             gaps.push(PublishedResourceGap::NotPublished);
             continue;
         }
+        damaged.insert_gaps(metadata.range_id(), metadata.collected_until(), metadata.gaps());
         resources.push(project(&hint, &metadata, &resource_namespace_id(&service.contract, recovery.id())?)?);
         selected_metadata.push(metadata);
     }
     if page.next.is_some() {
         gaps.push(PublishedResourceGap::MoreCandidates);
     }
+    gaps.extend(damaged.told().map(|damaged| PublishedResourceGap::DamagedRows { damaged }));
     let metadata_work = accounting.work()?;
     usage.include_metadata(metadata_work.bytes)?;
     let report = PublishedResources {
@@ -197,10 +253,11 @@ async fn discover<D: ArchiveDomain>(
         discovery_complete: gaps.is_empty(),
         gaps,
         candidate_rows: usage.candidate_rows,
-        archive_work: usage.metrics.clone(),
+        archive_work: CollectedEvidenceMetrics { root: archive.root(), ..usage.metrics.clone() },
         recovery_metadata_reads: metadata_work.reads,
     };
-    Ok((SelectedPublications { report, metadata: selected_metadata }, usage))
+    let selection_key = request.key(&service.contract)?;
+    Ok((SelectedPublications { selection_key, report, metadata: selected_metadata, damaged }, usage))
 }
 fn project<D: ArchiveDomain>(
     hint: &PublishedResourceHint,

@@ -16,7 +16,6 @@ pub async fn read<R: SqlServerSession>(
     reader: &mut R,
     limit: usize,
 ) -> Result<Option<Vec<MssqlOutOfMemoryObservation>>> {
-    let limit = limit.min(NATIVE_ROWS);
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
@@ -31,6 +30,12 @@ pub async fn read<R: SqlServerSession>(
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
         }
     }
+    events(reader, limit).await.map(Some)
+}
+
+/// For a caller that already knows that this product has the view.
+pub async fn events<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<Vec<MssqlOutOfMemoryObservation>> {
+    let limit = limit.min(NATIVE_ROWS);
     let rows = reader
         .query(&history_sql(), vec![SqlParameter::Integer((limit + 1) as i64)], limit + 1)
         .await
@@ -38,11 +43,7 @@ pub async fn read<R: SqlServerSession>(
     if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
-    rows.iter()
-        .enumerate()
-        .map(|(position, row)| MssqlOutOfMemoryObservation::decode(row, position))
-        .collect::<Result<Vec<_>>>()
-        .map(Some)
+    rows.iter().enumerate().map(|(position, row)| MssqlOutOfMemoryObservation::decode(row, position)).collect()
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

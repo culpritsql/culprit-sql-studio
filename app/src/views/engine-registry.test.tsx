@@ -23,9 +23,9 @@ import {
   NativeQueryWork, NativeSchemaIndexRows, NativeSchemaTableHeaderPanels, NativeSchemaTableTags,
 } from "./engine-panels";
 import {
-  extractNativeCleanupReads, extractNativeSessionMemory, hasNativeHealthEvidence,
+  extractNativeCleanupReads, extractNativeRetention, hasNativeHealthEvidence,
   hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals, hasNativeOperationalHealth,
-  hasNativeTerminationHistory, matchNativeCleanupFact, resolveNativeNodeHealthSummary,
+  hasNativeTerminationHistory, matchNativeCleanupFact, nativeSessionMemory, resolveNativeNodeHealthSummary,
 } from "./health-evidence";
 
 const engine = "eighth" as Engine;
@@ -59,12 +59,13 @@ test("shared registry readers skip an unregistered id and keep their empty resul
     healthPanels: [() => renderToStaticMarkup(<NativeHealthPanels report={report} group="storage" />), ""],
     cleanupReads: [() => extractNativeCleanupReads(snapshot), []],
     cleanupFact: [() => matchNativeCleanupFact(), null],
+    retention: [() => extractNativeRetention(snapshot), null],
     jobs: [() => extractNativeJobs(snapshot), null],
     jobsHeader: [() => resolveNativeJobsHeader(null), null],
     jobEntry: [() => matchNativeJobEntry(partial<JobEntry>({}), { kind: "engine", data: { engine } as EngineFact }), false],
     jobTime: [() => renderNativeJobExecutionTime({ kind: "utc", started_at: "2026-01-01T00:00:00Z", reported_until: null }), null],
     failures: [() => extractNativeFailures(snapshot), null],
-    memory: [() => extractNativeSessionMemory(snapshot), null],
+    memory: [() => nativeSessionMemory(report), null],
     termination: [() => hasNativeTerminationHistory(snapshot), false],
     nodeHealth: [() => resolveNativeNodeHealthSummary(snapshot), null],
   } as const;
@@ -91,7 +92,7 @@ test("an absent first registration leaves later jobs and resource rendering avai
   const snapshot = partial<Snapshot>({ observations: [{ source: JOBS_SOURCE, scope: "database", body: { kind: "engine", data: evidence.fact } }] });
   const query = partial<QueryStat>({
     executions: 1,
-    costs: { native: { engine: "clickhouse", facts: { bytes_read: 72n, max_memory_bytes: 38n, cpu_samples: 1n, total_cpu_us: 16n, latency_samples: 1n, p95_ms: 1, examples: [] } } },
+    costs: { native: { engine: "clickhouse", facts: { bytes_read: 72n, max_memory_bytes: 38n, cpu_samples: 1n, total_cpu_us: 16n, latency_samples: 1n, p95_ms: 1, stddev_ms: 0, network_send_us: null, examples: [] } } },
   });
   ENGINES.unshift(engine);
   try {

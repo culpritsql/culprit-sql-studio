@@ -9,16 +9,14 @@ use crate::request_work::execution_profile::{
 };
 use culprit_model::{
     ObservationBounds, Result,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     i18n::{Message, ReportText},
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     locate_error,
 };
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
-use culprit_protocol::derived_diagnosis::{
-    CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
-    explanation::IncidentExplanation,
-};
-use culprit_protocol::source_read::SnapshotReceipts;
+use culprit_protocol::derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant};
+use culprit_protocol::source_read::{SeenWork, SnapshotReceipts};
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
     NativeRecordIdentity, TelemetryStream,
@@ -91,6 +89,13 @@ pub struct CurrentExecutionProfileAnswer {
     pub evidence: CurrentExecutionProfileEvidence,
     pub profiles: ExecutionProfileAvailability,
 }
+impl SeenWork for CurrentExecutionProfileAnswer {
+    /// The asked request had ended if the server showed none of its operators. Another one may still run then.
+    fn saw_work_at(&self) -> Option<&str> {
+        (self.profiles == ExecutionProfileAvailability::Observed).then_some(self.observed_at.as_str())
+    }
+}
+
 impl CurrentExecutionProfileAnswer {
     pub fn from_point<Row>(
         read: SnapshotReceipts,
@@ -167,15 +172,14 @@ impl CurrentExecutionProfileAnswer {
                     && profile_point_key(&self.result_context, focus, &self.observed_at).is_ok_and(|expected| key == &expected))
     }
 
-    /// A valid sibling can supply only the identical cache context from this request and work point.
-    pub fn relational_input_reference(
+    /// Its row, if that shows the inputs of exactly this cached plan, as this row of current work named it.
+    pub(super) fn relational_input_reference(
         &self,
-        basis: &DiagnosticEvidenceRef,
         work: &DiagnosticEvidenceRef,
         cache: &CachedStatementContext,
     ) -> Option<&DiagnosticEvidenceRef> {
         let inputs = self.evidence.relational_inputs.as_deref()?;
-        (basis == &self.basis && work == &self.current_work && inputs.is_valid_for(cache)).then_some(&self.observation)
+        (work == &self.current_work && inputs.is_valid_for(cache)).then_some(&self.observation)
     }
 
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -207,30 +211,30 @@ impl CurrentExecutionProfileAnswer {
 
     /// The original request supplies the caller at its own clock. A later
     /// matched profile supplies work context but cannot establish a culprit.
-    pub fn retained_explanation<N: RequestSession + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
+    pub fn retained_explanation<N: RequestSession, L: ActivityLock>(
         &self,
         point: &MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<RequestPoint<N, L>>>,
-    ) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
+    ) -> Result<IncidentExplanation> {
         let detail = self.observed_explanation(point)?;
         let mut incident = IncidentExplanation::from_messages(
+            DerivedClaimKind::Observed,
             Message::paragraph(std::iter::once(detail.summary).chain(detail.mechanisms).collect()),
             detail.investigation.into_message(),
             detail.verify.into_message(),
         );
         incident.limitations = detail.limitations;
         if point.binding == FocusedRequestBinding::Matched && point.membership == FocusedRequestMembership::Observed {
-            let candidate = DerivedIncidentQuery {
-                causal_role: None,
-                identity: Some(DerivedQueryIdentity::Activity {
-                    actor: point.focus.original.key.clone(),
-                    statement: point.focus.statement_identity.clone(),
-                }),
-                sql: point.statement.clone(),
-                caller: DerivedCaller::from_qualified_request(&point.focus.original, &self.basis),
-                evidence: vec![self.basis.clone(), self.observation.clone()],
-            };
-            incident.affected.push(candidate.clone());
-            incident.candidates.push(candidate);
+            let focus = point.focus.as_ref();
+            let at = &focus.original_observed_at;
+            let affected = [Role::Affected];
+            let mut request =
+                DerivedParticipant::from_activity(&focus.original, affected, at, None, self.basis.clone());
+            // The profile can have the text that the first look was missing. It's the same statement of the same request.
+            for text in request.texts_mut().filter(|text| !text.is_available()).take(1) {
+                *text = point.statement.clone();
+            }
+            request.evidence.push(self.observation.clone());
+            incident.participants.add(request)?;
         }
         Ok(incident)
     }
@@ -253,3 +257,6 @@ impl CurrentExecutionProfileAnswer {
         self.evidence.explain(point, self.source_state)
     }
 }
+
+#[cfg(test)]
+mod tests;

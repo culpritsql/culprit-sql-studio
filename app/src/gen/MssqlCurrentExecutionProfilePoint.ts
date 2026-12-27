@@ -5,7 +5,7 @@ import type { FocusedRequestMembership } from "./FocusedRequestMembership";
 import type { MssqlCurrentRequestWork } from "./MssqlCurrentRequestWork";
 import type { MssqlExecutionProfiles } from "./MssqlExecutionProfiles";
 import type { MssqlExecutionRelationalInputs } from "./MssqlExecutionRelationalInputs";
-import type { MssqlSelectedWorkerPoint } from "./MssqlSelectedWorkerPoint";
+import type { MssqlSelectedWorkers } from "./MssqlSelectedWorkers";
 import type { NativeReadContext } from "./NativeReadContext";
 
-export type MssqlCurrentExecutionProfilePoint<Focus> = { context: NativeReadContext, focus: Focus, observed_at: string, checked_until: string, binding: FocusedRequestBinding, membership: FocusedRequestMembership, statement: DefinitionPayload, work: MssqlCurrentRequestWork | null, workers_before: MssqlSelectedWorkerPoint | null, workers_after: MssqlSelectedWorkerPoint | null, profiles: MssqlExecutionProfiles, relational_inputs: MssqlExecutionRelationalInputs | null, };
+export type MssqlCurrentExecutionProfilePoint<Focus> = { context: NativeReadContext, focus: Focus, observed_at: string, checked_until: string, binding: FocusedRequestBinding, membership: FocusedRequestMembership, statement: DefinitionPayload, work: MssqlCurrentRequestWork | null, workers: MssqlSelectedWorkers, profiles: MssqlExecutionProfiles, relational_inputs: MssqlExecutionRelationalInputs | null, };

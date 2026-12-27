@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::capture_fixtures::backup_history::BackupHistoryCase;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn backup_metadata_preserves_native_profiles_exact_numbers_and_unavailable_empty_distinctions<
@@ -37,12 +36,6 @@ pub async fn altered_native_backup_scope_or_exact_lsn_cannot_reuse_an_original_r
         let mut details: Value = serde_json::from_str(rows[0][details_column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = replacement;
         rows[0][details_column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }

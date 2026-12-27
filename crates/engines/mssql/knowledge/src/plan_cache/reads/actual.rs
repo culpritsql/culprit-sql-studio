@@ -118,6 +118,7 @@ pub fn plan_from_retained(read: retained::Read, context: &NativeReadContext) -> 
     );
     plan.set_native(facts)?;
     plan.edit_portable(|plan| {
+        plan.facts.last_run_at = row.last_start_at;
         plan.raw = None;
         Ok(())
     })?;

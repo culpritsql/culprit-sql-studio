@@ -17,7 +17,7 @@ pub mod records;
 pub mod repository;
 pub mod room;
 use culprit_model::{Error, Result, error_detail::OutboxProblem, locate_error};
-use culprit_protocol::{OutboxLimits, QuarantineCounts, RecoveredQuarantine};
+use culprit_protocol::{OutboxLimits, QuarantineCounts, QuarantinedCapture};
 pub use lifecycle::{RevisionAuthority, StoreLifecycle};
 
 // A request is retained verbatim both in the journal and in its bounded capture manifest.
@@ -28,7 +28,7 @@ pub const CAPTURE_ACCOUNTING: u64 = 4096;
 /// Bounded startup details and current rule totals for the whole Outbox.
 #[derive(Default)]
 pub struct OutboxQuarantines {
-    pub entries: Vec<RecoveredQuarantine>,
+    pub entries: Vec<QuarantinedCapture>,
     pub quarantine_rules: QuarantineCounts,
     pub omitted: u32,
 }

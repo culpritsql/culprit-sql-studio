@@ -4,16 +4,18 @@ use crate::instance::test_support::{epoch, metadata};
 use crate::read::{NativeRead, NativeStreamRead, ReadBatch, ReadError, ReadResult};
 use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
+use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform;
 use culprit_mssql_knowledge::{
-    activity::reads::page_server_reads::Availability,
+    activity::reads::{page_server_reads::Availability, roster},
     instance::AUTHORITY_CHECKS,
     local_source::{self, Detail},
     safety::Admission,
-    session::SqlServerSession,
+    session::{SqlServerSession, scripted::refusal},
     sql_parameter::SqlParameter,
 };
 use culprit_protocol::CollectionStop;
+use std::collections::VecDeque;
 
 pub(in crate::telemetry) const HOST: &str = "fixture.invalid";
 pub(in crate::telemetry) const PORT: u16 = 1433;
@@ -115,13 +117,42 @@ impl Server {
             })
     }
 
+    pub(super) fn load(self) -> Answer {
+        match self {
+            Self::AzureDatabase(_) => (
+                &["sys.dm_db_resource_stats"],
+                vec![culprit_mssql_knowledge::query_store::reads::history::fixture::pressure()],
+            ),
+            _ => (
+                &["sys.dm_os_schedulers"],
+                vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()],
+            ),
+        }
+    }
+
+    fn instance_proof(self, detail: Detail) -> Vec<Vec<Rec>> {
+        let database = local_source::query(IdentityDetail::Endpoint, detail);
+        AUTHORITY_CHECKS.into_iter().chain([database.as_str()]).map(|query| vec![self.proves(query).unwrap()]).collect()
+    }
+
+    /// The optional detail and the three source results that settle it.
+    pub(super) fn with_instance_proof(self, detail: Vec<Rec>) -> Vec<Vec<Rec>> {
+        let mut results = vec![detail];
+        results.extend(self.instance_proof(Detail::Activity));
+        results
+    }
+
     /// A statement gets the first answer whose parts are all in it or in its parameters, as often as it asks. An
     /// answer without parts is for what is left.
     pub(in crate::telemetry) fn answering(self, answers: Vec<Answer>) -> ScriptedSession {
         ScriptedSession {
             server: self,
             answers,
+            batches: vec![],
+            refuses: None,
+            hides_transactions: false,
             query_limit: u32::MAX,
+            objects: VecDeque::new(),
             sent: Vec::new(),
             stream: Vec::new(),
             approval: None,
@@ -129,16 +160,47 @@ impl Server {
     }
 }
 
+/// Only the question which objects there are begins like this.
+const WHICH_OBJECTS: &str = "SELECT TOP (@P1) DB_ID() AS database_id,o.object_id FROM sys.objects o";
+
+/// A procedure in the scripted database. The handle includes its native database and object numbers.
+pub(super) fn procedure() -> Val {
+    Val::Text(format!("03000500E1A3B20E{}", "00".repeat(56)))
+}
+
 pub(in crate::telemetry) type Answer = (&'static [&'static str], Vec<Rec>);
 
 pub(in crate::telemetry) struct ScriptedSession {
-    pub(super) server: Server,
-    answers: Vec<Answer>,
+    pub(in crate::telemetry) server: Server,
+    pub(in crate::telemetry) answers: Vec<Answer>,
+    /// The results of each batch with this part.
+    pub(in crate::telemetry) batches: Vec<(&'static str, Vec<Vec<Rec>>)>,
+    /// The login lacks the right for every statement with this part.
+    pub(in crate::telemetry) refuses: Option<&'static str>,
+    /// The login may not read the views about transactions.
+    pub(in crate::telemetry) hides_transactions: bool,
     pub(in crate::telemetry) query_limit: u32,
+    /// What it says each time a catalog asks which objects there are.
+    pub(in crate::telemetry) objects: VecDeque<Vec<Rec>>,
     pub(in crate::telemetry) sent: Vec<String>,
-    stream: Vec<Rec>,
+    pub(in crate::telemetry) stream: Vec<Rec>,
     /// Some reads look at the load of the server only when they are approved.
     pub(in crate::telemetry) approval: Option<culprit_read::NativeProfileGuard>,
+}
+
+impl ScriptedSession {
+    pub(super) fn with_final_proof(self, detail: Detail) -> Self {
+        let server = self.server;
+        if matches!(server, Server::AzureDatabase(_)) {
+            return self;
+        }
+        self.with_batch(AUTHORITY_CHECKS[0], server.instance_proof(detail))
+    }
+
+    pub(in crate::telemetry) fn with_batch(mut self, part: &'static str, results: Vec<Vec<Rec>>) -> Self {
+        self.batches.push((part, results));
+        self
+    }
 }
 
 impl NativeRead for ScriptedSession {}
@@ -160,6 +222,9 @@ impl SqlServerSession for ScriptedSession {
         self.approval.as_ref().map(|approval| approval as _)
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         FakeRead::new(Vec::new()).engine()
     }
@@ -172,12 +237,23 @@ impl SqlServerSession for ScriptedSession {
         if let Some(row) = self.server.proves(sql) {
             return Ok(vec![row]);
         }
+        if self.refuses.is_some_and(|part| sql.contains(part)) {
+            return Err(refusal(ErrorCode::PermissionDenied, 300));
+        }
+        if sql.contains(WHICH_OBJECTS) {
+            return Ok(self.objects.pop_front().expect("a catalog asks for its objects once more"));
+        }
         let asked = parameters.iter().fold(sql.to_owned(), |asked, parameter| match parameter {
             SqlParameter::Text(text) => asked + "\n" + text,
             _ => asked,
         });
         let answer = self.answers.iter().find(|(parts, _)| parts.iter().all(|part| asked.contains(part)));
         let mut rows = answer.unwrap_or_else(|| panic!("the script has no answer for:\n{asked}")).1.clone();
+        if roster::fixture::asks_who_is_there(sql) {
+            let everybody = roster::fixture::of(&rows);
+            let refused = roster::fixture::without_transactions;
+            return Ok(vec![if self.hides_transactions { refused(&everybody) } else { everybody }]);
+        }
         // A statement that lists its IDs gets the rows of those alone.
         if sql.contains(") ids(id)") {
             let listed =
@@ -185,6 +261,22 @@ impl SqlServerSession for ScriptedSession {
             rows.retain(|row| listed(crate::read::integer(row, "id").unwrap()));
         }
         Ok(rows)
+    }
+
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        _: Vec<SqlParameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<Rec>>> {
+        if self.queries() == self.query_limit {
+            return Err(ReadError::Stopped(CollectionStop::QueryLimit));
+        }
+        self.sent.push(sql.to_owned());
+        let batch = self.batches.iter().find(|(part, _)| sql.contains(part));
+        let results = batch.unwrap_or_else(|| panic!("the script has no batch for:\n{sql}")).1.clone();
+        assert_eq!(results.len(), row_limits.len());
+        Ok(results)
     }
 
     fn queries(&self) -> u32 {

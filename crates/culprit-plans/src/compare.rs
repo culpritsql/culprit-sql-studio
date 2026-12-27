@@ -17,11 +17,9 @@ pub(crate) fn native_inputs<'p, F: NativePlanFacts, E: EngineOwners<EngineId> + 
         return Ok(None);
     }
     let hooks = scope.registration(before.engine_id())?.hooks;
-    let Some(compare) = hooks.and_then(|hooks| hooks.compare_runtime_inputs) else { return Ok(None) };
-    let a = before.portable();
-    let b = after.portable();
-    let relation = compare((a, before.native()), (b, after.native()));
-    Ok(Some(NativeRuntimeInputPair::from_native(a, b, relation)))
+    let Some(inputs) = hooks.and_then(|hooks| hooks.runtime_inputs.as_ref()) else { return Ok(None) };
+    let [before, after] = [before, after].map(|plan| (plan.portable(), plan.native()));
+    Ok(Some(NativeRuntimeInputPair::new(inputs, before, after)))
 }
 
 pub(crate) fn compare_redacted_in(

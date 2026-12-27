@@ -9,24 +9,33 @@ use culprit_model::{
     Result, TelemetryInterval,
     derived_diagnosis::{
         CollectedAnalysisLimit as Limit, CollectedAnalysisLimitation as Limitation, CollectedQueryInput,
-        CollectedQueryPopulation, runtime::CapturedTotals,
+        CollectedQueryPopulation, LimitedPart, runtime::CapturedTotals,
     },
     identity::NativePlanIdentity,
     locate_error,
     plan::{DefinitionPayload, NativePlanFacts, PlanWire},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences},
     waits::WaitStat,
-    workload::{PlanHistory, PlanHistoryKind, PlanVariant, QueryStat, StatementOrigin, Workload},
+    workload::{
+        PlanHistory, PlanHistoryKind, PlanVariant, QueryStat, StatementOrigin, Workload,
+        family::{RecordedInterval, RecordedPeriod},
+        share::RecognizedStatements,
+    },
 };
 use culprit_protocol::{
-    ExportedRecord, TelemetryStream,
+    TelemetryStream,
+    own_remote_reads::{OwnRemoteReads, RuntimeRow, Summarizer, summarizer},
     query_definitions::{PlanDefinition, QueryDefinition},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub mod index;
 mod measurements;
 mod query;
+pub use query::read_plan;
+mod recorded;
+
+use recorded::{Measurement, recorded};
 
 /// A present but empty counter does not establish a measured variant.
 pub(super) fn executed<Pages>(row: &RuntimeMeasurement<Pages>) -> bool {
@@ -63,13 +72,10 @@ pub(super) struct BoundDefinitions<'a> {
     pub plan: Option<Plan<'a>>,
 }
 
-pub type RuntimeRow<'a, Row, Pages> = (&'a ExportedRecord<Row>, &'a RuntimeMeasurement<Pages>);
-/// Bound by the admitted history owner once for all populations in a capture.
-pub type PageSummarizer<Row, Pages, R> = fn(&[RuntimeRow<'_, Row, Pages>], &mut Vec<Limitation>) -> Option<Box<R>>;
-
 struct ReadProjection<Row, Pages, R> {
-    units: culprit_model::derived_diagnosis::runtime::ReadUnits,
-    remote: PageSummarizer<Row, Pages, R>,
+    rules: culprit_model::derived_diagnosis::runtime::MeasurementRules,
+    /// Chosen once for all populations in a capture.
+    remote: Summarizer<Row, Pages, R>,
 }
 
 struct NativeGroup<'a, Row, Pages> {
@@ -87,27 +93,28 @@ pub type HistoryPlan<D> = PlanWire<<D as index::HistoryDomain>::PlanFacts>;
 pub type HistoryWorkload<D> = MeasuredWorkload<
     HistoryPlan<D>,
     <D as index::HistoryDomain>::Costs,
-    <D as index::HistoryDomain>::PageSummary,
+    <<D as index::HistoryDomain>::RemoteReads as OwnRemoteReads>::Summary,
     <D as index::HistoryDomain>::Wait,
 >;
 pub type HistoryPopulation<D> = PreparedPopulation<HistoryWorkload<D>>;
 
 impl<'a, D: index::HistoryDomain> index::QueryHistory<'a, D> {
     /// Each population is built from this capture's index. Only the admitted plan
-    /// parser and the native page metric projection belong to the host.
+    /// parser, the ranking and the native page metric projection belong to the host.
     pub fn prepare(
         &self,
         owner: culprit_model::Engine,
         parse: impl Fn(&str) -> Result<Option<HistoryPlan<D>>>,
+        rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
     ) -> Result<impl Iterator<Item = Result<HistoryPopulation<D>>>> {
         culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(&self.database().engine)?;
         let reads = ReadProjection {
-            units: culprit_model::derived_diagnosis::runtime::ReadUnits::for_engine(owner),
-            remote: D::page_summarizer(owner),
+            rules: culprit_model::derived_diagnosis::runtime::MeasurementRules::for_engine(owner),
+            remote: summarizer::<D::RemoteReads, _>(&owner.id()),
         };
         Ok(self
             .populations()
-            .map(move |rows| rows.prepare(self.original(), |references| self.join(references), &parse, &reads)))
+            .map(move |rows| rows.prepare(self.original(), |references| self.join(references), &parse, &rank, &reads)))
     }
 }
 
@@ -117,6 +124,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
         capture: &OriginalProjection<'_, Row>,
         resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,
         parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
+        rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
         reads: &ReadProjection<Row, Pages, R>,
     ) -> Result<Population<PlanWire<F>, C, R, W>>
     where
@@ -130,6 +138,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             population: self.population.clone(),
             totals: None,
             workload: None,
+            ranked: None,
             query_inputs: vec![],
             partial: !capture.is_read_complete(),
             limitations: Vec::new(),
@@ -148,6 +157,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             prepared.totals = CapturedTotals::from_measurements(
                 &history.interval,
                 self.runtime.iter().map(|(_, row)| *row),
+                reads.rules,
                 |references| Ok(resolve(references)?.query.map(|query| query.origin)),
             )?;
         } else {
@@ -184,14 +194,16 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             }
         }
         let mut native_waits = BTreeMap::<String, Vec<_>>::new();
+        let mut recorded_waits = Vec::new();
         let mut wait_joins_complete = true;
         for &(record, wait) in &self.waits {
             if resolve(&wait.key.references)?.query.is_some_and(|query| query.origin.excludes_application_work()) {
                 continue;
             }
+            recorded_waits.push(wait);
             let key = source.group_key(&wait.key, &self.population)?;
             if !runtime_plans.contains(&(key.clone(), source.plan_key(&wait.key.references)?)) {
-                limitations.push(Limitation::new(record.record_id.clone(), Limit::WaitWithoutRuntime));
+                limitations.push(Limitation::of_row(record.record_id.clone(), Limit::WaitWithoutRuntime));
                 wait_joins_complete = false;
                 prepared.partial = true;
                 continue;
@@ -199,6 +211,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             native_waits.entry(key).or_default().push((record, wait));
         }
         let waits = WaitProjection::new(capture, history.waits.as_ref(), wait_joins_complete, limitations);
+        prepared.totals = prepared.totals.map(|totals| totals.with_waits(waits.recorded(recorded_waits)));
         for (id, query) in &mut queries {
             prepared.partial |=
                 waits.apply(query, native_waits.get(id).map(Vec::as_slice).unwrap_or_default(), limitations);
@@ -211,6 +224,33 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             queries.into_values().collect(),
             limitations,
         )?;
+        if let Some(work) = prepared.totals.as_ref().and_then(CapturedTotals::work)
+            && let Some(recorded) = recorded(
+                RecordedPeriod::one(history.interval.clone(), work),
+                self.runtime
+                    .iter()
+                    .map(|(_, row)| Measurement::Runtime(*row))
+                    .chain(self.waits.iter().map(|(_, wait)| Measurement::Wait(wait))),
+                &resolve,
+                reads.rules,
+                |rows| waits.recorded(rows),
+            )?
+        {
+            let queries: Vec<_> = recorded.queries.iter().map(|query| query.query).collect();
+            if let Some(found) = rank(recorded) {
+                let ids: HashMap<_, _> = queries.into_iter().zip(found.ids).collect();
+                match &mut prepared.workload {
+                    Some(workload) => {
+                        for query in &mut workload.queries {
+                            query.statement =
+                                query.native_identity.as_ref().and_then(|native| ids.get(native)?.clone());
+                        }
+                        workload.contributors = Some(found.ranked);
+                    }
+                    None => prepared.ranked = Some(found.ranked),
+                }
+            }
+        }
         Ok(prepared)
     }
 
@@ -223,7 +263,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
         let mut groups = Groups::new();
         for &(record, runtime) in &self.runtime {
             let mut omit = |reason| {
-                limitations.push(Limitation::new(record.record_id.clone(), reason));
+                limitations.push(Limitation::of_row(record.record_id.clone(), reason));
                 *partial = true;
             };
             let joined = resolve(&runtime.key.references)?;
@@ -244,7 +284,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
                 continue;
             }
             if runtime.key.references.plan.is_some() && joined.plan.is_none() {
-                limitations.push(Limitation::new(record.record_id.clone(), Limit::MissingPlanDefinition));
+                limitations.push(Limitation::of_row(record.record_id.clone(), Limit::MissingPlanDefinition));
             }
             let key = self.source.group_key(&runtime.key, &self.population)?;
             groups
@@ -308,6 +348,8 @@ fn workload<P, C, R, W>(
         total_cpu_ms: total.cpu_ms,
         total_executions: total.executions,
         query_count: total.query_count,
+        recorded_totals: Some(total.recorded),
+        contributors: None,
         queries,
         timeline: None,
         untracked_time_ms: None,

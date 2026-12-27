@@ -5,11 +5,16 @@ mod body;
 
 use self::body::Body;
 use super::schema::{ProjectedRow, activity::Activity, capture::DefinitionInventory, cell};
-use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::DefinitionPayload};
+use culprit_model::{
+    Result,
+    error_detail::DeliveryProblem,
+    locate_error,
+    plan::{DefinitionPayload, REDACTION_VERSION, digest},
+};
 use culprit_protocol::{
     CollectionBudget, DecodedProjection as Decoded, DefinitionReference, EvidenceGapReason, QueryHistoryDescription,
     TelemetryStream,
-    activity::{ACTIVITY_STATEMENT_POINTER, ActivityPoint},
+    activity::{ACTIVITY_RECORD_POINTER, ACTIVITY_TEXTS, ActivityPoint},
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,7 +82,7 @@ impl PreparedPayloads {
         }
         Ok(Self { references })
     }
-    /// Only a single prepared SQL reference may replace the original activity statement.
+    /// Only a single prepared SQL reference may replace the original text of the activity row.
     /// The public facts and the separately published inventory must contain the same reference.
     pub(super) fn activity_facts<Session, Lock>(&self, row: &ActivityPoint<Session, Lock>) -> Result<Value>
     where
@@ -86,13 +91,10 @@ impl PreparedPayloads {
         let [reference] = self.references.as_slice() else {
             return Err(locate_error!(invalid(), "evidence.projection.activity.cardinality"));
         };
-        if reference.location != ACTIVITY_STATEMENT_POINTER {
-            return Err(locate_error!(invalid(), "evidence.projection.activity.reference"));
-        }
+        let text = activity_text(&reference.location)
+            .ok_or_else(|| locate_error!(invalid(), "evidence.projection.activity.reference"))?;
         let mut facts = cell(row)?;
-        *facts
-            .get_mut("statement")
-            .ok_or_else(|| locate_error!(invalid(), "evidence.projection.activity.statement"))? =
+        *facts.pointer_mut(text).ok_or_else(|| locate_error!(invalid(), "evidence.projection.activity.statement"))? =
             reference.public.clone();
         Ok(facts)
     }
@@ -136,12 +138,46 @@ fn preview_text(text: &str) -> &str {
     &text[..end]
 }
 
-pub(super) fn preview(text: &str) -> Map<String, Value> {
+fn preview(text: &str) -> Map<String, Value> {
+    shown(text, preview_text(text))
+}
+
+fn shown(text: &str, beginning: &str) -> Map<String, Value> {
     Map::from_iter([
         ("bytes".to_owned(), json!(text.len())),
-        ("preview".to_owned(), json!(preview_text(text))),
-        ("preview_truncated".to_owned(), json!(text.len() > MAX_PREVIEW_BYTES)),
+        ("preview".to_owned(), json!(beginning)),
+        ("preview_truncated".to_owned(), json!(beginning.len() < text.len())),
     ])
+}
+
+/// How much a row shows of each of its texts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    Whole,
+    Beginning,
+}
+
+/// A text inside the details of a row, with the digest of all of it.
+pub(super) fn text_in_details(text: &str, much: Shown) -> Value {
+    let mut reference = match much {
+        Shown::Whole => shown(text, text),
+        Shown::Beginning => preview(text),
+    };
+    reference.insert("sha256".to_owned(), json!(digest(text.as_bytes())));
+    reference.insert("redaction_version".to_owned(), json!(REDACTION_VERSION));
+    Value::Object(reference)
+}
+
+/// The same text as it was. `None` if the row has only its beginning.
+pub(super) fn whole_text(reference: &Value) -> Result<Option<&str>> {
+    let part = |name| reference.get(name).ok_or_else(|| locate_error!(invalid()));
+    let text = part("preview")?.as_str().ok_or_else(|| locate_error!(invalid()))?;
+    let is_cut = part("preview_truncated")?.as_bool().ok_or_else(|| locate_error!(invalid()))?;
+    let bytes = part("bytes")?.as_u64().ok_or_else(|| locate_error!(invalid()))?;
+    if is_cut != ((text.len() as u64) < bytes) || !is_cut && *part("sha256")? != digest(text.as_bytes()) {
+        return Err(locate_error!(invalid()));
+    }
+    Ok((!is_cut).then_some(text))
 }
 
 /// Distinct pointers into one logical row. The native receipt is
@@ -199,23 +235,11 @@ impl<'row> PayloadInventory<'row> {
     }
 
     pub(super) fn activity_facts(&self) -> Result<Decoded<Value>> {
-        let mut facts = Activity::read(self.values)
-            .activity_facts
-            .value()?
-            .as_object()
-            .cloned()
-            .ok_or_else(|| locate_error!(invalid()))?;
-        let statement = match self.definition(ACTIVITY_STATEMENT_POINTER)? {
-            Decoded::Record(statement) => statement,
-            Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
-        };
-        let original = self.pointers.get(ACTIVITY_STATEMENT_POINTER).ok_or_else(|| locate_error!(invalid()))?;
-        if facts.get("statement") != Some(*original) {
+        let facts = Activity::read(self.values).activity_facts.value()?;
+        if self.pointers.len() != 1 || self.pointers.keys().any(|pointer| activity_text(pointer).is_none()) {
             return Err(locate_error!(invalid()));
         }
-        facts.insert("statement".into(), serde_json::to_value(statement).map_err(|_| locate_error!(invalid()))?);
-
-        Ok(Decoded::Record(Box::new(Value::Object(facts))))
+        self.restore_details(facts, ACTIVITY_RECORD_POINTER)
     }
     pub fn validate<'a>(&self, fields: impl Iterator<Item = DefinitionReference<'a>>) -> Result<()> {
         let expected = fields.map(|field| field.pointer).collect::<BTreeSet<_>>();
@@ -225,6 +249,13 @@ impl<'row> PayloadInventory<'row> {
         Ok(())
     }
 }
+
+/// The place of a text in an activity row, if a row can have one there.
+fn activity_text(pointer: &str) -> Option<&str> {
+    let place = pointer.strip_prefix(ACTIVITY_RECORD_POINTER)?;
+    ACTIVITY_TEXTS.contains(&place.strip_prefix('/')?).then_some(place)
+}
+
 fn references(values: &Map<String, Value>) -> Result<&[Value]> {
     DefinitionInventory::read(values)
         .definition_payloads

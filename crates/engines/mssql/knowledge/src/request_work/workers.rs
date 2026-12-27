@@ -10,10 +10,10 @@ use culprit_model::{
     ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, plan::digest,
     time::ObservationBounds,
 };
-use culprit_protocol::source_read::{SharedReadAuthority, SourceReadExecutionScope};
+use culprit_protocol::source_read::SourceReadExecutionScope;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, NativeReadContext, SourcePartition,
-    activity::{ActivityFrameEntry, ActivityIndex},
+    activity::{ActivityFrameEntry, ActivityIndex, RequestWork},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -21,7 +21,10 @@ use ts_rs::TS;
 
 mod evidence;
 pub mod report;
-pub use evidence::{WorkerBlockingContribution, WorkerContribution, WorkerContributionKind, WorkerStarvationEvidence};
+pub use evidence::{
+    RequestWorkers, WorkerBlockingContribution, WorkerContribution, WorkerContributionKind, WorkerHolder,
+    WorkerStarvationEvidence,
+};
 
 pub(crate) fn worker_point_key(context: &NativeReadContext, observed_at: &str) -> Result<String> {
     serde_json::to_vec(&("mssql-worker-starvation-point-v1", context, observed_at))
@@ -29,20 +32,24 @@ pub(crate) fn worker_point_key(context: &NativeReadContext, observed_at: &str) -
         .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
+/// What has workers of its own: a server, a node of a Hyperscale database or an elastic pool.
+pub const WORKER_SCOPES: &[SharedResourceKind] =
+    &[SharedResourceKind::Instance, SharedResourceKind::Node, SharedResourceKind::Pool];
+
+fn is_worker_scope(resource: &SharedResourceIdentity) -> bool {
+    resource.engine == crate::ID && WORKER_SCOPES.contains(&resource.kind)
+}
+
 pub enum WorkerReadScope {
     Local(culprit_protocol::LocalResourceReadScope),
-    Shared(crate::source_read::SharedResourceReadScope),
+    Shared(culprit_protocol::SharedResourceReadScope),
 }
 
 impl WorkerReadScope {
-    pub fn for_target(
-        target: &CollectionTarget,
-        execution: &SourceReadExecutionScope<crate::source_read::SharedResourceReadScope>,
-    ) -> Result<Self> {
+    pub fn for_target(target: &CollectionTarget, execution: &SourceReadExecutionScope) -> Result<Self> {
         let scope = match execution {
             SourceReadExecutionScope::Local(local) => Self::Local(local.clone()),
             SourceReadExecutionScope::Shared(shared) => Self::Shared(shared.clone()),
-            SourceReadExecutionScope::Logical(_) => return Err(CollectionStop::InvalidPage.error()),
         };
         if !scope.is_valid() || execution.target() != *target {
             return Err(CollectionStop::InvalidPage.error());
@@ -53,7 +60,7 @@ impl WorkerReadScope {
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Local(scope) => scope.target.engine == crate::ID && scope.is_valid(),
-            Self::Shared(scope) => scope.is_valid(),
+            Self::Shared(scope) => is_worker_scope(&scope.target) && scope.is_valid(),
         }
     }
 
@@ -279,7 +286,7 @@ impl<Request: WorkerRequestObservation> MssqlWorkerRequest<Request> {
         self.context() == TaskRequestContext::CheckedAtBounds
             && self.observation.has_established_session()
             && self.observation.key().request.is_some()
-            && self.observation.statement_identity().is_some()
+            && self.observation.work() != RequestWork::Unnamed
     }
 }
 
@@ -299,6 +306,8 @@ pub struct MssqlWorkerStarvationPoint<Request> {
     pub requests: Vec<MssqlWorkerRequest<Request>>,
     pub tasks_limited: bool,
     pub waits_limited: bool,
+    /// SQL Server answered a login without the documented right, so workers of other databases may be missing.
+    pub partly_visible: bool,
 }
 impl<Request> MssqlWorkerStarvationPoint<Request> {
     pub fn map_requests<Bound>(self, mut bind: impl FnMut(Request) -> Bound) -> MssqlWorkerStarvationPoint<Bound> {
@@ -319,7 +328,20 @@ impl<Request> MssqlWorkerStarvationPoint<Request> {
                 .collect(),
             tasks_limited: self.tasks_limited,
             waits_limited: self.waits_limited,
+            partly_visible: self.partly_visible,
         }
+    }
+}
+
+/// The answer to a question about workers, with the numbers that it lacks.
+pub struct WorkerStarvationRead {
+    pub point: NativeWorkerStarvationPoint,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+}
+
+impl WorkerStarvationRead {
+    pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
+        self.point.coverage().with_unread_counts(self.unread_counts.clone())
     }
 }
 
@@ -335,6 +357,7 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
     pub fn is_complete_scope(&self) -> bool {
         !self.tasks_limited
             && !self.waits_limited
+            && !self.partly_visible
             && self.requests.iter().all(MssqlWorkerRequest::is_qualified)
             && self.tasks.iter().all(|task| !task.worker_binding_unavailable())
     }
@@ -348,12 +371,15 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
             && self.worker_scope.is_valid()
             && self.worker_scope.engine == crate::ID
             && matches!(&self.context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(_)} if member==&self.worker_scope)
-            && matches!(self.worker_scope.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
             && match &self.context.target {
-                CollectionTarget::Database(_) => self.context.database_writable.is_some(),
+                // The workers of a pool belong to the pool, whichever database the question was asked in.
+                CollectionTarget::Database(_) => {
+                    matches!(self.worker_scope.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+                        && self.context.database_writable.is_some()
+                }
                 CollectionTarget::ConfiguredConnection(_) => false,
                 CollectionTarget::Shared(owner) => {
-                    owner == &self.worker_scope && self.context.database_writable.is_none()
+                    owner == &self.worker_scope && is_worker_scope(owner) && self.context.database_writable.is_none()
                 }
             }
             && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)
@@ -437,8 +463,10 @@ mod tests {
                 wait: None,
                 query_hash: None,
                 statement_identity: Some(NativeIdentity::new("stmt-1")),
+                code: None,
                 client: None,
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                previous: None,
                 statement_maintenance: None,
             },
             before_check: Some(check.clone()),
@@ -495,6 +523,7 @@ mod tests {
             requests: vec![qualified_request()],
             tasks_limited: false,
             waits_limited: false,
+            partly_visible: false,
         }
     }
 
@@ -575,6 +604,10 @@ mod tests {
         let mut waits_limited = base_point();
         waits_limited.waits_limited = true;
         assert!(!waits_limited.is_complete_scope());
+
+        let mut partly_visible = base_point();
+        partly_visible.partly_visible = true;
+        assert!(!partly_visible.is_complete_scope());
 
         let mut unqualified_request = base_point();
         unqualified_request.requests[0].before_check = None;

@@ -1,6 +1,5 @@
 use super::{SourceOutcome, StatementGrantSnapshot, explain, explain_read};
 use crate::analysis::statement_grant_fixture;
-use crate::source_id;
 use crate::telemetry::SourceObservation;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
@@ -23,7 +22,7 @@ fn exact_entry_and_read_references_preserve_native_rows_without_copying_statemen
     let report = explain(std::slice::from_ref(&read), &[]).unwrap();
     let entry = &report.entries[0];
     assert_eq!(entry.snapshot_key, read.key().unwrap());
-    assert_eq!(entry.observation_key, read.observations[0].context.identity.key().unwrap());
+    assert_eq!(entry.observation_key, read.observations[0].context.identity.row_name().unwrap().into_text());
     assert_eq!(entry.identity, read.observations[0].context.identity);
     assert!(entry.title.render().contains("SELECT value FROM dbo.grant_input"));
     assert!(entry.explanation.render().contains("2.0 GB") && entry.explanation.render().contains("40.0 MB"));
@@ -52,7 +51,8 @@ fn independent_failed_reads_and_partial_positive_rows_keep_their_own_coverage() 
     description.records = 0;
     description.sources = vec![StateSourceCoverage::unavailable(source, ErrorCode::PermissionDenied, None)];
     let outcome = SourceOutcome {
-        source: culprit_model::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)
+            .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_model::LocalizedText::engine("One native selection failed")),
     };

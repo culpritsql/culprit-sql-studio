@@ -1,32 +1,184 @@
-//! The facts of a snapshot, its tables, indexes and statements that only its own engine has. Core sees every engine's
-//! package, so the choice between them lives here; each engine owns the facts themselves.
-use culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources;
-use culprit_mssql::{
-    catalog::{
-        index_operations::contention::IndexContention,
-        projection::{MssqlIndexExt, MssqlTableExt},
-    },
-    query_store::compilation::CompileHistory,
-    snapshot_facts::MssqlSnapshotFacts,
+//! What only some engines know about a scan, its tables, its indexes and its statements. The unions are generated from
+//! the list of engines. Each engine owns its facts, checks them against the scan and masks them for a shared copy.
+use crate::SnapshotDraft;
+use crate::engines::remote_reads::RemoteReadSummary;
+use culprit_model::{
+    catalog::{IndexStat, TableStat},
+    native_counters::NativeCounterSet,
+    own_facts::DescribesScan,
+    resources::SpaceUsage,
 };
-use culprit_postgres_knowledge::timescale::HypertableStorage;
-use culprit_yugabyte_knowledge::{
-    catalog_scan::{DocdbIndex, DocdbTable},
-    statement_metrics::DocdbStatementMetrics,
+use culprit_protocol::{
+    CollectionTarget,
+    own_rows::{Lends, LendsMut},
+    own_scan::{LendsCatalog, LendsPlans, LentPlan, ScanMeasures, ScanSubject},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]
-#[ts(export)]
-pub enum NativeSnapshotFacts {
-    Mssql(Box<MssqlSnapshotFacts>),
+culprit_knowledge_roster::engine_kept!(
+    scan,
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+    #[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]
+    #[ts(export)]
+    pub enum NativeSnapshotFacts
+);
+culprit_knowledge_roster::engine_kept!(
+    table,
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+    #[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]
+    #[ts(export)]
+    pub enum NativeTableFacts
+);
+culprit_knowledge_roster::engine_kept!(
+    index,
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+    #[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]
+    #[ts(export)]
+    pub enum NativeIndexFacts
+);
+culprit_knowledge_roster::engine_kept!(
+    query,
+    /// What only one engine measures about a statement's runs.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+    #[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]
+    #[ts(export)]
+    pub enum NativeQueryCosts
+);
+culprit_knowledge_roster::engine_kept!(
+    retries,
+    /// How often a server repeated a statement by itself. Only one engine counts it, so the numbers stand alone.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum NativeStatementRetries
+);
+culprit_knowledge_roster::engine_kept!(
+    command,
+    /// The command whose progress a server reports, as its engine names it.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum NativeMaintenanceCommand
+);
+culprit_knowledge_roster::engine_kept!(
+    wait,
+    /// What such a command waits for.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum NativeMaintenanceWait
+);
+culprit_knowledge_roster::engine_kept!(
+    conflict,
+    /// How often a replica stopped statements between two reads because they were in the way of its recovery.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum NativeRecoveryConflict
+);
+
+/// Lend an engine its own facts. `None` if there are none, or if they are another engine's.
+macro_rules! lends_own {
+    ($($holder:ty: $union:ty),+ $(,)?) => {
+        $(impl $holder {
+            pub fn own<Own>(&self) -> Option<&Own>
+            where
+                $union: Lends<Own>,
+            {
+                self.native.as_ref()?.lend()
+            }
+
+            pub fn own_mut<Own>(&mut self) -> Option<&mut Own>
+            where
+                $union: LendsMut<Own>,
+            {
+                self.native.as_mut()?.lend_mut()
+            }
+        })+
+    };
+}
+lends_own!(
+    SnapshotDraft: NativeSnapshotFacts,
+    crate::TableStat: NativeTableFacts,
+    crate::IndexStat: NativeIndexFacts,
+    crate::QueryCosts: NativeQueryCosts,
+);
+
+impl<Own> Lends<Own> for SnapshotDraft
+where
+    NativeSnapshotFacts: Lends<Own>,
+{
+    fn lend(&self) -> Option<&Own> {
+        self.own()
+    }
 }
 
-impl From<MssqlSnapshotFacts> for NativeSnapshotFacts {
-    fn from(facts: MssqlSnapshotFacts) -> Self {
-        Self::Mssql(Box::new(facts))
+impl<Own> Lends<Own> for crate::QueryCosts
+where
+    NativeQueryCosts: Lends<Own>,
+{
+    fn lend(&self) -> Option<&Own> {
+        self.own()
+    }
+}
+
+impl<Table, Index> LendsCatalog<Table, Index> for SnapshotDraft
+where
+    NativeTableFacts: Lends<Table>,
+    NativeIndexFacts: Lends<Index>,
+{
+    fn tables<'a>(&'a self) -> impl Iterator<Item = (&'a TableStat, &'a Table)>
+    where
+        Table: 'a,
+    {
+        self.tables.iter().filter_map(|table| Some((&table.base, table.own()?)))
+    }
+
+    fn indexes<'a>(&'a self) -> impl Iterator<Item = (&'a IndexStat, &'a Index)>
+    where
+        Index: 'a,
+    {
+        self.indexes.iter().filter_map(|index| Some((&index.base, index.own()?)))
+    }
+}
+
+impl ScanSubject for SnapshotDraft {
+    fn is_about(&self, target: &CollectionTarget) -> bool {
+        self.matches_captured_database(target)
+    }
+}
+
+impl ScanMeasures for SnapshotDraft {
+    fn counters(&self) -> &[NativeCounterSet] {
+        self.pressure.as_ref().and_then(|pressure| pressure.native.resource_counters.as_deref()).unwrap_or_default()
+    }
+
+    fn spaces(&self) -> impl Iterator<Item = &SpaceUsage> {
+        SnapshotDraft::spaces(self)
+    }
+}
+
+impl LendsPlans<RemoteReadSummary> for SnapshotDraft {
+    fn statements_from(&self) -> Option<&str> {
+        self.workload.as_ref().map(|workload| workload.source.as_str())
+    }
+
+    fn plans<'a>(&'a self) -> impl Iterator<Item = LentPlan<'a, RemoteReadSummary>>
+    where
+        RemoteReadSummary: 'a,
+    {
+        self.queries().iter().flat_map(|query| {
+            query.plans.iter().filter_map(move |plan| {
+                Some(LentPlan {
+                    query_id: &query.id,
+                    query_identity: query.native_identity.as_ref(),
+                    plan_id: &plan.id,
+                    plan_identity: plan.native_identity.as_ref(),
+                    own: plan.page_server_reads.as_deref()?,
+                })
+            })
+        })
     }
 }
 
@@ -36,163 +188,5 @@ pub(super) fn validate_native_facts(
     identity: Option<&culprit_model::DatabaseIdentity>,
     facts: Option<&NativeSnapshotFacts>,
 ) -> culprit_model::Result<()> {
-    match facts {
-        None => Ok(()),
-        Some(NativeSnapshotFacts::Mssql(facts)) => facts.validate(server, identity),
-    }
-}
-
-impl crate::SnapshotDraft {
-    pub fn mssql(&self) -> Option<&MssqlSnapshotFacts> {
-        self.native.as_ref().map(|NativeSnapshotFacts::Mssql(facts)| &**facts)
-    }
-
-    /// Only a scan of SQL Server has these. Adding them here would put them on another engine's snapshot.
-    pub fn mssql_mut(&mut self) -> Option<&mut MssqlSnapshotFacts> {
-        self.native.as_mut().map(|NativeSnapshotFacts::Mssql(facts)| &mut **facts)
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]
-#[ts(export)]
-pub enum NativeTableFacts {
-    Mssql(Box<MssqlTableExt>),
-    /// Only a TimescaleDB hypertable has any.
-    Postgres(HypertableStorage),
-    Yugabyte(DocdbTable),
-}
-
-impl From<MssqlTableExt> for NativeTableFacts {
-    fn from(facts: MssqlTableExt) -> Self {
-        Self::Mssql(Box::new(facts))
-    }
-}
-
-impl crate::TableStat {
-    pub fn mssql(&self) -> Option<&MssqlTableExt> {
-        match &self.native {
-            Some(NativeTableFacts::Mssql(facts)) => Some(facts),
-            _ => None,
-        }
-    }
-
-    pub fn mssql_mut(&mut self) -> Option<&mut MssqlTableExt> {
-        match &mut self.native {
-            Some(NativeTableFacts::Mssql(facts)) => Some(facts),
-            _ => None,
-        }
-    }
-
-    pub fn hypertable(&self) -> Option<&HypertableStorage> {
-        match &self.native {
-            Some(NativeTableFacts::Postgres(facts)) => Some(facts),
-            _ => None,
-        }
-    }
-
-    pub fn docdb(&self) -> Option<&DocdbTable> {
-        match &self.native {
-            Some(NativeTableFacts::Yugabyte(facts)) => Some(facts),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]
-#[ts(export)]
-pub enum NativeIndexFacts {
-    Mssql(Box<MssqlIndexExt>),
-    Yugabyte(DocdbIndex),
-}
-
-impl From<MssqlIndexExt> for NativeIndexFacts {
-    fn from(facts: MssqlIndexExt) -> Self {
-        Self::Mssql(Box::new(facts))
-    }
-}
-
-impl From<IndexContention> for NativeIndexFacts {
-    fn from(contention: IndexContention) -> Self {
-        MssqlIndexExt { contention: Some(contention), ..Default::default() }.into()
-    }
-}
-
-impl crate::IndexStat {
-    pub fn mssql(&self) -> Option<&MssqlIndexExt> {
-        match &self.native {
-            Some(NativeIndexFacts::Mssql(facts)) => Some(facts),
-            _ => None,
-        }
-    }
-
-    pub fn mssql_mut(&mut self) -> Option<&mut MssqlIndexExt> {
-        match &mut self.native {
-            Some(NativeIndexFacts::Mssql(facts)) => Some(facts),
-            _ => None,
-        }
-    }
-
-    /// Lock and latch waits on this index.
-    pub fn contention(&self) -> Option<&IndexContention> {
-        self.mssql()?.contention.as_ref()
-    }
-
-    pub fn contention_mut(&mut self) -> Option<&mut IndexContention> {
-        self.mssql_mut()?.contention.as_mut()
-    }
-
-    pub fn docdb(&self) -> Option<&DocdbIndex> {
-        match &self.native {
-            Some(NativeIndexFacts::Yugabyte(facts)) => Some(facts),
-            _ => None,
-        }
-    }
-
-    pub fn docdb_mut(&mut self) -> Option<&mut DocdbIndex> {
-        match &mut self.native {
-            Some(NativeIndexFacts::Yugabyte(facts)) => Some(facts),
-            _ => None,
-        }
-    }
-}
-
-/// What only one engine measures about a statement's runs.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[serde(tag = "engine", content = "facts", rename_all = "lowercase", deny_unknown_fields)]
-#[ts(export)]
-pub enum NativeQueryCosts {
-    Clickhouse(Box<ClickHouseQueryResources>),
-    Mssql(CompileHistory),
-    Yugabyte(DocdbStatementMetrics),
-}
-
-impl crate::QueryCosts {
-    pub fn clickhouse(&self) -> Option<&ClickHouseQueryResources> {
-        self.native.as_ref().and_then(NativeQueryCosts::clickhouse)
-    }
-
-    pub fn compile_history(&self) -> Option<&CompileHistory> {
-        match &self.native {
-            Some(NativeQueryCosts::Mssql(history)) => Some(history),
-            _ => None,
-        }
-    }
-
-    pub fn docdb(&self) -> Option<&DocdbStatementMetrics> {
-        match &self.native {
-            Some(NativeQueryCosts::Yugabyte(metrics)) => Some(metrics),
-            _ => None,
-        }
-    }
-}
-
-impl NativeQueryCosts {
-    pub fn clickhouse(&self) -> Option<&ClickHouseQueryResources> {
-        match self {
-            Self::Clickhouse(resources) => Some(resources),
-            _ => None,
-        }
-    }
+    facts.map_or(Ok(()), |facts| facts.validate(server, identity))
 }

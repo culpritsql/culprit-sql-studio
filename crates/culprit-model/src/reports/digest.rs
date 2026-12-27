@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Fix, Severity};
+use crate::{Fix, Severity, workload::family::StatementId};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -262,6 +262,11 @@ pub struct DigestFinding {
     /// In `since.again` only: how many happened since the previous digest's scan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count_since: Option<f64>,
+    /// The statement, if the finding only says how much of the recorded work it did. Whichever check says that in the next
+    /// digest, it's the same finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recorded_work: Option<StatementId>,
     /// The originating check, for evidence-aware comparisons of saved digests.
     pub check: String,
     // Statement identities needed to verify this finding against partially measured workloads.

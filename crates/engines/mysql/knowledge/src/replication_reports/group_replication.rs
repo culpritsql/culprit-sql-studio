@@ -1,10 +1,9 @@
 //! One interpreter for an authenticated observer's group view; no database/query cause or reset is inferred.
-use super::{MemberRead, MemberRow};
+use super::{MemberRead, MemberReportView, MemberRow};
 use crate::group_replication::{
     MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupReplicationMetadata,
     MysqlGroupReplicationPoint, MysqlGroupStatistics, describes_population,
 };
-use culprit_check_kit::replication::MemberReportView;
 use culprit_model::Counter;
 use culprit_model::replication::{ReplicationEntry, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{
@@ -178,6 +177,11 @@ fn entry(
         explanation,
         fields: vec![
             field("member_id", key!("view.group_replication.field.member"), Some(member_id)),
+            field(
+                "address",
+                key!("view.group_replication.field.address"),
+                member.and_then(|member| member.address.as_deref()),
+            ),
             field("channel", key!("view.group_replication.field.channel"), Some(channel)),
             field("state", key!("view.group_replication.field.state"), member.map(|member| member.state.as_str())),
             field("role", key!("view.group_replication.field.role"), member.and_then(|member| member.role.as_deref())),
@@ -310,7 +314,7 @@ fn invalid() -> culprit_model::Error {
 }
 
 impl GroupReplicationReport {
-    pub fn public_view(&self) -> MemberReportView<'_> {
+    pub(crate) fn public_view(&self) -> MemberReportView<'_> {
         MemberReportView {
             title: &self.title,
             summary: &self.summary,

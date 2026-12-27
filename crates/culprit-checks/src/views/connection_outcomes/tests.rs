@@ -17,7 +17,7 @@ const ATTEMPTS: ConnectionOutcomeMetricKind = ConnectionOutcomeMetricKind::Conne
 const RUNNING: ConnectionOutcomeMetricKind = ConnectionOutcomeMetricKind::ThreadsRunning;
 
 fn native(id: &str) -> NativeIdentity {
-    NativeIdentity { id: id.into(), qualifiers: Default::default() }
+    NativeIdentity::new(id)
 }
 
 fn counter(kind: ConnectionOutcomeMetricKind, key: &str, reset: ResetMarker) -> NativeCounterSample {

@@ -328,7 +328,9 @@ pub async fn buffered(specification: &ConnectionSpec, cancellation: &Cancellatio
     let result = confirmed_result(&mut reader, result).await;
     let metrics = reader.read_metrics().ok_or_else(native::invalid)?;
     let snapshot = result?;
-    if reader.query_count() != 20 || !metrics.is_valid() || metrics.has_unconfirmed_work() {
+    // The buffered read checks the connection at each end and reads its grants once. A retained read checks it again.
+    const BUFFERED_QUERIES: u32 = 19;
+    if reader.query_count() != BUFFERED_QUERIES || !metrics.is_valid() || metrics.has_unconfirmed_work() {
         return Err(native::invalid());
     }
     Ok(snapshot)

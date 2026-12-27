@@ -8,7 +8,7 @@ use crate::query_store::{
 use culprit_model::{
     Error, Metric, Result, SourceOutcome, SourceState, format,
     i18n::Message,
-    identity::{NativePlanIdentity, NativeQueryIdentity},
+    identity::NativeQueryIdentity,
     key, locate_error, message,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::NativeMeasurementKey,
@@ -21,6 +21,7 @@ use culprit_protocol::{
         CapturedReadRef, CapturedRecordReference,
         history::{HistorySource, ReferencedRuntime, definitions::QueryDefinitionEvidence},
     },
+    own_scan::LentPlan,
     query_definitions::{DefinitionSource, QueryDefinition},
     source_observation::CollectionSource,
 };
@@ -68,14 +69,6 @@ pub struct ArchiveRead<'a, S> {
     pub selected_rows: u32,
     pub read_complete: bool,
     pub definitions: Option<QueryDefinitionEvidence<'a, S>>,
-}
-
-pub struct WorkloadPlanInput<'a> {
-    pub query_id: &'a str,
-    pub query_native_identity: Option<&'a NativeQueryIdentity>,
-    pub plan_id: &'a str,
-    pub plan_native_identity: Option<&'a NativePlanIdentity>,
-    pub summary: &'a PageServerReadSummary,
 }
 
 fn render_statement(
@@ -252,7 +245,7 @@ fn runtime_entries(
 
 pub fn explain_scan<'a, Ref, Read>(
     workload_source: &str,
-    plans: impl Iterator<Item = WorkloadPlanInput<'a>>,
+    plans: impl Iterator<Item = LentPlan<'a, PageServerReadSummary>>,
     sources: &[SourceOutcome],
 ) -> Result<Option<PageServerReadReport<Ref, Read>>> {
     let mut plans = plans.peekable();
@@ -265,7 +258,7 @@ pub fn explain_scan<'a, Ref, Read>(
 
 pub fn explain_workload_plans<'a, Ref, Read>(
     workload_source: &str,
-    plans: impl IntoIterator<Item = WorkloadPlanInput<'a>>,
+    plans: impl IntoIterator<Item = LentPlan<'a, PageServerReadSummary>>,
     source: Option<&SourceOutcome>,
 ) -> Result<PageServerReadReport<Ref, Read>> {
     let mut entries = Vec::new();
@@ -273,28 +266,25 @@ pub fn explain_workload_plans<'a, Ref, Read>(
     let mut availability = None;
     let mut mixed_availability = false;
     for plan in plans {
-        if !plan.summary.is_valid()
-            || plan.plan_native_identity.is_some_and(|identity| !identity.is_valid())
-            || plan
-                .query_native_identity
-                .zip(plan.plan_native_identity)
-                .is_some_and(|(query, plan)| query != &plan.query)
+        if !plan.own.is_valid()
+            || plan.plan_identity.is_some_and(|identity| !identity.is_valid())
+            || plan.query_identity.zip(plan.plan_identity).is_some_and(|(query, plan)| query != &plan.query)
         {
             return Err(locate_error!(invalid()));
         }
         observed_rows += 1;
         match availability {
-            None => availability = Some(plan.summary.statistics().availability),
-            Some(previous) if previous != plan.summary.statistics().availability => mixed_availability = true,
+            None => availability = Some(plan.own.statistics().availability),
+            Some(previous) if previous != plan.own.statistics().availability => mixed_availability = true,
             _ => (),
         }
         if observed_rows > MAX_RETAINED_ROWS {
             return Err(locate_error!(invalid()));
         }
-        let (native_fragment, native_fragments, execution_type, derived) = match plan.summary {
+        let (native_fragment, native_fragments, execution_type, derived) = match plan.own {
             PageServerReadSummary::NativeFragment { native, .. } => {
                 if native.as_ref().is_some_and(|native| {
-                    plan.plan_native_identity.is_none_or(|plan| native.qualifiers.get("plan_id") != Some(&plan.plan_id))
+                    plan.plan_identity.is_none_or(|plan| native.qualifiers.get("plan_id") != Some(&plan.plan_id))
                 }) {
                     return Err(locate_error!(invalid()));
                 }
@@ -319,13 +309,13 @@ pub fn explain_workload_plans<'a, Ref, Read>(
             identity: PageServerReadEntryIdentity::RecordedPlan {
                 query_label: plan.query_id.to_owned(),
                 plan_label: plan.plan_id.to_owned(),
-                native_plan: plan.plan_native_identity.cloned().map(Box::new),
+                native_plan: plan.plan_identity.cloned().map(Box::new),
                 native_fragment: native_fragment.cloned().map(Box::new),
                 native_fragments: native_fragments.to_owned(),
                 execution_type: execution_type.map(str::to_owned),
             },
-            executions: plan.summary.executions().into(),
-            explanation: explain_statistics(plan.summary.statistics(), derived)?,
+            executions: plan.own.executions().into(),
+            explanation: explain_statistics(plan.own.statistics(), derived)?,
             statement: None,
         });
     }

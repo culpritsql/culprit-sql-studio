@@ -38,11 +38,9 @@ mod connection_outcomes;
 mod jobs;
 mod maintenance_progress;
 pub(crate) mod mssql;
-mod mysql;
 mod operational_reports;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 pub use operational_reports::shared_sections;
-pub(crate) mod postgres_cleanup;
-use culprit_protocol::capture_history as recorded_operational;
 mod replication;
 mod runtime_populations;
 mod statement_work;
@@ -295,16 +293,26 @@ impl Pipeline {
         &self.checks
     }
 
+    /// What the check of a finding declared about who or what can be responsible. An error if nobody registered it.
+    pub(crate) fn responsible(&self, check: &culprit_model::CheckId) -> culprit_model::Result<Responsibility> {
+        let registered = self.checks.iter().find(|registered| registered.id() == check);
+        let refused = || culprit_model::locate_error!(culprit_model::EngineRefusal::InvalidSource.into());
+        registered.map(RegisteredCheck::responsible).ok_or_else(refused)
+    }
+
     pub fn run_admitted(
         &self,
         snapshot: Snapshot,
         roster: &culprit_model::Roster,
         engine: culprit_model::Engine,
     ) -> culprit_model::error::Result<Report> {
-        self.run_with_contributions(snapshot, roster, engine, &Contributions::default())
+        let mut report = self.run_with_contributions(snapshot, roster, engine, &Contributions::default())?;
+        super::cases::answer(&mut report, self, engine.grammar());
+        Ok(report)
     }
 
-    /// Run checks over the admitted snapshot and contributions from its original acquisition.
+    /// Run checks over the admitted snapshot and contributions from its original acquisition. Its caller has the rows that
+    /// answer who is responsible.
     pub fn run_with_contributions(
         &self,
         snapshot: Snapshot,
@@ -331,12 +339,10 @@ impl Pipeline {
         let engines = culprit_model::CheckEngines::Admitted(roster);
         let pipeline =
             extra.iter().fold(Self::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
-        pipeline.run_in(
-            snapshot,
-            culprit_model::engine_access::EngineAccess::admitted(engine),
-            engines,
-            &Contributions::default(),
-        )
+        let access = culprit_model::engine_access::EngineAccess::admitted(engine);
+        let mut report = pipeline.run_in(snapshot, access, engines, &Contributions::default())?;
+        super::cases::answer(&mut report, &pipeline, engine.grammar());
+        Ok(report)
     }
 
     fn detect(
@@ -361,13 +367,14 @@ impl Pipeline {
             sections.contribute(section.clone())?;
         }
         let checks = super::checks::context::CheckContext::new(source, &scan)?;
+        let judging: Vec<_> = self.checks.iter().filter(|check| check.is_for(&scan)).collect();
         let mut detection = detect(
-            &self.checks,
+            &judging,
             &snapshot.server,
             roster,
             |check| check.admitted_info_in(engines, source.policies()),
-            |check| check.evidence_in(snapshot, source.access()),
-            |check| Ok(checks.with_unlisted(check.run_prepared(&checks)?)),
+            |check| check.evidence_in(snapshot, source.access(), &contributions),
+            |check| Ok(checks.with_the_rest(check.run_prepared(&checks)?)),
         )?;
         let refinement =
             crate::analysis::refine::with_context(&checks, |cx| refine_all(cx, &mut detection.findings, roster))?;
@@ -501,7 +508,7 @@ mod owner_output_tests;
 #[cfg(test)]
 mod tests {
     use super::{Arc, Pipeline, Prepare, PrepareContext, Snapshot, preparation, t};
-    use crate::WaitStat;
+    use crate::{Report, WaitStat};
     use culprit_model::Capability;
     use culprit_model::Counter;
 
@@ -540,7 +547,7 @@ mod tests {
             seconds_since_first_compile: 21600,
             reset: ResetMarker::Unknown,
         };
-        crate::facts::mssql::set_query_compilation(
+        culprit_mssql::facts::scan::set_query_compilation(
             &mut snapshot,
             Some(CompilationSnapshot {
                 context: None,
@@ -569,7 +576,7 @@ mod tests {
     fn compilation_replay_uses_the_same_pure_report_and_keeps_native_lifetimes_outside_read_bounds() {
         use culprit_model::time::ObservationBounds;
         let snapshot = compilation_snapshot();
-        let native = crate::facts::mssql::query_compilation(&snapshot).unwrap();
+        let native = culprit_mssql::facts::scan::query_compilation(&snapshot).unwrap();
         let source = snapshot.sources.iter().find(|source| *source.source == *native.source).unwrap();
         assert!(native.is_valid());
         let point = ObservationBounds::new(&native.observed_from, &native.observed_until).unwrap();
@@ -601,7 +608,7 @@ mod tests {
             serde_json::to_value(report.sections.query_compilation().unwrap()).unwrap(),
             serde_json::to_value(expected).unwrap()
         );
-        assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), Some(&original));
+        assert_eq!(culprit_mssql::facts::scan::query_compilation(&report.snapshot), Some(&original));
         let entry = &report.sections.query_compilation().unwrap().entries[0];
         assert!(
             entry.metrics.iter().any(|metric| metric.is("view.compilation.metric.count")
@@ -630,8 +637,8 @@ mod tests {
     fn a_validated_empty_compilation_point_does_not_rewrite_collected_global_totals() {
         use culprit_model::coverage::SourceState;
         let mut snapshot = compilation_snapshot();
-        crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap().observations.clear();
-        let native = crate::facts::mssql::query_compilation(&snapshot).cloned().unwrap();
+        culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap().observations.clear();
+        let native = culprit_mssql::facts::scan::query_compilation(&snapshot).cloned().unwrap();
         let original_source = snapshot.sources.iter().find(|source| *source.source == *native.source).cloned().unwrap();
         let report = {
             let snapshot = snapshot;
@@ -648,7 +655,7 @@ mod tests {
             report.snapshot.sources.iter().find(|source| *source.source == *native.source),
             Some(&original_source)
         );
-        assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), Some(&native));
+        assert_eq!(culprit_mssql::facts::scan::query_compilation(&report.snapshot), Some(&native));
     }
 
     #[test]
@@ -661,7 +668,7 @@ mod tests {
             (None, false),
         ] {
             let mut snapshot = compilation_snapshot();
-            let native = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
+            let native = culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap();
             if empty {
                 native.observations.clear();
             }
@@ -671,7 +678,7 @@ mod tests {
             } else {
                 snapshot.sources.retain(|source| *source.source != *source_name);
             }
-            let original = crate::facts::mssql::query_compilation(&snapshot).cloned();
+            let original = culprit_mssql::facts::scan::query_compilation(&snapshot).cloned();
             let report = {
                 let snapshot = snapshot;
                 let roster =
@@ -686,7 +693,7 @@ mod tests {
                 report.snapshot.sources.iter().find(|source| *source.source == *source_name).map(|source| source.state),
                 state
             );
-            assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), original.as_ref());
+            assert_eq!(culprit_mssql::facts::scan::query_compilation(&report.snapshot), original.as_ref());
         }
     }
 
@@ -771,7 +778,7 @@ mod tests {
 
         for defect in ["clock", "duplicate", "native-key"] {
             let mut snapshot = compilation_snapshot();
-            let native = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
+            let native = culprit_mssql::facts::scan::query_compilation_mut(&mut snapshot).unwrap();
             match defect {
                 "clock" => native.observed_until = "2026-11-13T09:59:59Z".into(),
                 "duplicate" => {
@@ -798,7 +805,7 @@ mod tests {
                 crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
             assert!(report.sections.query_compilation().is_none(), "{defect}");
-            assert_eq!(crate::facts::mssql::query_compilation(&report.snapshot), Some(&original), "{defect}");
+            assert_eq!(culprit_mssql::facts::scan::query_compilation(&report.snapshot), Some(&original), "{defect}");
             let failed = report.snapshot.sources.iter().find(|source| *source.source == *original.source).unwrap();
             assert_eq!(failed.state, SourceState::Unavailable);
             assert_eq!(failed.reason_text(), Some(t!("view.compilation.invalid").as_str()));
@@ -810,6 +817,7 @@ mod tests {
     fn task_space_replay_keeps_empty_custom_source_coverage_and_withholds_invalid_clocks() {
         use crate::telemetry::TaskSpaceSnapshot;
         use culprit_model::coverage::{SourceOutcome, SourceState};
+        use culprit_mssql::own_reports::MssqlReport;
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let source = "embedded.task-observations";
@@ -819,7 +827,7 @@ mod tests {
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: Vec::new(),
         };
-        crate::facts::mssql::set_task_space(&mut snapshot, Some(capture.clone())).unwrap();
+        culprit_mssql::facts::scan::set_task_space(&mut snapshot, Some(capture.clone())).unwrap();
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Empty,
@@ -832,13 +840,18 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let explanation = report.sections.task_space().unwrap();
+        let [crate::EngineReport::Mssql(MssqlReport::TaskSpace(explanation))] =
+            report.sections.engine_reports().collect::<Vec<_>>()[..]
+        else {
+            panic!("one report of the scan's own engine")
+        };
         assert_eq!(explanation.source_state, Some(SourceState::Empty));
         assert_eq!(explanation.source_reason.as_deref(), Some("native task read was empty"));
         assert!(explanation.entries.is_empty());
-        assert_eq!(crate::facts::mssql::task_space(&report.snapshot), Some(&capture));
+        assert_eq!(culprit_mssql::facts::scan::task_space(&report.snapshot), Some(&capture));
 
-        crate::facts::mssql::task_space_mut(&mut snapshot).unwrap().observed_until = "2026-11-13T09:59:59Z".into();
+        culprit_mssql::facts::scan::task_space_mut(&mut snapshot).unwrap().observed_until =
+            "2026-11-13T09:59:59Z".into();
         let report = {
             let snapshot = snapshot;
             let roster =
@@ -846,11 +859,14 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(report.sections.task_space().is_none());
+        assert_eq!(report.sections.engine_reports().count(), 0);
         let unavailable = report.snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap();
         assert_eq!(unavailable.state, SourceState::Unavailable);
         assert_eq!(unavailable.reason_text(), Some(t!("view.task_space.invalid_capture").as_str()));
-        assert!(crate::facts::mssql::task_space(&report.snapshot).is_some(), "invalid native input remains available");
+        assert!(
+            culprit_mssql::facts::scan::task_space(&report.snapshot).is_some(),
+            "invalid native input remains available"
+        );
         assert!(report.snapshot.notes.iter().any(|note| note.collector == source));
     }
 
@@ -981,7 +997,7 @@ mod tests {
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: Vec::new(),
         };
-        crate::facts::mssql::set_page_waits(&mut snapshot, Some(capture.clone())).unwrap();
+        culprit_mssql::facts::scan::set_page_waits(&mut snapshot, Some(capture.clone())).unwrap();
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Partial,
@@ -998,9 +1014,10 @@ mod tests {
         assert_eq!(explanation.source_state, Some(SourceState::Partial));
         assert_eq!(explanation.source_reason.as_deref(), Some("bounded coordinator observations"));
         assert!(explanation.entries.is_empty());
-        assert_eq!(crate::facts::mssql::page_waits(&report.snapshot), Some(&capture));
+        assert_eq!(culprit_mssql::facts::scan::page_waits(&report.snapshot), Some(&capture));
 
-        crate::facts::mssql::page_waits_mut(&mut snapshot).unwrap().observed_until = "2026-11-13T09:59:59Z".into();
+        culprit_mssql::facts::scan::page_waits_mut(&mut snapshot).unwrap().observed_until =
+            "2026-11-13T09:59:59Z".into();
         let report = {
             let snapshot = snapshot;
             let roster =
@@ -1014,7 +1031,7 @@ mod tests {
         assert_eq!(unavailable.reason_text(), Some(t!("view.page_waits.invalid_capture").as_str()));
         assert!(report.snapshot.notes.iter().any(|note| note.collector == source));
         assert!(
-            crate::facts::mssql::page_waits(&report.snapshot).is_some(),
+            culprit_mssql::facts::scan::page_waits(&report.snapshot).is_some(),
             "invalid input remains available for diagnosis"
         );
     }
@@ -1033,13 +1050,19 @@ mod tests {
         };
         use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
         use culprit_protocol::{NativeReadContext, SourcePartition};
+        let has_memory = |report: &Report| {
+            let of_memory = |own: &crate::EngineReport| {
+                matches!(own, crate::EngineReport::Mssql(culprit_mssql::own_reports::MssqlReport::RequestMemory(_)))
+            };
+            report.sections.engine_reports().any(of_memory)
+        };
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut grant: crate::telemetry::ExecutionGrantObservation =
             culprit_mssql::test_support::request_memory::observation("61", ExecutionGrantState::Granted);
         culprit_mssql::test_support::request_memory::associated(&mut grant);
         grant.request.as_mut().unwrap().database = Some(snapshot.server.database.clone());
-        snapshot.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
+        let read = RequestMemorySnapshot {
             context: NativeReadContext {
                 target: culprit_model::identity::DatabaseIdentity::server(
                     snapshot.server.engine.clone(),
@@ -1057,11 +1080,12 @@ mod tests {
             source: grant.source.clone(),
             observed_at: grant.observed_at.clone(),
             observations: vec![grant.clone()],
-        });
+        };
+        culprit_mssql::facts::scan::set_request_memory(&mut snapshot, Some(read)).unwrap();
         let mut page: crate::telemetry::PageWaitObservation =
             culprit_mssql::test_support::page_waits::waiting("61", WaitResourceKind::MemoryPage);
         page.request.database = Some(snapshot.server.database.clone());
-        crate::facts::mssql::set_page_waits(
+        culprit_mssql::facts::scan::set_page_waits(
             &mut snapshot,
             Some(PageWaitSnapshot {
                 source: page.source.clone(),
@@ -1085,15 +1109,15 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(valid.sections.request_memory().is_some() && valid.sections.page_waits().is_some());
+        assert!(has_memory(&valid) && valid.sections.page_waits().is_some());
 
         let mut foreign = snapshot.clone();
-        foreign.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap().observations[0]
+        culprit_mssql::facts::scan::request_memory_mut(&mut foreign).unwrap().observations[0]
             .request
             .as_mut()
             .unwrap()
             .database = Some("foreign-database-canary".into());
-        crate::facts::mssql::page_waits_mut(&mut foreign).unwrap().observations[0].request.database =
+        culprit_mssql::facts::scan::page_waits_mut(&mut foreign).unwrap().observations[0].request.database =
             Some("foreign-database-canary".into());
         let rejected = {
             let snapshot = foreign;
@@ -1102,7 +1126,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(rejected.sections.request_memory().is_none() && rejected.sections.page_waits().is_none());
+        assert!(!has_memory(&rejected) && rejected.sections.page_waits().is_none());
         for source in [&grant.source, &page.source] {
             assert_eq!(
                 rejected.snapshot.sources.iter().find(|outcome| *outcome.source == **source).unwrap().state,
@@ -1110,16 +1134,19 @@ mod tests {
             );
         }
         assert_eq!(
-            crate::facts::mssql::page_waits(&rejected.snapshot).unwrap().observations[0].request.database.as_deref(),
+            culprit_mssql::facts::scan::page_waits(&rejected.snapshot).unwrap().observations[0]
+                .request
+                .database
+                .as_deref(),
             Some("foreign-database-canary")
         );
 
-        let grant = &mut snapshot.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap().observations[0];
+        let grant = &mut culprit_mssql::facts::scan::request_memory_mut(&mut snapshot).unwrap().observations[0];
         grant.request = None;
         grant.scope = None;
         grant.request_association = RequestGrantAssociation::InsufficientEvidence;
         grant.statement_relationship = GrantStatementRelationship::Unresolved;
-        let page = &mut crate::facts::mssql::page_waits_mut(&mut snapshot).unwrap().observations[0];
+        let page = &mut culprit_mssql::facts::scan::page_waits_mut(&mut snapshot).unwrap().observations[0];
         page.request.scope = ActivityScopeBasis::OtherDatabase;
         page.request.database = Some("foreign-database-canary".into());
         page.target = None;
@@ -1133,7 +1160,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(unowned.sections.request_memory().is_some() && unowned.sections.page_waits().is_some());
+        assert!(has_memory(&unowned) && unowned.sections.page_waits().is_some());
         assert_eq!(unowned.sections.page_waits().unwrap().entries.len(), 1);
     }
 }

@@ -44,13 +44,13 @@ fn evidence() -> SourceOverheadEvidence {
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 40,
+            measured_loads: Default::default(),
             templates: vec![metric("slower", 900.25), metric("faster", 20.0)],
         }),
     }
 }
 
 fn native_evidence() -> SourceOverheadEvidence {
-    use crate::telemetry::*;
     use culprit_model::DatabaseIdentity;
     use culprit_model::{
         NativeActivityIdentity,
@@ -58,6 +58,7 @@ fn native_evidence() -> SourceOverheadEvidence {
     };
     use culprit_mssql::resources::session_read::{
         MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement,
+        qualification::accounting::RecordedSessionWork,
     };
     use culprit_protocol::{NativeReadContext, SourcePartition};
     let mut input = evidence();
@@ -85,7 +86,7 @@ fn native_evidence() -> SourceOverheadEvidence {
         database_writable: Some(true),
     };
     input.read_metrics.as_mut().unwrap().native_session_work =
-        Some(Box::new(crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
+        Some(Box::new(crate::telemetry::NativeSessionReadWork::from(RecordedSessionWork {
             qualification_work: None,
             settlement: NativeReadSettlement::Quiescent,
             issue: None,

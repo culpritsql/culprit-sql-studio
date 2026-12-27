@@ -21,6 +21,7 @@ fn validate_native(owner: &Context) -> Result<()> {
     ) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
+    owner.require_server()?;
     if !owner.is_qualified() || !owner.database_wide {
         return Err(CollectionStop::SourceUnavailable.error());
     }
@@ -59,6 +60,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 &before,
                 &original.actor.session,
                 self.options.budget.max_snapshot_rows as usize,
+                &mut self.unread,
             ))
             .await?;
             let right = Box::pin(redo::read(
@@ -66,6 +68,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 &before,
                 &original.actor.session,
                 self.options.budget.max_snapshot_rows as usize,
+                &mut self.unread,
             ))
             .await?;
             let end =

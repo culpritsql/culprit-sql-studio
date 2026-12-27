@@ -19,16 +19,22 @@ pub(super) async fn assert_census(emulator: &Emulator, commands: &[String], labe
     );
 
     let status = matrix::copied(commands, "FriendlySmokeStatusRows", "FriendlySmokeStatusTiedHeaders");
-    let input = "let Headers=materialize(FriendlySmokeCompleteness(asof));";
-    assert_eq!(status.matches(input).count(), 1);
-    // Duplicate only the already-proved header input. The generated Times/Latest and census owners
-    // must preserve both latest ties rather than replacing them with an arbitrary header.
-    let status = status.replacen(input,
-        "let Headers=materialize(FriendlySmokeCompleteness(asof) | mv-expand CulpritHeaderTie=dynamic([0,1]) | project-away CulpritHeaderTie);", 1);
+    // Two analyses that end at the same moment. The state is that of the database, so it stays one row.
+    let newest = matrix::copied(commands, "FriendlySmokeNewestAnalyses", "FriendlySmokeTiedAnalyses");
+    let reads = "FriendlySmokeAnalysisReads(asof)";
+    assert_eq!((newest.matches(reads).count(), status.matches("FriendlySmokeNewestAnalyses(asof)").count()), (1, 1));
+    let tied = "(FriendlySmokeAnalysisReads(asof) | mv-expand CulpritTie=dynamic([\"\",\"-tied\"]) to typeof(string) | extend RangeId=strcat(RangeId,CulpritTie))";
+    emulator.management(true, &newest.replacen(reads, tied, 1));
+    let newest = format!("FriendlySmokeTiedAnalyses(datetime({asof}))");
+    assert_eq!(count(emulator, &format!("{newest} | where IsNewest")).await, 1);
+    assert_eq!(count(emulator, &format!("{newest} | where IsNewestOfSource")).await, 1);
+    // The second one ends with more letters, so it's the newest by its ID. The status needs the one that has rows.
+    let real = "(FriendlySmokeTiedAnalyses(asof) | extend RangeId=trim_end(\"-tied\",RangeId))";
+    let status = status.replacen("FriendlySmokeNewestAnalyses(asof)", real, 1);
     emulator.management(true, &status);
     let tied = emulator.values(
         format!("FriendlySmokeStatusTiedHeaders(datetime({asof}),3650d) | project State,UnselectedIncidentHeads,UnavailableFirstObservations"),
         BTreeMap::new(), columns,
     ).await;
-    assert_eq!(tied, vec![row.clone(), row], "both latest headers keep the same exact selected/missing-first census");
+    assert_eq!(tied, vec![row], "one database is one row with the same exact selected/missing-first census");
 }

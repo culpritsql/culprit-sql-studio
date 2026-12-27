@@ -1,6 +1,6 @@
 //! Each engine declares the sources its reads record beside those reads. Core joins the declarations, so a new
 //! source has no second list to be added to.
-use culprit_model::Source;
+use culprit_model::{Capability, Source};
 
 /// The host accounts for these in the archive of every engine's scan.
 pub const ARCHIVE_FRAMEWORK_SOURCES: [&str; 2] = [Source::QUERY_LOG.name, Source::SHARED_RESOURCE_DETAILS.name];
@@ -13,7 +13,11 @@ pub struct ScanSources {
     /// Sources that a read outside the scan records, and that have no description.
     pub others: &'static [&'static str],
     pub retained_plans: Option<Source>,
+    /// The server's own history of statements, if hours of it are saved as captures.
+    pub query_history: Option<Source>,
     pub optional: OptionalSources,
+    /// The sources that the app's own code asks for, each under the name that it uses there.
+    pub in_app: &'static [(&'static str, &'static str)],
 }
 
 impl ScanSources {
@@ -21,6 +25,12 @@ impl ScanSources {
     pub fn names(&self) -> impl Iterator<Item = &'static str> + use<> {
         let described = self.described.iter().map(|source| source.name);
         described.chain(self.archive.iter().copied()).chain(self.others.iter().copied())
+    }
+
+    /// What a saved hour of the server's own history supplies to the checks.
+    pub fn history_delivers(&self, has_plans: bool) -> impl Iterator<Item = Capability> + use<> {
+        let history: &'static [Capability] = self.query_history.as_ref().map_or(&[], |source| source.delivers);
+        history.iter().copied().chain(has_plans.then_some(Capability::QueryPlans))
     }
 }
 

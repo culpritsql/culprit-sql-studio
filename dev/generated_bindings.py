@@ -19,7 +19,7 @@ PLAN_MODEL = frozenset(name + ".ts" for name in """
     PlanNodeNames PlanTemporaryTableUse PlanJoinKind PlanBitmapOperation PortablePlan
     ActualSummary ActivityClient ClientName Deadlock DeadlockFix DeadlockFixKind DeadlockFixMessages DeadlockGroup DeadlockMessages DeadlockPattern DeadlockProcess
     DeadlockReport DeadlockResource DefinitionPayload ExecutionProtection ExportFile ExportFormat ExportNote ExportOptions
-    Guess InsightArea LockHolder Message MessageValue NativeLogIssue NativeLogLimits NativeLogProblem NodeKind NodeRuntime
+    Guess ImportedEventDeadlock ImportedEventLocation InsightArea LockHolder Message MessageValue NativeLogIssue NativeLogLimits NativeLogProblem NodeKind NodeRuntime
     PayloadUnavailable PlanAccessRows PlanAutomaticIndex PlanChangedColumn PlanConversion PlanConversionIssue
     PlanCurrentTypeSchemaView PlanExecutionMode PlanFacts PlanIndexColumns PlanIndexHint PlanIndexSpool
     PlanInsight PlanInsightShare PlanInsights PlanKind PlanMeasurementRef PlanMemoryGrantFeedback
@@ -34,14 +34,14 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
-        MssqlPageWriteAccess PageWriteOperation
+        Handle MssqlPageWriteAccess PageWriteOperation
         PageServerReadAvailability PageServerReadExplanation
         PageServerReadStatistics PageServerReadSummary
         PageServerReadReport PageServerReadEntry PageServerReadEntryIdentity
         FocusSourceState RequestMemoryMembership CompilationAdmissionMembership
         QueryRuntimeFragmentEntry QueryRuntimeFragmentReport QueryWaitFragmentEntry
         QueryWaitFragmentReport QueryRuntimeFragmentMetric
-        ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
+        ActivityRequestSelector AskedRequests MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
         PageTaskHolderRelation PageTaskHolderReport PageWaitRelation PageWaitRequestState PageWriterTargetState
         PageWaitWriterReport PageWaitWriterExplanation PageWriterRelation
         QueryStoreScope TuningExplanation TuningReport
@@ -58,7 +58,6 @@ NATIVE_PLAN = {
         CachedStatementIdentity CompletedSpillEntry CompletedSpillReference CompletedSpillReport
         CompletedSpillState CompletedSpillStatementBinding StatementGrantExplanation StatementGrantRead
         StatementGrantReport
-        StatementGrantReference
         FullTextPopulationEntry FullTextPopulationOrigin FullTextPopulationReport MssqlFullTextPopulationMetadata
         MssqlFullTextPopulationTarget
         ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreTarget
@@ -85,7 +84,7 @@ NATIVE_PLAN = {
         IndexedViewIndexEntry IndexedViewsReport MssqlCatalogAvailability MssqlIndexParentKind MssqlIndexUsage
         MssqlIndexUsageCounters PartitionConfigurationEntry TableFullTextEntry TableFullTextReport
         TableTemporalEntry TableTemporalField TableTemporalReport
-        ExtendedEventsBatch ExtendedEventsFormat ImportedEventDeadlock ImportedEventLocation
+        ExtendedEventsBatch ExtendedEventsFormat
         MssqlCatalogIndexColumn MssqlCurrentTableType MssqlCurrentTypeColumn MssqlCurrentTypeIndex
         MssqlCurrentTypeModule MssqlCurrentTypeParameter MssqlCurrentTypeSchema MssqlCurrentTypeSchemaStatus
         MssqlExtendedEventKind MssqlExtendedEventObservation MssqlObjectIdentity MssqlPlanFacts MssqlPlanStatistic
@@ -103,6 +102,7 @@ NATIVE_PLAN = {
     """.split()),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
+    AnsweredStatementKind
     Verification VerifiedFinding VerifyStatus
     MemoryGrantAdmission MemoryParticipantExplanation MemoryParticipantMechanism MemoryParticipantReference
     MemoryParticipantsReport
@@ -116,6 +116,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     NativeDefinitionReference StatementReferences NativeMeasurementKey RuntimeMeasurement RuntimeMetricKey RuntimeMetricUnit RuntimeMetric StatementCounter WaitMeasurement
     ExplainMode ResultSet SnapshotOptions StatementCheck
     ObservedWaitResource WaitResourceKind
+    NativeValue OriginalName BeforeFix UnfinishedIndexOperation
+    AttachedIndexPart MissingIndexPart MissingIndexParts PartitionKind PartOwner PresentIndexPart RelationName
     FileIoCounters FileSize FileSizeLimit
     StatementOrigin StatementTemporaryWork
     ConnectionOutcomeObservation NativeReplicationSample MeasurementValue CounterNature NativeCounterSample NativeCounterSet NativeFailureBatch CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
@@ -127,23 +129,26 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     BlockingRequestState FocusedRequestBinding FocusedRequestMembership
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
-    WriteLog ReadUnit WriteRows StatementMetrics Fix MeasurementScope WaitScope SignalScope FileKind
-    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadCount CatalogPart ActivityKey ActivityScopeBasis BaselinePurpose BaselineReference CounterReading
+    WriteLog ReadUnit WriteRows StatementMetrics Fix LimitedResource MeasuredLoad MeasurementScope WaitScope SignalScope FileKind
+    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadAnswer UnreadCount UnreadLog UnreadLockWaits UnplacedAnswer MissingRight QueryMemoryGap UnlistedQueryMemory UnlistedReservations ClosedSource ClosedSources ListedTables OtherMember OtherMembers CostliestPart CallsWithoutEntry ActivityKey RequestCode CodeIdentity CodePhase NameLookup CodeContent ActivityScopeBasis BaselinePurpose BaselineReference CounterReading FailureKindsPart
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
-    MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind LoggedFailure
+    MeasurementPeriod MeasurementSource ObservationWindow ResetMarker CountedFrom CounterStart SourceContinuity TelemetryInterval WorkloadKind LoggedFailure
     CountBaseline SizeBaseline Counter AuthKind Environment ScanRequestSummary PopulationIntent ComponentVersion
-    NativeCatalogCounters NativeCatalogDefinition CatalogExpression PartitionExpiryFacts TableStorage StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
+    NativeCatalogCounters NativeCatalogDefinition CatalogExpression OriginalDigest QueryHash PartitionExpiryFacts TableStorage StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource NoRemoteReads PlanVariant QueryTrend Spread
-    StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind PeriodStats
-    CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingMessages
+    StatementCost StatementActivity RecordedTotals RecordedWaits
+    FamilyBasis FamilyDifference FamilyMember OmittedMembers RecordedPeriod RecordedWork UnreadWork StatementFamily StatementId
+    WorkExtent TextRules HeavyMeasure HeavyStatement HeavyWork ReadPart OmittedStatements RankedStatements CallPattern ComparedStatement ContendedTime ContendedWait LongestWaiter GrowingWork GrownDay CallsCompared FollowedAs FollowedStatement EarlierHours HourCompared RecordedShare SampledHour SampledTime ShareOf WorkMeasure CounterSet CounterScope PlanHistoryKind PeriodStats
+    CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingStatement OriginalRow NativeValue Outlook FindingMessages
     RetainedFailureExplanation
     LocalizedText ReportText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
-    SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState JobExecutionStatus JobExecutionLabel JobExecutionLabelOrigin
+    SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobEntry JobEntryKind JobState JobExecutionStatus JobExecutionLabel JobExecutionLabelOrigin
     ChangeCaptureEntry ChangeCaptureEntryKind ChangeCaptureField
-    FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting SequenceCapacity CleanupHorizon
+    CauseSubject TimeAtLimit
+    FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting UnlistedFiles SequenceCapacity CleanupHorizon
     CleanupBoundary CleanupExplanation CleanupMechanism CleanupReference CleanupReport
     StorageField StorageFileSummary
     OperationalCounter OperationalCounterKind ConnectionOutcomeAvailability ConnectionOutcomeMetricKind
@@ -155,7 +160,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     IndexUsageScope
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
     WaitStat WaitSample WaitSampleCategory
-    DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure PressureReading StorageCode
+    DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure PressureReading SourceRefusal SwitchOn StorageCode
+    ReadStep StepTime StoppedRead StoppedStatement TimeLimit RefusedAnswer ExpectedValue FoundValue ReadInterval
     CloudLimitKind CloudPoint CloudSeries CloudSignals CloudUnit ThrottleEpisode ThrottleKind
     PreparedEditorSql CapturedEditorQuery EditorPreview
     Summary WorkloadAssessment DailyWorkload StatementAssessment StatementSignal StatementMetric
@@ -170,40 +176,48 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
     ChangeEvent Changes JobExecutionReference JobExecutionEvent JobExecution JobExecutionProjection
     StatementOutcomeCounts
-    CollectedAnalysisLimit CollectedAnalysisLimitation CollectedQueryPopulation
+    CollectedAnalysisLimit CollectedAnalysisLimitation LimitedPart CollectedQueryPopulation
     CollectedQueryInput CollectedQueryRuntimeTotals CollectedRuntimeTimeTotal
-    DerivedDiagnosisCounts DerivedOutputGap DerivedOutputCoverage DerivedOutputCoverageSet
+    CauseId CauseIdentity SubjectId
+    PreparedTransaction DerivedDiagnosisCounts DerivedOutputGap EvidenceUse DerivedOutputCoverage DerivedOutputCoverageSet
     DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
-    DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedCausalRoleKind DerivedCausalRole
+    DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedClaimKind
+    DerivedParticipantRole DerivedPartKind DerivedSessionState DerivedTransactionStart DerivedObjectKind DerivedUnseen DerivedWaitBasis
+    DerivedLockBasis DerivedPlanLink
     MetadataQueueIssue MetadataQueueHolder MetadataQueueAffected MetadataQueueStatus MetadataQueueCandidateActor
     OutputBlockingIssue OutputBlockingStatus
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
+    ClientWait KnownClient EarlierMoments Moment Moments MomentTime
     RecoveryReaderEvidence RecoveryReaderRole
     MaintenanceClassification MaintenanceClassificationIssue MaintenanceDirection MaintenanceParticipation
     MaintenanceReference MaintenanceRelationIssue MaintenanceReport
     ActivityCaptureHeader DiagnosisRefusal DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
-    DiagnosticLifecycle FocusedSnapshotHeader PagedCaptureHeader PagedSnapshotDescription
+    DiagnosticLifecycle PagedCaptureHeader PagedSnapshotDescription
     DiagnosticRecoveryProof
-    QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry
+    CaseLink Contended EarlierTexts EndedCase LongRequest LongRun LongRuns PausingRequest PollWatch RecordedCrowd RunKey SeenQueue ShortWaits SpokenFor StillRequest UnmeasuredWait UsualRun UsualRunOf WaitCrowd WaitHead WaitRecurrence WatchMark
+    EarlierIncident EndedStatement NotFollowed Recurrence StatementPause StatementRecurrence AnsweredPart AnsweredSession KeptAnswer
+    QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry QueryIdGeneration IntervalRecording PartlyRecorded
     SampleHistoryHeader SnapshotCaptureHeader SourceReadHeader StateSnapshotDescription TelemetryCollection
     NativeRuntimePopulation NativeRuntimePopulationCatalog
     NativeWaitMeaning QueryWaitSemantics WaitCaptureCoverage WaitCaptureState WaitDisposition
     StatementDistribution StatementCounterSample
+    CounterName NoEarlier NumberKind PackedDistribution PackedEarlier PackedNumber PackedStatement StatementCounterBlock
+    ShownStatements StatementPopulation StatementsSince UnlistedStatements
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
-    ActivityWaitClass ActivityWaitOwner BlockingObservation TransactionWaitOwner UnknownWaitOwner
+    ActivityWaitClass ActivityWaitOwner BlockingObservation CountedWaiters TransactionWaitOwner UnknownWaitOwner UnnamedWaiters
     BlockingClosureDescription BlockingClosureStatus
-    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityPoint ActivityWait ActivityCounters RequestResourceCounters LockWait RetainedActualPlanRequest
+    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityPoint PreviousRequest ActivityWait ActivityCounters CountedSessions RequestResourceCounters LockWait RetainedActualPlanRequest AskedChain AskedWait ChainMember EndedRequest WorkKind WorkName ChainAnswer ChainAnswers LockTaker HeldLock LockedObject HeldLockMode MissingPart AnswerPart MissingReason
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork
     ReadQueryMetrics ReadStopCount StatementTiming
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext
     CollectionTarget CollectionSubject NativeReadContext ObservationReadContext SourcePartition DeliveryBacklog DeliveryEntry DeliveryPhase DeliveryTimes QuarantineCounts
-    OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState
+    FailedPiece FailedStage MissingRead OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay QuarantinedCapture RestingPool SourceWorkState UnreadCause UnreadDatabase
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset protocol/DeclaredDataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
     DeadlockEvent EventHistoryDescription ExportedRecord
-    LocalResourceReadScope NativeSourceReadScope CollectionBudget TelemetryStream TelemetrySemantics RecipePurpose RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
+    LocalResourceReadScope SharedResourceReadScope CollectionBudget TelemetryStream TelemetrySemantics RecipePurpose RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
     CollectionAdmissionRecord CollectionAdmissionStatus SavedAdmissionTarget ScanRecoveryRoute ScanRecoveryStatus
     CurrentRecoveryTarget RecoveryLabel RecoveryTransport
     CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind
@@ -215,11 +229,12 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     WarehouseArtifactText WarehouseArtifactTextCursor WarehouseArtifactTextRead WarehouseCollectorTarget WarehouseDefinitionArtifact
     WarehouseFleetCursor WarehouseFleetFilter WarehouseFleetFreshness WarehouseFleetGap WarehouseFleetReport WarehouseFleetRequest
     WarehouseFleetRow WarehouseFleetRowTelemetry WarehouseFleetSharedGroup WarehouseFleetSort WarehouseFleetSummary
-    WarehouseWindowComparison WarehouseWindowComparisonQuery WarehouseWindowGap WarehouseWindowQuery WindowPopulationComparison protocol/WarehouseWindowReportFields WarehouseWindowView WindowNativeClock WindowOriginal WindowWorkload
+    WarehouseWindowComparison WarehouseWindowComparisonQuery WarehouseWindowGap UnreadCase UnreadReason WarehouseWindowQuery WindowPopulationComparison protocol/WarehouseWindowReportFields WarehouseWindowView WindowNativeClock WindowOriginal WindowWorkload
     DiagnosticAncestryRole WindowOriginalTime WindowRowTime WindowRowPlacement WindowPublishedRules
     IncidentAnalysisContext IncidentDatabaseSelector IncidentEvidenceAvailability IncidentEvidenceRelationship IncidentReadGap IncidentReadReport
+    IncidentInterpretation OtherInterpretation
     CollectionManifest
-    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork RefusedFollowup
+    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork RefusedFollowup UntrackedSessions WorkTimes PoolRest RestReason
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
     ActivityMonitorEvent ActivityMonitorOptions ActivityMonitorSummary
     IncidentHistoryEntry IncidentHistoryEvidence IncidentHistoryProvenance IncidentHistoryReport
@@ -230,12 +245,12 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ConnectionOutcomeReference ConnectionOutcomeMetric ConnectionOutcomeEntry ConnectionOutcomeReport
     CurrentRequestWorkEntry CurrentRequestWorkReport
     SessionCensusField SessionCensusEntry SessionCensusReport SessionClientGroupKey SessionCensusClientGroup
-    MaintenanceProgressEntry MaintenanceProgressReport
+    MaintenanceProgressEntry MaintenanceProgressReport MaintenanceProgressSnapshot
     ReplicationPressurePoint ReplicationPressureTrigger
     ReplicationReport
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
-    DerivedInputReference DerivedChangeEvaluation DerivedChange DerivedQuery DerivedCause
+    DerivedInputReference DerivedLeftOut DerivedChangeEvaluation DerivedChange
     DerivedIncidentMessages IncidentEvidenceMessages DiagnosticInputIneligibility
     CommitPipelineContextBinding CommitPipelineCounter CommitPipelineCounterKind CommitPipelineCoverage
     CommitPipelineIncrease CommitPipelineInterval CommitPipelineIntervalGap CommitPipelineIntervalIssue
@@ -245,11 +260,11 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     NativeRetainedPlan PlanDefinition QueryDefinition
     SourceReadStageState SourceReadStage SourceReadStages
     CollectedWindowComparison CollectedQueryWindowAnalysis CollectedWindowSection
-    BuiltinRecipeSafety RecipeAdmission RecipeCostReceipt RecipeDescriptor RecipeExecutionAdmission
+    BuiltinRecipeSafety RecipeAdmission ReadUse RecipeCostReceipt RecipeDescriptor RecipeExecutionAdmission
     RecipeSubject
     AttemptPurpose CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
     CollectorConnectionObservation CollectorConnectionOriginalEvidence
-    DiagnosticRevision EpisodeHistory EpisodeRevision SecondaryRecoveryPoint
+    LiveShortage MemoryQueue QueryMemory Told ArchiveRootRead DamagedRows FailedWork ReadLacks Recorded UnseenEnd DiagnosticRevision EpisodeHistory EpisodeRevision SecondaryReader SecondaryRecoveryPoint
     ProviderReadCoverage ProviderReadDisposition ProviderReadGap ProviderSetupAccounting
     SourceObservation
     ActivityRequestFocus ActivityWaitFocus
@@ -265,7 +280,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CachedPlanReport CachedPlanEntry CachedPlanLimit CachedPlanLimitation CachedPlanPayload
     ProviderReadKind ProviderReaderDisposition ProviderFactoryOutcome ProviderFactorySpan
     ProviderReadFailure
-    ReadWorkMetrics ReadWorkSummary
+    ReadLoads ReadWorkMetrics ReadWorkSummary
     ProviderReaderSummary ProviderAcquisitionSummary
     CollectedQueryAnalysis CollectedQueryAnalysisResult
     DiagnosticScope DiagnosticPopulation
@@ -278,7 +293,14 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     QueryHistoryFragment CapturedQueryHistoryRow CapturedQueryHistoryRead DiagnosticInputQualification
     RetainedFailureReport
     WaitCounterSnapshot
-    DerivedCaller DerivedQueryIdentity DerivedIncidentQuery
+    DerivedParticipants DerivedParticipant DerivedActor DerivedSighting DerivedSightingWait DerivedTransaction
+    DerivedHolding DerivedInnerLock DerivedSmallHolders DerivedEndCount HeldAmount HeldUnit
+    DerivedWaitEdge DerivedWaitResource DerivedWaitBlocker DerivedSharedWait DerivedWaitCount DerivedParticipantStatement DerivedStatement DerivedEarlierText
+    DerivedStatementIdentity DerivedHistoryMatch DerivedHistoryPlan DerivedStatementSupport DerivedStatementProof
+    DerivedWhen DerivedRolesAt DerivedRelation DerivedReason DerivedUnprovenAt
+    DerivedNarrowing DerivedUnproven ResponsibleStatement ResponsiblePart DerivedPartProof
+    DerivedCase DerivedClaim DerivedConfidence DerivedImpact DerivedMachines DerivedWaiting DerivedEarlierAnswer
+    DerivedAnswerKind ListedMember ListedRing ListedStatements RankedAnswer RankedAnswers RankedStatement EvidenceOrigin
     DerivedIncident
     SourceReadExecutionScope
     DerivedFinding
@@ -296,7 +318,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ConnectionSecurity ConnectionSecurityInfo
     SaveWarehouseConnection WarehouseAnalysisLimitations WarehouseAwsProfile WarehouseAzureProfile
     WarehouseConnectionInfo WarehouseConnectionRef WarehouseConnectionSettings WarehouseEndpoint WarehouseRecovery
-    WindowJobsPoint WindowMemoryGrantKind WindowMemoryGrantPoint WindowReplicationPoint
+    WindowEngineReport WindowJobsPoint WindowMemoryGrantKind WindowMemoryGrantPoint WindowReplicationPoint
     RecipeQualificationState SessionActionRequest SessionActionRoute ResourceDiscoveryRequest
     ReadableSecondaryRecoveryAnswer NativeReadSettlement
     protocol/CollectionResourceFields protocol/OutboxEntryFields protocol/OutboxStatusFields
@@ -326,7 +348,7 @@ CONCRETE_SHADOWS = {
         "Request": (
             "CollectionRequest<CollectionSelection<NativeDataset, "
             "ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>, "
-            "EngineFact, SourceReadFocus, SourceReadExecutionScope<SharedResourceReadScope>>>"
+            "EngineFact, SourceReadFocus, SourceReadExecutionScope>>"
         ),
         "Investigation": "DiagnosticInvestigationLineage",
         "Description": "CollectionDescription", "ReadMetrics": "ReadWorkMetrics<NativeSessionReadWork>",
@@ -395,7 +417,7 @@ def binding_owners():
     return {
         "core": frozenset(names),
         "postgres-family-knowledge": frozenset(name + ".ts" for name in """
-            BackendSample MaintenanceCommand MaintenanceProgressSnapshot
+            BackendSample MaintenanceCommand
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
             HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact
@@ -405,10 +427,10 @@ def binding_owners():
             PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
             PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
             PostgresSubtransactionCache PostgresTransactionMetadata
-            TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics
+            TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics TimescaleRunIdentity TimescaleRunDiagnostics
             TransactionMetadataAnswer TransactionMetadataReport
-            PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
-            PostgresPrerequisite TransactionMetadataContinuation
+            PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresOriginalCondition PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
+            PostgresPrerequisite PostgresAnswer TransactionMetadataContinuation
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
@@ -420,49 +442,51 @@ def binding_owners():
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
             DocdbIndex DocdbTable DocdbStatementMetrics StatementRetryCounts YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
-            YsqlStorageOperation YugabyteDiagnosticIncident YsqlStorageRequest YsqlTerminationObservation YugabyteFact
+            YsqlStorageOperation YugabyteDiagnosticIncident YugabyteIncidentFamily YsqlStorageRequest YsqlTerminationObservation YugabyteFact
+            YugabyteReport YugabyteReportKind
         """.split()),
         "clickhouse-knowledge": frozenset({"clickhouse-observation-sources.json"} | {name + ".ts" for name in """
-            ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCurrentRequestWorkObservation
+            ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCountedFailures ClickHouseCurrentRequestWorkObservation
             ClickHouseDiskSpace ClickHouseDistributedQueue ClickHouseDistributedRegression
             ClickHouseExecution ClickHouseExecutionPressure ClickHouseFailure ClickHouseIncident
             ClickHouseInvestigation ClickHouseMerge ClickHouseMutation ClickHouseNodeMinute
-            ClickHouseNodePressure ClickHouseObservation ClickHousePartEvent ClickHousePartRetention
+            ClickHouseNodePressure ClickHouseObservation ClickHousePartEvent ClickHousePartLimit ClickHousePartRetention
             ClickHouseParts ClickHousePartsMinute ClickHousePlanComparison ClickHousePopulation
             ClickHousePostponement ClickHousePressureEvent ClickHousePressureMetric
             ClickHouseProcessInterval ClickHouseQueryFamily ClickHouseQueryResources ClickHouseQuerySample
             ClickHouseReplica ClickHouseReplicationTask ClickHouseRequestIdentity ClickHouseViewEvent
             ClickHouseWorkerExecution ClickHouseWorkerPoolMinute ClickHouseWorkerPoolWindow ClickhouseFact
-            ClickHouseOriginalCondition WindowClickHouseCapture
+            ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
-            CollectedPageServerReadsAnalysis
+            EndedRun FinishedRuns LastRun MemoryRequests MssqlStatementPlan NamedStatement StatementShare TemporaryShare
+            CollectedPageServerReadsAnalysis MssqlTableIndexOperation
             MssqlRecoveryEndpoint MssqlRedoRequest
 
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
-            MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
-            CompilerWaiterObservation MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition
+            MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait RequestWorkers WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
+            CompilerWaiterObservation MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition MssqlConditionFamily
             ContentionBaseline EscalationBaseline MssqlSnapshotFacts
             CachedRuntimeRead CachedRuntimeReadOrigin
             StatementGrantSnapshot
             PhaseSessionWork ReadPhaseAccounting MssqlQualificationReadWork
-            CurrentExecutionPrerequisite MssqlPrerequisite
+            CurrentExecutionPrerequisite MssqlPrerequisite MssqlAnswer
             MssqlDiagnosticFocus
             RecordedChangeCaptureHistories
             CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead StorageSample StoragePoint
-            MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
+            MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageReadOnce PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
             MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
             MssqlPageWritePlanProof PageWaitWriterCandidate PageWaitWriterObservation
-            CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
+            CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint MssqlSelectedWorkers OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
             CompilationBaseline CompilationCounterPoint CompilationAdmissionReport PageWaitWriterRequest
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
             MssqlCurrentPlanUnavailable MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
             MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
-            AgentHistoryIdentity AgentActiveIdentity AgentActiveTime AgentHistoryTime AgentExecutionDiagnostics
+            AgentHistoryIdentity AgentActiveIdentity AgentActiveTime AgentHistoryTime AgentExecutionDiagnostics AgentRunIdentity AgentRunTime AgentRunDiagnostics
             CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
             StatementGrantStatistics
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
@@ -473,9 +497,9 @@ def binding_owners():
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
-            MssqlFact
+            MssqlFact MssqlReport MssqlReportKind
             PageTaskHolderFocus PageWaitWriterFocus
-            ActivityCompilationAdmissionFocusResult ActivityRequestMemoryFocusResult ActivityWaitFocusResult
+            BlockingStatements ActivityCompilationAdmissionFocusResult ActivityRequestMemoryFocusResult ActivityWaitFocusResult
             ChangeCaptureReports
 
             MssqlCdcData MssqlCdcError MssqlCdcObservation MssqlCdcPermission MssqlCdcScanSession
@@ -485,8 +509,10 @@ def binding_owners():
 
             QueueKind QueueSample
 
-            MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
-            MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
+            MssqlReport MssqlReportKind
+            MssqlRequestExecution MssqlSessionTransaction MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
+            MssqlSettingsFormat
+            MssqlActivityLock MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
             MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn
@@ -500,10 +526,11 @@ def binding_owners():
 
             MssqlColumnstoreRowgroup
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
-            SharedResourceReadScope
             CurrentExecutionProfileAnswer CurrentExecutionProfileReport OutputGrantRetentionAnswer WorkerStarvationAnswer
             RelationalInputAnswer RelationalInputGap RelationalInputSelection
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
+            RecentCompilation RecentCompilationsAnswer LogRateAnswer LogRateLimit
+            CachedStatementLocator SelectedStatement StatementDefinitionsAnswer
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateLimits ConfiguredLogRateRead
             HyperscaleLogComponent
@@ -514,24 +541,28 @@ def binding_owners():
             MssqlAzureReplicaState MssqlReplicaDatabaseProgress
         """.split()),
         "mysql-knowledge": frozenset(name + ".ts" for name in """
+            MysqlReport MysqlReportKind IndexPart
             GaleraOrigin GaleraReport GroupReplicationOrigin GroupReplicationReport
             MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
             MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
-            MysqlSessionContext MysqlStatusReading MysqlConnectionRefusalInterval
-            MysqlDigestReading MysqlChannelFailure MysqlDiagnosticIncident MysqlIncidentFamily MysqlDigestRegression
+            MysqlSessionContext MysqlSettingsFormat MysqlStatusReading MysqlConnectionRefusalInterval
+            MysqlDigestReading MysqlChannelFailure MysqlDiagnosticIncident MysqlIncidentFamily MysqlVerdict MysqlOriginalCondition MysqlDigestRegression
             ReplicationMemberCondition ReplicationMemberCounters ReplicationMemberIdentity ReplicationMemberInterval ReplicationMemberReading
+            GroupListRead GroupMemberLoss GroupMemberLog MemberLogAnswer MemberLogEntry MemberLogEvent
             MysqlQuestion MysqlPrerequisite MysqlAnswer MetadataLockContextAnswer MysqlDataset
             MetadataLockContextDescription MetadataQueueCandidate MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
             MysqlErrorLogObservation SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
             MysqlFact MysqlEventsMetadata
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
-            EventStartIdentity EventLocalTime
-            MysqlReplicationGauge MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
-            ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
+            EventStartIdentity EventLocalTime EventRunIdentity EventRunTime
+            MysqlReplicationGauge GroupMemberName MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint
+            MysqlGroupStatistics
+            ClusterHealth GroupMember RecentPause MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
             InnodbWait InnodbWaitInterval InnodbWaitReading
         """.split()),
-        "sqlite-knowledge": frozenset({"SqliteFact.ts", "SqliteFileHealth.ts"}),
+        "sqlite-knowledge": frozenset({"BrokenForeignKey.ts", "BrokenForeignKeys.ts", "SqliteFact.ts",
+                                       "SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,
         "roster": ROSTER,
         "model": MODEL | {"format-cases.json", "serde_json/JsonValue.ts"},

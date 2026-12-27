@@ -6,7 +6,7 @@ use culprit_model::{
 
 use crate::paged_capture::PageRead;
 use culprit_model::{MeasurementScope, SharedResourceKind};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, own_incidents::IncidentFamily};
 
 pub mod counter_events;
 
@@ -29,8 +29,8 @@ pub enum PostgresIncidentFamily {
     TimescaleJobs,
 }
 
-impl PostgresIncidentFamily {
-    pub fn measurement(
+impl IncidentFamily for PostgresIncidentFamily {
+    fn measurement(
         self,
         target: &CollectionTarget,
         partition: &SourcePartition,

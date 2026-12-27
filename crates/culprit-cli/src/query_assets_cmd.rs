@@ -45,6 +45,7 @@ impl QueryAssetsArgs {
             ),
             rules_version: self.rules_version.clone(),
             history_from: self.history_from.clone(),
+            regression_checks: culprit_core::analysis::regression_checks(),
         };
         policy.validate()?;
         Ok(policy)

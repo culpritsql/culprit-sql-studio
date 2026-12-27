@@ -63,17 +63,18 @@ impl Versions {
         }
         let bodies = self.index.lookup(&keys).await?;
         for ((priority, definition), (version, body)) in eligible.into_iter().zip(keys.into_iter().zip(bodies)) {
+            let reason = self.index.why_missing(&version);
             if body.is_none() {
                 self.index.defer(MissingBody { version, priority })?;
             }
-            attach_body(definition, body)?;
+            attach_body(definition, body, reason)?;
         }
         Ok(())
     }
 }
 
-fn attach_body(target: &mut StoredDefinition, body: Option<DefinitionBody>) -> Result<()> {
-    let pending = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+fn attach_body(target: &mut StoredDefinition, body: Option<DefinitionBody>, reason: PayloadUnavailable) -> Result<()> {
+    let pending = DefinitionPayload::Unavailable { reason };
     match (target, body) {
         (StoredDefinition::Query(q), Some(DefinitionBody::Query { sql, origin, monitoring_template_id })) => {
             q.sql = sql;

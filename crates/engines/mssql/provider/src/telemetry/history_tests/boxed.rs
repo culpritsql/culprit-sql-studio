@@ -5,9 +5,11 @@ use crate::query_store::catalog_sql as sql;
 use crate::read::{ReadError, ReadResult};
 use culprit_model::{
     ErrorCode,
+    plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricUnit},
     workload::RuntimePopulationMembership,
 };
+use culprit_mssql_knowledge::query_store::definitions::StoredDefinition;
 use culprit_mssql_knowledge::query_store::reads::history::fixture::options;
 use culprit_mssql_knowledge::query_store::reads::history::fixture::{authority, native_platform};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
@@ -268,6 +270,65 @@ async fn one_size_probe_can_feed_multiple_plan_pages_and_each_payload_must_still
     }
 }
 
+/// What a LEFT JOIN has for a number whose row is gone.
+pub(super) fn removed(row: &Rec) -> Rec {
+    Rec::of(
+        &row.columns()
+            .map(|(name, value)| (name, if name == "id" { value.clone() } else { Val::Null }))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Query Store removes old plans at any time, also between two pages. The hour keeps the work of such a plan and says
+/// whose it was. Only the text is missing.
+#[tokio::test]
+async fn a_plan_that_query_store_removes_during_the_read_is_missing_by_name_and_the_hour_stays() {
+    const FOUND_BY_A_JOIN: [&str; 8] = [
+        "definition_plan_id",
+        "query_id",
+        "context_settings_id",
+        "object_id",
+        "query_hash",
+        "plan_hash",
+        "query_initial_compile_at",
+        "plan_initial_compile_at",
+    ];
+    for was_there_for_the_sizes in [true, false] {
+        let mut replies = description(3, true);
+        let wait = replace(&identified_wait(7, 7), &FOUND_BY_A_JOIN.map(|name| (name, Val::Null)));
+        for rows in [identified_runtime(7, 1_000), wait] {
+            replies.extend([Ok(vec![instance_pressure_row()]), Ok(vec![rows])]);
+        }
+        let with_size = replace(&plan_definition(), &[("source_bytes", Val::Int(400))]);
+        for definition in [query_definition(), with_size] {
+            let gone = removed(&definition);
+            let sizes = lengths(if was_there_for_the_sizes { &definition } else { &gone });
+            replies.extend([Ok(vec![instance_pressure_row()]), Ok(vec![sizes]), Ok(vec![gone])]);
+        }
+        replies.extend(closing(3, true));
+        let mut reader =
+            history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433)
+                .unwrap();
+        reader.observe().await.unwrap();
+        let records = drain(&mut reader).await;
+        let [
+            HistoryRow::Fragment { referent: ReferencedPlan::Identified(known), .. },
+            HistoryRow::Fragment { referent: ReferencedPlan::Identified(waited), .. },
+            HistoryRow::Definition(StoredDefinition::Query(query)),
+            HistoryRow::Definition(StoredDefinition::Plan(plan)),
+        ] = records.as_slice()
+        else {
+            panic!("the counters, the waits, the query and the plan")
+        };
+        assert_eq!((waited, &query.identity, &plan.identity), (known, &known.query, known.as_ref()));
+        let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        assert_eq!((&query.sql, &plan.plan), (&missing, &missing));
+        assert!(plan.compiled_with.is_none() && !query.context_available);
+        reader.recheck().await.unwrap();
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
 #[tokio::test]
 async fn sparse_query_store_pages_seek_to_the_first_unfinished_plan_and_keep_each_row_once() {
     let fragment = |plan, duration| {
@@ -441,7 +502,7 @@ async fn positive_native_unpartitioned_rows_keep_no_synthetic_group_and_own_the_
         assert_eq!(wait.key.cohort, row.key.cohort);
         assert_eq!(wait.category, "3");
         assert_eq!(wait.unit, RuntimeMetricUnit::Milliseconds);
-        assert_eq!(wait.total, MeasurementValue::count(37));
+        assert_eq!(wait.total, Some(MeasurementValue::count(37)));
         assert!(wait.last.is_none() && wait.standard_deviation.is_none());
         let completed = reader.recheck().await.unwrap().complete_membership().unwrap().unwrap();
         assert!(!completed.population_catalog.as_ref().unwrap().partitioned);

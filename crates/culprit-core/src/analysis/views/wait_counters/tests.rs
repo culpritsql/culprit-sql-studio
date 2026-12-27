@@ -15,10 +15,13 @@ fn read() -> WaitCounterSnapshot {
         .map(|name| WaitCounterObservation {
             source: crate::source_id::WAITS.into(),
             wait_type: name.into(),
-            mechanism: crate::native_spec(
-                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+            mechanism: crate::own_policies(
+                &culprit_portable_roster::builtin_roster()
+                    .require(&culprit_portable_roster::engine_ids::MSSQL)
+                    .unwrap()
+                    .id(),
             )
-            .wait_rules()
+            .wait_rules
             .mechanism(name),
             scope: MeasurementScope::Server,
             reset: ResetMarker::Unknown,
@@ -29,7 +32,7 @@ fn read() -> WaitCounterSnapshot {
         })
         .collect::<Vec<_>>();
     WaitCounterSnapshot {
-        pool_current: None,
+        scope: None,
         context: Some(
             ObservationReadContext::collector(SystemTime::UNIX_EPOCH, SystemTime::UNIX_EPOCH + Duration::from_nanos(1))
                 .unwrap(),
@@ -237,10 +240,10 @@ fn unknown_original_namespace_keeps_independent_waits_with_an_explicit_qualifica
     assert_eq!(report.entries.len(), 3);
     assert!(report.limitations.contains(&t!("view.observations.limit.namespace")));
     assert!(report.limitations.contains(&t!("view.wait_counters.limit.native_clock")));
-    let mechanism = crate::native_spec(
-        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+    let mechanism = crate::own_policies(
+        &culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().id(),
     )
-    .wait_rules()
+    .wait_rules
     .mechanism("RBIO_RG_STORAGE")
     .unwrap();
     assert!(report.entries[2].explanation.contains(&mechanism.label()));

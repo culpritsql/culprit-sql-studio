@@ -1,4 +1,4 @@
-import { sectionBody } from "../../lib/report-sections";
+import { ownReport, sectionBody } from "../../lib/report-sections";
 import type { ReactNode } from "react";
 import { CDC_HISTORY_SOURCES, CHANGE_FEED_HISTORY_SOURCES, changeCaptureHistoryState } from "./ChangeCaptureHistory";
 import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
@@ -22,6 +22,7 @@ import {
   pageWaits as pageWaitsRead,
   processCpuOriginals,
   queryCompilation,
+  requestMemory,
   storageRead as storageReadOf,
   taskSpace as taskSpaceRead,
 } from "./facts";
@@ -32,21 +33,21 @@ import type { HealthReader } from "../health-evidence";
 export function mssqlHealthState(report: Report) {
   const sources = report.snapshot.sources ?? [];
   const memoryFailures = memoryFailuresRead(report.snapshot);
-  const memoryReport = sectionBody(report, "native", "memory_failures");
+  const memoryReport = ownReport(report, "mssql", "memory_failures");
   const memoryIssue = memoryFailureReadIssue(memoryFailures?.source, sources, report.snapshot.scan_request?.collect_memory_failures === true);
   const pageWaits = pageWaitsRead(report.snapshot);
   const pageReport = sectionBody(report, "native", "page_waits");
   const pageIssue = observationReadIssue(pageWaits?.source ?? SOURCE_IDS.PAGE_WAIT_TARGETS, sources, report.snapshot.scan_request?.collect_page_wait_targets === true);
   const tasks = taskSpaceRead(report.snapshot);
-  const taskReport = sectionBody(report, "native", "task_space");
+  const taskReport = ownReport(report, "mssql", "task_space");
   const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, sources, report.snapshot.scan_request?.collect_task_space === true);
   const compilerAdmission = compilerAdmissionRead(report.snapshot);
-  const compilerAdmissionReport = sectionBody(report, "native", "compiler_admission");
+  const compilerAdmissionReport = ownReport(report, "mssql", "compiler_admission");
   const compilerAdmissionIssue = observationReadIssue(compilerAdmission?.source ?? SOURCE_IDS.COMPILATION_GATEWAYS, sources);
-  const storage = sectionBody(report, "native", "storage");
+  const storage = ownReport(report, "mssql", "storage");
   const storageRead = storageReadOf(report.snapshot);
   const storageIssue = observationReadIssue(SOURCE_IDS.FILE_CAPACITY, sources, Boolean(storageRead));
-  const databaseProperties = sectionBody(report, "native", "database_properties");
+  const databaseProperties = ownReport(report, "mssql", "database_properties");
   const databasePropertiesRead = databasePropertiesReadOf(report.snapshot);
   const databasePropertiesRecorded = sources.some((source) => source.source === SOURCE_IDS.DATABASE_PROPERTIES);
   const databasePropertiesIssue = observationReadIssue(SOURCE_IDS.DATABASE_PROPERTIES, sources, Boolean(databasePropertiesRead || databasePropertiesRecorded));
@@ -57,17 +58,17 @@ export function mssqlHealthState(report: Report) {
   const completedSpillReport = sectionBody(report, "native", "completed_spills");
   const completedSpillIssue = observationReadIssue(SOURCE_IDS.STATEMENT_RUNTIME_CACHE, sources);
   const completedSpillUnexplained = Boolean((completedSpillRead || completedSpillReport) && !(completedSpillRead && completedSpillReport));
-  const numaNodes = sectionBody(report, "native", "numa_nodes") ?? [];
+  const numaNodes = ownReport(report, "mssql", "numa_nodes") ?? [];
   const numaRecorded = numaNodesRead(report.snapshot).length > 0 || sources.some((s) => s.source === SOURCE_IDS.MSSQL_CPU_NODES || s.source === SOURCE_IDS.MSSQL_MEMORY_NODES);
   const capture = changeCapture(report.snapshot);
-  const cdcHistory = changeCaptureHistoryState(sectionBody(report, "native", "cdc"), capture.cdc.length, CDC_HISTORY_SOURCES, sources);
-  const changeFeedHistory = changeCaptureHistoryState(sectionBody(report, "native", "change_feed"), capture.change_feed.length, CHANGE_FEED_HISTORY_SOURCES, sources);
-  const indexConfiguration = sectionBody(report, "native", "index_configuration") ?? [];
-  const indexedViews = sectionBody(report, "native", "indexed_views") ?? [];
-  const tableMemory = sectionBody(report, "native", "table_memory") ?? [];
-  const managedInstanceResources = sectionBody(report, "native", "managed_instance_resources");
+  const cdcHistory = changeCaptureHistoryState(ownReport(report, "mssql", "cdc"), capture.cdc.length, CDC_HISTORY_SOURCES, sources);
+  const changeFeedHistory = changeCaptureHistoryState(ownReport(report, "mssql", "change_feed"), capture.change_feed.length, CHANGE_FEED_HISTORY_SOURCES, sources);
+  const indexConfiguration = ownReport(report, "mssql", "index_configuration") ?? [];
+  const indexedViews = ownReport(report, "mssql", "indexed_views") ?? [];
+  const tableMemory = ownReport(report, "mssql", "table_memory") ?? [];
+  const managedInstanceResources = ownReport(report, "mssql", "managed_instance_resources");
   const managedInstanceResourcesRead = managedInstanceResourcesReadOf(report.snapshot);
-  const fullTextPopulations = sectionBody(report, "native", "full_text_populations") ?? [];
+  const fullTextPopulations = ownReport(report, "mssql", "full_text_populations") ?? [];
   const pageServerReads = sectionBody(report, "native", "page_server_reads");
   const pageServerCarrier = report.snapshot.workload?.queries.some((query) => query.plans?.some((plan) => Boolean(plan.page_server_reads))) ?? false;
   const pageServerIssue = pageServerReadIssue(sources);
@@ -125,6 +126,10 @@ export const health = Object.freeze<HealthReader>({
       s.cdcHistory.issue, s.changeFeedHistory.issue, s.compilationIssue, s.completedSpillIssue,
       s.pageServerIssue,
     ].some(Boolean);
+  },
+  requestMemory: (report) => {
+    const evidence = requestMemory(report.snapshot);
+    return evidence && { evidence, report: ownReport(report, "mssql", "request_memory") };
   },
   extractCleanupReads: cleanupReads,
   matchCleanupFact: (body?: ObservationBody) => {

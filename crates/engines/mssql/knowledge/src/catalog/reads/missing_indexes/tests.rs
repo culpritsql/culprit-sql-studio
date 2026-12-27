@@ -44,8 +44,21 @@ async fn native_links_are_database_scoped_deduplicated_and_attached_to_known_gro
     assert_eq!(read.indexes[0].equality, vec!["tenant]id", "owner, name"]);
     assert_eq!(read.indexes[0].query_hashes, vec![hash]);
     assert!(read.query_link_failure.is_none());
-    assert!(reader.calls[1].sql.contains("WHERE mid.database_id=DB_ID()"));
-    assert!(reader.calls[1].sql.contains("JOIN sys.dm_db_missing_index_groups"));
+}
+/// The views have no keys, so without the tables the server would hash, which takes query memory, or it would read a whole
+/// view again for each row. This read also runs by itself while query memory is short.
+#[test]
+fn both_statements_join_the_suggestions_of_this_database_by_key() {
+    for sql in templates() {
+        let (own, counted) = sql.split_once("INSERT @groups").unwrap();
+        assert_eq!(own.matches("PRIMARY KEY").count(), 2, "{sql}");
+        assert!(own.contains("sys.dm_db_missing_index_details WHERE database_id=DB_ID()"), "{sql}");
+        assert!(counted.contains("JOIN @suggested mid ON mid.index_handle=mig.index_handle"), "{sql}");
+        assert!(counted.contains("JOIN @groups mig ON mig.group_handle"), "{sql}");
+        assert_eq!(sql.matches("FORCE ORDER,LOOP JOIN,MAXDOP 1").count(), 2, "{sql}");
+        // For more rows the server would sort what it inserts.
+        assert_eq!(sql.matches("OPTIMIZE FOR(@every=1)").count(), sql.matches("INSERT @").count(), "{sql}");
+    }
 }
 #[tokio::test]
 async fn optional_association_failures_are_explicit_and_uncertain_native_work_fails_the_read() {
@@ -75,7 +88,7 @@ async fn raw_advice_keeps_native_identity_exact_counters_and_unknown_association
     let row = replace(&row(), &[("user_seeks", Val::Int(9_007_199_254_740_993))]);
     let mut reader = FakeRead::new(vec![Ok(vec![row.clone()]), Ok(Vec::new())]);
     let read = read(&mut reader, 10).await.unwrap();
-    let sample = &read.indexes[0].sample;
+    let sample = &read.indexes[0];
     assert_eq!(sample.seeks, Counter::new(9_007_199_254_740_993));
     assert_eq!(sample.index_handle, 8);
     assert_eq!(sample.query_hashes, Some(Vec::new()));
@@ -84,19 +97,24 @@ async fn raw_advice_keeps_native_identity_exact_counters_and_unknown_association
     let denied = Error::new(ErrorCode::PermissionDenied, "fixture");
     let mut reader = FakeRead::new(vec![Ok(vec![row]), Err(ReadError::Source(denied))]);
     let read = super::read(&mut reader, 10).await.unwrap();
-    assert!(read.indexes[0].sample.query_hashes.is_none());
+    assert!(read.indexes[0].query_hashes.is_none());
     assert!(read.query_link_failure.is_some());
 }
 
 #[tokio::test]
 async fn malformed_native_rows_stop_before_any_optional_query() {
-    for change in [
-        ("user_seeks", Val::Null),
-        ("avg_total_user_cost", Val::Float(f64::NAN)),
-        ("equality_columns", Val::Text("[broken".into())),
-    ] {
+    for change in [("user_seeks", Val::Null), ("equality_columns", Val::Text("[broken".into()))] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&row(), &[change])])]);
         assert!(application(&mut reader).await.is_err());
         assert_eq!(reader.calls.len(), 1);
     }
+}
+/// Without its cost, a recommendation can't be ranked.
+#[tokio::test]
+async fn a_recommendation_whose_cost_can_not_be_right_is_left_out_and_counted() {
+    let costly = replace(&row(), &[("avg_total_user_cost", Val::Float(f64::NAN))]);
+    let read = application(&mut FakeRead::new(vec![Ok(vec![costly, row()]), Ok(Vec::new())])).await.unwrap();
+    assert_eq!(read.indexes.len(), 1);
+    let [gap] = read.unread_counts.as_slice() else { panic!("{:?}", read.unread_counts) };
+    assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("avg_total_user_cost", 1, true));
 }

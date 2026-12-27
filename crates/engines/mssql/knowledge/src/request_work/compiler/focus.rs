@@ -1,24 +1,37 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
 use super::{CompilerGatewayFacts, CompilerLookup, CompilerParticipants, CompilerRead};
-use crate::operations::compiler_receipts::{CompilationAdmissionReport, CompilerInput, CompilerPoint};
-use crate::request_work::participant::MssqlRequestFocus;
+use crate::request_work::{
+    asked_texts::{self, AskedTexts},
+    participant::{MssqlRequestFocus, RequestObservation, is_about_original},
+};
 use crate::{
-    facts::snapshot::SnapshotSample, read_sources::query_store::COMPILATION_GATEWAYS,
-    request_work::participant::RequestObservation,
+    facts::{
+        MssqlFact,
+        snapshot::{FactRow, RequestIn, SnapshotSample},
+    },
+    operations::compiler_receipts::{CompilationAdmissionReport, CompilerInput, CompilerPoint},
+    read_sources::query_store::COMPILATION_GATEWAYS,
 };
-use culprit_model::{NativeIdentity, Result, coverage::StateSourceCoverage, identity::FocusedRequestMembership};
+use culprit_model::{Result, SourceFailure, coverage::StateSourceCoverage, identity::FocusedRequestMembership};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
-use culprit_protocol::StateSnapshotDescription;
-use culprit_protocol::activity::{
-    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession,
+use culprit_protocol::{
+    CollectionStop, CollectionSubject, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
 };
-use culprit_protocol::{CollectionStop, CollectionSubject, DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    StateSnapshotDescription,
+    activity::{
+        ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, AskedChain, ChainAnswers, ChainRead,
+        RequestPoint, RequestSession,
+    },
+    own_rows::SharedBody,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 impl CompilerLookup {
     pub fn for_request<N: RequestSession, L: ActivityLock>(
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+        waiters: Option<&AskedChain>,
         subject: &CollectionSubject,
         partition: Option<&SourcePartition>,
     ) -> Result<Self> {
@@ -36,15 +49,21 @@ impl CompilerLookup {
             epoch: focus.epoch.clone(),
             query_hash: focus.original.query_hash.clone(),
             shared,
+            ran: waiters.map(|others| asked_texts::recorded(focus, others)),
         })
     }
 }
 
 impl CompilerRead {
-    pub fn focus_result<Row: Clone>(
-        &self,
-        focus: &ActivityRequestFocus<Row>,
-    ) -> ActivityCompilationAdmissionFocusResult<Row> {
+    /// Takes the texts out of the read, because only the result needs them.
+    pub fn focus_result<N: RequestSession, L: ActivityLock>(
+        &mut self,
+        focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+        waiters: Option<&AskedChain>,
+    ) -> ActivityCompilationAdmissionFocusResult<RequestPoint<N, L>>
+    where
+        RequestPoint<N, L>: Clone,
+    {
         let membership = match self.membership {
             FocusedRequestMembership::Observed => CompilationAdmissionMembership::Observed,
             FocusedRequestMembership::NotObserved => CompilationAdmissionMembership::NotObserved,
@@ -56,7 +75,8 @@ impl CompilerRead {
             observed_until: self.context.observed_until.clone(),
             source: FocusSourceState::Matched,
             membership,
-            gateways: self.gateways.iter().map(|sample| sample.identity().clone()).collect(),
+            gateways: self.gateways.len() as u32,
+            waiters: AskedTexts::said(self.texts.take(), focus, waiters),
         }
     }
 
@@ -67,10 +87,22 @@ impl CompilerRead {
         let mut coverage =
             StateSourceCoverage::observed(COMPILATION_GATEWAYS.id.into(), count, self.is_complete_scope());
         if let Some(error) = &self.gateway_failure {
-            coverage.error_code = Some(error.code);
+            coverage = coverage.with_failure(Some(SourceFailure::of(error, crate::rights::STATE)));
             coverage.stopped = Some(CollectionStop::from_error(error));
         }
         Ok(coverage)
+    }
+}
+
+impl<Row: FactRow> CompilerEvidence for Row {
+    type Request = RequestIn<Row::Kept>;
+
+    fn compiler_sample(&self) -> Option<CompilerInput<'_, Self::Request>> {
+        if let Some(SharedBody::Counters(counters)) = self.shared_body() {
+            return Some(CompilerInput::Gateway(counters));
+        }
+        let MssqlFact::CompilerWaiter(point) = self.native_fact()? else { return None };
+        Some(CompilerInput::Waiter(point))
     }
 }
 
@@ -108,11 +140,26 @@ pub struct ActivityCompilationAdmissionFocusResult<Row> {
     pub observed_until: String,
     pub source: FocusSourceState,
     pub membership: CompilationAdmissionMembership,
-    /// Exact independently read gateway roster. Membership of the affected request in these pools is unknown.
-    pub gateways: Vec<NativeIdentity>,
+    /// How many gateways the server has. The rows name them, because many resource pools have no room in the file that
+    /// describes the capture. Which pool the request belongs to is unknown.
+    pub gateways: u32,
+    /// What the server said about those who waited in the poll, also if nobody waits any more. `None` if nobody asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiters: Option<ChainAnswers>,
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult<RequestPoint<N, L>> {
+    /// Whether it says something about exactly those whom the question named.
+    pub fn answers(&self, waiters: Option<&AskedChain>) -> bool {
+        asked_texts::is_answer_about(&self.focus, waiters, self.waiters.as_ref())
+    }
+
+    /// What it brought back of the statements, as a follow-up about a lock does.
+    pub fn read<'f>(&'f self, capture: &'f DiagnosticCaptureRef) -> Option<ChainRead<'f, RequestPoint<N, L>>> {
+        asked_texts::read(self.waiters.as_ref(), &self.focus, &self.observed_until, capture)
+    }
+
     fn point(&self) -> Option<CompilerPoint<'_>> {
         let matched = self.source == FocusSourceState::Matched;
         if !self.focus.is_compilation_admission_focus()
@@ -125,12 +172,12 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
             &self.observed_from,
             &self.observed_until,
             self.membership == CompilationAdmissionMembership::Observed,
-            &self.gateways,
+            self.gateways,
         )
     }
 
     pub fn is_valid(&self) -> bool {
-        self.point().is_some()
+        self.point().is_some() && self.waiters.as_ref().is_none_or(ChainAnswers::is_valid)
     }
 
     pub(crate) fn accepts_waiter(&self, waiter: &super::CompilerWaiterObservation<RequestPoint<N, L>>) -> bool {
@@ -149,15 +196,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
         context: &NativeReadContext,
         actor: &RequestPoint<N, L>,
     ) -> bool {
-        let request = &self.focus;
-        request.source == source
-            && request.partition == context.partition
-            && request.database_writable == context.database_writable
-            && request.original.key == actor.key
-            && actor.statement_identity == request.statement_identity
-            && context.has_qualified_local_owner()
-            && request.target.same_resource(&context.target)
-            && request.is_compilation_admission_focus()
+        is_about_original(&self.focus, source, context, actor) && self.focus.is_compilation_admission_focus()
     }
 
     pub fn matches_participants(&self, participants: &CompilerParticipants) -> bool {
@@ -203,7 +242,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
             && matches!(snapshot.sources.as_slice(), [coverage] if coverage.source == COMPILATION_GATEWAYS.id)
             && crate::request_work::compiler::validates_focused_admission_header(
                 snapshot.records,
-                self.gateways.len(),
+                self.gateways as usize,
                 self.membership == CompilationAdmissionMembership::Observed,
                 &snapshot.observed_from,
                 &snapshot.observed_until,

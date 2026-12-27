@@ -14,13 +14,12 @@ use std::cell::RefCell;
 
 const DAY: i64 = 24;
 
-/// The demo of an engine with nothing but these indexes, as a scan takes it: neither engine says since when all
-/// counters count.
+/// The demo of an engine with nothing but these indexes. No table says since when it counts.
 fn scan(demo: &str, hours: i64, indexes: Vec<culprit_model::catalog::IndexStat>) -> Snapshot {
     let mut snapshot: Snapshot = serde_json::from_str(demo).unwrap();
     (snapshot.id, snapshot.taken_at) = (hours.to_string(), hours_ago(hours));
     snapshot.server.started_at = Some(hours_ago(400 * DAY));
-    snapshot.pressure.get_or_insert_default().uptime_hours = None;
+    snapshot.tables.iter_mut().for_each(|table| table.counted_from = None);
     snapshot.foreign_keys.clear();
     snapshot.set_index_usage_scope(Some(IndexUsageScope::ConnectedMember));
     snapshot.indexes = indexes.into_iter().map(|base| IndexStat { base, native: None }).collect();
@@ -39,7 +38,13 @@ fn report(mut snapshot: Snapshot, earlier: Vec<Snapshot>) -> Report {
         id: scan.id.clone(),
         at: culprit_model::period::epoch(&scan.taken_at).unwrap(),
     });
-    let saved = Saved { scans: scans.collect(), snapshots: earlier, events: Some(events), read: RefCell::default() };
+    let saved = Saved {
+        scans: scans.collect(),
+        snapshots: earlier,
+        events: Some(events),
+        unread_until: None,
+        read: RefCell::default(),
+    };
     date_new_indexes(&saved, &mut snapshot, &changes, engine).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     analyze_admitted(snapshot, &[], &roster, engine).unwrap()
@@ -85,6 +90,7 @@ mod sql_server {
                 edition: EngineEdition::from_native(5).unwrap(),
                 major: None,
                 database_writable: Some(true),
+                objective: None,
             },
             edition: "fixture".into(),
             database: "sample".into(),
@@ -95,7 +101,7 @@ mod sql_server {
             can_view_definition: Some(true),
             login: "fixture".into(),
             user: "fixture".into(),
-            started_at: None,
+            started_at: Ok(None),
             query_store: QueryStoreProbe::Failed(CollectionStop::InvalidPage.error()),
         }
     }
@@ -249,7 +255,7 @@ mod postgres {
                 ("indisprimary", flag("primary")),
                 ("indisexclusion", flag("exclusion")),
                 ("indisready", text("t")),
-                ("usable", text("t")),
+                ("native_valid", text("t")),
                 ("has_predicate", text("f")),
                 ("definition", text("CREATE INDEX")),
                 ("estimated_bytes", text("16777216")),
@@ -266,7 +272,7 @@ mod postgres {
         let probe = decode_probe(&answer, "", owner).probe;
         let replies = [Ok(rows), Err(CollectionStop::TimedOut.error())].into();
         let mut session = Reader { replies, ..Reader::default() };
-        let indexes = reads::catalog::indexes(&mut session, &probe).await.unwrap();
+        let (indexes, _) = reads::catalog::indexes(&mut session, &probe).await.unwrap();
         (scan(DEMO, 0, indexes), session.calls.remove(0))
     }
 
@@ -367,7 +373,7 @@ fn a_finding_on_a_table_whose_counters_started_over_is_not_gone() {
         let mut snapshot = scan(DEMO, hours, indexes);
         snapshot.tables.clear();
         snapshot.workload = None;
-        snapshot.pressure.get_or_insert_default().uptime_hours = Some((400 * DAY - hours) as f64);
+        crate::dated_counters::counted_for(&mut snapshot, (400 * DAY - hours) as f64);
         snapshot
     };
     let before = report(scan(2 * DAY, 70_000.0), Vec::new());

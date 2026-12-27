@@ -19,7 +19,7 @@ pub(super) const SIGNAL_RULES: &[SignalRule] = &[
     instance(SignalRule::new(signal_id::RECOMPILES_PER_BATCH)),
     instance(SignalRule::explain(signal_id::PAGE_LIFE, catalog_key!("health.explain.page_life"))),
     instance(SignalRule::NEW_CONNECTIONS),
-    instance(SignalRule::explain(signal_id::POOLED_REUSE, catalog_key!("health.explain.pooled_reuse"))),
+    instance(SignalRule::explain(signal_id::POOLED_REUSE, catalog_key!("core.engines.mssql.pooled_reuse"))),
     SignalRule::SESSION_LENGTH,
     SignalRule::SESSIONS_ABANDONED,
     SignalRule::explain(signal_id::VERSION_STORE, catalog_key!("health.explain.version_store")),

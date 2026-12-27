@@ -165,7 +165,7 @@ mod journal {
     #[derive(Serialize, Deserialize)]
     #[serde(tag = "format", content = "state", deny_unknown_fields)]
     pub(super) enum Journal<State> {
-        #[serde(rename = "culprit.notify.v5")]
+        #[serde(rename = "culprit.notify.v6")]
         V5(State),
     }
 

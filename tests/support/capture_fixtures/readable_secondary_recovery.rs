@@ -1,9 +1,9 @@
 //! Controlled native facts for the one canonical EOF/receipt reader; these are not live native qualification.
 use super::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
-    MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryEndpoint,
-    ReadableSecondaryRecoveryAnswer, ReplicationFact, ReplicationObservation, SnapshotCaptureHeader, SourceObservation,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, recovery_source_read,
+    MssqlReadableSecondaryRecoveryPoint, ReadableSecondaryRecoveryAnswer, ReplicationFact, ReplicationObservation,
+    SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    TelemetryRecord, recovery_source_read,
 };
 use crate::capture_fixtures::{
     current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
@@ -25,13 +25,15 @@ use culprit_model::{EngineId, MeasurementScope, ResetMarker};
 use culprit_mssql::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
 use culprit_postgres_knowledge::{
     secondary_recovery::{
-        PostgresRecoveryConflictKind, PostgresRecoveryProcess, PostgresRecoveryRelationEdge, postgres_activity_epoch,
+        PostgresRecoveryConflictKind, PostgresRecoveryEndpoint, PostgresRecoveryProcess, PostgresRecoveryRelationEdge,
+        postgres_activity_epoch,
     },
     transaction_metadata::TransactionMetadataWait,
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
+    secondary_recovery::SecondaryRecoveryPoint,
 };
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +116,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
         (old.source, *actor)
     } else {
         let (source, _) = mssql_current_work_evidence(MssqlWorkCase::Observed);
-        let Some((_, _, result)) = source.observation.current_request_work_result() else { panic!() };
+        let Some((_, result)) = source.observation.current_request_work_result() else { panic!() };
         let focus = result.focus.clone().unwrap();
         let source = CollectionDescription {
             target: focus.target.clone(),
@@ -130,6 +132,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
                 scope: MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: 1,
+                counted: Default::default(),
                 observations: 1,
                 coverage: StateSourceCoverage::collected(focus.source, 1),
             }),
@@ -144,7 +147,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
         let SourcePartition::InstanceLocal { epoch: actual, .. } = &mut source.partition else { panic!() };
         *actual = Some(epoch);
     }
-    actor.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+    actor.elapsed_ms = Some(culprit_model::Counter::new(420_000));
     actor.wait = None;
     actor.waiting_on_lock = Some(false);
     actor.idle = false;
@@ -186,7 +189,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
     .unwrap()
     .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&source).unwrap()).unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &source.source_read_context().unwrap()).unwrap();
     ReadableSecondaryOriginal { source, row, episode, focus, execution }
 }
 fn counter_set(after: bool, case: ReadableSecondaryCase) -> NativeCounterSet {
@@ -239,7 +242,7 @@ fn postgres_endpoint(
     original: &ActivityRequestFocus,
     after: bool,
     case: ReadableSecondaryCase,
-) -> PostgresRecoveryEndpoint {
+) -> PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample> {
     let measurements = NativeCounterSet {
         identity: NativeIdentity::new("pg_recovery"),
         scope: MeasurementScope::Server,
@@ -364,18 +367,21 @@ pub fn readable_secondary_result(
     };
     let (mut source, record) = if case.engine() == culprit_portable_roster::engine_ids::POSTGRES {
         recovery_source_read(
-            PostgresReadableSecondaryRecoveryPoint {
-                context,
-                focus: Box::new(original.clone()),
-                observed_at: "2020-01-01T12:00:02.5Z".into(),
-                checked_until: "2020-01-01T12:00:05Z".into(),
-                binding: FocusedRequestBinding::Matched,
-                membership: FocusedRequestMembership::Observed,
-                request_end,
-                before: Some(Box::new(postgres_endpoint(original, false, case))),
-                after: Some(Box::new(postgres_endpoint(original, true, case))),
-            },
+            culprit_postgres_knowledge::facts::PostgresFact::ReadableSecondaryRecovery(Box::new(
+                SecondaryRecoveryPoint {
+                    context,
+                    focus: Box::new(original.clone()),
+                    observed_at: "2020-01-01T12:00:02.5Z".into(),
+                    checked_until: "2020-01-01T12:00:05Z".into(),
+                    binding: FocusedRequestBinding::Matched,
+                    membership: FocusedRequestMembership::Observed,
+                    request_end,
+                    before: Some(Box::new(postgres_endpoint(original, false, case))),
+                    after: Some(Box::new(postgres_endpoint(original, true, case))),
+                },
+            )),
             focus,
+            Vec::new(),
         )
         .unwrap()
     } else {
@@ -392,6 +398,7 @@ pub fn readable_secondary_result(
                 after: Some(Box::new(mssql_endpoint(original, true, case))),
             },
             focus,
+            Vec::new(),
         )
         .unwrap()
     };
@@ -431,7 +438,7 @@ pub fn readable_secondary_answer(
     let result = DiagnosticCaptureRef {
         capture: capture.clone(),
         source_scope_id: source.captured_range().unwrap().scope_id,
-        manifest_sha256: digest(b"recovery-result-manifest"),
+        manifest_sha256: digest(b"recovery-result-manifest").into(),
     };
     let exports = rows
         .into_iter()

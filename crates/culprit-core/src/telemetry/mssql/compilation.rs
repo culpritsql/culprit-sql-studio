@@ -1,6 +1,5 @@
 //! Retained Query Store compilation totals have their own lifetime, independent of runtime intervals.
 
-use super::NativeReadContext;
 #[cfg(test)]
 use culprit_model::native_counters::NativeCounterSet;
 #[cfg(test)]
@@ -14,23 +13,12 @@ use {
         workload::StatementOrigin,
     },
 };
-mod comparison;
-pub use comparison::{
-    compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
-};
 pub type CompilationSnapshot =
     culprit_mssql::query_store::compilation::capture::CompilationSnapshot<crate::Observation>;
 
-impl culprit_mssql::query_store::compilation::capture::CompilationSample for crate::Observation {
-    fn compilation(&self) -> Option<&culprit_mssql::query_store::compilation::MssqlQueryCompilation> {
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlQueryCompilation(native),
-        )) = &self.body
-        else {
-            return None;
-        };
-        Some(native)
-    }
+#[cfg(test)]
+mod comparison {
+    mod tests;
 }
 
 #[cfg(test)]
@@ -163,9 +151,8 @@ mod tests {
         assert_eq!(fields[0].pointer, "/record/data/body/data/fact/data/statement");
         let DefinitionPayload::Available { text, recompile_on_execution, .. } = fields[0].payload else { panic!() };
         assert_eq!(*recompile_on_execution, Some(true));
-        assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? …");
+        assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? OPTION (RECOMPILE)");
         assert!(!text.contains("912345"));
-        assert!(!text.contains("OPTION"));
         let TelemetryRecord::Operational(crate::Observation {
             body:
                 crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
@@ -203,7 +190,7 @@ mod tests {
 
     #[test]
     fn compiled_read_source_joins_are_scoped_once_and_survive_publication() {
-        use crate::facts::mssql::{
+        use culprit_mssql::facts::scan::{
             compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
         };
 
@@ -247,7 +234,7 @@ mod tests {
         assert_eq!(projected_coverage.source.as_str(), read.source);
         let admission = compiler_admission(&public).unwrap();
         assert!(admission.is_valid());
-        assert_eq!(admission.source, crate::source_id::COMPILATION_GATEWAYS);
+        assert_eq!(admission.source, culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id);
         assert_eq!(admission.observations[0].source.as_str(), admission.source);
         assert_eq!(read.source, NATIVE);
         let projected = share(&public);
@@ -258,7 +245,7 @@ mod tests {
 
     #[test]
     fn publication_withdraws_foreign_compilation_samples_before_projecting_any_source_names() {
-        use crate::facts::mssql::{
+        use culprit_mssql::facts::scan::{
             compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
         };
         let roster = culprit_portable_roster::builtin_roster();
@@ -282,8 +269,14 @@ mod tests {
         assert!(compiler_admission(&shared).is_none());
         assert!(!serde_json::to_string(&shared).unwrap().contains("private-compilation-foreign-source"));
         for (source, reason) in [
-            (crate::source_id::QUERY_COMPILATION, culprit_model::t!("view.compilation.invalid")),
-            (crate::source_id::COMPILATION_GATEWAYS, culprit_model::t!("view.compiler_admission.invalid")),
+            (
+                culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
+                culprit_model::t!("view.compilation.invalid"),
+            ),
+            (
+                culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
+                culprit_model::t!("view.compiler_admission.invalid"),
+            ),
         ] {
             let gap = shared.sources.iter().find(|outcome| outcome.source == source).unwrap();
             assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
@@ -312,8 +305,8 @@ mod tests {
         let mut snap: crate::SnapshotDraft =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
-        crate::facts::mssql::set_query_compilation(&mut snap, Some(value)).unwrap();
-        assert!(crate::facts::mssql::query_compilation(&snap).is_some());
+        culprit_mssql::facts::scan::set_query_compilation(&mut snap, Some(value)).unwrap();
+        assert!(culprit_mssql::facts::scan::query_compilation(&snap).is_some());
         assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("query_compilation").is_none());
     }
 

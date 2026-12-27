@@ -3,13 +3,14 @@
 use super::{OriginalProjection, invalid};
 use chrono::{DateTime, Utc};
 use culprit_model::derived_diagnosis::{
-    CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation, runtime::CapturedTotals,
+    CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation,
+    runtime::CapturedTotals,
 };
-use culprit_model::workload::{PlanVariant, QueryStat, Workload};
+use culprit_model::workload::{PlanVariant, QueryStat, Workload, share::RankedStatements};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, serialization::JsonSizeError};
 use culprit_protocol::{
-    CapturedRange, MAX_COLLECTED_WINDOW_INPUT_BYTES, MAX_COLLECTED_WINDOW_INPUTS, MAX_COLLECTED_WINDOW_ROWS,
-    PublishedResourceWindow,
+    CapturedRange, IntervalRecording, MAX_COLLECTED_WINDOW_INPUT_BYTES, MAX_COLLECTED_WINDOW_INPUTS,
+    MAX_COLLECTED_WINDOW_ROWS, PublishedResourceWindow,
 };
 use serde::Serialize;
 use std::ops::Range;
@@ -24,7 +25,7 @@ pub mod scope;
 mod sections;
 use revisions::WindowSelection;
 pub use revisions::history_supersessions;
-pub use sections::{SelectedWindow, WindowCatalog};
+pub use sections::{SelectedWindow, StatementRanking, WindowCatalog};
 
 #[cfg(test)]
 mod tests;
@@ -36,8 +37,22 @@ pub struct PreparedPopulation<W> {
     pub totals: Option<CapturedTotals>,
     pub query_inputs: Vec<CollectedQueryInput>,
     pub workload: Option<W>,
+    /// The ranking of an interval that has no workload, such as one in which nothing ran.
+    pub ranked: Option<RankedStatements>,
     pub partial: bool,
     pub limitations: Vec<CollectedAnalysisLimitation>,
+}
+
+impl<W> PreparedPopulation<W> {
+    /// Whether the history answers for the whole interval that no statement of an application ran. An interval without a
+    /// workload that doesn't prove this has a gap: its measurements weren't all read, none of them could be used, or the
+    /// source may not have recorded all the time.
+    pub fn nothing_ran(&self, recording: IntervalRecording) -> bool {
+        let waited = |one: &CollectedAnalysisLimitation| one.reason == CollectedAnalysisLimit::WaitWithoutRuntime;
+        recording == IntervalRecording::Throughout
+            && self.totals.as_ref().is_some_and(CapturedTotals::is_empty)
+            && !self.limitations.iter().any(waited)
+    }
 }
 
 type MeasuredWorkload<P, C, R, W> = Workload<P, C, PlanVariant<R>, W>;

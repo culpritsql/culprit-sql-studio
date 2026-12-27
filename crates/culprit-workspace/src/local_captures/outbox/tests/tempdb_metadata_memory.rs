@@ -1,7 +1,6 @@
 use super::*;
 use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
-use culprit_evidence::original_projection::state::reports::SnapshotEvidence;
 use culprit_model::SectionStatus;
 use culprit_model::{
     error::{ErrorDetail, Result},
@@ -21,20 +20,11 @@ async fn analyze(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) 
             route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
-                ),
-            ),
+            analysis: crate::capture_fixtures::own_reports::tempdb_metadata_memory::ANALYSIS,
             operation: guard.handle(),
         })
         .await?;
-    assert_eq!(
-        result.kind(),
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory
-        ))
-    );
+    assert_eq!(result.kind(), crate::capture_fixtures::own_reports::tempdb_metadata_memory::ANALYSIS);
     let LocalCapturedAnalysis::Snapshot(result) = result else { panic!("the existing generic snapshot owner") };
     Ok(result)
 }
@@ -55,20 +45,9 @@ async fn metadata_action_retains_one_original_owner_and_canonical_feature_usage_
         assert_eq!(original.read().observations.len(), records.len());
         assert_eq!(original.read().origin.positions.len(), records.len());
         assert_eq!(fixture.manifest.source_queries, 0, "this is retained evidence, not native or cost qualification");
-        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
-            section: culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
-            report,
-        }) = analysis.report()
-        else {
-            panic!()
-        };
-        let recorded = records.iter().map(|record| record.operational().unwrap()).collect::<Vec<_>>();
-        let expected = culprit_core::analysis::labelled::explain_recorded(
-            culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
-            SnapshotEvidence { source: &source, observations: &recorded, read_complete: true },
-        )
-        .unwrap();
-        assert_eq!(report.as_ref(), &expected);
+        let report = section(&analysis);
+        let expected = crate::capture_fixtures::own_reports::tempdb_metadata_memory::explained(&source, &records);
+        assert_eq!(report, &expected);
         assert_eq!(original.read().source_coverage("independent-native-counters").unwrap().records, 1);
         if matches!(case, TempdbMetadataMemoryCase::Reserved | TempdbMetadataMemoryCase::NativePartial) {
             assert_eq!(report.body.entries[0].value("allocated_bytes").unwrap().shown(), "9007199254740993");

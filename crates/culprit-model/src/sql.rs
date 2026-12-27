@@ -5,7 +5,10 @@ use crate::{dialect::lexical::skip_quoted_bytes, error_detail::LexError};
 pub use crate::dialect::lexical::{clean_identifier, identifier_parts};
 
 mod editor;
-pub use editor::{CapturedEditorQuery, PreparedEditorSql, prepare_captured_query, prepare_editor_sql};
+pub use editor::{
+    CapturedEditorQuery, PreparedEditorSql, ReadStatementParameters, StatementParameters, prepare_captured_query,
+    prepare_editor_sql,
+};
 
 mod statement;
 pub use statement::{
@@ -295,7 +298,8 @@ mod provenance_tests {
         maintenance: None,
         redact_template_leads: &["SELECT"],
         redact_ddl_modifiers: &[],
-        declares_parameters: None,
+        redact_definition_kinds: &[],
+        own_syntax: None,
         redact_explain_forms: &[],
         redact_explain_paren_options: &[],
         redact_known_non_template_leads: &[],

@@ -146,13 +146,12 @@ pub trait SqlLintWorkload: Send + Sync {
 /// Statement-level rule supplied by an engine owner.
 pub type StatementLintRule = fn(&LintStatementContext<'_>, &mut SqlLintOutcome);
 
-/// Per-clause `ALTER TABLE` rule supplied by an engine owner (runs on large tables after portable clause rules).
-pub type AlterClauseLintRule = fn(&AlterTableRuleContext<'_>, &[String], &[String], bool, &mut SqlLintOutcome);
+/// A rule about `ALTER TABLE` supplied by an engine owner. It runs once for a statement, after the shared rules, so it
+/// can leave out what they already say.
+pub type AlterTableRule = fn(&AlterTableRuleContext<'_>, &mut SqlLintOutcome);
 
-/// Whole-statement `ALTER TABLE` rule supplied by an engine owner (runs after all clauses of the statement).
-pub type AlterTablePostRule = fn(&AlterTableRuleContext<'_>, &mut SqlLintOutcome);
-
-/// Engine-declared DDL syntax facts, type aliases, and single-engine lint rules.
+/// Engine-declared DDL syntax facts, type aliases, and lint rules. There is no empty one to start from: an engine that
+/// leaves a field out would say something about its server without a word.
 #[derive(Clone, Copy)]
 pub struct SqlLintContribution {
     /// Additional column-definition keywords that supply a value for existing rows.
@@ -185,32 +184,8 @@ pub struct SqlLintContribution {
     pub fix_refreshes_statistics: Option<fn(&str, &GrammarProfile) -> bool>,
     /// Single-engine statement lint rules run for each parsed statement before portable rules.
     pub statement_rules: &'static [StatementLintRule],
-    /// Single-engine `ALTER TABLE` clause rules run on large tables for each top-level clause.
-    pub alter_table_clause_rules: &'static [AlterClauseLintRule],
-    /// Single-engine `ALTER TABLE` post-clause rules run after all clauses of an `ALTER TABLE` statement.
-    pub alter_table_post_rules: &'static [AlterTablePostRule],
-}
-
-impl SqlLintContribution {
-    pub const EMPTY: Self = Self {
-        auto_generated_column_keywords: &[],
-        volatile_default_functions: &[],
-        type_aliases: &[],
-        type_spec_aliases: &[],
-        non_column_add_keywords: &[],
-        alter_add_index_modifiers: &[],
-        alter_add_index_keywords: &[],
-        column_type_terminators: &[],
-        transaction_begin_keywords: &[],
-        supports_bare_column_type_alter: false,
-        supports_modify_change_column: false,
-        fk_trailing_keywords: &[],
-        forbids_online_index_in_transaction: false,
-        fix_refreshes_statistics: None,
-        statement_rules: &[],
-        alter_table_clause_rules: &[],
-        alter_table_post_rules: &[],
-    };
+    /// The engine's rules about `ALTER TABLE`, run after the shared ones.
+    pub alter_table_rules: &'static [AlterTableRule],
 }
 
 /// Borrowed statement context passed to both portable and engine-contributed lint rules.
@@ -231,11 +206,22 @@ pub struct LintStatementContext<'a> {
     pub statement_first: usize,
 }
 
+/// One of the changes that an `ALTER TABLE` statement makes.
+pub struct AlterTableClause<'a> {
+    pub tokens: &'a [String],
+    pub upper: &'a [String],
+    /// Whether the shared rules found that it writes every row of a large table again.
+    pub rewrites_table: bool,
+}
+
 /// Borrowed `ALTER TABLE` context passed to engine-contributed alter-table rules.
 pub struct AlterTableRuleContext<'a> {
     pub statement: &'a LintStatementContext<'a>,
     pub table: &'a LintTable<'a>,
     pub table_token: &'a str,
+    /// In the order of the statement.
+    pub clauses: &'a [AlterTableClause<'a>],
+    /// How many findings there were before the shared rules read this statement.
     pub before_count: usize,
 }
 

@@ -1,6 +1,7 @@
 import type { CollectionDescription } from "../gen/CollectionDescription";
+import type { Observation } from "../gen/Observation";
+import type { OriginalRow } from "../gen/OriginalRow";
 import type { Snapshot } from "../gen/Snapshot";
-import type { StatementGrantReference } from "../gen/StatementGrantReference";
 import type { StatementGrantSnapshot } from "../gen/StatementGrantSnapshot";
 import type { StatementGrantStatistics } from "../gen/StatementGrantStatistics";
 import { partial } from "./fixtures";
@@ -41,15 +42,27 @@ export function statementGrantRead(observations = [statementGrant()]): Statement
   };
 }
 
-export function statementGrantReference(read: StatementGrantSnapshot<CollectionDescription>, row = read.observations[0]!): StatementGrantReference {
-  return { snapshot_key: "b".repeat(64), observation_key: "c".repeat(64), capture: structuredClone(read.capture), identity: structuredClone(row.context.identity) };
+export function statementGrantReference(read: StatementGrantSnapshot<CollectionDescription>, row = read.observations[0]!): OriginalRow {
+  const column = ([name, value]: [string, unknown]) => [name, name === "plan_handle" ? { original: String(value) } : String(value)];
+  return {
+    engine: "mssql", source: GRANT_SOURCE, capture: structuredClone(read.capture),
+    named_by: Object.fromEntries(Object.entries(row.context.identity).map(column)),
+    snapshot_key: "b".repeat(64), observation_key: "c".repeat(64),
+  };
+}
+
+export function statementGrantObservation(read: StatementGrantSnapshot<CollectionDescription>): Observation {
+  return {
+    source: GRANT_SOURCE, scope: "database",
+    body: { kind: "engine", data: { engine: "mssql", fact: { kind: "statement-grants", data: read } } },
+  };
 }
 
 export function statementGrantSnapshot(reads = [statementGrantRead()]): Snapshot {
   const first = reads[0]?.description.target;
   return partial<Snapshot>({
     identity: first?.scope === "database" ? structuredClone(first.identity) : null,
-    server: { engine: "mssql", database: "fixture" }, pressure: { grants: reads },
+    server: { engine: "mssql", database: "fixture" }, observations: reads.map(statementGrantObservation),
     sources: [{ source: GRANT_SOURCE, state: "partial", reason: null }],
   });
 }

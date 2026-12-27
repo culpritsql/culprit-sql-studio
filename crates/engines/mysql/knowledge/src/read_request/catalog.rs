@@ -8,7 +8,7 @@ use culprit_protocol::{
     recipes::{BuiltinRecipeSafety, RecipeAdmission, RecipeDescriptor, RecipeSelection, RecipeSubject},
 };
 
-const SAFETY_POLICY_VERSION: u32 = 1;
+const SAFETY_POLICY_VERSION: u32 = 2;
 
 impl ReadDeclaration {
     pub fn descriptor<S: RecipeSelection>(
@@ -20,19 +20,22 @@ impl ReadDeclaration {
         let mut recipe = RecipeDescriptor {
             id: self.id.into(),
             version: self.version,
+            late_by_seconds: 0,
             purpose: self.purpose,
             selector: bind(self.kind),
             subjects: vec![self.kind.subject()],
             budget: self.budget(),
             admission: RecipeAdmission::Unqualified,
+            keeps_seconds: None,
+            uses: None,
         };
-        if self.guarded
+        if self.is_guarded()
             && let Ok(digest) = fingerprint(self)
             && culprit_model::valid_digest(&digest)
         {
             let policy = BuiltinRecipeSafety::for_recipe(
                 &recipe,
-                format!("{}.mysql84-mariadb118-safety", self.id),
+                format!("{}.native-safety", self.id),
                 SAFETY_POLICY_VERSION,
                 component.clone(),
                 digest,
@@ -46,7 +49,7 @@ impl ReadDeclaration {
 impl ReadKind {
     pub fn subject(self) -> RecipeSubject {
         match self {
-            Self::Instance(_) => RecipeSubject::Shared(SharedResourceKind::Instance),
+            Self::Instance(_) | Self::GroupMemberLog => RecipeSubject::Shared(SharedResourceKind::Instance),
             Self::Activity
             | Self::Blocking
             | Self::MetadataLocks
@@ -68,6 +71,9 @@ impl ReadKind {
             }
             Self::Jobs => TelemetryCollection::Snapshot(DatasetFields::Jobs),
             Self::Instance(read) => TelemetryCollection::Snapshot(read.dataset()),
+            Self::GroupMemberLog => {
+                TelemetryCollection::Snapshot(DatasetFields::Native(MysqlCaptureDataset::GroupMemberLog.into()))
+            }
             Self::Snapshot(kind) => TelemetryCollection::Snapshot(kind.dataset()),
         }
     }

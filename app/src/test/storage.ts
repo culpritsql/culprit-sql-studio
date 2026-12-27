@@ -2,7 +2,7 @@ import nativeReports from "../../../fixtures/storage.sample.json" with { type: "
 import type { StorageReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { fromRust } from "./fixtures";
-import { healthReportFixture, nativeSection } from "./health-report";
+import { healthReportFixture, ownSection } from "./health-report";
 
 /** Actual Rust-view output over the shared native-shaped corpus; no JavaScript interpretation. */
 export function storageReport(name: keyof typeof nativeReports = "exact"): StorageReport {
@@ -17,6 +17,6 @@ export function storageHealthReport(view: StorageReport | null = storageReport()
       pressure: null,
       sources: view ? [] : [{ source: "file_capacity", state: "unavailable", reason: null }],
     },
-    sections: view ? [nativeSection({ kind: "storage", body: view })] : [],
+    sections: view ? [ownSection({ engine: "mssql", report: { kind: "storage", body: view } })] : [],
   });
 }

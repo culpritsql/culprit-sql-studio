@@ -16,7 +16,6 @@ mod unused_index;
 #[cfg(test)]
 pub(crate) mod wording;
 
-pub(crate) use crate::analysis::checks::mssql::missing_index::MissingIndexCheck;
 pub(crate) use duplicate_index::DuplicateIndexCheck;
 #[cfg(test)]
 pub(crate) use duplicate_index::duplicate_index;
@@ -134,11 +133,8 @@ impl<'a> IndexCatalogRows<'a> {
     where
         'a: 't,
     {
-        culprit_check_kit::IndexTarget {
-            schema,
-            table,
-            kind: self.table(schema, table).and_then(|row| row.kind.as_deref()),
-        }
+        let row = self.table(schema, table).map(|row| &row.base);
+        culprit_check_kit::IndexTarget::new(schema, table, row, self.tables.iter().map(|row| &row.base))
     }
 }
 
@@ -178,18 +174,11 @@ pub(crate) fn index_write_cost(
     IndexWriteCost::measure(
         schema,
         table,
-        diagnosis::counter_reading(snapshot, access),
+        diagnosis::index_usage_reading(snapshot, access),
         diagnosis::usage(snapshot, access.profile()).covers_week(),
         snapshot.table(schema, table).map(|row| &row.base),
         snapshot.indexes.iter().map(|row| &row.base),
-    )
-}
-
-pub(crate) fn measured_writes(snapshot: &Snapshot, schema: &str, table: &str) -> Option<(f64, f64)> {
-    culprit_check_kit::index_findings::measured_table_writes(
-        snapshot.table(schema, table).map(|row| &row.base),
-        snapshot.indexes_on(schema, table).map(|row| &row.base),
-        snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+        &snapshot.taken_at,
     )
 }
 

@@ -17,6 +17,7 @@ use culprit_model::{
     coverage::SourceState,
     resources::{CleanupHolder, OpenTransaction},
 };
+use culprit_postgres_knowledge::facts as postgres;
 
 pub(crate) fn observation(snapshot: &Snapshot, display: &OpenTransaction) -> RetentionObservation {
     let source = match display.holder {
@@ -63,14 +64,14 @@ pub(crate) fn observation(snapshot: &Snapshot, display: &OpenTransaction) -> Ret
 pub(crate) fn install(snapshot: &mut Snapshot, display: OpenTransaction) {
     let holder = observation(snapshot, &display);
     let sources = vec![RetentionSourceCoverage { source: holder.source.clone(), state: SourceState::Collected }];
-    let pressure = snapshot.pressure.get_or_insert_with(Default::default);
-    pressure.native.retention = Some(RetentionSnapshot {
+    let read = RetentionSnapshot {
         coverage: RetentionCoverage {
             native_sources: vec![holder.source.clone()],
             qualified_horizons: vec![CleanupHorizon::Data, CleanupHorizon::Catalog],
         },
         holders: vec![holder],
         sources,
-    });
-    pressure.oldest_transaction = Some(display);
+    };
+    postgres::scan::set_retention(snapshot, Some(read)).unwrap();
+    snapshot.pressure.get_or_insert_default().oldest_transaction = Some(display);
 }

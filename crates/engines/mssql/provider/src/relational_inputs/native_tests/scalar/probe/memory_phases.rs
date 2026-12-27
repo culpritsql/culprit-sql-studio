@@ -161,6 +161,9 @@ impl<S: NativeRead, O: NativeRead> SqlServerSession for PhaseRead<'_, S, O> {
         self.source.observe_session_work(observation);
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }

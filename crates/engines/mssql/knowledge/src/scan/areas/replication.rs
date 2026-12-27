@@ -83,7 +83,8 @@ pub async fn collect_from<R: SqlServerSession>(
                         source.error_code.unwrap_or(culprit_model::ErrorCode::QueryFailed),
                         culprit_model::t!("provider.mssql.replication.native_unavailable"),
                     );
-                    Err(crate::sources::permission_hint(error, || grant_hint))
+                    let error = crate::sources::permission_hint(error, || grant_hint);
+                    Err(source.refused.iter().fold(error, |error, answer| error.with_refused_answer(answer.clone())))
                 } else {
                     Ok(raw
                         .observations
@@ -100,6 +101,7 @@ pub async fn collect_from<R: SqlServerSession>(
                     .base
                     .replicas
                     .extend(record_application_result(&mut coverage, rows));
+                coverage.unread_counts(&crate::sources::REPLICATION, &source.unread_counts);
                 if !source.complete_scope && source.state != culprit_model::SourceState::Unavailable {
                     coverage.partial(
                         &crate::sources::REPLICATION,

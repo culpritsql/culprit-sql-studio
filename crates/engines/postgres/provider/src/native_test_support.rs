@@ -3,12 +3,15 @@
 pub mod actor;
 pub mod case;
 mod commit_pipeline;
+mod counted_work;
 pub mod inspection;
 pub use commit_pipeline::{COMMIT_INTERVENTION_ROWS, CommitPipelineFixture};
+pub use counted_work::CountedWorkFixture;
 mod maintenance;
 mod output_consumer;
 pub use output_consumer::OutputConsumerFixture;
 mod readable_secondary;
+mod row_wait;
 mod txmeta_interventions;
 #[cfg(debug_assertions)]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> culprit_model::Result<&'static str> {
@@ -26,15 +29,29 @@ pub fn parsed_tls_verification(spec: &ConnectionSpec) -> culprit_model::Result<(
 }
 
 use crate::read::{NativeRead, QueryRead, ReadSession};
+use actor::Actor;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown, connection::ConnectionSpec};
 pub use maintenance::{
     AutomaticCase, MaintenanceFixture, RelationQueueCase, RelationQueueRole, TransactionMetadataRole,
 };
 pub use readable_secondary::ReadableSecondaryFixture;
+pub use row_wait::{RowWaitFixture, Watcher};
+use tokio_util::sync::CancellationToken;
 pub use txmeta_interventions::{
     MULTIXACT_ROWS, TXMETA_FOCUS_APP, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
 };
+
+/// One statement through the collector's own reader, which writes its session down first.
+pub async fn read(
+    provider: &crate::PostgresProvider,
+    sql: &str,
+    budget: CollectionBudget,
+) -> culprit_model::Result<()> {
+    let mut reader = ReadSession::new(provider.connector.clone(), budget);
+    let result = reader.query(sql, 100_000).await.map(drop);
+    culprit_protocol::confirm_shutdown(reader.close().await, result)
+}
 
 pub fn connection_spec() -> ConnectionSpec {
     let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
@@ -50,6 +67,21 @@ pub fn connection_spec() -> ConnectionSpec {
         ..Default::default()
     }
 }
+/// How long the server itself says that a session has waited for a lock. A wait that began a moment ago has no time yet.
+const LOCK_WAITED_MS: &str =
+    "SELECT floor(extract(epoch FROM pg_catalog.clock_timestamp()-min(waitstart))*1000)::bigint
+ FROM pg_catalog.pg_locks WHERE pid=$1 AND NOT granted";
+
+/// A session of an application of its own.
+async fn session(as_who: &ConnectionSpec, application: &str, cancellation: &CancellationToken) -> Actor {
+    let roster = crate::DRIVER.roster();
+    let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
+    let connector = crate::wire::connector(as_who, engine).unwrap();
+    let marker = format!("culprit_owned_{}", owner());
+    let database = as_who.database.as_ref().unwrap();
+    Box::pin(Actor::open(&connector, database, &marker, application, cancellation)).await.unwrap()
+}
+
 pub fn owner() -> String {
     let owner = std::env::var("CULPRIT_SMOKE_OWNER").expect("explicit owned fixture nonce");
     assert!(owner.len() == 24 && owner.bytes().all(|value| value.is_ascii_hexdigit() && !value.is_ascii_uppercase()));
@@ -113,6 +145,10 @@ pub fn automatic_directory(case: &str) -> std::io::Result<std::path::PathBuf> {
             | "standby-error-interval"
             | "output-consumer"
             | "commit-pipeline"
+            | "counted-work"
+            | "row-wait-ended"
+            | "row-wait-hidden-holder"
+            | "row-wait-running-holder"
     ));
     let root = std::path::PathBuf::from(std::env::var("CULPRIT_NATIVE_SAFETY_RECEIPT_DIR").map_err(|_| {
         std::io::Error::new(std::io::ErrorKind::NotFound, "explicit private native safety receipt directory required")

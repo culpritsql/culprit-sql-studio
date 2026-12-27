@@ -2,7 +2,12 @@ use super::{
     EngineFact, FocusedRequestBinding, FocusedRequestMembership, MaintenanceCommand, MaintenanceProgressSnapshot,
     PostgresFact, StateSourceCoverage, explain, mutate_pg, snapshot, t,
 };
-use culprit_postgres_knowledge::maintenance_progress::PostgresIndexWaitPhase;
+use culprit_postgres_knowledge::maintenance_progress::{PostgresIndexBuildWait, PostgresIndexWaitPhase};
+use culprit_protocol::own_rows::Lends;
+
+fn waiting_for(entry: &crate::MaintenanceProgressEntry) -> &PostgresIndexBuildWait {
+    entry.wait.as_ref().unwrap().lend().unwrap()
+}
 
 fn waiting(command: MaintenanceCommand, phase: &str) -> MaintenanceProgressSnapshot {
     let mut input = snapshot();
@@ -52,8 +57,8 @@ fn native_waiting_phases_explain_maintenance_as_the_affected_request_with_exact_
         let report = explain(&input, true).unwrap();
         let entry = &report.entries[0];
         assert_eq!(entry.phase, native);
-        assert_eq!(entry.wait.as_ref().unwrap().phase, phase);
-        assert_eq!(entry.wait.as_ref().unwrap().unresolved_locker_pid.as_deref(), Some("91"));
+        assert_eq!(waiting_for(entry).phase, phase);
+        assert_eq!(waiting_for(entry).unresolved_locker_pid.as_deref(), Some("91"));
         assert_eq!(entry.explanation, explanation);
         assert_eq!(entry.investigation, investigation);
         assert_eq!(entry.verify, t!("view.maintenance_progress.wait.verify"));

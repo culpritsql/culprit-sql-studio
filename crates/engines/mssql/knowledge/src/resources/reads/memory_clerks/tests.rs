@@ -34,6 +34,10 @@ async fn component_allocations_are_exact_shared_gauges_without_query_ownership_o
     let sql = &reader.calls[0].sql;
     assert!(sql.contains("GROUP BY type_key,name_key,memory_node_id") && sql.contains("TOP (@P1)"));
     assert!(sql.contains("CONVERT(varbinary(512),name)"), "member collation cannot merge native names");
+    // The key of the table is the key of the groups, so the server has nothing to sort. This read also runs while query
+    // memory is short.
+    assert!(sql.contains("PRIMARY KEY(type_key,name_key,memory_node_id,clerk)"), "{sql}");
+    assert!(sql.contains("OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1))"), "for more rows the server sorts what it inserts");
     assert!(
         !sql.contains("memory_clerk_address") && !sql.contains("sys.dm_os_memory_objects") && !sql.contains("DBCC")
     );

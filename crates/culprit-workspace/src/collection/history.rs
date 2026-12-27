@@ -3,6 +3,7 @@ use super::{FleetSourceAdmission, Workspace};
 use crate::TelemetryProvider;
 use culprit_core::telemetry::{CollectionRequest, CollectionSelection};
 use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_native_collector::collector::capture::time_is_over;
 use culprit_native_collector::collector::fleet::{FleetMetadataFailure, FleetMetadataResult};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject,
@@ -61,7 +62,7 @@ impl Workspace {
         &self,
         name: &str,
         operation: &R,
-        admitted: Option<&FleetSourceAdmission>,
+        admitted: Option<&FleetSourceAdmission<'_>>,
     ) -> FleetMetadataResult<R::Output> {
         let window = operation.window()?;
         let connections = self.connections();
@@ -69,19 +70,29 @@ impl Workspace {
             .and_then(|admission| admission.profile.as_ref())
             .map(|profile| connections.bound_profile_in(name, &window, profile, self.roster())?.open_guard(&window))
             .transpose()?;
+        if let Some(admitted) = admitted {
+            admitted.start.admit(&window.budget).await.map_err(FleetMetadataFailure::not_started)?;
+        }
         // Without a password or a free start slot nothing was asked, so the pool of this database owes no rest.
         let observed = match admitted {
-            Some(admitted) => connections.observed_provider_admitted(name, admitted, self.roster()).await,
+            Some(admitted) => {
+                connections.observed_provider_admitted(name, admitted, &window.budget, self.roster()).await
+            }
             None => connections.observed_provider_at_route_in(&connections.saved_route(name)?, self.roster()).await,
         };
         let observed = observed.map_err(FleetMetadataFailure::not_started)?;
         let result = async {
             let telemetry = observed.provider().telemetry()?;
             if let Some(admitted) = admitted {
-                admitted.window.check_start()?;
-                tokio::time::timeout_at(admitted.window.settle_before(), operation.read(telemetry, profile))
-                    .await
-                    .unwrap_or_else(|_| Err(culprit_model::limits::timeout_error()))
+                let window = admitted.start.window()?;
+                window.check_start()?;
+                tokio::select! {
+                    biased;
+                    result = operation.read(telemetry, profile) => result,
+                    () = time_is_over(window.settle_before(), observed.sessions()) => {
+                        Err(culprit_model::limits::timeout_error())
+                    }
+                }
             } else {
                 operation.read(telemetry, None).await
             }

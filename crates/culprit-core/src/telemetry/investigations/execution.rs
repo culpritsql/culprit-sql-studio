@@ -7,8 +7,10 @@ use crate::telemetry::{
     ActivityCaptureHeader, CollectionSelection, ExportedRecord, RecordedExecutionFocus, SourceObservation,
     TelemetryCollection, TelemetryRecord,
 };
-use culprit_protocol::DiagnosticEvidenceRef;
-use culprit_protocol::{CollectionSubject, NativeRecordIdentity, SourcePartition, TelemetryStream};
+use culprit_protocol::{
+    CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream,
+    diagnostic_revision::RevisionEpisode,
+};
 
 /// A caller-authenticated sealed row. The pure constructor checks consistency, not storage authenticity.
 pub struct DiagnosticSharedOwner<'a> {
@@ -59,10 +61,9 @@ impl DiagnosticInvestigationIntent {
 
     pub fn selection(&self) -> Result<CollectionSelection> {
         Ok(match (&self.focus, self.qualification.scope()) {
-            (DiagnosticFocus::Mssql(focus), RecipeCostScope::SharedResource { .. }) => {
-                DiagnosticFocus::mssql_selection(focus, Some(self.qualification.scope().partition()))
-                    .ok_or_else(|| culprit_model::locate_error!(invalid()))?
-            }
+            (DiagnosticFocus::Engine(question), RecipeCostScope::SharedResource { .. }) => question
+                .selection(Some(self.qualification.scope().partition()))
+                .ok_or_else(|| culprit_model::locate_error!(invalid()))?,
             (DiagnosticFocus::SourceRead { focus }, RecipeCostScope::NativeRead(execution)) => {
                 CollectionSelection::SourceRead { focus: focus.clone(), execution: Box::new(execution.clone()) }
             }
@@ -124,7 +125,7 @@ impl DiagnosticInvestigationIntent {
             && episode.matches_focus(&self.focus)
             && match self.qualification.scope() {
                 RecipeCostScope::Activity(scope) | RecipeCostScope::RecordedExecution(scope) => {
-                    scope.same_scope(&episode.scope)
+                    episode.history().is_known_in(scope)
                 }
                 RecipeCostScope::SharedResource { .. } | RecipeCostScope::NativeRead(_) => true,
             }
@@ -144,8 +145,8 @@ impl DiagnosticInvestigationIntent {
         };
         self.is_valid()
             && episode.is_valid()
-            && episode.scope == *scope
-            && episode.signal.task_point().is_some_and(|point| point.parent.belongs_to(&focus.parent.capture_ref()))
+            && episode.scope.same_scope(scope)
+            && episode.signal.seen_by_read().is_some_and(|seen| seen.request.belongs_to(&focus.parent.capture_ref()))
     }
 
     /// Native result facts must retain this exact question and the separately admitted execution generation.

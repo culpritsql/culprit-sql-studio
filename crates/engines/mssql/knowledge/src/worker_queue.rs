@@ -12,6 +12,7 @@ const ELEVATED_QUEUE: f64 = 5.0;
 pub fn assess<'q, P: 'q, C: 'q, V: 'q, W: culprit_model::waits::RecordedWait + 'q>(
     server: &culprit_model::ServerInfo,
     pressure: &culprit_model::resources::Pressure,
+    taken_at: &str,
     mut applications: impl Iterator<Item = &'q culprit_model::workload::QueryStat<P, C, V, W>>,
 ) -> Option<WorkerQueue> {
     use culprit_model::resources::signal_id;
@@ -19,11 +20,9 @@ pub fn assess<'q, P: 'q, C: 'q, V: 'q, W: culprit_model::waits::RecordedWait + '
         .signal(&culprit_model::MetricKey::from_static(signal_id::THREADPOOL_WAITING))
         .and_then(|signal| signal.current_database_queue())
         .unwrap_or(0.0);
-    let total =
-        crate::resources::scan_pressure::signals::startup_wait_ms(server, pressure, signal_id::THREADPOOL_WAIT_MS);
-    let hours = pressure.uptime_hours;
-    let measured_hours = hours.filter(|hours| hours.is_finite() && *hours >= culprit_model::time::RATE_MIN_HOURS);
-    let per_hour = total.zip(measured_hours).map(|(total, hours)| total / hours);
+    let waited =
+        crate::resources::scan_pressure::signals::dated_wait(server, pressure, signal_id::THREADPOOL_WAIT_MS, taken_at);
+    let per_hour = waited.map(|(total, hours)| total / hours);
     let history = per_hour.is_some_and(|rate| rate >= HISTORICAL_WAIT_MS_PER_HOUR)
         && (server.on(culprit_model::Platform::AzureSqlDatabase)
             || applications.any(|query| {
@@ -36,7 +35,8 @@ pub fn assess<'q, P: 'q, C: 'q, V: 'q, W: culprit_model::waits::RecordedWait + '
     }
     Some(WorkerQueue {
         waiting,
-        total,
+        total: waited.map(|(total, _)| total),
+        hours: waited.map(|(_, hours)| hours),
         per_hour,
         history,
         severity: if waiting >= ELEVATED_QUEUE && history {
@@ -54,15 +54,11 @@ pub fn assess<'q, P: 'q, C: 'q, V: 'q, W: culprit_model::waits::RecordedWait + '
     })
 }
 
-pub fn words(
-    queue: culprit_check_kit::worker_queue::WorkerQueue,
-    uptime_hours: Option<f64>,
-    engine: &str,
-) -> culprit_check_kit::Words {
+pub fn words(queue: culprit_check_kit::worker_queue::WorkerQueue, engine: &str) -> culprit_check_kit::Words {
     use culprit_check_kit::{settings::uptime_words, worker_queue::seen_once};
     use culprit_model::{Fix, format, t};
 
-    let culprit_check_kit::worker_queue::WorkerQueue { waiting, total, per_hour, history, .. } = queue;
+    let culprit_check_kit::worker_queue::WorkerQueue { waiting, total, hours, per_hour, history, .. } = queue;
     let count = format::count(waiting);
     let title = if waiting > 0.0 {
         t!("check.worker_pressure.title.waiting", n = waiting, count = &count)
@@ -70,7 +66,7 @@ pub fn words(
         t!(
             "check.worker_pressure.title.waited",
             time = format::duration(total.unwrap_or(0.0)),
-            since = uptime_words(uptime_hours, engine, false)
+            since = uptime_words(hours, engine, false)
         )
     };
     let mut words = culprit_check_kit::Words { title, ..Default::default() };
@@ -78,7 +74,7 @@ pub fn words(
     if history {
         parts.push(t!(
             "check.worker_pressure.summary.history",
-            since = uptime_words(uptime_hours, engine, true),
+            since = uptime_words(hours, engine, true),
             time = format::duration(total.unwrap_or(0.0)),
             per_hour = format::duration(per_hour.unwrap_or(0.0))
         ));

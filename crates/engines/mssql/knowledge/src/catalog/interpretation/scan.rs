@@ -8,7 +8,13 @@ use crate::catalog::{
     projection::{MssqlIndexExt, MssqlTableExt},
     tables::{TableFullTextReport, TableTemporalReport, full_text_report, temporal_report},
 };
-use culprit_model::{EngineId, Result, SourceOutcome, coverage::consistent_source, locate_error};
+use culprit_model::{
+    EngineId, Result, SourceOutcome,
+    catalog::{IndexStat, TableStat},
+    coverage::consistent_source,
+    locate_error,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DatasetFields;
 
 pub struct CatalogScan<'a> {
@@ -28,6 +34,18 @@ pub struct Index<'a> {
     pub table: &'a str,
     pub name: &'a str,
     pub native: &'a MssqlIndexExt,
+}
+
+impl<'a> From<(&'a TableStat, &'a MssqlTableExt)> for Table<'a> {
+    fn from((table, native): (&'a TableStat, &'a MssqlTableExt)) -> Self {
+        Self { schema: &table.schema, name: &table.name, is_heap: table.is_heap, native }
+    }
+}
+
+impl<'a> From<(&'a IndexStat, &'a MssqlIndexExt)> for Index<'a> {
+    fn from((index, native): (&'a IndexStat, &'a MssqlIndexExt)) -> Self {
+        Self { schema: &index.schema, table: &index.table, name: &index.name, native }
+    }
 }
 
 impl CatalogScan<'_> {
@@ -69,10 +87,7 @@ impl CatalogScan<'_> {
         Ok(Some(report(entries, self.source(CatalogRead::Tables)?, None)))
     }
 
-    pub fn indexes<'a, D>(
-        &self,
-        indexes: impl Iterator<Item = Index<'a>>,
-    ) -> Result<Option<IndexConfigurationReport<D>>> {
+    pub fn indexes<'a>(&self, indexes: impl Iterator<Item = Index<'a>>) -> Result<Option<IndexConfigurationReport>> {
         let configurations = indexes
             .filter_map(|index| {
                 let config = index.native.configuration.as_deref()?;
@@ -87,7 +102,7 @@ impl CatalogScan<'_> {
         self.configurations(CatalogRead::Indexes, DatasetFields::Indexes, &configurations)
     }
 
-    pub fn heaps<'a, D>(&self, tables: impl Iterator<Item = Table<'a>>) -> Result<Option<IndexConfigurationReport<D>>> {
+    pub fn heaps<'a>(&self, tables: impl Iterator<Item = Table<'a>>) -> Result<Option<IndexConfigurationReport>> {
         let configurations = tables
             .filter_map(|table| {
                 let config = table.native.heap_configuration.as_deref()?;
@@ -102,12 +117,12 @@ impl CatalogScan<'_> {
         self.configurations(CatalogRead::Tables, DatasetFields::Tables, &configurations)
     }
 
-    fn configurations<D>(
+    fn configurations(
         &self,
         family: CatalogRead,
-        dataset: DatasetFields<D>,
+        dataset: DatasetFields<MssqlDataset>,
         configurations: &[(&MssqlIndexConfiguration, Option<&str>)],
-    ) -> Result<Option<IndexConfigurationReport<D>>> {
+    ) -> Result<Option<IndexConfigurationReport>> {
         if configurations.is_empty() {
             return Ok(None);
         }

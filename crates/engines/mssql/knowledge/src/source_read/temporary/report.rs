@@ -3,14 +3,13 @@ use super::selection::Task;
 use super::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
 use crate::request_work::task_space::report::{TaskAllocationActivity, TaskSpaceReport};
 use culprit_model::SourceState;
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::{Result, derived_diagnosis::DerivedClaimKind, error_detail::DeliveryProblem};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
 use culprit_protocol::activity::{ActivityLock, NativeSessionDetails, RequestPoint};
 use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
-use culprit_protocol::derived_diagnosis::{CachedStatementEvidence, DerivedIncidentQuery};
 
 const MAX_RETAINED_TASK_EXPLANATIONS: usize = 8;
 
@@ -54,11 +53,11 @@ impl TemporaryResourceAnswer {
 
     /// Each selected point is an independently authenticated row from this answer.
     /// A sparse read may omit a candidate, but cannot supply an unchecked request.
-    pub fn retained_explanation<N: NativeSessionDetails + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
+    pub fn retained_explanation<N: NativeSessionDetails, L: ActivityLock>(
         &self,
         report: TaskSpaceReport,
         tasks: &[Task<'_, RequestPoint<N, L>>],
-    ) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
+    ) -> Result<IncidentExplanation> {
         let mut answer = IncidentExplanation::default();
         for &(receipt, task) in tasks {
             if !self.checked_task_contexts.contains(receipt)
@@ -66,11 +65,9 @@ impl TemporaryResourceAnswer {
             {
                 return Err(DeliveryProblem::Integrity.error());
             }
-            let (_, request) = task.reported_task(&report)?;
-            let request = request.ok_or_else(|| DeliveryProblem::Integrity.error())?;
-            answer.candidates.push(request.bind(receipt)?);
+            let task = task.participant(&report, receipt)?.ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            answer.participants.add(task)?;
         }
-        let mut mechanisms = Vec::new();
         let mut actions = Vec::new();
         for entry in report
             .entries
@@ -85,19 +82,15 @@ impl TemporaryResourceAnswer {
             })
             .take(MAX_RETAINED_TASK_EXPLANATIONS)
         {
-            let word = entry.explanation.message();
-            if !mechanisms.contains(&word) {
-                mechanisms.push(word);
-            }
+            answer.claim(DerivedClaimKind::Observed, entry.explanation.message());
             let word = entry.investigation.message();
             if !actions.contains(&word) {
                 actions.push(word);
             }
         }
-        if mechanisms.is_empty() && report.entries.is_empty() && self.source_state != SourceState::Collected {
-            mechanisms.push(report.summary.message());
+        if report.entries.is_empty() && self.source_state != SourceState::Collected {
+            answer.add_limitation(report.summary.message());
         }
-        answer.mechanism = (!mechanisms.is_empty()).then(|| Message::sequence(mechanisms, "\n\n"));
         answer.action = (!actions.is_empty()).then(|| Message::sequence(actions, "\n\n"));
         answer.add_limits(report.limitations);
         Ok(answer)

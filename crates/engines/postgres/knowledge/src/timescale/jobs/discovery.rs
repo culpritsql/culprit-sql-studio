@@ -7,7 +7,9 @@ use super::evidence::{
 };
 use crate::family::iso_micros;
 use crate::row_helpers::{flag_strict, invalid, opt_text, text};
-use culprit_model::{ErrorCode, NativeIdentity, Result, StateSourceCoverage, plan::digest, time::canonical_time};
+use culprit_model::{
+    ErrorCode, NativeIdentity, Result, SourceFailure, StateSourceCoverage, plan::digest, time::canonical_time,
+};
 use culprit_protocol::NativeRow;
 use serde::Deserialize;
 
@@ -76,12 +78,16 @@ impl Discovery {
         if self.extension.is_none() {
             return StateSourceCoverage::not_applicable(source.into());
         }
-        let code = if self.view(kind).is_some_and(|view| view.state == TimescaleJobViewState::PermissionDenied) {
-            ErrorCode::PermissionDenied
+        StateSourceCoverage::unavailable(source.into(), self.failure(kind), None)
+    }
+
+    /// Why this view gives nothing: the login may not read it, or the extension has no such view with these columns.
+    pub fn failure(&self, kind: TimescaleJobViewKind) -> SourceFailure {
+        if self.view(kind).is_some_and(|view| view.state == TimescaleJobViewState::PermissionDenied) {
+            SourceFailure::missing(&[kind.right()])
         } else {
-            ErrorCode::Unsupported
-        };
-        StateSourceCoverage::unavailable(source.into(), code, None)
+            ErrorCode::Unsupported.into()
+        }
     }
 }
 

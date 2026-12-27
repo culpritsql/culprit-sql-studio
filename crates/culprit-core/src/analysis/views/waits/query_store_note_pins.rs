@@ -1,5 +1,5 @@
 use super::snapshot_with;
-use crate::{WaitStat, source_id};
+use crate::WaitStat;
 use culprit_model::LocalizedText;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 
@@ -25,7 +25,10 @@ fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settin
         snapshot.sources = [("Recorded refusal.", SourceState::Unavailable), ("Later evidence.", SourceState::Empty)]
             .into_iter()
             .map(|(reason, state)| SourceOutcome {
-                source: culprit_model::SourceId::parse(&source_id::QUERY_STORE_SETTINGS.to_ascii_uppercase()).unwrap(),
+                source: culprit_model::SourceId::parse(
+                    &culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id.to_ascii_uppercase(),
+                )
+                .unwrap(),
                 state,
                 reason: Some(LocalizedText::engine(reason)),
             })

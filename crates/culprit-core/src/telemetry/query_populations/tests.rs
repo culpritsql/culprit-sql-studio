@@ -17,6 +17,8 @@ fn history() -> QueryHistoryDescription {
         NativeIdentity::new("same-native-id").qualified("generation", "second"),
     ];
     QueryHistoryDescription {
+        recording: culprit_protocol::IntervalRecording::Throughout,
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         interval: TelemetryInterval {
             native_id: "source-interval".into(),
@@ -104,13 +106,14 @@ fn admissible_individual_values_do_not_authorize_an_undeclared_native_tuple() {
     };
     let mut row = RuntimeMeasurement {
         key: NativeMeasurementKey {
-            native: NativeIdentity { id: "native-row".into(), qualifiers: qualifiers("east", "blue") },
+            native: NativeIdentity { qualifiers: qualifiers("east", "blue"), ..NativeIdentity::new("native-row") },
             references: StatementReferences::default(),
             cohort: None,
         },
         executions: culprit_model::Counter::new(1),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 1.0)],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     };

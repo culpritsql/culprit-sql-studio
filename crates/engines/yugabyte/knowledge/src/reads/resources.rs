@@ -5,11 +5,11 @@ use crate::{
     docdb::{NodeId, clock_sql, resources_sql},
     operational::decode_node_resource_counters,
 };
-use culprit_model::{Coverage, Error, ErrorCode, Result};
+use culprit_model::{Coverage, Error, ErrorCode, LocalizedText, Result, message};
 use culprit_protocol::text_query::NoticeRead;
 #[cfg(test)]
 use culprit_yugabyte_portable::reports::MemoryLimit;
-use culprit_yugabyte_portable::reports::NodeResources;
+use culprit_yugabyte_portable::reports::{NodeResource, NodeResources};
 use std::collections::BTreeMap;
 
 const MAX_NODES: usize = 1000;
@@ -23,10 +23,7 @@ pub(super) async fn collect(
     let data = coverage.read(&DocdbRead::NodeResources.source(), result)?;
     coverage.completed(&DocdbRead::NodeResources.source(), data.nodes.len());
     if data.partial {
-        coverage.partial(
-            &DocdbRead::NodeResources.source(),
-            culprit_model::message!("provider.yugabyte.coverage.resources_partial"),
-        );
+        coverage.partial(&DocdbRead::NodeResources.source(), message!("provider.yugabyte.coverage.resources_partial"));
     }
     Some(data)
 }
@@ -39,7 +36,7 @@ async fn clock(session: &mut impl NoticeRead) -> Result<String> {
         .next()
         .map(|r| r.string("at"))
         .filter(|s| culprit_model::format::epoch_seconds(s).is_some())
-        .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.invalid_resource_time")))
+        .ok_or_else(|| Error::invalid(message!("provider.yugabyte.error.invalid_resource_time")))
 }
 
 pub(crate) struct ResourceReading {
@@ -59,7 +56,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
     let sql = resources_sql(maximum as u32);
     let rows = session.query(&sql, maximum + 1).await.map_err(|error| {
         if error.code == ErrorCode::PermissionDenied {
-            error.with_hint(culprit_model::message!("provider.yugabyte.error.resources_privilege_hint"))
+            error.with_hint(message!("provider.yugabyte.error.resources_privilege_hint"))
         } else {
             error
         }
@@ -110,27 +107,32 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
             None
         }
     };
-    let notes = vec![
-        culprit_model::message!("provider.yugabyte.resources.shared"),
-        culprit_model::message!("provider.yugabyte.resources.cpu"),
-        culprit_model::message!("provider.yugabyte.resources.memory"),
-    ];
-    let source_message = culprit_model::message!("provider.yugabyte.resources.source");
-    let view = NodeResources {
-        source: culprit_model::LocalizedText::new(source_message),
-        observed_from,
-        observed_until,
-        nodes_expected,
-        partial,
-        notes: notes.into_iter().map(culprit_model::LocalizedText::new).collect(),
-        nodes: nodes.into_values().collect(),
-    };
+    let nodes = nodes.into_values().collect();
+    let view = NodeResources { nodes_expected, partial, ..reading(observed_from, observed_until, nodes) };
     let counters = view
         .nodes
         .iter()
         .map(|node| native.remove(&node.node).map(Ok).unwrap_or_else(|| decode_node_resource_counters(None, node)))
         .collect::<Result<Vec<_>>>()?;
     Ok(ResourceReading { view, counters })
+}
+
+/// A reading with what holds for all of them. It knows of no node that is missing.
+pub(crate) fn reading(observed_from: String, observed_until: String, nodes: Vec<NodeResource>) -> NodeResources {
+    let notes = [
+        message!("provider.yugabyte.resources.shared"),
+        message!("provider.yugabyte.resources.cpu"),
+        message!("provider.yugabyte.resources.memory"),
+    ];
+    NodeResources {
+        source: LocalizedText::new(message!("provider.yugabyte.resources.source")),
+        observed_from,
+        observed_until,
+        nodes_expected: None,
+        partial: false,
+        notes: notes.map(LocalizedText::new).into(),
+        nodes,
+    }
 }
 
 #[cfg(test)]

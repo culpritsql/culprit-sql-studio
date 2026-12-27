@@ -118,7 +118,6 @@ async fn wrong_group_pool_partial_keys_and_malformed_values_fail_without_fallbac
         (alias("group_id"), Val::Int(8)),
         (alias("pool_id"), Val::Int(3)),
         (alias("group_id"), Val::Null),
-        (alias("tempdb_data_space_kb"), Val::Int(-1)),
         (alias("peak_tempdb_data_space_kb"), Val::Float(1.5)),
         (alias("statistics_start_time"), Val::Text("2020-01-01T05:59:00Z".into())),
         (limit_alias("pool_id"), Val::Int(3)),
@@ -141,4 +140,15 @@ async fn masked_group_ids_do_not_attach_shared_tempdb_context_or_drop_native_mem
     let rows = result.unwrap().into_observations().unwrap();
     assert!(rows[0].workload_group_tempdb.is_none());
     assert_eq!(rows[0].granted_kibibytes, Some(Counter::new(65_536)));
+}
+
+#[tokio::test]
+async fn an_impossible_amount_of_a_group_costs_only_itself() {
+    let column = alias("tempdb_data_space_kb");
+    let mut reader = reader(17, columns(true), vec![replace(&row(), &[(column.as_str(), Val::Int(-1))])]);
+    let read = reader.observe_memory().await.unwrap().finish().unwrap();
+    let group = read.observations[0].workload_group_tempdb.as_ref().unwrap();
+    assert_eq!(group.current_kibibytes, None);
+    assert!(group.peak_kibibytes.is_some());
+    assert_eq!(read.unread_counts, [crate::row::lacks(&column, 1)]);
 }

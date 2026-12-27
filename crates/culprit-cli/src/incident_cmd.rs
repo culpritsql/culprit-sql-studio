@@ -28,8 +28,8 @@ pub(crate) async fn run(args: IncidentArgs, out: &Out, roster: std::sync::Arc<cu
     }
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     // Only independently named warehouse/recovery profiles are resolved. No provider/factory/source login exists.
-    let service =
-        culprit_workspace::evidence::builtin_runtime(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
+    let service = culprit_workspace::evidence::builtin_runtime(roster.clone())
+        .evidence(&EvidenceConfig::from_file(&args.config)?)?;
     let cancellation = CancellationToken::new();
     let result = crate::collection_shutdown::run(
         &cancellation,
@@ -37,7 +37,7 @@ pub(crate) async fn run(args: IncidentArgs, out: &Out, roster: std::sync::Arc<cu
     )
     .await?;
     let bytes = if out.format() == Format::Json {
-        bounded_output::json(&result, args.max_output_bytes)?
+        bounded_output::warehouse_json(&result, args.max_output_bytes, &roster)?
     } else {
         let text = native::incidents(&result);
         if text.len() > args.max_output_bytes {

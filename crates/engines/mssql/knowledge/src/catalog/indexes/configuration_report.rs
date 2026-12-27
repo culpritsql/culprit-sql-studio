@@ -2,10 +2,14 @@
 use culprit_model::{
     Error, ErrorCode, Result, SourceOutcome, SourceState, format, i18n, key, locate_error, message, t,
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, captured_snapshot::CapturedSnapshotRead};
 
 use super::MssqlIndexConfiguration;
-use crate::catalog::MssqlCatalogAvailability;
+use crate::{
+    catalog::{MssqlCatalogAvailability, interpretation::CatalogOriginal},
+    facts::snapshot::OwnSource,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.index_configuration.title"));
@@ -17,12 +21,12 @@ pub use culprit_mssql_portable::reports::catalog::{
     IndexConfigurationEntry, IndexConfigurationField, PartitionConfigurationEntry,
 };
 
-pub type IndexConfigurationReport<D> = culprit_mssql_portable::reports::catalog::IndexConfigurationReport<
-    culprit_protocol::DatasetFields<D>,
+pub type IndexConfigurationReport = culprit_mssql_portable::reports::catalog::IndexConfigurationReport<
+    culprit_protocol::DatasetFields<MssqlDataset>,
     culprit_protocol::NativeReadContext,
 >;
 
-pub fn unavailable<D>(reason: &i18n::Message) -> IndexConfigurationReport<D> {
+pub fn unavailable(reason: &i18n::Message) -> IndexConfigurationReport {
     IndexConfigurationReport {
         dataset: None,
         context: None,
@@ -41,12 +45,12 @@ pub fn unavailable<D>(reason: &i18n::Message) -> IndexConfigurationReport<D> {
     }
 }
 
-pub(in crate::catalog) fn render<D>(
-    dataset: culprit_protocol::DatasetFields<D>,
+pub(in crate::catalog) fn render(
+    dataset: culprit_protocol::DatasetFields<MssqlDataset>,
     configurations: &[(&MssqlIndexConfiguration, Option<&str>)],
     source: Option<&SourceOutcome>,
     read_complete: Option<bool>,
-) -> Result<IndexConfigurationReport<D>> {
+) -> Result<IndexConfigurationReport> {
     let mut entries = Vec::new();
     for (configuration, reference) in configurations.iter().take(MAX_ENTRIES) {
         entries.push(entry(configuration, *reference)?);
@@ -245,6 +249,12 @@ pub(in crate::catalog) fn apply_missing_configurations(
         source.reason = Some(message!("view.index_configuration.not_retained").into());
     }
     source
+}
+
+pub fn explain_capture<Source: OwnSource>(
+    read: &CapturedSnapshotRead<Source, Source::Row>,
+) -> Result<IndexConfigurationReport> {
+    CatalogOriginal::from_capture(read, CAPTURE)?.configurations()
 }
 
 pub const CAPTURE: crate::catalog::interpretation::CatalogSource<'static> =

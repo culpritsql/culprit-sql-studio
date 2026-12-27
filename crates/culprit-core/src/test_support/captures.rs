@@ -1,5 +1,11 @@
 //! Minimal recorded inputs for Core tests that need private interpretation or admission.
-use crate::telemetry::{CollectionDescription, TelemetryRecord};
+use crate::telemetry::{
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+};
+
+#[allow(dead_code, reason = "The tests of the collector and of Workspace also use a second node")]
+#[path = "../../../../tests/support/capture_fixtures/yugabyte_nodes.rs"]
+pub(crate) mod yugabyte_nodes;
 
 type Original = (CollectionDescription, Vec<TelemetryRecord>);
 
@@ -11,7 +17,7 @@ pub(crate) fn empty_inventory_after(
     next.capture.observation_id.push_str("-empty-inventory");
     let revision = next.capture.revision.as_mut().expect("a qualified original");
     revision.sequence = revision.sequence.parse::<u64>().unwrap().checked_add(1).unwrap().to_string();
-    next.manifest_sha256 = culprit_model::plan::digest(next.capture.observation_id.as_bytes());
+    next.manifest_sha256 = culprit_model::plan::digest(next.capture.observation_id.as_bytes()).into();
     next
 }
 
@@ -39,6 +45,9 @@ sample!(instance_resources, Original);
 sample!(settings, Original);
 sample!(backup_history, Original);
 sample!(table_storage, Original);
+sample!(storage, Original);
+sample!(memory_clerks, Original);
+sample!(session_memory, Original);
 sample!(statement_work, Original);
 sample!(activity, Original);
 sample!(check_constraints, Original);

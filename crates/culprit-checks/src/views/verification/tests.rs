@@ -1,13 +1,15 @@
 //! What a second scan can say about a finding: fixed, still there, or not known.
 use super::*;
 use crate::refine::test_support::{finding, subject};
+use culprit_check_kit::own_history::PlanRecovery;
 use culprit_model::{
     Capability, CheckId, LocalizedText,
     check_evidence::{CheckAssessment, CheckStatus},
-    finding::{Category, CheckInfo, FindingFacts, LockedCheck, QueryRef},
+    finding::{Category, CheckInfo, FindingFacts, FindingStatement, LockedCheck, QueryRef},
     refinement::{RefinementDecision, RefinementOutcome},
     reports::digest::PlanBaseline,
     time::ComparisonReason,
+    workload::family::{FamilyBasis, StatementFamily, StatementId},
 };
 
 fn about_table(key: &str) -> Finding {
@@ -31,7 +33,7 @@ fn scan(findings: &[Finding], history: bool) -> Scan<'_, FindingFacts> {
         findings: findings.iter().collect(),
         history: history.then_some(History::Window { hours: 24.0 }),
         no_workload: None,
-        coverage: Coverage { locked: &[], assessments: &[], refinement: &[], capability_label: |_| String::new() },
+        coverage: Coverage { locked: &[], assessments: &[], refinement: &[], profile: None },
     }
 }
 
@@ -177,6 +179,43 @@ fn a_new_finding_is_one_the_earlier_scan_would_have_shown() {
 
 /// A report lists the worst cases of a check. One that lost its place to a worse case isn't fixed. One that climbs onto
 /// the list isn't new, but the reader hasn't seen it yet.
+/// In the first scan the statement stands out by its share of all time, and in the second one also by its waits for locks.
+/// One finding speaks for both then. It isn't new, and the first one isn't fixed.
+#[test]
+fn a_statement_stays_one_finding_when_a_second_check_finds_it_later() {
+    let found = |check: &str, id: &str, hash: &str| {
+        let mut found = finding(check, id, Category::Queries, subject(SubjectKind::Query, id));
+        found.actionability = Actionability::NeedsAttention;
+        let statement = StatementFamily {
+            id: StatementId::HashOnly { hash: hash.into(), schema: None },
+            basis: FamilyBasis::QueryHashOnly,
+            text_digest: None,
+            differs_in: Default::default(),
+            also_in_callers: false,
+            members: vec![],
+            omitted: None,
+        };
+        found.facts.recorded_statement = Some(Box::new(FindingStatement {
+            statement,
+            shares: vec![],
+            over_day: vec![],
+            call_pattern: None,
+            omitted_plans: 0,
+        }));
+        found
+    };
+    let (share, heavy) = (found("work-share", "8", "0A"), found("heavy-query", "9", "0A"));
+    for (before, after) in [(&share, &heavy), (&heavy, &share)] {
+        let both = pair(std::slice::from_ref(before), std::slice::from_ref(after));
+        assert_eq!(both.first().0, VerifyStatus::StillPresent);
+        assert_eq!(both.new_ones(), Vec::<String>::new());
+        let asked = both.verify(&[after.id.as_str()], None);
+        assert_eq!(asked.findings[0].status, VerifyStatus::StillPresent, "it has another name in the first one");
+    }
+    let other = pair(&[share], &[found("heavy-query", "9", "0B")]);
+    assert_eq!((other.first().0, other.new_ones().len()), (VerifyStatus::Fixed, 1));
+}
+
 #[test]
 fn a_finding_that_a_full_list_left_out_is_still_there() {
     let known = about_table("orders");
@@ -189,6 +228,7 @@ fn a_finding_that_a_full_list_left_out_is_still_there() {
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: vec![known.id.clone()],
+            limits: Vec::new(),
         }]
     };
     let dropped = Pair { unlisted: [Vec::new(), left_out()], ..pair(std::slice::from_ref(&known), &[]) };
@@ -227,6 +267,7 @@ fn assessed(check: &str, status: CheckStatus, reason: Option<&str>, queries: &[&
         reason_about: Vec::new(),
         assessed_queries: queries.iter().map(|query| (*query).to_owned()).collect(),
         unlisted: Vec::new(),
+        limits: Vec::new(),
     }
 }
 
@@ -252,7 +293,7 @@ fn problem(
     queries: &[&str],
     baseline: bool,
 ) -> Option<String> {
-    let coverage = Coverage { locked: locks, assessments, refinement, capability_label: |_| "plans".into() };
+    let coverage = Coverage { locked: locks, assessments, refinement, profile: None };
     let retained = PlanBaseline { query: "q1".into(), mean_ms: 1.0, observed_until: "2026-10-01T00:00:00Z".into() };
     coverage.finding_absence_problem("the-finding", CHECK, queries, baseline.then_some(&retained), |_| {
         PlanRecovery::Confirmed
@@ -264,7 +305,7 @@ fn a_check_that_couldnt_run_proves_nothing() {
     let clean = [assessed(CHECK, CheckStatus::Assessed, None, &[])];
     assert_eq!(problem(&[], &clean, &[], &["q1"], false), None);
     assert_eq!(problem(&[locked("another")], &clean, &[], &["q1"], false), None);
-    assert_eq!(problem(&[locked(CHECK)], &clean, &[], &["q1"], false).as_deref(), Some("Needs plans."));
+    assert_eq!(problem(&[locked(CHECK)], &clean, &[], &["q1"], false).as_deref(), Some("Needs Query plans."));
     let another = [assessed("another", CheckStatus::Assessed, None, &[])];
     assert!(problem(&[], &another, &[], &["q1"], false).unwrap().contains("was not run"));
 }

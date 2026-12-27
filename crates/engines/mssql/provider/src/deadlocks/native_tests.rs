@@ -6,12 +6,12 @@ use crate::{
 };
 use culprit_model::plan::digest;
 use culprit_protocol::{CollectionBudget, CollectionStop, DeadlockEvent, SourceShutdown};
-use system_health::tests::owned_fixture;
+use system_health::tests::owned_fixture::{self, EventFile};
 
 #[tokio::test]
 #[ignore = "requires nonce-owned disposable SQL Server and private native receipts; unrelated-history cost remains unqualified"]
 async fn retained_event_reads_are_measured_with_large_unrelated_event_history() {
-    owned_fixture::run("unrelated-retained-history", true, |fixture| Box::pin(async move {
+    owned_fixture::run("unrelated-retained-history", EventFile::Absolute, |fixture| Box::pin(async move {
         let session=fixture.additional_session("unrelated_events")?;
         let path=format!("{}_unrelated",fixture.file_stem);
         let mut admin=fixture.admin().await?;
@@ -51,7 +51,7 @@ async fn retained_event_reads_are_measured_with_large_unrelated_event_history() 
 #[tokio::test]
 #[ignore = "requires nonce-owned disposable SQL Server and private native receipts; shared history has no database membership proof"]
 async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser() {
-    owned_fixture::run("native-deadlock-parser-parity", true, |fixture| {
+    owned_fixture::run("native-deadlock-parser-parity", EventFile::Absolute, |fixture| {
         Box::pin(async move {
             let until = fixture.native_time().await?;
             let mut reader = ReadSession::new(fixture.admitted.pool.clone(), CollectionBudget::default());
@@ -98,14 +98,14 @@ async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser(
             assert_eq!(shutdown, SourceShutdown::Quiescent);
             let (events, repeat, interactive) = observed?;
             assert_eq!(
-                events.iter().map(|event| &event.position).collect::<Vec<_>>(),
-                repeat.iter().map(|event| &event.position).collect::<Vec<_>>()
+                events.iter().map(|event| &event.proof).collect::<Vec<_>>(),
+                repeat.iter().map(|event| &event.proof).collect::<Vec<_>>()
             );
             let event = events.iter().find(|event| !event.graphs.is_empty()).ok_or_else(invalid_data)?;
             let graph = &event.graphs[0];
             assert_eq!(graph.processes.iter().filter(|process| process.victim).count(), 1);
             let mut exported = DeadlockEvent {
-                position: event.position.clone(),
+                position: graph.id.clone(),
                 file_id: event.file_id.clone(),
                 file_offset: event.offset.clone(),
                 graph_ordinal: 0,

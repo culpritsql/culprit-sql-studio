@@ -1,8 +1,9 @@
 use super::*;
+use crate::facts::snapshot::{FactIn, OwnSource};
 use culprit_model::{
     MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceKind, SourceState,
 };
-use culprit_protocol::{NativeReadContext, SourcePartition};
+use culprit_protocol::{NativeReadContext, SourcePartition, own_rows::HostRow, saved_report::OwnRead};
 use std::collections::BTreeSet;
 
 pub use crate::publication_references::DATABASE_PERFORMANCE_COUNTER_PROFILE;
@@ -148,4 +149,19 @@ pub(super) fn validate_database_performance_sample(
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
+}
+
+/// The counters read that a capture recorded, with the database that it asked.
+pub fn recorded_read<Source: OwnSource>(source: &Source) -> Result<DatabaseCounterRead<'_>> {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    let (Some(scope), Some(snapshot)) = (scope, source.operational_header()) else {
+        return Err(culprit_model::locate_error!(invalid()));
+    };
+    scope.database_counter_read(snapshot, source)
+}
+
+/// The same for a capture that the host lends.
+pub(super) fn lent_read<'a, Row: HostRow>(read: &OwnRead<'a, FactIn<Row>>) -> Result<DatabaseCounterRead<'a>> {
+    let scope = read.scope.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    scope.bound_database_counters(&read.header(), read.context.clone(), read.declared)
 }

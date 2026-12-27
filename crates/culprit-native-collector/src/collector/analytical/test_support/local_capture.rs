@@ -9,6 +9,7 @@ use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::fixture::{cases::*, recorded::*};
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, plan::digest, time::SourceContinuity};
+use culprit_protocol::source_observation::ScopeProof;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionStatus, CollectionSubject,
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxLimits, QueryHistoryPopulationBinding,
@@ -62,6 +63,8 @@ pub fn local_snapshot_evidence_cases() -> Vec<LocalSnapshotCase> {
         case("table_memory", table_memory_evidence(TableMemoryCase::Exact)),
         case("full_text_populations", full_text_population_evidence(FullTextPopulationCase::Processing)),
         case("instance_resources", instance_resource_scheduler_evidence(SchedulerCase::Exact)),
+        // Only this case of them is recorded.
+        case("numa_nodes", numa_node_evidence(NumaNodeCase::PartialMemory)),
         case("database_properties", database_properties_evidence(DatabasePropertiesCase::Exact)),
         case("table_full_text", table_full_text_evidence(TableFullTextCase::Enabled)),
         case("table_temporal", table_temporal_evidence(TableTemporalCase::SystemVersioned)),
@@ -90,6 +93,7 @@ pub fn local_snapshot_evidence_cases() -> Vec<LocalSnapshotCase> {
         case("replication", replication_evidence(ReplicationCase::MssqlHyperscale)),
         case("group_replication", group_replication_evidence(GroupReplicationCase::Queued)),
         case("galera", galera_evidence(GaleraCase::Queued)),
+        case("node_resources", one_node_original()),
     ]
 }
 /// These modes exercise real local manifest settlement, never native database behavior or cost.
@@ -244,7 +248,7 @@ impl LocalCaptureFixture {
     pub fn original_reference(&self) -> DiagnosticCaptureRef {
         DiagnosticCaptureRef {
             capture: self.manifest.capture.clone(),
-            manifest_sha256: digest(&std::fs::read(self.capture_directory.join("manifest.json")).unwrap()),
+            manifest_sha256: digest(&std::fs::read(self.capture_directory.join("manifest.json")).unwrap()).into(),
             source_scope_id: self.manifest.description.as_ref().unwrap().captured_range().unwrap().scope_id,
         }
     }
@@ -280,18 +284,27 @@ impl LocalCaptureFixture {
     }
 }
 
+fn metadata_lock_focus(request: &ActivityRequestFocus, question: SourceReadQuestion) -> SourceReadFocus {
+    // The collector knows nothing of an engine's own proofs, so it reads this one in its saved form.
+    let proof = serde_json::json!({ "kind": "observed-metadata-lock-wait", "request": request });
+    let focus = SourceReadFocus {
+        basis: Box::new(request.parent.clone()),
+        target: request.target.clone(),
+        question,
+        prerequisite: serde_json::from_value(serde_json::json!({ "kind": "mysql", "proof": proof })).unwrap(),
+    };
+    assert!(focus.is_valid());
+    focus
+}
+
 /// Reproduce the original typed selection for a capture fixture, including scoped snapshots.
 pub fn fixture_collection_selection(source: &CollectionDescription) -> CollectionSelection {
-    if let Some((_, header, result)) = source.metadata_lock_context() {
+    if let Some((_, header, _)) = source.asked_sessions() {
+        let asked = source.activity_blocking_result().expect("a request that waits for a table");
+        let question = source.observation.source_read_question().expect("a captured metadata-lock question");
         return CollectionSelection::SourceRead {
-            focus: Box::new(SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap()),
-            execution: Box::new(
-                SourceReadExecutionScope::from_context(
-                    source.observation.source_read_question().expect("a captured metadata-lock question"),
-                    &header.execution,
-                )
-                .unwrap(),
-            ),
+            focus: Box::new(metadata_lock_focus(&asked.focus, question)),
+            execution: Box::new(SourceReadExecutionScope::from_context(question, &header.execution).unwrap()),
         };
     }
     if let Some((_, result)) = source.observation.focused_blocking_result() {
@@ -309,7 +322,7 @@ pub fn fixture_collection_selection(source: &CollectionDescription) -> Collectio
             result.focus.clone().expect("focused native maintenance fixture"),
         );
     }
-    if let Some((_, _, result)) = source.observation.current_request_work_result() {
+    if let Some((_, result)) = source.observation.current_request_work_result() {
         return CollectionSelection::focused_request_snapshot(
             SnapshotDataset::CurrentRequestWork,
             result.focus.clone().expect("focused native current-work fixture"),
@@ -451,18 +464,17 @@ async fn retain_focused_parent_on(
     source: &mut CollectionDescription,
     route: crate::collector::outbox::CaptureRoute<'_>,
 ) {
+    let mut asked = None;
     let focus = match &mut source.observation {
         SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
             &mut result.focus
         }
         SourceObservation::Activity {
-            header: Some(ActivityCaptureHeader::SourceRead(_)),
-            scope:
-                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MetadataLockContextScope(
-                    result,
-                ))),
-            ..
-        } => &mut result.request.focus,
+            header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), ..
+        } => match scope.scope_activity_focus() {
+            Some(focus) => asked.insert(focus.clone()),
+            None => return,
+        },
         SourceObservation::Snapshot {
             header: None,
             scope:
@@ -472,7 +484,7 @@ async fn retain_focused_parent_on(
             ..
         } => &mut result.focus,
         SourceObservation::Snapshot {
-            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
+            header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
             scope: None,
             ..
         } => result.focus.as_mut().expect("focused fixture retains its original actor"),
@@ -492,6 +504,7 @@ async fn retain_focused_parent_on(
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed(focus.source.clone(), 1, false),
         }),
@@ -523,16 +536,39 @@ async fn retain_focused_parent_on(
     focus.original = *original;
     focus.statement_identity = focus.original.statement_identity.clone();
     assert!(focus.matches_parent(parent_source, &focus.original, &focus.parent));
+    let question = source.observation.source_read_question();
     if let SourceObservation::Activity {
         header: Some(ActivityCaptureHeader::SourceRead(header)),
-        scope:
-            Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MetadataLockContextScope(result))),
+        scope: Some(scope),
         ..
     } = &mut source.observation
     {
+        let focus = asked.expect("a read about one request");
+        ask_again(scope, &focus);
         header.focus_key =
-            SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap().key().unwrap();
+            metadata_lock_focus(&focus, question.expect("a captured metadata-lock question")).key().unwrap();
     }
+}
+
+/// Let the engine's own record of a read be about this request. Only the engine knows where it keeps the request, so it is
+/// replaced in the saved form.
+fn ask_again(scope: &mut culprit_core::facts::EngineFact, focus: &ActivityRequestFocus) {
+    fn replace(value: &mut serde_json::Value, old: &serde_json::Value, new: &serde_json::Value) {
+        if value == old {
+            *value = new.clone();
+            return;
+        }
+        match value {
+            serde_json::Value::Object(fields) => fields.values_mut().for_each(|field| replace(field, old, new)),
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|item| replace(item, old, new)),
+            _ => {}
+        }
+    }
+    let old = serde_json::to_value(scope.scope_activity_focus()).unwrap();
+    let mut saved = serde_json::to_value(&*scope).unwrap();
+    replace(&mut saved, &old, &serde_json::to_value(focus).unwrap());
+    *scope = serde_json::from_value(saved).unwrap();
+    assert_eq!(scope.scope_activity_focus(), Some(focus));
 }
 
 fn outbox_path(directory: &std::path::Path) -> &std::path::Path {
@@ -610,6 +646,9 @@ impl CaptureSource<BuiltinCaptureFiles> for OriginalSource {
             }
             _ => SourceCompletion::Verified,
         })
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
     }
     async fn close(&mut self) -> SourceShutdown {
         self.closed.store(true, Ordering::SeqCst);

@@ -19,7 +19,7 @@ pub(crate) fn pin_diagnostic_history_for_commit(
         validated.manifest.description.as_ref().ok_or_else(|| locate_error!(OutboxProblem::Integrity.error()))?;
     let parent = DiagnosticCaptureRef {
         capture: capture.identity.clone(),
-        manifest_sha256: validated.manifest_sha.clone(),
+        manifest_sha256: validated.manifest_sha.clone().into(),
         source_scope_id: source.captured_range()?.scope_id,
     };
     let finished_at =

@@ -136,13 +136,16 @@ fn parameters(
     let number = |value: &str| value.parse::<i64>().map(SqlParameter::Integer).map_err(|_| invalid_data());
     let qualifier =
         |name: &str| statement.qualifiers.get(name).ok_or_else(invalid_data).and_then(|value| number(value));
+    let named = |handle: &NativeIdentity| {
+        handle.for_the_server().map(|handle| SqlParameter::Text(handle.into())).ok_or_else(invalid_data)
+    };
     Ok(vec![
         number(&key.session.id)?,
         number(&request.id)?,
         SqlParameter::Text(key.session.generation.clone()),
         SqlParameter::Text(request.generation.clone()),
-        SqlParameter::Text(statement.id.clone()),
-        SqlParameter::Text(plan.id.clone()),
+        named(statement)?,
+        named(plan)?,
         qualifier("statement_start_offset")?,
         qualifier("statement_end_offset")?,
         qualifier("database_id")?,
@@ -236,7 +239,9 @@ pub fn present(session: &str, reading: Reading) -> Result<MssqlProgress> {
         }
     }
     progress.command_completion = CommandCompletion::from_row(row);
-    if progress.nodes.is_empty() {
+    if boolean(row, "being_changed")? {
+        progress.note = Some(message!("provider.mssql.progress.being_changed").into());
+    } else if progress.nodes.is_empty() {
         progress.note = Some(if progress.plan.is_none() || !profiles.is_empty() {
             message!("provider.mssql.progress.unverified_request").into()
         } else {

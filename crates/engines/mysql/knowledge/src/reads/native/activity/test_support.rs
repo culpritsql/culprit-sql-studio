@@ -23,8 +23,7 @@ pub fn metadata() -> Metadata {
             performance_schema: true,
             read_only: false,
         },
-        database_wide: true,
-        process_wide: true,
+        grants: crate::grants::test_support::login("SELECT, PROCESS"),
         started_second: Some(1),
         member: None,
     }
@@ -39,8 +38,28 @@ pub fn consumers(enabled: bool) -> Vec<Rec> {
         })
         .into()
 }
+/// The answer about the text of one session. `event` counts the statements of its thread.
+pub fn text(id: u64, event: u64, sql: &str) -> Rec {
+    Rec::from_values(vec![
+        ("thread_id", Value::from(id + 100)),
+        ("event_id", Value::from(event)),
+        ("timer_start", Value::from(4u64)),
+        ("info", Value::Null),
+        ("sql_text", Value::from(sql)),
+        ("sql_text_bytes", Value::from(sql.len() as u64)),
+    ])
+}
 pub fn row(id: u64, command: &str, current: bool) -> Rec {
     row_with(id, command, current, &[])
+}
+/// InnoDB lists an open transaction of the session, which waits for a row if `row_wait_ms` is there.
+pub fn in_transaction(row: Rec, transaction: u64, age_ms: u64, row_wait_ms: Option<u64>) -> Rec {
+    row.with_fields(&[
+        ("transaction_id", Value::from(transaction)),
+        ("transaction_state", Value::from(if row_wait_ms.is_some() { "LOCK WAIT" } else { "RUNNING" })),
+        ("transaction_ms", Value::from(age_ms)),
+        ("row_wait_ms", row_wait_ms.map_or(Value::Null, Value::from)),
+    ])
 }
 pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]) -> Rec {
     let mut values = vec![
@@ -61,10 +80,52 @@ pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]
         ("end_event_id", if current { Value::Null } else { Value::from(3u64) }),
         ("request_db", Value::from("shop")),
         ("query_hash", Value::from("native-digest")),
+        ("statement_event", if current { Value::from("statement/sql/select") } else { Value::Null }),
         ("observed_at", Value::from("2020-01-01T06:00:00.100000Z")),
+        ("transaction_id", Value::Null),
+        ("transaction_state", Value::Null),
+        ("transaction_ms", Value::Null),
+        ("row_wait_ms", Value::Null),
+        ("info", Value::Null),
+        ("sql_text", Value::Null),
+        ("sql_text_bytes", Value::Null),
     ];
     for (name, value) in changes {
         values.iter_mut().find(|(column, _)| column == name).expect("known native activity field").1 = value.clone();
     }
     Rec::from_values(values)
+}
+
+/// A value of the application that only the server's status text has.
+#[cfg(test)]
+pub const MARKED: &str = "MARKED VALUE";
+
+/// The text around these transactions, as MariaDB prints it, or MySQL.
+#[cfg(test)]
+pub fn status(product: &str, transactions: &[String]) -> Vec<Rec> {
+    let list = transactions.concat().replace("MariaDB thread", &format!("{product} thread"));
+    let text = format!("LIST OF TRANSACTIONS FOR EACH SESSION:\n{list}--------\nEND OF INNODB MONITOR OUTPUT\n");
+    vec![Rec::from_values(vec![("status", text.as_str().into())])]
+}
+
+#[cfg(test)]
+pub fn waits_in_the_text(session: u64, row: u64) -> String {
+    let id = 400 + session;
+    format!(
+        "---TRANSACTION {id}, ACTIVE 7 sec starting index read\nLOCK WAIT 2 lock struct(s), heap size 1128, 1 row lock(s)\n\
+         MariaDB thread id {session}, OS thread handle 1, query id 28 client app Updating\nUPDATE items SET n='{MARKED}'\n\
+         ------- TRX HAS BEEN WAITING 7000000 us FOR THIS LOCK TO BE GRANTED:\n\
+         RECORD LOCKS space id 5 page no 3 n bits 72 index PRIMARY of table `shop`.`items` trx id {id} lock_mode X waiting\n\
+         Record lock, heap no {row} PHYSICAL RECORD: n_fields 5; compact format; info bits 0\n 1: len 5; hex 00; asc {MARKED};;\n\
+         ------------------\n"
+    )
+}
+
+#[cfg(test)]
+pub fn has_rows_in_the_text(session: u64) -> String {
+    format!(
+        "---TRANSACTION {}, ACTIVE 90 sec\n2 lock struct(s), heap size 1128, 1 row lock(s), undo log entries 3\n\
+         MariaDB thread id {session}, OS thread handle 1, query id 26 client app\n",
+        400 + session
+    )
 }

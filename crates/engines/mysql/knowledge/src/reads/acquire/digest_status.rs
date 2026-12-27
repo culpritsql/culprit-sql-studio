@@ -39,13 +39,13 @@ impl ServerDigestStatus {
             _ => status.partial = true,
         }
 
-        if let Ok(rows) = conn.read(STATEMENT_STATUS_CONSUMERS_SQL, vec![], 6).await
-            && let Ok(consumers) = decode_statement_consumers(&rows)
-        {
-            status.cpu_enabled = consumers.cpu_enabled && consumers.digest_enabled;
-            status.consumers = decode_consumer_status_settings(&rows);
-        } else {
-            status.partial = true;
+        let consumers = conn.read(STATEMENT_STATUS_CONSUMERS_SQL, vec![], 6).await;
+        match consumers.and_then(|rows| Ok((decode_statement_consumers(&rows)?, rows))) {
+            Ok((consumers, rows)) => {
+                status.cpu_enabled = consumers.cpu_enabled && consumers.digest_enabled;
+                status.consumers = decode_consumer_status_settings(&rows);
+            }
+            Err(_) => status.partial = true,
         }
         status
     }
@@ -95,6 +95,21 @@ mod tests {
         assert_eq!(Setting::named(&settings, DIGEST_LOST).unwrap().value, "0");
         assert_eq!(reader.queries.iter().filter(|(sql, _, _)| sql == UNTRACKED_STATEMENTS_SQL).count(), 1);
         assert_eq!(reader.replies.len(), 1);
+    }
+
+    /// The server counts the CPU time of a statement only while it counts the statement itself.
+    #[test]
+    fn cpu_time_needs_the_consumer_of_the_statements_too() {
+        let digests = ["global_instrumentation", "thread_instrumentation", "statements_digest"];
+        let cpu_enabled = |cpu: bool, digests: &[&str]| {
+            let names = digests.iter().copied().chain(cpu.then_some("events_statements_cpu"));
+            let rows = names.map(|name| Rec::from_values(vec![("name", name.into()), ("enabled", "YES".into())]));
+            let mut reader = Read::with(vec![Ok(Vec::new()), Ok(Vec::new()), Ok(rows.collect())]);
+            complete(ServerDigestStatus::read(&mut reader)).cpu_enabled
+        };
+        assert!(cpu_enabled(true, &digests));
+        assert!(!cpu_enabled(true, &digests[..2]));
+        assert!(!cpu_enabled(false, &digests));
     }
 
     #[test]

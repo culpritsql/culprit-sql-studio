@@ -5,9 +5,7 @@ use crate::{
     secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag},
 };
 use culprit_model::Counter;
-use culprit_protocol::{
-    MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, activity::NativeBlockingOwnerContext,
-};
+use culprit_protocol::{MAX_NATIVE_RELATION_LOCK_MODES, activity::NativeBlockingOwnerContext};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -23,17 +21,18 @@ struct Owner {
     wait_event: Option<String>,
 }
 
-/// True means a retained lock/mode/edge prefix cannot qualify a queue mechanism.
-pub(super) async fn read<R: QueryRead>(
+/// True means that a session waits for more others than one answer holds.
+pub async fn read<R: QueryRead>(
     reader: &mut R,
     frame: &mut ActivityFrame,
-    by_pid: &BTreeMap<u32, usize>,
+    version: u32,
     visited: &BTreeSet<usize>,
 ) -> Result<bool> {
-    if visited.is_empty() {
+    if visited.is_empty() || version < MIN_LOCK_VERSION {
         return Ok(false);
     }
-    let (query, params) = focused_locks_query(frame, by_pid, visited)?;
+    let by_pid = by_pid(frame)?;
+    let (query, params) = focused_locks_query(frame, &by_pid, visited)?;
     let rows = reader
         .query_array_rows(&query, culprit_protocol::text_query::ArrayParameter::Text(params), visited.len())
         .await?;
@@ -52,9 +51,8 @@ pub(super) async fn read<R: QueryRead>(
         }
         let actor_rows = text(&row, "actor_rows")?.parse::<u32>().map_err(|_| invalid())?;
         let snapshot_rows = text(&row, "snapshot_rows")?.parse::<u32>().map_err(|_| invalid())?;
-        let snapshot_complete = snapshot_rows <= MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
         let blockers_complete = boolean(&row, "blockers_complete")?;
-        limited |= !snapshot_complete || !blockers_complete || actor_rows > MAX_BLOCKING_PARTICIPANTS;
+        limited |= !blockers_complete;
         let resource = if row.text("locktype").as_deref() == Some("relation") {
             Some(PostgresRelationLockTag {
                 database_oid: text(&row, "database_oid")?,
@@ -129,8 +127,6 @@ pub(super) async fn read<R: QueryRead>(
             resource,
             requested_mode,
             snapshot_rows,
-            snapshot_limit: MAX_FOCUSED_LOCK_SNAPSHOT_ROWS,
-            snapshot_complete,
             blockers_complete,
             blockers,
         };

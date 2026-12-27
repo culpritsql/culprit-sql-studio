@@ -185,7 +185,7 @@ mod tests {
     }
 
     impl ActivityLock for Recorded {
-        fn is_valid_for_lock(&self, _: &ActivityKey, _: &LockWait<Self>) -> bool {
+        fn is_valid_for_lock<Native>(&self, _: &ActivityKey, _: &LockWait<Native>) -> bool {
             true
         }
     }

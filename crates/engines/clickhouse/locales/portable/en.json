@@ -12,5 +12,6 @@
   "core.engines.clickhouse.waits": "ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.",
   "provider.clickhouse.batch": "Combine small inserts into batches and check the number of new parts per partition.",
   "provider.clickhouse.history": "ClickHouse query log",
-  "provider.clickhouse.plan": "ClickHouse returned an invalid EXPLAIN PLAN tree."
+  "provider.clickhouse.plan": "ClickHouse returned an invalid EXPLAIN PLAN tree.",
+  "view.dashboard.storage.file.local_disks": "local disks"
 }

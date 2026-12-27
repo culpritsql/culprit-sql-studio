@@ -2,10 +2,10 @@ use culprit_protocol::source_observation::ReadScope;
 use std::collections::BTreeSet;
 
 use super::{
-    EngineFact, IndexUsageScope, MssqlFact, MysqlFact, ObservationBody, OperationalCounter, PostgresFact,
-    SequenceCapacity, SpaceUsage,
+    EngineFact, IndexUsageScope, MssqlFact, ObservationBody, OperationalCounter, SequenceCapacity, SpaceUsage,
 };
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
@@ -14,11 +14,17 @@ use crate::telemetry::RecordedOperationalRead;
 use culprit_model::resources::OperationalCounterKind;
 use culprit_model::workload::LoggedFailure;
 use culprit_model::{FileKind, MeasurementScope, resources::FileScope};
+use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_mysql_knowledge::galera::ClusterHealth;
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 mod answers;
+mod clickhouse;
+#[cfg(feature = "test-support")]
+mod mysql;
+mod own_scan;
+mod postgres;
 
 #[test]
 fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
@@ -100,6 +106,7 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
                 primary_component: Some(true),
                 local_state: Some("Synced".into()),
                 flow_control_paused: Some(0.0),
+                ..Default::default()
             }))),
         ),
         Observation::database(
@@ -157,28 +164,28 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
 
 #[test]
 fn replacing_a_snapshot_entry_collapses_duplicates_without_touching_other_observations() {
-    use super::sqlite::{file_health, set_file_health};
+    use culprit_protocol::own_scan::{Place, ScanFacts};
 
+    let place = || Place::Own(&|fact: &SqliteFact| fact.file_health().is_some());
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    set_file_health(&mut snapshot, None).unwrap();
+    snapshot.fill(place(), None).unwrap();
     let unrelated = snapshot.observations.clone();
-    let health = |bytes| SqliteFileHealth { wal_bytes: Some(bytes), before: None };
+    let health = |bytes| SqliteFact::FileHealth(Box::new(SqliteFileHealth { wal_bytes: Some(bytes), before: None }));
 
-    set_file_health(&mut snapshot, Some(health(256.0))).unwrap();
+    snapshot.fill(place(), Some(health(256.0))).unwrap();
     let first = snapshot.observations.last().unwrap().clone();
     assert_eq!(first.source.as_str(), "wal_file");
     assert_eq!(first.scope, MeasurementScope::Database);
     assert!(snapshot.checked_pair().is_ok());
     snapshot.observations.push(first);
     assert!(snapshot.checked_pair().is_err());
-    assert!(file_health(&snapshot).is_none());
-    assert!(super::sqlite::file_health_mut(&mut snapshot).is_none());
+    assert!(snapshot.place(place()).is_err());
 
-    set_file_health(&mut snapshot, Some(health(512.0))).unwrap();
-    assert_eq!(file_health(&snapshot), Some(&health(512.0)));
+    snapshot.fill(place(), Some(health(512.0))).unwrap();
+    assert_eq!(snapshot.place(place()).unwrap(), Some(&health(512.0)));
     assert_eq!(snapshot.observations.len(), unrelated.len() + 1);
-    set_file_health(&mut snapshot, None).unwrap();
+    snapshot.fill(place(), None).unwrap();
     assert_eq!(snapshot.observations, unrelated);
 }
 
@@ -234,7 +241,8 @@ fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_hea
     });
     let fact: EngineFact = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(serde_json::to_value(&fact).unwrap(), wire);
-    assert_eq!(fact.as_file_health().unwrap().wal_bytes, Some(0.0));
+    let EngineFact::Sqlite(own) = &fact else { panic!("the fact is not SQLite's: {fact:?}") };
+    assert_eq!(own.file_health().unwrap().wal_bytes, Some(0.0));
     assert_eq!(fact.singleton_envelope(), Some(("wal_file", culprit_model::MeasurementScope::Database)));
     assert!(fact.sample_payload().is_none());
     assert!(!Observation::engine_sample("wal_file", "health", fact.clone()).is_valid_sample());
@@ -353,6 +361,7 @@ fn the_counter_scope_belongs_to_the_original_even_when_the_key_is_unchanged() {
         properties: Default::default(),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let key = catalog.key().unwrap();
     let body = ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters: point }));
@@ -360,25 +369,4 @@ fn the_counter_scope_belongs_to_the_original_even_when_the_key_is_unchanged() {
     assert_eq!(sample.scope, MeasurementScope::Node);
     assert!(sample.is_valid_sample());
     assert!(!sample.with_scope(MeasurementScope::Database).is_valid_sample());
-}
-
-#[test]
-fn a_yugabyte_transaction_that_blocks_without_a_session_is_called_a_transaction() {
-    use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
-    let roster = culprit_portable_roster::builtin_roster();
-    let owner = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE);
-    let blocker = ActivityWaitOwner::Transaction { native_id: "a1b2".into(), owner: TransactionWaitOwner::Active };
-    let waiter = serde_json::json!({ "id": "waiter", "state": "active", "blocked_by": "a1b2" });
-    let read = culprit_yugabyte_knowledge::interactive::YsqlSessions {
-        taken_at: "2026-01-01T00:00:00Z".into(),
-        sessions: vec![serde_json::from_value(waiter).unwrap()],
-        locks: vec![],
-        unresolved_owners: vec![blocker.clone()],
-        notes: vec![],
-        session_actions: vec![],
-        session_actions_note: None,
-    };
-    let chain = super::yugabyte::bind_sessions(owner, read).blocking.unwrap().chains.remove(0);
-    assert_eq!(chain.tree.owner, Some(blocker));
-    assert_eq!(chain.headline, "A transaction is reported as blocking 1 session.");
 }

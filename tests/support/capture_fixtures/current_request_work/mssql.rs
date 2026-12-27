@@ -1,8 +1,7 @@
 //! Same canonical current-request family, native SQL Server counters and independent cache context.
 use super::{
-    CollectionDescription, CollectionRequest, CollectionSelection, CurrentRequestWorkProfile, ExportedRecord, FROM,
-    FocusedRequestResult, PARENT_AT, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    UNTIL,
+    CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, FROM, FocusedRequestResult,
+    PARENT_AT, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, UNTIL,
 };
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use culprit_model::CaptureIdentity;
@@ -11,7 +10,7 @@ use culprit_model::workload::StatementOrigin;
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity,
     coverage::StateSourceCoverage,
-    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
@@ -23,7 +22,7 @@ use culprit_mssql::{
         original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWork},
     },
 };
-use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+use culprit_mssql_portable::{Handle, reports::statements::CachedStatementIdentity};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 #[derive(Clone, Copy)]
 pub enum MssqlWorkCase {
@@ -76,9 +75,10 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
     focus.original_observed_at = PARENT_AT.into();
     focus.source = parent.source.clone();
     assert!(focus.matches_parent(&parent, &focus.original, &focus.parent));
-    let plan_token = NativeIdentity::new("CCDD").qualified("native_object", "sys.dm_exec_requests.plan_handle");
+    let plan_token = Handle::from("CCDD").identity("sys.dm_exec_requests.plan_handle");
     let cache = CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0xCCDD".into(),
             sql_handle: "0xAABB".into(),
             statement_start_bytes: 0,
@@ -146,7 +146,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
         };
         let key = point.key().unwrap();
         vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
-            culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK,
+            culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id,
             key,
             culprit_core::facts::MssqlFact::CurrentRequestWork(Box::new(point)).into(),
         ))]
@@ -156,17 +156,16 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
     let source = CollectionDescription {
         target: focus.target.clone(),
         partition: focus.partition.clone(),
-        source: culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
+        source: culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::current_request_work(
-            CurrentRequestWorkProfile::MssqlRequest,
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: records.len() as u32,
                 sources: vec![StateSourceCoverage::observed(
-                    culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
+                    culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
                     records.len() as u32,
                     !matches!(case, MssqlWorkCase::Partial | MssqlWorkCase::NotObserved | MssqlWorkCase::Changed),
                 )],

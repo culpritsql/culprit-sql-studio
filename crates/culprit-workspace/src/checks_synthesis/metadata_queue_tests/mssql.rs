@@ -3,15 +3,15 @@
 use super::*;
 use crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase as Case;
 use crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence;
-use culprit_core::blocking::{MetadataQueueResource, NativeLockEvidence};
+use culprit_core::blocking::{NativeLockEvidence, NativeLockResource};
 use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity,
     blocking::{MetadataQueueIssue, MetadataQueueStatus},
     coverage::StateSourceCoverage,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
     identity::{DatabaseIdentity, SharedResourceKind},
 };
+use culprit_mssql::activity::locks::MssqlActivityLock;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef,
     SourcePartition, TelemetryStream,
@@ -32,7 +32,7 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed, "{case:?}");
         let queue = &report.metadata_queue.evidence.cascades[0];
         assert!(
-            matches!(&queue.resource,MetadataQueueResource::MssqlObject(resource) if resource.database_id==7 && resource.associated_entity_id=="12345")
+            matches!(&queue.resource,NativeLockResource::Mssql(resource) if resource.database_id==7 && resource.associated_entity_id=="12345")
         );
         assert_eq!(queue.object_label.is_some(), case != Case::NoLabel);
         assert_eq!(queue.gatekeeper.session.id, "43");
@@ -40,33 +40,10 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
         assert_eq!(queue.affected[0].actor.session.id, "42");
         let original = capture.verified_original().unwrap();
         let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-        assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established);
-        assert_eq!(explanation.culprits.len(), 2);
-        let gate = explanation
-            .culprits
-            .iter()
-            .find(|query| {
-                query.causal_role.as_ref().unwrap().kind == DerivedCausalRoleKind::NativePendingRelationLockGatekeeper
-            })
-            .unwrap();
-        let holder = explanation
-            .culprits
-            .iter()
-            .find(|query| {
-                query.causal_role.as_ref().unwrap().kind == DerivedCausalRoleKind::NativeGrantedRelationLockHolder
-            })
-            .unwrap();
-        assert_eq!(gate.sql.is_available(), case != Case::MissingSql);
-        assert!(!holder.sql.is_available(), "the granted transaction does not prove its acquiring SQL");
-        assert!(
-            matches!(&holder.identity,Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session{id,..})) if id=="44")
-        );
-        for actor in [gate, holder] {
-            assert!(actor.is_valid() && actor.caller.is_some());
-            assert_eq!(actor.evidence.len(), 2);
-        }
-        assert!(explanation.candidates.iter().all(|query| query.causal_role.is_none()));
-        assert_eq!(explanation.candidates.iter().any(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity{actor,..}) if actor.session.id=="44")),case==Case::RunningHolder);
+        gate_and_holder(&explanation, case != Case::MissingSql);
+        let holder = explanation.session("44");
+        let runs = holder.statements.iter().any(|known| matches!(known, Statement::Current { .. }));
+        assert_eq!(runs, case == Case::RunningHolder);
         assert!(explanation.action.is_some() && explanation.verify.is_some());
         assert_eq!(fixture.recovery_object_reads(), opened);
         let encoded = serde_json::to_string(&capture.records()).unwrap();
@@ -90,9 +67,7 @@ async fn resource_groups_conversion_mars_reused_transactions_prefixes_missing_na
         );
         let original = capture.verified_original().unwrap();
         let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-        assert!(explanation.culprits.iter().all(|query| {
-            query.causal_role.as_ref().is_none_or(|role| role.kind == DerivedCausalRoleKind::NativeBlockingOwner)
-        }));
+        assert!(explanation.with(Role::Holder).is_empty() && explanation.blames_no_statement());
         assert_eq!(capture.records().len(), 3, "native and contextual facts remain useful without the full mechanism");
     }
 }
@@ -132,7 +107,7 @@ fn actual_native_database_resource_namespace_and_both_endpoint_clocks_are_part_o
             }
             _ => {
                 let TelemetryRecord::Activity(actor) = &mut row else { panic!() };
-                let NativeLockEvidence::MssqlObject(point) =
+                let NativeLockEvidence::Mssql(MssqlActivityLock::Object(point)) =
                     actor.wait.as_mut().unwrap().resources.as_mut().unwrap()[0].native.as_deref_mut().unwrap()
                 else {
                     panic!()
@@ -183,17 +158,11 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed, "{label}");
         let original = capture.verified_original().unwrap();
         let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-        assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established, "{label}");
-        assert_eq!(explanation.culprits.len(), 2, "{label}");
+        let case = judged(&explanation);
+        assert_eq!(case.verdict.status, DerivedAttributionStatus::ActorOnly, "{label}");
+        assert_eq!(case.others().len(), 2, "{label}");
         assert!(
-            !explanation
-                .mechanism
-                .as_ref()
-                .map(|message| message.render())
-                .as_deref()
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-                .contains("escalat"),
+            !explanation.claimed().to_ascii_lowercase().contains("escalat"),
             "{label}: an object lock queue must not claim lock escalation without native proof"
         );
     }
@@ -223,7 +192,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
             generation: Some(holder_obs.key.session.generation.clone()),
         };
         victim.wait.as_mut().unwrap().owners = vec![holder_owner.clone()];
-        let NativeLockEvidence::MssqlObject(point) =
+        let NativeLockEvidence::Mssql(MssqlActivityLock::Object(point)) =
             victim.wait.as_mut().unwrap().resources.as_mut().unwrap()[0].native.as_deref_mut().unwrap()
         else {
             panic!()
@@ -265,6 +234,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(culprit_core::source_id::SESSIONS.into(), 1),
         });
@@ -286,9 +256,6 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
     assert!(obj_report.metadata_queue.evidence.cascades.is_empty());
     let obj_original = obj_capture.verified_original().unwrap();
     let obj_explanation = explanations::blocking_in(&obj_original, crate::fixture_admission::fixture_roster()).unwrap();
-    assert_eq!(obj_explanation.culprits.len(), 1);
-    assert_eq!(
-        obj_explanation.culprits[0].causal_role.as_ref().unwrap().kind,
-        DerivedCausalRoleKind::NativeBlockingOwner
-    );
+    assert_eq!(obj_explanation.others().len(), 1);
+    assert!(obj_explanation.with(Role::Holder).is_empty() && obj_explanation.blames_no_statement());
 }

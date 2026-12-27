@@ -23,6 +23,8 @@ struct State {
     /// Statements still running, by connection ID.
     running: Mutex<BTreeMap<u32, (String, Arc<Notify>)>>,
     log: Mutex<Vec<String>>,
+    connections: AtomicU32,
+    sessions: AtomicU32,
     changed: Notify,
 }
 
@@ -40,15 +42,29 @@ impl Drop for Server {
 
 impl Server {
     pub async fn start(behavior: Behavior) -> Self {
+        Self::start_release(behavior, "8.4.0").await
+    }
+
+    pub async fn start_release(behavior: Behavior, version: &'static str) -> Self {
+        Self::listen(behavior, version, false).await
+    }
+
+    /// It takes every login and then answers nothing.
+    pub async fn start_mute() -> Self {
+        Self::listen(Behavior::NeverConfirm, "8.4.0", true).await
+    }
+
+    async fn listen(behavior: Behavior, version: &'static str, mute: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(State::default());
         let shared = state.clone();
         let accept = tokio::spawn(async move {
-            let next = AtomicU32::new(1);
             while let Ok((socket, _)) = listener.accept().await {
-                let id = next.fetch_add(1, Ordering::Relaxed);
-                let session = Session { wire: Wire { socket, sequence: 0 }, id, behavior, state: shared.clone() };
+                shared.connections.fetch_add(1, Ordering::Relaxed);
+                let id = shared.sessions.fetch_add(1, Ordering::Relaxed) + 1;
+                let (wire, state) = (Wire { socket, sequence: 0 }, shared.clone());
+                let session = Session { wire, id, behavior, version, mute, state };
                 tokio::spawn(async move {
                     let _ = session.serve().await;
                 });
@@ -59,6 +75,16 @@ impl Server {
 
     pub fn log(&self) -> Vec<String> {
         self.state.log.lock().unwrap().clone()
+    }
+
+    /// How many clients connected, also those that left before the login.
+    pub fn connections(&self) -> u32 {
+        self.state.connections.load(Ordering::Relaxed)
+    }
+
+    /// As a server does after a restart.
+    pub fn count_sessions_from_the_start(&self) {
+        self.state.sessions.store(0, Ordering::Relaxed);
     }
 
     async fn until(&self, reached: impl Fn(&State) -> bool) {
@@ -132,6 +158,17 @@ impl Wire {
         self.open_row(column, value, prepared).await?;
         self.end().await
     }
+    async fn fields(&mut self, fields: &[(&str, &str)], prepared: bool) -> std::io::Result<()> {
+        self.write(&[fields.len() as u8]).await?;
+        self.text_columns(&fields.iter().map(|(name, _)| *name).collect::<Vec<_>>()).await?;
+        let mut row = if prepared { vec![0; 1 + (fields.len() + 9) / 8] } else { Vec::new() };
+        for (_, value) in fields {
+            row.push(value.len() as u8);
+            row.extend(value.as_bytes());
+        }
+        self.write(&row).await?;
+        self.end().await
+    }
     /// A result that goes on after this row.
     async fn open_row(&mut self, column: &str, value: Option<&str>, prepared: bool) -> std::io::Result<()> {
         self.write(&[1]).await?;
@@ -151,6 +188,8 @@ struct Session {
     wire: Wire,
     id: u32,
     behavior: Behavior,
+    version: &'static str,
+    mute: bool,
     state: Arc<State>,
 }
 
@@ -188,7 +227,7 @@ impl Session {
     async fn greet(&mut self) -> std::io::Result<()> {
         const CAPABILITIES: u32 = 0x0008_a20b;
         let [low, middle, high, top] = CAPABILITIES.to_le_bytes();
-        let mut packet = b"\x0a8.4.0-scripted\0".to_vec();
+        let mut packet = format!("\x0a{}-scripted\0", self.version).into_bytes();
         packet.extend(self.id.to_le_bytes());
         packet.extend(b"scramble\0");
         packet.extend([low, middle, 45, 2, 0, high, top, 21]);
@@ -200,11 +239,26 @@ impl Session {
     async fn answer(&mut self, sql: &str, prepared: bool) -> std::io::Result<()> {
         self.state.log.lock().unwrap().push(format!("{}: {sql}", self.id));
         self.state.changed.notify_waiters();
+        if self.mute {
+            std::future::pending::<()>().await;
+        }
         if sql.contains(TABLE) {
             return self.answer_statement(sql, prepared).await;
         }
         if sql.contains("VERSION()") {
-            return self.wire.text_row("version", Some("8.4.0"), prepared).await;
+            return self.wire.text_row("version", Some(self.version), prepared).await;
+        }
+        let id = self.id.to_string();
+        if sql.contains("@@hostname") {
+            let server = [("host", "scripted"), ("port", "3306"), ("member", "a"), ("observed_second", "9")];
+            let limit = [("uptime", "7"), ("limit_ms", "20000"), ("sending_seconds", "60")];
+            let row = [&[("connection_id", id.as_str()), ("login", "reader@%")], &server[..], &limit].concat();
+            return self.wire.fields(&row, prepared).await;
+        }
+        if sql.contains("AS asks") {
+            // Nothing but the question itself.
+            let row = [("connection_id", id.as_str()), ("idle", "0"), ("asks", "1"), ("lost", "0"), ("ours", "1")];
+            return self.wire.fields(&row, prepared).await;
         }
         if sql.contains("PROCESSLIST") {
             // This server runs one statement of the person's at a time, so its ID needn't be read from the request.

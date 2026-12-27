@@ -5,6 +5,7 @@ use super::{
 };
 use culprit_model::Counter;
 use culprit_model::catalog::{ColumnInfo, IndexFilterFacts, IndexStat, StatisticsInfo, TableStat};
+use culprit_protocol::WithOwn;
 use indexes::{MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage, MssqlIndexUsageCounters};
 use serde::{Deserialize, Serialize};
 use tables::MssqlTableSnapshot;
@@ -58,6 +59,10 @@ pub struct MssqlIndexPresentation {
     pub filter: Option<String>,
     pub filter_facts: Option<IndexFilterFacts>,
     pub last_read: Option<String>,
+    /// The latest that its usage counters may have started and that it may have been created. `None` for a scan, which
+    /// finds out more than one row can say.
+    pub counters_since: Option<String>,
+    pub created_at_latest: Option<String>,
 }
 fn display(value: Option<Counter>) -> Option<f64> {
     value.map(|value| value.get() as f64)
@@ -75,17 +80,8 @@ pub struct CatalogRows {
     pub constraints: Vec<culprit_model::catalog::ConstraintIssue>,
 }
 
-#[derive(Clone, Debug)]
-pub struct ProjectedTable {
-    pub row: TableStat,
-    pub native: MssqlTableExt,
-}
-
-#[derive(Clone, Debug)]
-pub struct ProjectedIndex {
-    pub row: IndexStat,
-    pub native: Option<MssqlIndexExt>,
-}
+pub type ProjectedTable = WithOwn<TableStat, MssqlTableExt>;
+pub type ProjectedIndex = WithOwn<IndexStat, Option<MssqlIndexExt>>;
 
 impl MssqlTableSnapshot {
     pub fn into_table_stat(self) -> Option<ProjectedTable> {
@@ -122,6 +118,8 @@ impl MssqlTableSnapshot {
                 storage: None,
                 partition_of: None,
                 counters_since: None,
+                counted_from: None,
+                unfinished_index_operation: value.index_operation.unfinished,
             },
             native: MssqlTableExt {
                 full_text: Some(value.full_text),
@@ -185,10 +183,12 @@ impl MssqlIndexSnapshot {
                 lookups,
                 last_read: presentation.last_read,
                 definition: None,
-                created_at_latest: None,
+                created_at_latest: presentation.created_at_latest,
+                unread_days: None,
                 partition_of: None,
+                missing_parts: None,
                 opclasses: None,
-                counters_since: None,
+                counters_since: presentation.counters_since,
             },
             native: (!mssql.is_empty()).then_some(mssql),
         })

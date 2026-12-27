@@ -1,14 +1,16 @@
+use crate::adapter_conformance::store_conformance::{assert_no_alias_hides_a_column, name_at_the_end};
 use async_trait::async_trait;
 use culprit_core::evidence::NativeRange;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_store_adx::{
+    catalog::SchemaCatalog,
     client::{QueryRequest, QueryTransport},
     response::QueryTable,
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 pub(crate) fn event_grid_sink(
     contract: culprit_evidence::delivery::contract::Contract,
     recovery: std::sync::Arc<dyn culprit_evidence::delivery::recovery::RecoveryRead<NativeRange>>,
@@ -74,11 +76,23 @@ impl QueryTransport for Queries {
     }
     async fn query(&self, request: QueryRequest) -> Result<QueryTable> {
         let columns = request.columns.clone();
+        if let Some(table) = TABLES.tables().find(|table| table.verification_columns() == columns) {
+            assert_no_alias_hides_a_column(&request.text, &aliases(&request.text), table);
+        }
         let rows = self.response(&request);
         self.requests.lock().unwrap().push(request);
         let rows = rows?;
         Ok(QueryTable { columns, response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
+}
+
+static TABLES: LazyLock<SchemaCatalog> = LazyLock::new(|| SchemaCatalog::new().unwrap());
+
+/// The names that a statement gives itself before it says which columns it answers with.
+fn aliases(text: &str) -> Vec<&str> {
+    let added = text.split('|').filter_map(|step| step.trim_start().strip_prefix("extend "));
+    let given = added.flat_map(|step| step.match_indices('=').map(move |(at, _)| (&step[..at], &step[at + 1..])));
+    given.filter(|(_, value)| !value.starts_with('=')).map(|(name, _)| name_at_the_end(name.trim_end())).collect()
 }
 
 pub(crate) fn returned(schema: &culprit_store_adx::schema::Schema, row: &Value) -> Vec<Value> {

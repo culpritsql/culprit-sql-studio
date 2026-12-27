@@ -24,17 +24,15 @@ fn input<'a>(
     cancellation: &'a CancellationToken,
 ) -> CompletedCaptureScanInput<'a> {
     CompletedCaptureScanInput {
-        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                LabelledSection::HyperscaleLogComponents,
-            ),
-        )),
+        analysis: CompletedCaptureAnalysis::new(
+            crate::capture_fixtures::own_reports::hyperscale_log_components::ANALYSIS,
+        ),
         ..captured.input(delivery, cancellation)
     }
 }
 fn assert_original(report: &culprit_core::Report, source: &CollectionDescription) {
     let read =
-        culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents).unwrap();
+        culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents).unwrap();
     assert!(read.is_valid());
     assert!(read.read_complete);
     assert_eq!(&read.description, source);
@@ -50,6 +48,7 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
     assert_eq!(view.value("observed_until").unwrap().shown(), "2026-11-18T12:00:00.000000009Z");
     assert_ne!(view.value("observed_until").unwrap().shown(), report.snapshot.taken_at);
     if let Some(point) = view.body.entries.first() {
+        assert_eq!(view.value("configured_max_log_rate_bps").unwrap().shown(), "9007199254740995 B/s");
         for (key, value) in [
             ("current_max_log_rate_bps", "9007199254740993 B/s"),
             ("catchup_rate_bps", "0 B/s"),
@@ -60,8 +59,8 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
         }
     }
     assert_eq!(
-        culprit_core::facts::mssql::saved_section(
-            report.evidence.as_ref().unwrap().collected.as_ref().unwrap(),
+        culprit_mssql::facts::scan::saved_section(
+            report.evidence.as_ref().unwrap().collected.as_deref().unwrap(),
             LabelledSection::HyperscaleLogComponents,
         ),
         Some(read)
@@ -90,10 +89,10 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         assert!(reports.populations.iter().all(|report| {
             report.sections.section("hyperscale_log_components").is_none()
-                && culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents)
+                && culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents)
                     .is_none()
         }));
-        let read = culprit_core::facts::mssql::saved_section(
+        let read = culprit_mssql::facts::scan::saved_section(
             &reports.requested.snapshot,
             LabelledSection::HyperscaleLogComponents,
         )
@@ -118,7 +117,7 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         let reopened = workspace.reports().at("shop", &id).unwrap();
         assert_original(&reopened, &source);
         assert_eq!(
-            culprit_core::facts::mssql::saved_section(&reopened.snapshot, LabelledSection::HyperscaleLogComponents),
+            culprit_mssql::facts::scan::saved_section(&reopened.snapshot, LabelledSection::HyperscaleLogComponents),
             Some(&original)
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "replay constructs no source");
@@ -137,19 +136,11 @@ async fn opaque_component_result_allows_a_known_native_alias_but_not_a_foreign_c
     }
     batch.validate(&options()).unwrap();
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-    let original = captured.read(ScanAttachment::section(LabelledSection::HyperscaleLogComponents)).await;
-    let report =
-        attach(&workspace, "shop", ScanAttachment::section(LabelledSection::HyperscaleLogComponents), original)
-            .await
-            .unwrap();
+    let original = captured.read(ScanAttachment::HYPERSCALE_LOG_COMPONENTS).await;
+    let report = attach(&workspace, "shop", ScanAttachment::HYPERSCALE_LOG_COMPONENTS, original).await.unwrap();
     assert_original(&report, captured.source());
-    let original = captured.read(ScanAttachment::section(LabelledSection::HyperscaleLogComponents)).await;
-    assert_mssql_capture_cannot_move(
-        &workspace,
-        ScanAttachment::section(LabelledSection::HyperscaleLogComponents),
-        original,
-    )
-    .await;
+    let original = captured.read(ScanAttachment::HYPERSCALE_LOG_COMPONENTS).await;
+    assert_mssql_capture_cannot_move(&workspace, ScanAttachment::HYPERSCALE_LOG_COMPONENTS, original).await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
 #[tokio::test]
@@ -183,7 +174,7 @@ async fn unproven_or_contradictory_current_database_cannot_receive_historical_co
         );
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 #[tokio::test]
@@ -204,7 +195,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
         .into_operational_read()
         .unwrap()
         .into_read();
-    culprit_core::facts::mssql::set_saved_section(
+    culprit_mssql::facts::scan::set_saved_section(
         &mut batch.requested,
         LabelledSection::HyperscaleLogComponents,
         Some(Box::new(read)),
@@ -239,7 +230,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
         match failure {
             "body" => std::fs::write(captured.body(), b"{}\n").unwrap(),
             "manifest" => {
-                attempt.manifest_sha256 = Some(digest(b"foreign"));
+                attempt.manifest_sha256 = Some(digest(b"foreign").into());
                 request.attempt = &attempt;
             }
             "cancel" => cancellation.cancel(),
@@ -257,7 +248,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
             "{failure}"
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 #[tokio::test]
@@ -279,5 +270,5 @@ async fn unconfirmed_native_scan_cannot_publish_the_independent_component_origin
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }

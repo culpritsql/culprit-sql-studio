@@ -6,6 +6,7 @@ import { useResource } from "../../lib/use-resource";
 import type { WarehouseArtifactReport } from "../../gen/WarehouseArtifactReport";
 import { hostApi } from "../../lib/api";
 import { type ArchivedComparablePlan, extractComparablePlans } from "../../lib/archive-plan-compare";
+import { evidencePlace } from "../../lib/evidence-place";
 import { key, t, useLanguage } from "../../lib/i18n";
 import { compare as openInPlanCompare } from "../../lib/plans";
 import { TimedText } from "../../components/ui/When";
@@ -31,7 +32,7 @@ export function ArchiveArtifacts({ value }: { value: WarehouseArtifactReport }) 
       scope={t("ui.archives.original_scope")}
       report={{ title: t("artifact.ui.title"), summary: t("artifact.ui.intro"), limitations: [], sources: [], entries: value.records }}
       renderEntry={(record) => (
-        <article className="operational-card" key={`${record.reference.batch_id}:${record.reference.row_ordinal}`}>
+        <article className="operational-card" key={evidencePlace(record.reference)}>
           <p>{record.scope.kind === "shared" ? t("artifact.ui.shared") : label(record.scope.label)}</p>
           <details>
             <summary>{t("artifact.ui.clocks")}</summary>
@@ -43,7 +44,7 @@ export function ArchiveArtifacts({ value }: { value: WarehouseArtifactReport }) 
             )}
           </details>
           {record.artifacts.map((artifact) => {
-            const itemKey = `${record.reference.capture.observation_id}:${record.reference.batch_id}:${record.reference.row_ordinal}:${artifact.location}`;
+            const itemKey = `${evidencePlace(record.reference)}:${artifact.location}`;
             const comparable = byKey.get(itemKey) ?? null;
             return (
               <div key={artifact.location}>

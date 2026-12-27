@@ -94,12 +94,13 @@ fn focused_source() -> CollectionDescription {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     assert!(result.is_valid());
     CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
         target: baseline.target,
-        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -108,7 +109,7 @@ fn focused_source() -> CollectionDescription {
                 observed_until: result.observed_until.clone(),
                 records: 0,
                 sources: vec![StateSourceCoverage::observed(
-                    culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+                    culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
                     0,
                     false,
                 )],
@@ -171,14 +172,14 @@ async fn public_focus_context_keeps_exact_work_identity_without_private_target_o
 }
 
 #[test]
-fn current_work_coverage_exposes_the_profile_and_observed_outcome_without_republishing_the_request() {
+fn current_work_coverage_exposes_the_observed_outcome_without_republishing_the_request() {
     use crate::capture_fixtures::current_request_work::{
         clickhouse_current_request_work_evidence, current_request_work_evidence_cases,
     };
     for (source, _) in
         current_request_work_evidence_cases().into_iter().chain([clickhouse_current_request_work_evidence()])
     {
-        let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
+        let (snapshot, result) = source.observation.current_request_work_result().unwrap();
         let focus_key = result.focus.as_deref().map(|focus| focus.key().unwrap());
         let published = observation(&source).unwrap();
         assert_eq!(
@@ -188,7 +189,6 @@ fn current_work_coverage_exposes_the_profile_and_observed_outcome_without_republ
                 "data":{
                     "snapshot":snapshot,
                     "focus_key":focus_key,
-                    "profile":profile,
                     "database_writable":result.database_writable,
                     "binding":result.binding,
                     "membership":result.membership,
@@ -212,11 +212,11 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
     let (mut manifest, _) = crate::capture_fixtures::fixture();
     let parent = DiagnosticCaptureRef {
         capture: manifest.capture.clone(),
-        manifest_sha256: digest(b"native manifest"),
+        manifest_sha256: digest(b"native manifest").into(),
         source_scope_id: manifest.source.captured_range().unwrap().scope_id,
     };
     let description = DiagnosticCaptureDescription {
-        refusal: None,
+        refusals: Default::default(),
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         parent,
         step_id: digest(b"step"),

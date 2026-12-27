@@ -1,6 +1,6 @@
 use super::fixture::{decode, row};
 use super::*;
-use crate::catalog::sql::{PartitionSelection as Selection, partitions as select_sql};
+use crate::catalog::sql::{CatalogWindow, PartitionSelection as Selection, partitions as select_sql};
 use crate::row::{Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
@@ -81,8 +81,8 @@ async fn missing_or_oversized_values_remain_explicit_and_native_errors_never_ret
     let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::TimedOut))]);
     assert!(application(&mut reader).await.is_err());
     assert_eq!(reader.calls.len(), 1);
-    assert!(select_sql(Selection::AllIndexes, 1024).contains("LEFT JOIN sys.partition_range_values"));
-    assert!(!select_sql(Selection::AllIndexes, 1024).contains("index_id IN(0,1)"));
+    let all = select_sql(Selection::AllIndexes(CatalogWindow::Between), 1024);
+    assert!(all.contains("LEFT JOIN sys.partition_range_values") && !all.contains("index_id IN(0,1)"));
     assert!(select_sql(Selection::BaseStorage, 1024).contains("MAXDOP 1"));
     assert!(decode(&replace(&row(), &[("boundary_id", Val::Int(2))]), MAX_CATALOG_EXPRESSION_BYTES).is_err());
 }

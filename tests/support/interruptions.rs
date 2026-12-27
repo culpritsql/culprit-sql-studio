@@ -72,12 +72,39 @@ async fn until<E: Engine>(engine: &E, event: Event, call: E::Call) {
     waited.unwrap_or_else(|_| panic!("{call:?}: never saw {event:?}"));
 }
 
-async fn started<E: Engine>(behavior: Behavior, call: E::Call) -> (Arc<E>, tokio::task::JoinHandle<Result<()>>) {
+/// A statement that runs, and its caller's way to ask for a stop.
+struct Started<E> {
+    engine: Arc<E>,
+    running: tokio::task::JoinHandle<Option<Result<()>>>,
+    stop: Arc<tokio::sync::Notify>,
+}
+
+async fn started<E: Engine>(behavior: Behavior, call: E::Call) -> Started<E> {
     let engine = Arc::new(E::start(behavior).await);
-    let owner = engine.clone();
-    let running = tokio::spawn(async move { owner.call(call).await });
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let (owner, asked) = (engine.clone(), stop.clone());
+    let running = tokio::spawn(async move { culprit_read::stoppable(asked.notified(), owner.call(call)).await });
     until(&*engine, Event::StatementStarted, call).await;
-    (engine, running)
+    Started { engine, running, stop }
+}
+
+/// Wait for a statement that is being stopped. It has ended only if the server says so.
+async fn stopped<E: Engine>(started: Started<E>, behavior: Behavior, call: E::Call, reason: CollectionStop) {
+    let Started { engine, running, .. } = started;
+    until(&*engine, Event::StopRequested, call).await;
+    if behavior == Behavior::NeverConfirm {
+        // Nothing arrives after this, so the wait for a confirmation can pass at once too.
+        tokio::time::pause();
+        while !running.is_finished() {
+            tokio::time::advance(Duration::from_millis(500)).await;
+        }
+        tokio::time::resume();
+    }
+    let answer = running.await.unwrap().unwrap_or_else(|| panic!("{call:?}: nobody waited for the server's answer"));
+    let error = answer.unwrap_err();
+    let confirmed = behavior == Behavior::RunUntilStopped;
+    assert_eq!(has_ended(&*engine, &error), confirmed, "{behavior:?} {call:?}: {error:?}");
+    assert!(!confirmed || CollectionStop::from_error(&error) == reason, "{call:?}: {error:?}");
 }
 
 pub(crate) async fn a_statement_the_server_answered_leaves_the_connection_usable<E: Engine>() {
@@ -118,7 +145,7 @@ pub(crate) async fn a_lost_reply_is_never_taken_for_a_finished_statement<E: Engi
 
 pub(crate) async fn cancelling_a_statement_stops_it_on_the_server<E: Engine>() {
     for call in cases::<E>(Behavior::RunUntilStopped) {
-        let (engine, running) = started::<E>(Behavior::RunUntilStopped, call).await;
+        let Started { engine, running, .. } = started::<E>(Behavior::RunUntilStopped, call).await;
         running.abort();
         assert!(running.await.unwrap_err().is_cancelled());
         assert_eq!(engine.source_shutdown(), SourceShutdown::Unconfirmed, "{call:?}: nobody waited for the proof");
@@ -129,24 +156,20 @@ pub(crate) async fn cancelling_a_statement_stops_it_on_the_server<E: Engine>() {
 pub(crate) async fn a_statement_past_its_limit_has_ended_only_when_the_server_says_so<E: Engine>() {
     for behavior in [Behavior::RunUntilStopped, Behavior::NeverConfirm] {
         for call in cases::<E>(behavior) {
-            let (engine, running) = started::<E>(behavior, call).await;
-            engine.pass_limit().await;
-            until(&*engine, Event::StopRequested, call).await;
-            if behavior == Behavior::NeverConfirm {
-                // Nothing arrives after this, so the wait for a confirmation can pass at once too.
-                tokio::time::pause();
-                while !running.is_finished() {
-                    tokio::time::advance(Duration::from_millis(500)).await;
-                }
-                tokio::time::resume();
-            }
-            let error = running.await.unwrap().unwrap_err();
-            let confirmed = behavior == Behavior::RunUntilStopped;
-            assert_eq!(has_ended(&*engine, &error), confirmed, "{behavior:?} {call:?}: {error:?}");
-            assert!(
-                !confirmed || CollectionStop::from_error(&error) == CollectionStop::TimedOut,
-                "{call:?}: {error:?}"
-            );
+            let started = started::<E>(behavior, call).await;
+            started.engine.pass_limit().await;
+            stopped(started, behavior, call, CollectionStop::TimedOut).await;
+        }
+    }
+}
+
+/// The other way to leave: whoever cancels a test or a preview in the app stays until the server has answered.
+pub(crate) async fn a_caller_who_asks_for_a_stop_learns_whether_the_statement_has_ended<E: Engine>() {
+    for behavior in [Behavior::RunUntilStopped, Behavior::NeverConfirm] {
+        for call in cases::<E>(behavior) {
+            let started = started::<E>(behavior, call).await;
+            started.stop.notify_one();
+            stopped(started, behavior, call, CollectionStop::Cancelled).await;
         }
     }
 }
@@ -160,6 +183,7 @@ macro_rules! interruptions {
             a_lost_reply_is_never_taken_for_a_finished_statement,
             cancelling_a_statement_stops_it_on_the_server,
             a_statement_past_its_limit_has_ended_only_when_the_server_says_so,
+            a_caller_who_asks_for_a_stop_learns_whether_the_statement_has_ended,
         );
     };
     ($engine:ty: $($promise:ident),+ $(,)?) => {

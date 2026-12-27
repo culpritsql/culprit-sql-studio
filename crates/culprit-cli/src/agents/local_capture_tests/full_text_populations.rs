@@ -1,6 +1,7 @@
 use super::*;
+use culprit_core::{EngineReport, EngineReportKind, retained_synthesis::operational_reports::explain_rows};
+use culprit_mssql::own_reports::MssqlReport;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::FullTextPopulationCase;
 use culprit_workspace::fixture_admission::recorded::full_text_population_evidence;
 #[tokio::test]
@@ -25,14 +26,8 @@ async fn actual_local_mcp_full_text_population_route_keeps_the_same_original_can
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations,
-            ),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::FullTextPopulations)).await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["historical_context"], true);
         let report = value.get("full_text_populations").expect("named original full-text population analysis");
@@ -43,14 +38,17 @@ async fn actual_local_mcp_full_text_population_route_keeps_the_same_original_can
             report["selected_target"],
             json!({"database_id":target.table.database_id,"object_id":target.table.object_id,"catalog_id":target.catalog_id,"unique_index_id":target.unique_index_id,"schema":"dbo","table":"OriginalDocuments"})
         );
-        let rows = records
-            .iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { panic!() };
-                row
-            })
-            .collect::<Vec<_>>();
-        let canonical = culprit_core::telemetry::full_text_populations_from_original(&source, &rows, true).unwrap();
+        let rows = records.iter().map(|row| {
+            let TelemetryRecord::Operational(row) = row else { panic!() };
+            row
+        });
+        let kind = EngineReportKind::Mssql(MssqlReportKind::FullTextPopulations);
+        let EngineReport::Mssql(MssqlReport::FullTextPopulations(canonical)) =
+            explain_rows(kind, &source, rows, true).unwrap()
+        else {
+            panic!("another report")
+        };
+        let [canonical] = canonical.as_slice() else { panic!("one capture is one report") };
         assert_eq!(report["summary"], canonical.summary);
         assert_eq!(report["limitations"], json!(canonical.limitations));
         if let Some(entry) = canonical.entries.first() {
@@ -85,26 +83,8 @@ async fn wrong_family_or_missing_original_population_body_never_falls_back_to_a_
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
     let id = &fixture.manifest.capture.observation_id;
-    assert!(
-        analyze(
-            &server,
-            id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableFullText)
-        )
-        .await
-        .0
-    );
+    assert!(analyze(&server, id, own(MssqlReportKind::TableFullText)).await.0);
     std::fs::remove_file(fixture.capture_directory.join(file)).unwrap();
-    assert!(
-        analyze(
-            &server,
-            id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations
-            )
-        )
-        .await
-        .0
-    );
+    assert!(analyze(&server, id, own(MssqlReportKind::FullTextPopulations)).await.0);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }

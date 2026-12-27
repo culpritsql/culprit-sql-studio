@@ -12,11 +12,14 @@ use crate::{
     reads::{Flavor, NativeEvidenceRow},
 };
 use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, Result, time::canonical_time};
-use culprit_protocol::{CollectionTarget, MAX_BLOCKING_PARTICIPANTS};
+use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub(crate) mod conflicts;
+mod own_lock;
 pub mod queue;
+mod ticket_read;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
@@ -93,7 +96,7 @@ impl MysqlMetadataLockTicket {
                     && Some(actor.session.id.as_str()) == self.owner_process_id.as_deref()
                     && actor.session.id.parse::<u32>().is_ok_and(|id| id > 0 && id.to_string() == actor.session.id)
                     && Some(actor.session.generation.as_str()) == self.owner_thread_id.as_deref()
-                    && actor.transaction.is_none()
+                    && actor.transaction.as_deref().is_none_or(|id| unsigned(id, true))
                     && actor
                         .request
                         .as_ref()
@@ -147,10 +150,6 @@ pub struct MysqlMetadataLockPoint {
     pub tickets: Vec<MysqlMetadataLockTicket>,
 }
 impl MysqlMetadataLockPoint {
-    pub fn matches_lock_resource(&self, key: &ActivityKey, resource: Option<&str>) -> bool {
-        self.is_valid_for(key) && resource == Some("METADATA")
-    }
-
     pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
         &self.subject == key
             && key.is_valid()
@@ -170,11 +169,6 @@ impl MysqlMetadataLockPoint {
         &self.subject == key || self.tickets.iter().any(|ticket| ticket.actor.as_ref() == Some(key))
     }
 }
-impl culprit_protocol::activity::ActivityLock for MysqlMetadataLockPoint {
-    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Self>) -> bool {
-        self.matches_lock_resource(key, lock.resource.as_deref())
-    }
-}
 fn unsigned(value: &str, positive: bool) -> bool {
     value.parse::<u64>().is_ok_and(|id| (!positive || id > 0) && id.to_string() == value)
 }
@@ -183,25 +177,6 @@ fn label(value: &str) -> bool {
 }
 fn native_word(value: &str) -> bool {
     !value.is_empty() && value.len() <= 64 && !value.chars().any(char::is_control)
-}
-
-impl MysqlMetadataLockPoint {
-    /// Tickets belong to the selected native request, database and read bounds of the retained capture.
-    pub fn fits_activity_capture(
-        &self,
-        target: &CollectionTarget,
-        focus: &ActivityKey,
-        from: &str,
-        until: &str,
-    ) -> bool {
-        &self.subject == focus
-            && ObservationBounds::new(from, until)
-                .is_some_and(|bounds| bounds.contains(&self.observed_at) && bounds.contains(&self.settled_at))
-            && target.database().is_some_and(|database| {
-                database.engine == crate::ID
-                    && self.tickets.iter().all(|ticket| ticket.resource.schema == database.database)
-            })
-    }
 }
 
 fn text(row: &impl NativeEvidenceRow, field: &str) -> Result<String> {
@@ -477,6 +452,39 @@ impl<N: RequestSession, L: ActivityLock>
 mod tests {
     use super::*;
     use culprit_model::{DatabaseIdentity, EngineId, NativeActivityIdentity};
+    use culprit_protocol::{
+        CollectionTarget,
+        blocking::own_lock::{LockQuestion, LockRead, OwnLock},
+    };
+
+    /// An open transaction keeps the lock on the table's definition while its session sleeps.
+    #[test]
+    fn the_holder_of_a_ticket_can_be_an_idle_session_with_an_open_transaction() {
+        let ticket = |transaction: Option<&str>| MysqlMetadataLockTicket {
+            address: "49".into(),
+            resource: MysqlMetadataLockResource {
+                object_type: "TABLE".into(),
+                schema: "shop".into(),
+                name: "items".into(),
+            },
+            mode: "SHARED_READ".into(),
+            duration: "TRANSACTION".into(),
+            status: "GRANTED".into(),
+            owner_thread_id: Some("5".into()),
+            owner_process_id: Some("1".into()),
+            owner_event_id: Some("7".into()),
+            actor: Some(ActivityKey {
+                session: NativeActivityIdentity { id: "1".into(), generation: "5".into() },
+                request: None,
+                transaction: transaction.map(str::to_owned),
+            }),
+            transaction: None,
+            matched: true,
+            settled: true,
+        };
+        assert!(ticket(None).is_qualified_actor() && ticket(Some("420")).is_qualified_actor());
+        assert!(!ticket(Some("0")).is_valid() && !ticket(Some("other")).is_valid());
+    }
 
     #[test]
     fn retained_metadata_tickets_match_only_their_original_request_database_and_window() {
@@ -518,15 +526,21 @@ mod tests {
             }],
         };
         let target = |engine, database| DatabaseIdentity::server(engine, database, "server.test", 3306, None).into();
-        let shop = target(crate::ID, "shop");
-        assert!(point.fits_activity_capture(&shop, &focus, observed_at, settled_at));
+        let shop: CollectionTarget = target(crate::ID, "shop");
+        let fits = |point: &MysqlMetadataLockPoint, target: &CollectionTarget, asked: &ActivityKey, until, question| {
+            let bounds = ObservationBounds::new(observed_at, until).unwrap();
+            point.fits_read(&LockRead { target, bounds, asked, statement: None, question })
+        };
+        let own = LockQuestion::OwnOfEngine;
+        assert!(fits(&point, &shop, &focus, settled_at, own));
         let retained: MysqlMetadataLockPoint = serde_json::from_slice(&serde_json::to_vec(&point).unwrap()).unwrap();
-        assert!(retained.fits_activity_capture(&shop, &focus, observed_at, settled_at));
-        assert!(!retained.fits_activity_capture(&shop, &focus, observed_at, observed_at));
+        assert!(fits(&retained, &shop, &focus, settled_at, own));
+        assert!(!fits(&retained, &shop, &focus, observed_at, own));
+        assert!(!fits(&retained, &shop, &focus, settled_at, LockQuestion::WhoBlocksWhom));
         let replaced = ActivityKey { request: None, ..focus.clone() };
-        assert!(!retained.fits_activity_capture(&shop, &replaced, observed_at, settled_at));
+        assert!(!fits(&retained, &shop, &replaced, settled_at, own));
         for target in [target(crate::ID, "inventory"), target(EngineId::from_static("test-extension"), "shop")] {
-            assert!(!retained.fits_activity_capture(&target, &focus, observed_at, settled_at));
+            assert!(!fits(&retained, &target, &focus, settled_at, own));
         }
     }
 }

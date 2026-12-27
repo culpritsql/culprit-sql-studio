@@ -20,3 +20,4 @@ ts-rs.workspace = true
 
 [dev-dependencies]
 culprit-check-kit = { workspace = true, features = ["test-support"] }
+culprit-protocol = { workspace = true, features = ["native-test-support"] }

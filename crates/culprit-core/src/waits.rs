@@ -26,10 +26,6 @@ pub struct Pressure {
 /// Original measurements that cannot be reconstructed from normalized pressure values.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
 pub struct PressureNative {
-    /// Shared native point retained independently of optional-read admission or selected-database grading.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub instance_resources: Option<Box<culprit_mssql::resources::instance::InstanceResourceRead>>,
     /// Original wait rows from the existing read, separate from lossy category summaries and short samples.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -39,19 +35,6 @@ pub struct PressureNative {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub connection_outcomes: Option<Box<crate::ConnectionOutcomeSnapshot>>,
-    /// Acquisition-time native configuration, independent of historical utilization and current throttling.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub configured_log_rates: Option<Box<culprit_mssql::resources::log_rates::ConfiguredLogRateRead>>,
-    pub grants: Vec<crate::telemetry::StatementGrantSnapshot>,
-    /// Bounded native cleanup retainers and source visibility. Data and catalog horizons remain independent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub retention: Option<culprit_postgres_knowledge::retention::RetentionSnapshot>,
-    /// Explicitly requested current execution-memory participants. Missing is never a measured empty source.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub request_memory: Option<crate::telemetry::RequestMemorySnapshot>,
     /// Original replication points and native-source visibility; the legacy summary does not replace them.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -62,6 +45,7 @@ pub struct PressureNative {
     #[ts(optional)]
     pub resource_counters: Option<Vec<culprit_model::native_counters::NativeCounterSet>>,
 }
+
 impl std::ops::Deref for Pressure {
     type Target = culprit_model::resources::Pressure;
 

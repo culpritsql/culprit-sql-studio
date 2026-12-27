@@ -45,6 +45,8 @@ fn line(gap: &FleetGap) -> String {
         FleetGapReason::BackfillLimit => "limit",
         FleetGapReason::NativeRetention => "retention",
         FleetGapReason::ReadFailed => "failed",
+        FleetGapReason::NotRecorded => "not_recorded",
+        FleetGapReason::NoInterval => "no_interval",
     };
     t!(
         "fleet.gaps.line",
@@ -89,6 +91,16 @@ mod tests {
             line(&gap(FleetGapReason::ReadFailed)),
             "shop (history) is missing data from 2026-12-01T09:00:00+00:00 to 2026-12-01T18:00:00+00:00. Every try to \
              read it failed."
+        );
+        assert_eq!(
+            line(&gap(FleetGapReason::NotRecorded)),
+            "shop (history) is missing data from 2026-12-01T09:00:00+00:00 to 2026-12-01T18:00:00+00:00. The database \
+             didn't record anything then."
+        );
+        assert_eq!(
+            line(&gap(FleetGapReason::NoInterval)),
+            "shop (history) is missing data from 2026-12-01T09:00:00+00:00 to 2026-12-01T18:00:00+00:00. The database \
+             has no record of that time, and Culprit doesn't know why."
         );
     }
 }

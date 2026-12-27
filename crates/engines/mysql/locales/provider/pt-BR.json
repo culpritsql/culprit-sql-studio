@@ -1,26 +1,38 @@
 {
   "_meta": {
     "source_hashes": {
+      "provider.mysql.change.unknown.settings": "c618b101abd96925bbfa5a57e5108d7e0db911453025ae04d0171bbcf6447214",
+      "provider.mysql.change.unknown.statements": "b46b2dd8051bba01e8e9ea2c19311fbe744e1a20d095a4f220ba20142e32912e",
       "provider.mysql.change.unread.routines": "132b07d666e4ad6561e3563f9e62e040d84e2b7866ceda2741485320ff520fd7",
       "provider.mysql.change.unread.settings": "ebed6f6de67a2fb561aefad8a4d08fb539910c8aa9284d7282a1bd4baa77877f",
+      "provider.mysql.change.unread.tables": "279b6157d113646e70ff9cf84d13a65269b56401e98ea3de740349d74c94c134",
       "provider.mysql.change.unread.triggers": "de200f66f3b1b19163323b5729e02617fa268ee93218011adb54ad4663ebc77b",
       "provider.mysql.error.certificate": "720941b8234f1ba33973e8a749ea42ffc7fb9d34b5ea57ea3a4faff5c67d5247",
       "provider.mysql.error.timeout_hint": "82f9b2166493e2e366a618638090329147177403d770d6f97a5710a1a2bf5637",
+      "provider.mysql.locks.left_out": "b05cdce5c6a6b368280f88a214984bb320ab212d29d5fd125885d95d82a8d696",
+      "provider.mysql.locks.unnamed": "f55f46f42532e0179254734aef173c4fd7036325c7d0be6e6e7bd4085df71ca2",
       "provider.mysql.source.galera": "04f1cb746ea52e318bc621c654e86f836b078f65785b18d3739283088c29081c",
       "provider.mysql.source.group_replication": "5efb9f2d8f0b451c23456b80caaa0b4e32b2bfae3d80185f3de6e3a7dd958bab",
       "provider.mysql.source.partitions": "55f04705aafe36dd3c683863750c6d73fb865fadbd7b87afac31ee33e410563e",
+      "provider.mysql.source.routines": "6e0cdf67163f45017bbe6f7e06bc85fb3920ca487406a2c797efe5bde1ef146e",
       "provider.mysql.source.triggers": "51936fd380f6c8ca4dffd578c0b486e8fa4f1029ddd7af00eb680c2aea77a688",
       "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f"
     }
   },
+  "provider.mysql.change.unknown.settings": "Não foi possível saber se nem quando alguém definiu {settings} para o servidor inteiro",
+  "provider.mysql.change.unknown.statements": "O MySQL guarda uma única data por configuração, e uma sessão que define apenas o próprio valor também a altera. {why, select, since {As estatísticas de instruções permitiriam distinguir os dois casos, mas não vão tão longe: estão desativadas, foram redefinidas ou o servidor foi reiniciado.} full {As estatísticas de instruções permitiriam distinguir os dois casos, mas estão cheias e deixam de fora as instruções novas.} program {As estatísticas de instruções permitiriam distinguir os dois casos, mas não incluem o que um procedimento ou um EXECUTE executa, e um deles foi executado desde então.} failed {As estatísticas de instruções permitiriam distinguir os dois casos, mas a instrução que a definiu também falhou pelo menos uma vez, e elas não dizem qual foi a última execução.} other {As estatísticas de instruções permitiriam distinguir os dois casos, mas são muitas para ler todas.}}",
   "provider.mysql.change.unread.routines": "Não foi possível ler quais procedimentos e funções foram criados ou alterados",
   "provider.mysql.change.unread.settings": "Não foi possível ler quando as configurações do servidor foram definidas pela última vez",
+  "provider.mysql.change.unread.tables": "Não foi possível ler quais tabelas e views foram criadas ou alteradas",
   "provider.mysql.change.unread.triggers": "Não foi possível ler quais triggers foram criados",
   "provider.mysql.error.certificate": "Não foi possível verificar o certificado TLS do servidor",
   "provider.mysql.error.timeout_hint": "O servidor interrompeu a instrução porque o limite de espera por bloqueio ou de tempo de execução foi atingido.",
+  "provider.mysql.locks.left_out": "Tantas sessões esperam uma linha que este servidor não deixaria ninguém alterar uma linha enquanto monta suas listas de transações abertas e dos bloqueios delas. Por isso, o Culprit não as pediu. Não se sabe aqui quem espera uma linha, quem a tem nem desde quando uma transação está aberta.",
+  "provider.mysql.locks.unnamed": "Pelo menos uma sessão espera por um bloqueio de linha, e a lista do servidor não diz de quem ele é. Essa sessão é mostrada sem bloqueador.",
   "provider.mysql.source.galera": "Status nativo do nó MariaDB Galera",
   "provider.mysql.source.group_replication": "membros do Group Replication, certificação e filas de transações",
   "provider.mysql.source.partitions": "partições",
+  "provider.mysql.source.routines": "procedimentos e funções",
   "provider.mysql.source.triggers": "triggers",
   "provider.mysql.wait_sample.instruments_unread": "Não foi possível ler os totais de espera do performance_schema; estes dados vêm de amostrar, uma vez por segundo, o que cada sessão ocupada fazia."
 }

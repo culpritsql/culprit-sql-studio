@@ -1,27 +1,66 @@
 //! Allowlisted catalog projections. Defaults, histogram values and stored program bodies are never metadata.
 use super::*;
-use crate::catalog::CatalogRow;
 pub use crate::catalog::Kind;
+use crate::catalog::{CatalogRow, IndexPart};
 use crate::reads::Flavor;
 use culprit_model::Counter;
 use culprit_model::catalog::CatalogEvidence;
 
+fn count(row: &Rec, name: &str) -> Result<Option<Counter>> {
+    row.unsigned(name).map(|value| value.map(Counter::new))
+}
+
+fn ordinal(row: &Rec, name: &str) -> Result<u32> {
+    u32::try_from(integer(row, name)?).map_err(|_| invalid())
+}
+
+fn optional_flag(row: &Rec, name: &str, yes: &str, no: &str) -> Result<Option<bool>> {
+    row.native_text(name)?
+        .map(|value| match value.as_str() {
+            value if value == yes => Ok(true),
+            value if value == no => Ok(false),
+            _ => Err(invalid()),
+        })
+        .transpose()
+}
+
+/// What the rows of one index say, one for each of its columns.
+fn decode_index(kind: Kind, rows: &[Rec]) -> Result<CatalogRow> {
+    let first = rows.first().ok_or_else(invalid)?;
+    let columns = rows.iter().map(|row| {
+        for of_index in ["table_name", "index_name", "non_unique", "index_type", "visible"] {
+            if row.native_text(of_index)? != first.native_text(of_index)? {
+                return Err(invalid());
+            }
+        }
+        let part = IndexPart {
+            ordinal: ordinal(row, "seq")?,
+            column: row.native_text("column_name")?,
+            descending: optional_flag(row, "collation", "D", "A")?,
+            prefix_length: count(row, "sub_part")?,
+        };
+        Ok((part, count(row, "cardinality")?))
+    });
+    let index = CatalogRow::Index {
+        table: super::text(first, "table_name")?,
+        index: super::text(first, "index_name")?,
+        unique: !super::flag(first, "non_unique")?,
+        visible: optional_flag(first, "visible", "YES", "NO")?,
+        index_type: super::text(first, "index_type")?,
+        columns: columns.collect::<Result<_>>()?,
+    };
+    index.valid_for(kind).then_some(index).ok_or_else(invalid)
+}
+
+/// What the only row of an object says. An index has several, see `decode_index`.
 pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
     use CatalogRow::*;
     let text = |name| super::text(row, name);
     let optional = |name| row.native_text(name);
-    let count = |name| row.unsigned(name).map(|value| value.map(Counter::new));
+    let count = |name| count(row, name);
     let required = |name| integer(row, name).map(Counter::new);
-    let ordinal = |name| u32::try_from(integer(row, name)?).map_err(|_| invalid());
-    let optional_flag = |name, yes: &str, no: &str| {
-        optional(name)?
-            .map(|value| match value.as_str() {
-                value if value == yes => Ok(true),
-                value if value == no => Ok(false),
-                _ => Err(invalid()),
-            })
-            .transpose()
-    };
+    let ordinal = |name| ordinal(row, name);
+    let optional_flag = |name, yes, no| optional_flag(row, name, yes, no);
     let decoded = match kind {
         Kind::Tables => Table {
             name: text("name")?,
@@ -31,18 +70,7 @@ pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
             index_bytes: count("index_bytes")?,
             has_pk: optional_flag("has_pk", "1", "0")?,
         },
-        Kind::Indexes | Kind::Statistics => IndexColumn {
-            table: text("table_name")?,
-            index: text("index_name")?,
-            ordinal: ordinal("seq")?,
-            column: optional("column_name")?,
-            descending: optional_flag("collation", "D", "A")?,
-            unique: !super::flag(row, "non_unique")?,
-            visible: optional_flag("visible", "YES", "NO")?,
-            prefix_length: count("sub_part")?,
-            cardinality: count("cardinality")?,
-            index_type: text("index_type")?,
-        },
+        Kind::Indexes | Kind::Statistics => return Err(invalid()),
         Kind::Columns => Column {
             table: text("table_name")?,
             name: text("name")?,
@@ -106,8 +134,14 @@ pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
     };
     decoded.valid_for(kind).then_some(decoded).ok_or_else(invalid)
 }
-pub fn retained(kind: Kind, row: &Rec, database: &str) -> Result<CatalogEvidence> {
-    let declared = decode_declared(kind, row)?;
+
+/// `rows` are all that the server has about one object.
+pub fn retained(kind: Kind, rows: &[Rec], database: &str) -> Result<CatalogEvidence> {
+    let (declared, row) = match rows {
+        [first, ..] if kind.joins_rows() => (decode_index(kind, rows)?, first),
+        [row] => (decode_declared(kind, row)?, row),
+        _ => return Err(invalid()),
+    };
     kind.retained_row(database, &declared, |column| row.native_text(column))
 }
 
@@ -137,7 +171,7 @@ mod tests {
             ("has_pk", "1".into()),
             ("table_type", "BASE TABLE".into()),
         ]);
-        let CatalogEvidence::Counters(native) = retained(Kind::Tables, &row, "warehouse").unwrap() else {
+        let CatalogEvidence::Counters(native) = retained(Kind::Tables, &[row], "warehouse").unwrap() else {
             panic!("table measurements")
         };
         let identity = NativeIdentity::new(r#"["orders"]"#).qualified("schema", "warehouse");
@@ -162,7 +196,7 @@ mod tests {
                 ("sql_data_access", "READS SQL DATA".into()),
                 ("routine_definition", "SELECT 12".into()),
             ]);
-            let CatalogEvidence::Definition(native) = retained(Kind::Objects, &row, "warehouse").unwrap() else {
+            let CatalogEvidence::Definition(native) = retained(Kind::Objects, &[row], "warehouse").unwrap() else {
                 panic!("routine metadata")
             };
             assert!(!native.properties.contains_key("routine_definition"));

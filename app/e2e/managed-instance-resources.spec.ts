@@ -5,7 +5,7 @@ import { openConnection, waitForReport } from "./demo";
 test("original instance history folds, pages and resets on immutable saved report replacement", async ({ page }, info) => {
   await openConnection(page, "mssql-demo"); await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath, i18nPath }) => {
-    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, setState, setOwn } = await import(storePath) as typeof import("./report-store");
     const { managedInstanceResourceReport } = await import(fixturePath) as typeof import("../src/test/managed-instance-resources");
     const current = getState().report; if (current.status !== "ready") throw new Error("owned demo report required");
     const report = structuredClone(current.report);
@@ -18,7 +18,7 @@ test("original instance history folds, pages and resets on immutable saved repor
     history.until = "2020-01-01T06:03:15Z";
     history.native_rows = 12; history.recorded_rows = 12; history.observed_rows = 12;
     history.native_source!.records = 12;
-    setNative(report, { kind: "managed_instance_resources", body: history });
+    setOwn(report, { engine: "mssql", report: { kind: "managed_instance_resources", body: history } });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/managed-instance-resources.ts", i18nPath: "/src/lib/i18n.ts" });
   await page.locator('[data-tile="health"]').click();
@@ -31,11 +31,11 @@ test("original instance history folds, pages and resets on immutable saved repor
   await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: info.outputPath("mi-history-narrow.png") });
   expect(await region.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await page.evaluate(async (storePath) => {
-    const { getState, setState, setScanId, sectionBody } = await import(storePath) as typeof import("./report-store"); const current = getState().report;
+    const { getState, setState, setScanId, ownReport } = await import(storePath) as typeof import("./report-store"); const current = getState().report;
     if (current.status !== "ready") throw new Error("owned demo report required");
     const report = structuredClone(current.report);
     await setScanId(report, `${report.snapshot.id}-other-original`);
-    const history = sectionBody(report, "native", "managed_instance_resources")!;
+    const history = ownReport(report, "mssql", "managed_instance_resources")!;
     history.source_state = "unavailable"; history.intervals = []; history.observed_at = null; history.native_source = null; history.native_rows = null; history.recorded_rows = null; history.observed_rows = 0; history.read_complete = false; history.from = null; history.until = null;
     setState({ report: { ...current, report } });
   }, "/e2e/report-store.ts");

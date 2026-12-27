@@ -46,6 +46,9 @@ mod interactive_tests;
 mod interruptions;
 mod jobs;
 #[cfg(test)]
+#[path = "../../../../../tests/support/leaving.rs"]
+mod leaving;
+#[cfg(test)]
 #[path = "../../../../../tests/support/tds.rs"]
 mod scripted_tds;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
@@ -126,8 +129,8 @@ pub use culprit_mssql_knowledge::{
     catalog::{
         capture::CatalogRead,
         reads::{
-            capture::CatalogRequest, missing_indexes::capture::MissingIndexesRequest,
-            settings::capture::SettingsRequest, table_memory::capture::TableMemoryRequest,
+            missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest,
+            table_memory::capture::TableMemoryRequest,
         },
     },
     columnstore_rowgroups::MssqlColumnstoreTarget,
@@ -249,18 +252,24 @@ impl MssqlProvider {
         telemetry::discover_resources(self.pool.clone(), kind, budget).await
     }
 
-    pub fn open_managed_instance(&self, selection: ManagedInstanceSelection) -> Result<ManagedInstanceCapture> {
-        telemetry::open_managed_instance(self.pool.clone(), selection)
+    pub fn open_managed_instance(
+        &self,
+        read: &capture_recipes::CaptureRead,
+        selection: ManagedInstanceSelection,
+    ) -> Result<ManagedInstanceCapture> {
+        telemetry::open_managed_instance(self.pool.clone(), read, selection)
     }
 
     pub fn open_deadlocks(
         &self,
+        read: &capture_recipes::CaptureRead,
         selection: DeadlockSelection,
         approval: Option<ActivityApproval>,
         record_size: fn(&culprit_protocol::DeadlockEvent) -> Result<usize>,
     ) -> Result<DeadlockCapture> {
         telemetry::open_deadlocks(
             self.pool.clone(),
+            read,
             selection,
             self.endpoint_host.clone(),
             self.endpoint_port,
@@ -271,11 +280,13 @@ impl MssqlProvider {
 
     pub fn open_resource_history(
         &self,
+        read: &capture_recipes::CaptureRead,
         selection: ResourceHistorySelection,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<ResourceHistoryCapture> {
         telemetry::open_resource_history(
             self.pool.clone(),
+            read,
             selection,
             self.endpoint_host.clone(),
             self.endpoint_port,
@@ -285,6 +296,7 @@ impl MssqlProvider {
 
     pub fn open_query_history(
         &self,
+        read: &capture_recipes::CaptureRead,
         selection: HistorySelection,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<
@@ -297,6 +309,7 @@ impl MssqlProvider {
     > {
         telemetry::open_query_history(
             self.pool.clone(),
+            read,
             selection,
             profile,
             self.endpoint_host.clone(),
@@ -366,7 +379,9 @@ impl MssqlProvider {
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
-        telemetry::read_bodies(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile).await
+        telemetry::read_bodies(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile)
+            .await
+            .map_err(query_store_right)
     }
 
     pub async fn telemetry_intervals(
@@ -374,8 +389,15 @@ impl MssqlProvider {
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
-        telemetry::discover(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile).await
+        telemetry::discover(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile)
+            .await
+            .map_err(query_store_right)
     }
+}
+
+/// Neither of the two is a recipe, so nobody else names what they lack.
+fn query_store_right(error: culprit_model::Error) -> culprit_model::Error {
+    culprit_read::name_missing_right(error, culprit_mssql_knowledge::rights::QUERY_STORE)
 }
 
 impl MssqlProvider {
@@ -438,8 +460,10 @@ impl MssqlProvider {
         Ok((live, Some(database)))
     }
 
-    pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
-        self.pool.observe(|c| Box::pin(deadlocks::lock_waits(c))).await
+    pub async fn lock_waits(&self) -> Result<culprit_protocol::activity::ListedLocks<std::convert::Infallible>> {
+        let mut reader = read::ReadSession::new(self.pool.clone(), execution::live_locks_budget());
+        let result = deadlocks::lock_waits(&mut reader).await;
+        reader.finish(result).await
     }
 
     pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::deadlock::DeadlockReport> {
@@ -448,10 +472,7 @@ impl MssqlProvider {
         reader.finish(result).await
     }
 
-    pub async fn recorded_changes(
-        &self,
-        since: &str,
-    ) -> Result<Vec<culprit_mssql_knowledge::catalog::changes::CatalogChange>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_model::catalog::CatalogChangeEvent>> {
         let since = since.to_string();
         self.pool
             .observe(move |c| {

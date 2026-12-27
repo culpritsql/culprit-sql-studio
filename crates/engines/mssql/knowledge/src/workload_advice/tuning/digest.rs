@@ -2,6 +2,7 @@
 //! A native script cannot restore SQL withheld from a finding.
 
 use super::{DECLARATION, IndexAction, TuningAdvice, create_index_subject_key, drop_index_subject_key};
+use culprit_check_kit::own_checks::DigestIndexes;
 use culprit_model::{
     FindingId,
     catalog::IndexStat,
@@ -16,13 +17,12 @@ impl TuningAdvice {
         &self,
         indexes: &[IndexStat],
         findings: impl Iterator<Item = &'a Finding<Facts>> + Clone,
-    ) -> (Vec<DigestIndexCreate>, Vec<DigestIndexDrop>) {
+    ) -> DigestIndexes {
         let retained = |subject: String| {
             let id = FindingId::new(&DECLARATION.id, &subject).ok()?;
             findings.clone().find(|finding| finding.id == id && finding.is_actionable())
         };
-        let mut create = Vec::new();
-        let mut drop = Vec::new();
+        let mut found = DigestIndexes::default();
         for recommendation in &self.recommendations {
             let Some((action, index)) = recommendation.index_action() else { continue };
             let table = format!("{}.{}", index.schema, index.table);
@@ -33,7 +33,7 @@ impl TuningAdvice {
             match action {
                 IndexAction::Create => {
                     let Some(finding) = retained(create_index_subject_key(&table, &index.columns)) else { continue };
-                    create.push(DigestIndexCreate {
+                    found.creates.push(DigestIndexCreate {
                         table,
                         keys: index.columns.clone(),
                         include: index.include.clone(),
@@ -52,7 +52,7 @@ impl TuningAdvice {
                             && row.table.eq_ignore_ascii_case(&index.table)
                             && row.name.eq_ignore_ascii_case(name)
                     });
-                    drop.push(DigestIndexDrop {
+                    found.drops.push(DigestIndexDrop {
                         kind: "azure".into(),
                         table,
                         index: name.clone(),
@@ -68,6 +68,6 @@ impl TuningAdvice {
                 }
             }
         }
-        (create, drop)
+        found
     }
 }

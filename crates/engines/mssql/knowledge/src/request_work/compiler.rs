@@ -2,8 +2,9 @@
 pub mod focus;
 pub mod reads;
 pub mod snapshot;
-use super::participant::RequestObservation;
-use crate::row::{NativeRow, boolean, integer, invalid_data, signed_integer, text};
+use super::{asked_texts::AskedTexts, participant::RequestObservation};
+use crate::activity::reads::held::blocking::RecordedWork;
+use crate::row::{NativeRow, boolean, invalid_data, signed_integer, text};
 use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::{
     ActivityScopeBasis, Error, MeasurementScope, NativeIdentity, Result, SharedResourceIdentity,
@@ -22,6 +23,8 @@ pub struct CompilerLookup {
     pub epoch: String,
     pub query_hash: Option<String>,
     pub shared: Option<(SharedResourceIdentity, SourcePartition)>,
+    /// What the poll had recorded of everybody who waited to compile. `None` if nobody asks for their texts.
+    pub ran: Option<Vec<RecordedWork>>,
 }
 
 pub struct CompilerRead {
@@ -30,6 +33,8 @@ pub struct CompilerRead {
     pub waiter: Option<CompilerWaiterObservation<crate::activity::MssqlActivityPoint>>,
     pub gateways: Vec<GatewaySample>,
     pub gateway_failure: Option<Error>,
+    /// What those who waited had run. `None` if nobody asked.
+    pub texts: Option<AskedTexts>,
 }
 
 impl CompilerRead {
@@ -69,11 +74,8 @@ impl CompilerParticipants {
         self.repeated |= !self.gateways.insert(identity.clone());
     }
 
-    pub fn matches(&self, expects_waiter: bool, gateways: &[NativeIdentity]) -> bool {
-        !self.repeated
-            && self.waiter == expects_waiter
-            && self.gateways.len() == gateways.len()
-            && self.gateways.iter().all(|identity| gateways.contains(identity))
+    pub fn matches(&self, expects_waiter: bool, gateways: u32) -> bool {
+        !self.repeated && self.waiter == expects_waiter && self.gateways.len() == gateways as usize
     }
 }
 
@@ -205,9 +207,10 @@ fn canonical_counter(value: &str) -> Option<u64> {
     culprit_model::Counter::parse(value).ok().map(culprit_model::Counter::get)
 }
 
+/// In no order: this explains a lack of memory, and SQL Server would reserve 600 KB to sort these few rows.
 pub const GATEWAY_SQL: &str = r#"SELECT /* culprit */ TOP (@P1)
  pool_id,name,max_count,active_count,waiter_count,threshold_factor,threshold,is_active
- FROM sys.dm_exec_query_optimizer_memory_gateways ORDER BY pool_id,name OPTION(MAXDOP 1)"#;
+ FROM sys.dm_exec_query_optimizer_memory_gateways OPTION(MAXDOP 1)"#;
 
 pub struct GatewaySample {
     key: String,
@@ -238,12 +241,12 @@ pub struct Gateway {
 impl Gateway {
     fn decode(row: &NativeRow) -> Result<Self> {
         let sample = Self {
-            pool_id: crate::row::narrow(integer(row, "pool_id")?)?,
+            pool_id: crate::row::code(row, "pool_id")?,
             name: text(row, "name")?,
-            maximum: crate::row::narrow(integer(row, "max_count")?)?,
-            active: crate::row::narrow(integer(row, "active_count")?)?,
-            waiting: crate::row::narrow(integer(row, "waiter_count")?)?,
-            threshold_factor: crate::row::narrow(integer(row, "threshold_factor")?)?,
+            maximum: crate::row::code(row, "max_count")?,
+            active: crate::row::code(row, "active_count")?,
+            waiting: crate::row::code(row, "waiter_count")?,
+            threshold_factor: crate::row::code(row, "threshold_factor")?,
             threshold: signed_integer(row, "threshold")?,
             enabled: boolean(row, "is_active")?,
         };
@@ -277,14 +280,9 @@ impl Gateway {
         NativeCounterSet {
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),
-            identity: NativeIdentity {
-                id: self.name.clone(),
-                qualifiers: [
-                    ("native_object".into(), GATEWAY_OBJECT.into()),
-                    ("resource_pool_id".into(), self.pool_id.to_string()),
-                ]
-                .into(),
-            },
+            identity: NativeIdentity::new(self.name.clone())
+                .qualified("native_object", GATEWAY_OBJECT)
+                .qualified("resource_pool_id", self.pool_id.to_string()),
             scope: MeasurementScope::Server,
             counters,
             // -1 bypasses admission. The factor is bytes for the small gate and a divisor for larger gates;
@@ -312,8 +310,8 @@ impl Gateway {
             healthy: Some(
                 culprit_model::message!(
                     "provider.mssql.signal.compiler_gateway.context",
-                    active = culprit_model::i18n::MessageValue::Count(self.active as f64),
-                    maximum = culprit_model::i18n::MessageValue::Count(self.maximum as f64)
+                    active = self.active,
+                    maximum = self.maximum
                 )
                 .into(),
             ),
@@ -333,7 +331,8 @@ impl Gateway {
 }
 
 pub fn decode_gateways<'a>(rows: impl IntoIterator<Item = &'a NativeRow>) -> Result<Vec<Gateway>> {
-    let samples = rows.into_iter().map(Gateway::decode).collect::<Result<Vec<_>>>()?;
+    let mut samples = rows.into_iter().map(Gateway::decode).collect::<Result<Vec<_>>>()?;
+    samples.sort_by(|left, right| (left.pool_id, &left.name).cmp(&(right.pool_id, &right.name)));
     let mut identities = BTreeSet::new();
     if samples.iter().any(|sample| !identities.insert((sample.pool_id, sample.name.as_str()))) {
         return Err(invalid_data());
@@ -377,22 +376,22 @@ mod participant_tests {
     use super::{CompilerParticipants, NativeIdentity};
 
     #[test]
-    fn only_the_recorded_waiter_and_distinct_gateway_set_match() {
+    fn only_the_recorded_waiter_and_as_many_distinct_gateways_match() {
         let first = NativeIdentity::new("first");
         let second = NativeIdentity::new("second");
         let mut read = CompilerParticipants::default();
-        assert!(read.matches(false, &[]));
+        assert!(read.matches(false, 0));
         read.record_waiter();
         read.record_gateway(&first);
         read.record_gateway(&second);
-        assert!(read.matches(true, &[second.clone(), first.clone()]));
-        assert!(!read.matches(true, &[first.clone(), first.clone()]));
+        assert!(read.matches(true, 2));
+        assert!(!read.matches(true, 1) && !read.matches(true, 3) && !read.matches(false, 2));
         read.record_gateway(&first);
-        assert!(!read.matches(true, &[first, second]));
+        assert!(!read.matches(true, 2), "the same gateway came twice");
         let mut waiters = CompilerParticipants::default();
         waiters.record_waiter();
         waiters.record_waiter();
-        assert!(!waiters.matches(true, &[]));
+        assert!(!waiters.matches(true, 0));
     }
 
     #[test]
@@ -434,6 +433,7 @@ mod participant_tests {
             waiter: None,
             gateways: Vec::new(),
             gateway_failure,
+            texts: None,
         };
 
         assert!(read(FocusedRequestMembership::Observed, None).is_complete_scope());

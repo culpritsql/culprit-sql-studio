@@ -230,6 +230,7 @@ fn a_shared_task_shows_its_client_and_hides_the_values_of_its_statement() {
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        is_cut: false,
     };
     request.client = Some(ActivityClient {
         application: Some("task-private-app-canary".into()),
@@ -241,17 +242,17 @@ fn a_shared_task_shows_its_client_and_hides_the_values_of_its_statement() {
     row.source.clone_from(&evidence.source);
     evidence.observations = vec![row.clone()];
     assert!(evidence.is_valid_for_database(&scan.server.database));
-    crate::facts::mssql::set_task_space(&mut scan, Some(evidence)).unwrap();
+    culprit_mssql::facts::scan::set_task_space(&mut scan, Some(evidence)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &scan)).unwrap();
-    let task = &crate::facts::mssql::task_space(&shared).unwrap().observations[0];
+    let task = &culprit_mssql::facts::scan::task_space(&shared).unwrap().observations[0];
     assert!(!serde_json::to_string(&shared).unwrap().contains("task-private-canary"));
     assert_eq!(task.request.as_ref().unwrap().client, row.request.as_ref().unwrap().client);
     assert_eq!(task.request.as_ref().unwrap().database, row.request.as_ref().unwrap().database);
     assert_eq!(task.task, row.task);
     assert_eq!(task.user_allocated_pages, row.user_allocated_pages);
     assert!(task.is_valid());
-    assert_eq!(task.source, crate::facts::mssql::task_space(&shared).unwrap().source);
-    assert_eq!(crate::facts::mssql::task_space(&scan).unwrap().observations[0], row);
+    assert_eq!(task.source, culprit_mssql::facts::scan::task_space(&shared).unwrap().source);
+    assert_eq!(culprit_mssql::facts::scan::task_space(&scan).unwrap().observations[0], row);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(

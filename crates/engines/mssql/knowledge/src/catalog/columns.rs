@@ -1,5 +1,5 @@
 //! Column identities belong to a native table generation; expressions never carry unredacted literals.
-use crate::row::{NativeRow, boolean, integer, invalid_data, optional_text, signed_integer, text};
+use crate::row::{NativeRow, boolean, integer, invalid_data, optional_text, text};
 use culprit_model::{Result, catalog::CatalogExpression, plan::digest};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
@@ -67,7 +67,7 @@ impl NativeColumn {
 
 impl NativeColumn {
     pub fn decode(row: &NativeRow, limit: usize, grammar: &culprit_model::GrammarProfile) -> Result<NativeColumn> {
-        let narrow = |field| crate::row::narrow(integer(row, field)?);
+        let narrow = |field| crate::row::code(row, field);
         let default_present = integer(row, "default_object_id")? > 0;
         let definition = MssqlColumnDefinition {
             table: super::object_identity(row, "object_id", "created_without_offset")?,
@@ -80,9 +80,9 @@ impl NativeColumn {
             system_type_id: narrow("system_type_id")?,
             type_schema: text(row, "type_schema")?,
             type_name: text(row, "type_name")?,
-            max_length: crate::row::narrow(signed_integer(row, "max_length")?)?,
-            precision: crate::row::narrow(integer(row, "precision")?)?,
-            scale: crate::row::narrow(integer(row, "scale")?)?,
+            max_length: crate::row::code(row, "max_length")?,
+            precision: crate::row::code(row, "precision")?,
+            scale: crate::row::code(row, "scale")?,
             nullable: boolean(row, "is_nullable")?,
             identity: boolean(row, "is_identity")?,
             default: super::expression::decode(row, default_present, "default", limit, grammar)?,

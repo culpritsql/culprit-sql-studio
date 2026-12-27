@@ -90,7 +90,7 @@ fn entry<Ref: Clone>(reference: &Ref, wait: &WaitMeasurement) -> QueryWaitFragme
         outcome_description: wait.outcome_description.clone(),
         unit: wait.unit,
         metrics: [
-            (key!("view.query_wait_fragments.metric.total"), Some(value(&wait.total, wait.unit))),
+            (key!("view.query_wait_fragments.metric.total"), wait.total.as_ref().map(|v| value(v, wait.unit))),
             (key!("view.query_wait_fragments.metric.average"), wait.average.map(|v| number(v, wait.unit))),
             (key!("view.query_wait_fragments.metric.minimum"), wait.minimum.as_ref().map(|v| value(v, wait.unit))),
             (key!("view.query_wait_fragments.metric.maximum"), wait.maximum.as_ref().map(|v| value(v, wait.unit))),

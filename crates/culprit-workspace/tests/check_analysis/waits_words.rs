@@ -25,6 +25,13 @@ fn snapshot(name: &str) -> Snapshot {
     s
 }
 
+/// The server started so many hours before the scan.
+fn up_for(s: &mut Snapshot, hours: f64) {
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
+    let taken_at = epoch_seconds(&s.taken_at).expect("taken_at");
+    s.server.started_at = Some(iso_from_epoch(taken_at - hours * 3600.0));
+}
+
 fn wait(category: &str, ms: f64) -> WaitStat {
     WaitStat {
         mechanism: None,
@@ -66,7 +73,8 @@ fn sql_server_categories_say_what_their_queries_did() {
         .map(|(i, c)| wait(c, 1000.0 - i as f64 * 100.0))
         .collect();
     super::native_inputs::cached_grant(&mut s);
-    let hash = s.pressure.as_ref().unwrap().native.grants[0].observations[0].context.query_hash.clone();
+    let grants = culprit_mssql::facts::scan::statement_grants(&s).next().unwrap();
+    let hash = grants.observations[0].context.query_hash.clone();
     s.workload.as_mut().unwrap().queries[2].query_hash = hash;
     let w = s.workload.as_mut().unwrap();
     w.queries[0].rows = Some(w.queries[0].executions * 80_000.0);
@@ -148,9 +156,10 @@ memory: 3 queries were waiting for memory when the scan ran."#,
 fn sql_server_totals_say_why_they_are_not_per_query() {
     let mut s = snapshot("mssql-demo.json");
     s.waits = vec![wait("CPU", 100.0)];
+    s.server.started_at = None;
     let note = |s: &Snapshot| said(&observations(s).unwrap());
     let mut out = vec![note(&s)];
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(300.0);
+    up_for(&mut s, 300.0);
     set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "OFF");
     out.push(note(&s));
     set(&mut s, "query_store_options.actual_state_desc", "OFF");
@@ -184,7 +193,6 @@ cpu: -"#,
 
 #[test]
 fn sql_server_totals_report_unknown_query_store_state_without_enable_advice() {
-    use culprit_core::source_id;
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         message,
@@ -201,13 +209,16 @@ fn sql_server_totals_report_unknown_query_store_state_without_enable_advice() {
         (Some(message!("provider.mssql.capability.query_store_options")), "Query Store options could not be read."),
         (None, "Query Store options could not be read."),
     ] {
-        s.sources = [source_id::QUERY_STORE, source_id::QUERY_STORE_SETTINGS]
-            .map(|source| SourceOutcome {
-                source: culprit_model::SourceId::parse(source).unwrap(),
-                state: SourceState::Unavailable,
-                reason: reason.clone().map(Into::into),
-            })
-            .into();
+        s.sources = [
+            culprit_mssql::read_sources::query_store::QUERY_STORE.id,
+            culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id,
+        ]
+        .map(|source| SourceOutcome {
+            source: culprit_model::SourceId::parse(source).unwrap(),
+            state: SourceState::Unavailable,
+            reason: reason.clone().map(Into::into),
+        })
+        .into();
         let saved = serde_json::to_string(&s).unwrap();
         let report = observations(&serde_json::from_str(&saved).unwrap()).unwrap();
         assert_eq!(
@@ -222,7 +233,6 @@ fn sql_server_totals_report_unknown_query_store_state_without_enable_advice() {
 
 #[test]
 fn sql_server_totals_require_observed_capture_off_before_giving_configuration_advice() {
-    use culprit_core::source_id;
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         message,
@@ -246,8 +256,10 @@ fn sql_server_totals_require_observed_capture_off_before_giving_configuration_ad
             ),
         ] {
             s.sources = vec![SourceOutcome {
-                source: culprit_model::SourceId::parse(source_id::QUERY_STORE_SETTINGS)
-                    .expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse(
+                    culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id,
+                )
+                .expect("a valid source identifier"),
                 state,
                 reason: reason.map(Into::into),
             }];
@@ -262,7 +274,6 @@ fn sql_server_totals_require_observed_capture_off_before_giving_configuration_ad
 
 #[test]
 fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
-    use culprit_core::source_id;
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         message,
@@ -273,7 +284,8 @@ fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
     set(&mut s, "query_store_options.actual_state_desc", "READ_WRITE");
     set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "ON");
     s.sources = vec![SourceOutcome {
-        source: culprit_model::SourceId::parse(source_id::QUERY_STORE_SETTINGS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     }];
@@ -349,8 +361,9 @@ io: -"#,
 fn mysql_says_what_performance_schema_counts() {
     let mut s = snapshot("mysql-demo.json");
     s.waits = vec![wait("Table IO", 900.0), wait("Lock", 100.0)];
+    s.server.started_at = None;
     let mut out = vec![said(&observations(&s).unwrap())];
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(5.0);
+    up_for(&mut s, 5.0);
     out.push(said(&observations(&s).unwrap()));
     s.server.capabilities.retain(|c| *c != Capability::PerformanceSchema);
     out.push(said(&observations(&s).unwrap()));
@@ -424,14 +437,14 @@ fn sampled_activity_says_what_it_retained() {
         observations: 1.0,
         weighted_observations: 1.0,
     };
-    culprit_core::facts::yugabyte::set_activity_history(
+    culprit_yugabyte_knowledge::evidence::scan::set_activity_history(
         &mut s,
         Some(culprit_model::waits::ActivityHistory { period: period.clone(), events: vec![event.clone()] }),
     )
     .unwrap();
     let mut out = vec![said(&observations(&s).unwrap())];
     (period.first_sample, period.last_sample) = (None, None);
-    culprit_core::facts::yugabyte::set_activity_history(
+    culprit_yugabyte_knowledge::evidence::scan::set_activity_history(
         &mut s,
         Some(culprit_model::waits::ActivityHistory { period, events: vec![event] }),
     )

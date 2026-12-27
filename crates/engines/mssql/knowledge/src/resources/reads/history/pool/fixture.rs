@@ -64,3 +64,8 @@ pub fn settings_layout() -> Vec<NativeRow> {
         })
         .collect()
 }
+
+/// What SQL Server says about the start of the process that serves the pool, if the login may see it.
+pub fn process_start(visible: bool) -> NativeRow {
+    NativeRow::of(&crate::activity::reads::held::database_context::fixture::epoch_fields(visible))
+}

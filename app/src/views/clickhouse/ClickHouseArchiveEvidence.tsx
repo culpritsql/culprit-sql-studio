@@ -1,16 +1,16 @@
-import type { WindowClickHouseCapture } from "../../gen/WindowClickHouseCapture";
 import { useState } from "react";
 import { ClickHouseExecutionHistory } from "./ClickHouseExecutionHistory";
 import { ClickHouseTimeline } from "./ClickHouseTimeline";
 import { SourceRecords } from "./ClickHouseHealth";
 import { t } from "../../lib/i18n";
 import type { WindowTelemetry } from "../../gen/WindowTelemetry";
+import { type ClickHouseCapture as Capture, clickHouseCaptures } from "./recorded-captures";
 
 export function ClickHouseArchiveEvidence({ telemetry }: { telemetry: WindowTelemetry }) {
-  return telemetry.clickhouse?.map(capture => <ClickHouseCapture key={capture.original.capture.observation_id} capture={capture} />);
+  return clickHouseCaptures(telemetry).map(capture => <ClickHouseCapture key={capture.original.capture.observation_id} capture={capture} />);
 }
 
-function ClickHouseCapture({capture}: {capture: WindowClickHouseCapture}) {
+function ClickHouseCapture({capture}: {capture: Capture}) {
   const [open, setOpen] = useState(false);
   return <details className="operational-card" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t("ui.clickhouse.archive", {from:capture.observed_from,until:capture.observed_until})}</summary>

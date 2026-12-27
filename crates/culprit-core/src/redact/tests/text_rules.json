@@ -1,0 +1,12 @@
+{
+  "redaction": 2,
+  "comparison": 2,
+  "by_engine": {
+    "clickhouse": "4fb06a3e0d84fba604b221e74fdb10d3871c4c0b23edd2a3f52be57802a4441a",
+    "mssql": "bb7744694ca012c77e95528ded07f1d1dd2f3e0e396b35e264797a37bf012c8e",
+    "mysql": "177b49be151c756fa9f843dc1952e1801bff9edc60a0d0acac536a6088f5ae11",
+    "postgres": "8386c4b907831bdb978d01165140dff4ad7cc8a18af2c691a8b805a9681e8119",
+    "sqlite": "5a7a10da6a64c17a1b09eb3bc63cda6f36806c8fe2279ef38ea2b12efc84a21f",
+    "yugabyte": "8386c4b907831bdb978d01165140dff4ad7cc8a18af2c691a8b805a9681e8119"
+  }
+}

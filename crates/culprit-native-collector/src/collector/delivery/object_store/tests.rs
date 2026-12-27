@@ -177,7 +177,7 @@ async fn diagnostic_recovery_heads_follow_the_same_root_cas_even_when_index_writ
     let reference = culprit_evidence::delivery::heads::capture_reference(parent.manifest()).unwrap();
     assert!(store.diagnostic_input_pending(&reference, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap());
     let mut wrong = reference.clone();
-    wrong.manifest_sha256 = culprit_model::plan::digest(b"wrong-original-manifest");
+    wrong.manifest_sha256 = culprit_model::plan::digest(b"wrong-original-manifest").into();
     assert_eq!(
         failure(store.diagnostic_input_pending(&wrong, DIAGNOSTIC_CONTROLLER_VERSION).await),
         DeliveryProblem::Integrity

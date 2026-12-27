@@ -2,9 +2,11 @@
 
 use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
+use culprit_core::{asks_for_machines, retained_synthesis::collected_evidence::shows_kept_plans};
+use culprit_evidence::original_projection::references::RefusedOriginal;
 use culprit_model::locate_error;
-use culprit_model::{ActivityScopeBasis, time::ObservationBounds};
-use culprit_protocol::replication_pressure::{ReplicationSource, replication_history};
+use culprit_model::{ActivityScopeBasis, error::ReadInterval, time::ObservationBounds};
+use culprit_protocol::replication_pressure::{ReplicationSource, replication_series};
 use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{
     ActivityWaitClass, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
@@ -12,7 +14,8 @@ use culprit_protocol::{
 };
 use std::collections::BTreeMap;
 mod counter_history;
-mod replication;
+pub(super) mod machines;
+pub(super) mod replication;
 mod selection;
 
 // This bounds retained enrichment freshness, not native sampling/causal duration or source cost.
@@ -20,7 +23,7 @@ const MAX_POINT_DISTANCE_SECONDS: i64 = 300;
 // Same-owner statement definitions and prior counter rosters run on slower hourly/baseline cadences.
 const MAX_STATEMENT_CONTEXT_SECONDS: i64 = 86_400;
 
-// Two adjacent per-call intervals share their middle counter capture.
+// A comparison takes a counter capture and the one before. One more shows whether the time of that one is its own.
 pub(super) const STATEMENT_COMPARISON_CAPTURES: u32 = 3;
 pub(super) fn is_statement_counter(source: &CollectionDescription) -> bool {
     dataset(source) == Some(SnapshotDataset::StatementCounters)
@@ -81,6 +84,22 @@ fn scope(context: &NativeReadContext) -> Result<Option<String>> {
     ))
     .map(Some)
 }
+/// An entry that stands where the queue keeps such a capture.
+fn listed(hint: heads::Hint, scope: &str) -> Result<heads::Hint> {
+    if retained_scope(&hint.source)?.as_deref() != Some(scope) || family(&hint.source)? != hint.family {
+        return Err(locate_error!(integrity()));
+    }
+    Ok(hint)
+}
+fn retained_scope(source: &CollectionDescription) -> Result<Option<String>> {
+    match native(source) {
+        Some(context) => scope(&context),
+        None => match replication::series(source)? {
+            Some(series) => Ok(Some(series)),
+            None => machines::scope(source),
+        },
+    }
+}
 pub(super) fn retain(
     tx: &CaptureTx<'_>,
     original: &DiagnosticCaptureRef,
@@ -88,15 +107,14 @@ pub(super) fn retain(
     from: &str,
     until: &str,
 ) -> Result<()> {
-    if dataset(source).is_none() {
+    let Some(dataset) = dataset(source) else { return Ok(()) };
+    if dataset == SnapshotDataset::RetainedPlans && !shows_kept_plans(source) {
         return Ok(());
     }
-    let Some(context) = native(source) else {
-        return Ok(());
-    };
-    let Some(scope) = scope(&context)? else {
-        return Ok(());
-    };
+    let Some(scope) = retained_scope(source)? else { return Ok(()) };
+    if asks_for_machines(source) {
+        machines::keep_for_incidents(tx, original, source, &scope)?;
+    }
     heads::retain(tx, original, source, &scope, &family(source)?, from, until)
 }
 
@@ -115,6 +133,7 @@ enum PointWitness {
     TransactionMetadata,
     StatementWorkload,
     ReplicationHistory,
+    MachinesAtTheBeginning { read: ReadInterval },
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -134,6 +153,12 @@ impl FrozenPoint {
                 }
                 _ => true,
             }
+    }
+
+    /// When the machines were read, if that is what this capture was chosen for.
+    pub fn machines_at(&self) -> Option<&ReadInterval> {
+        let PointWitness::MachinesAtTheBeginning { read } = &self.witness else { return None };
+        Some(read)
     }
 
     fn wait<'a>(
@@ -189,9 +214,10 @@ impl FrozenPoint {
                 capture_anchor(original, Purpose::StatementWorkload)?
             }
             PointWitness::ReplicationHistory => {
-                let history = replication_history(original.source(), [(0, point.source())])?;
-                return Ok(history.preceding.contains(&0));
+                let series = replication_series(original.source(), [(0, point.source())])?;
+                return Ok(series.preceding.contains(&0));
             }
+            PointWitness::MachinesAtTheBeginning { read } => return Ok(machines::belongs(point, original, read)),
         };
         Ok(matches_bound_anchor(point, Ok(binding)))
     }
@@ -219,11 +245,18 @@ impl Purpose {
 }
 struct Anchor {
     context: NativeReadContext,
+    began: chrono::DateTime<chrono::Utc>,
     at: chrono::DateTime<chrono::Utc>,
     purpose: Purpose,
     capture: DiagnosticCaptureRef,
 }
 impl Anchor {
+    fn new(context: NativeReadContext, at: &str, purpose: Purpose, capture: &SynthesisCapture) -> Result<Self> {
+        let time = |at: &str| instant(at).ok_or_else(|| locate_error!(integrity()));
+        let (began, at) = (time(&context.observed_from)?, time(at)?);
+        Ok(Self { context, began, at, purpose, capture: capture.original().clone() })
+    }
+
     fn accepts(&self, dataset: SnapshotDataset) -> bool {
         matches!(
             (self.purpose, dataset.retained_point_family()),
@@ -263,7 +296,7 @@ fn activity_purpose(row: &TelemetryRecord, is_commit_wait: impl FnOnce(&str) -> 
     .then_some(Purpose::CommitPipeline)
 }
 fn commit_wait(owner: culprit_model::Engine, native: &str) -> bool {
-    culprit_core::native_spec(owner).wait_rules().commit_stage(native).is_some()
+    culprit_core::own_policies(&owner.id()).wait_rules.commit_stage(native).is_some()
 }
 fn anchor(capture: &SynthesisCapture, owner: culprit_model::Engine) -> Result<AnchorSelection> {
     let is_commit_wait = |native: &str| commit_wait(owner, native);
@@ -292,8 +325,8 @@ fn capture_anchor(capture: &SynthesisCapture, purpose: Purpose) -> Result<Anchor
         return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnqualifiedPointScope));
     };
     let clock = if purpose == Purpose::StatementWorkload { &context.observed_until } else { &context.observed_from };
-    let at = instant(clock).ok_or_else(|| locate_error!(integrity()))?;
-    Ok(AnchorSelection::Ready(Box::new(Anchor { context, at, purpose, capture: capture.original().clone() })))
+    let at = clock.clone();
+    Ok(AnchorSelection::Ready(Box::new(Anchor::new(context, &at, purpose, capture)?)))
 }
 
 fn activity_anchor(capture: &SynthesisCapture, purpose: Purpose) -> Result<AnchorSelection> {
@@ -302,12 +335,7 @@ fn activity_anchor(capture: &SynthesisCapture, purpose: Purpose) -> Result<Ancho
         return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnknownPointClock));
     }
     let context = capture.source().activity_read_context()?;
-    Ok(AnchorSelection::Ready(Box::new(Anchor {
-        context,
-        at: instant(&header.at).ok_or_else(|| locate_error!(integrity()))?,
-        purpose,
-        capture: capture.original().clone(),
-    })))
+    Ok(AnchorSelection::Ready(Box::new(Anchor::new(context, &header.at, purpose, capture)?)))
 }
 
 /// Freeze predecessors before a later collection or retention pass can change the candidate roster.
@@ -321,8 +349,8 @@ pub(crate) fn pin_diagnostic_history(
     if counter_history_source(source) || counter_history_barrier(source) {
         return counter_history::pin_and_retain(tx, capture, source, from, until);
     }
-    let Some(context) = source.replication_trend_context() else { return Ok(()) };
-    let selection = replication::select(tx, source, capture, &context)?;
+    let Some(scope) = replication::series(source)? else { return Ok(()) };
+    let selection = replication::select(tx, source, capture, &scope, replication::Before::Measures)?;
     for hint in selection.hints {
         capture_journal::pin(
             tx,
@@ -335,11 +363,40 @@ pub(crate) fn pin_diagnostic_history(
 
 pub(super) struct PointSelection {
     pub hints: Vec<heads::Hint>,
+    /// What the queue remembers of these can't be right, so nobody can say whether one of them would have been chosen.
+    pub broken: Vec<RefusedOriginal>,
     pub issues: Vec<SynthesisContextIssue>,
 }
+impl PointSelection {
+    fn nothing(issue: Option<SynthesisContextIssue>) -> Self {
+        Self { hints: vec![], broken: vec![], issues: issue.into_iter().collect() }
+    }
+}
+#[derive(Default)]
 pub(super) struct FrozenPointSelection {
     pub hints: Vec<(heads::Hint, FrozenPoint)>,
+    pub broken: Vec<RefusedOriginal>,
     pub issues: Vec<SynthesisContextIssue>,
+}
+
+/// What a capture is compared with. An error says that the capture itself can't be right.
+enum Beside {
+    /// The earlier ones of its series.
+    Replication(String),
+    Near(AnchorSelection),
+}
+impl Beside {
+    fn of(capture: &SynthesisCapture, owner: culprit_model::Engine) -> Result<Self> {
+        let source = capture.source();
+        let Some(scope) = replication::series(source)? else { return anchor(capture, owner).map(Self::Near) };
+        replication::check(source)?;
+        Ok(Self::Replication(scope))
+    }
+}
+
+/// Whether somebody can say what this capture is compared with, before the queue is asked for it.
+pub(super) fn check(capture: &SynthesisCapture, owner: culprit_model::Engine) -> Result<()> {
+    Beside::of(capture, owner).map(drop)
 }
 
 pub(super) fn select(
@@ -347,21 +404,28 @@ pub(super) fn select(
     capture: &SynthesisCapture,
     owner: culprit_model::Engine,
 ) -> Result<FrozenPointSelection> {
-    let replication = capture.source().replication_trend_context();
-    let chosen = if let Some(context) = &replication {
-        replication::select(conn, capture.source(), capture.original(), context)?
-    } else {
-        match anchor(capture, owner)? {
-            AnchorSelection::NotRequired => Ok(PointSelection { hints: vec![], issues: vec![] }),
-            AnchorSelection::Unavailable(issue) => Ok(PointSelection { hints: vec![], issues: vec![issue] }),
-            AnchorSelection::Ready(anchor) => selection::select(conn, &anchor),
-        }?
+    let beside = Beside::of(capture, owner)?;
+    let mut chosen = match &beside {
+        Beside::Replication(scope) => {
+            replication::select(conn, capture.source(), capture.original(), scope, replication::Before::Trouble)?
+        }
+        Beside::Near(AnchorSelection::NotRequired) => PointSelection::nothing(None),
+        Beside::Near(AnchorSelection::Unavailable(issue)) => PointSelection::nothing(Some(issue.clone())),
+        Beside::Near(AnchorSelection::Ready(anchor)) => selection::select(conn, anchor)?,
     };
+    // It looked for earlier numbers and found none, so it also says if the queue had no room for them.
+    if chosen.hints.is_empty()
+        && !chosen.issues.is_empty()
+        && let Some(scope) = retained_scope(capture.source())?
+        && !heads::dropped(conn, &scope, capture.original())?.is_empty()
+    {
+        chosen.issues.push(SynthesisContextIssue::CatalogDropped);
+    }
     let hints = chosen
         .hints
         .into_iter()
         .map(|hint| {
-            let witness = if replication.is_some() {
+            let witness = if matches!(beside, Beside::Replication(_)) {
                 PointWitness::ReplicationHistory
             } else if is_statement_counter(capture.source()) {
                 PointWitness::StatementWorkload
@@ -393,7 +457,7 @@ pub(super) fn select(
             Ok((hint, binding))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(FrozenPointSelection { hints, issues: chosen.issues })
+    Ok(FrozenPointSelection { hints, broken: chosen.broken, issues: chosen.issues })
 }
 fn instant(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     culprit_model::parse_utc_instant(value).ok()
@@ -411,15 +475,19 @@ fn owner_matches(point: &NativeReadContext, anchor: &NativeReadContext) -> bool 
         _ => false,
     }
 }
-fn role_matches(dataset: SnapshotDataset, point: &NativeReadContext, anchor: &NativeReadContext) -> bool {
-    // The bounded transaction statistic can support producer subtraction only with known unchanged role.
-    // Statement definitions and counter deltas also stay within the same observed primary/standby role.
-    !(dataset == SnapshotDataset::Cleanup
-        || matches!(
-            dataset.retained_point_family(),
-            Some(RetainedPointFamily::Statement | RetainedPointFamily::TransactionMetadata)
-        ))
-        || point.database_writable.is_some() && point.database_writable == anchor.database_writable
+/// The bounded transaction statistic can support producer subtraction only with known unchanged role. What belongs to
+/// statements also stays within the role that the read observed, if its server has one: a read that names its owner was
+/// only accepted without a role if there is none.
+fn role_matches(source: &CollectionDescription, point: &NativeReadContext, anchor: &NativeReadContext) -> bool {
+    let Some(dataset) = dataset(source) else { return false };
+    let known = point.database_writable.is_some();
+    let settled = match dataset.retained_point_family() {
+        Some(RetainedPointFamily::Statement) => known || source.observation.snapshot_acquisition_context().is_some(),
+        Some(RetainedPointFamily::TransactionMetadata) => known,
+        _ if dataset == SnapshotDataset::Cleanup => known,
+        _ => return true,
+    };
+    settled && point.database_writable == anchor.database_writable
 }
 fn near(point: &NativeReadContext, anchor: &Anchor) -> bool {
     let (Some(from), Some(until)) = (instant(&point.observed_from), instant(&point.observed_until)) else {
@@ -446,6 +514,6 @@ fn matches_bound_anchor(point: &SynthesisCapture, anchor: Result<AnchorSelection
     };
     anchor.accepts(dataset)
         && owner_matches(&context, &anchor.context)
-        && role_matches(dataset, &context, &anchor.context)
+        && role_matches(point.source(), &context, &anchor.context)
         && near(&context, &anchor)
 }

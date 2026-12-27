@@ -1,13 +1,14 @@
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use culprit_check_kit::incident_limit::FailureLimit;
 use culprit_model::time::{Clock, parse_clock};
 use culprit_model::{DatabaseIdentity, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{IDENTITY_READS, Read, Use, WorkerPoolRead, invalid_response, source_id};
+use super::{IDENTITY_READS, Read, WorkerPoolRead, invalid_response, source_id};
 use crate::evidence::{
-    CLICKHOUSE_PRESSURE_WINDOW_MINUTES, CLICKHOUSE_REGRESSION_DELTA_MS, CLICKHOUSE_REGRESSION_FACTOR,
+    CLICKHOUSE_RECENT_WINDOW, CLICKHOUSE_REGRESSION_DELTA_MS, CLICKHOUSE_REGRESSION_FACTOR,
     CLICKHOUSE_REGRESSION_MIN_RUNS, CLICKHOUSE_SLOW_VIEW_MS, CLICKHOUSE_WORKER_POOL_MINUTES, ClickHousePressureEvent,
     MIN_PRESSURE_EXECUTION_MS, clickhouse_profile_events,
 };
@@ -96,12 +97,19 @@ pub fn profile_events() -> (&'static str, String) {
 }
 
 impl Read {
+    /// What a health read looks at when somebody asks for `window`. These two look no further back in a longer scan.
+    pub(super) fn health_window(&self, window: &Window) -> Window {
+        window.at_most(match self.source.name {
+            source_id::CLICKHOUSE_EXECUTION_PRESSURE | source_id::CLICKHOUSE_DISTRIBUTED_REGRESSIONS => {
+                CLICKHOUSE_RECENT_WINDOW
+            }
+            _ => TimeDelta::MAX,
+        })
+    }
+
     /// Bind the native snapshot windows and the existing per-read counter filters.
     /// The extra row is a truncation sentinel and is never published.
-    pub fn health_parameters(&self, window: &Window, rows: u32) -> Option<Parameters> {
-        let (Use::Operational(_) | Use::OperationalAndNode(_)) = self.usage else {
-            return None;
-        };
+    pub(super) fn health_parameters(&self, window: &Window, rows: u32) -> Parameters {
         let mut params = window.parameters(rows.min(self.row_limit) + 1);
         match self.source.name {
             source_id::CLICKHOUSE_VIEW_EVENTS => params.push(("slow_ms", CLICKHOUSE_SLOW_VIEW_MS.to_string())),
@@ -114,18 +122,22 @@ impl Read {
                         events.iter().map(|event| event.minimum().to_string()).collect::<Vec<_>>().join(","),
                     ),
                     ("min_duration_ms", MIN_PRESSURE_EXECUTION_MS.to_string()),
-                    ("window_minutes", CLICKHOUSE_PRESSURE_WINDOW_MINUTES.to_string()),
                 ]);
             }
             source_id::CLICKHOUSE_DISTRIBUTED_REGRESSIONS => params.extend([
+                ("compared_since", parameter(window.start - window.length())),
                 ("min_runs", CLICKHOUSE_REGRESSION_MIN_RUNS.to_string()),
                 ("factor", CLICKHOUSE_REGRESSION_FACTOR.to_string()),
                 ("delta_ms", CLICKHOUSE_REGRESSION_DELTA_MS.to_string()),
             ]),
-            source_id::CLICKHOUSE_FAILURES => params.push(profile_events()),
+            source_id::CLICKHOUSE_FAILURES => params.extend([
+                profile_events(),
+                ("least_failures", FailureLimit::STATEMENT.runs.to_string()),
+                ("per_thousand", FailureLimit::STATEMENT.per_thousand.to_string()),
+            ]),
             _ => {}
         }
-        Some(params)
+        params
     }
 }
 

@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "provider.clickhouse.ask_for_less": "b554ab1c2c4df7ea9814c2369da480c8571e43489e4276ab9ddc4895de88c185",
       "provider.clickhouse.auth": "547e87323146b15140be21a8368593aca910ba738a685e840175773eb242303b",
       "provider.clickhouse.connect": "927530740c3475005010ec51254dee712a01e5bff644c55810c00218523eb6ed",
       "provider.clickhouse.credentials": "1e99e536e2df2d6c54b810672fb3cb33b4869f80dede0b6c757d95d94fb52abd",
@@ -8,6 +9,7 @@
       "provider.clickhouse.gateway": "f24f9f904319f642fd6688ffd0817d4f832627ab53dfb0d5431ac43a5b8ac08e",
       "provider.clickhouse.live": "e6a7bede21cda5bbb52917fb8893c0aefd008c5bc4fba3f07bf3292f59a97068",
       "provider.clickhouse.native": "b42e549ed40b607e21cff19ddca50ebd263b2ea3637d4ec49cb3fb849c30909a",
+      "provider.clickhouse.other_server": "5567ae5375d39f4989f5b779a48238792a8415defcafa76d0b564355dd1e1893",
       "provider.clickhouse.permission": "9ff1a6026060aa26f3114df5fdb1e446a3dbb94c319922f8e0a6b4f8b3fe506a",
       "provider.clickhouse.profile": "5c39040f7250709df37c72c012290cae857b50430d5f60c7ee47bf2132f4da80",
       "provider.clickhouse.readonly": "5f881d64df53c15399f2b7ef238916270fd220bf4282c3a9000aa64b7bc198be",
@@ -38,12 +40,15 @@
       "provider.clickhouse.source.view_events": "74e0bbb7f603fd6cc020d64ac55a657d253171d94498b4a29f225eba2cc3cbd0",
       "provider.clickhouse.source.worker_executions": "d3b82662c3e4b5c5e81d3e7b5708cc13d2fbf29bab82603c370e2de03d630df6",
       "provider.clickhouse.source.worker_pool_window": "de7dee1eb8f8d2eb4e974adce18b23d45e5ec0d718a94e6afc7b53d10765e1cc",
+      "provider.clickhouse.table_lock": "49566760fdaf55ddc929ab63353b8d6bb32d201ffc651bf0ad8be5aa80e52154",
       "provider.clickhouse.timeline": "cfd3c8732d7a6ec3bb9a87c6a24af713a059938a7d8898ff827d5e7482417483",
       "provider.clickhouse.timeout": "de18f85dbde20cd9fba26cc32b10c3cad40edcd7755374df14c0a3ed858463ae",
+      "provider.clickhouse.too_large": "bbcf802c5603d6854726a2d77b3147239137414b8ded972aa55cb5a5dd2225a0",
       "provider.clickhouse.truncated": "11923f1661d5fcba9d7af8c1ae4eace2dd4c615522a6900b705d510b20fb7c2e",
       "provider.clickhouse.window_changed": "5cdc63e48a4e61c7eb9fb37e81a5f88f2c00ea616861d446012d89e58e670c02"
     }
   },
+  "provider.clickhouse.ask_for_less": "Pide menos filas, menos columnas o valores más cortos.",
   "provider.clickhouse.auth": "ClickHouse requiere una cuenta de origen y una contraseña, o una cuenta sin contraseña configurada explícitamente.",
   "provider.clickhouse.connect": "No se pudo conectar al endpoint HTTP de ClickHouse. Comprueba su dirección, puerto y configuración de TLS.",
   "provider.clickhouse.credentials": "ClickHouse rechazó las credenciales de origen. Comprueba el nombre de usuario y la contraseña configurados para esta conexión.",
@@ -51,6 +56,7 @@
   "provider.clickhouse.gateway": "El endpoint devolvió HTTP {status} sin una excepción de ClickHouse. Comprueba la configuración del puerto HTTP, del proxy y de TLS.",
   "provider.clickhouse.live": "Consultas iniciales activas en este nodo que usan la base de datos predeterminada seleccionada",
   "provider.clickhouse.native": "ClickHouse devolvió HTTP {status}. {failure}",
+  "provider.clickhouse.other_server": "Algo respondió en esta dirección, pero no como lo hace ClickHouse. Comprueba el host, el puerto HTTP y cualquier proxy intermedio.",
   "provider.clickhouse.permission": "La cuenta de origen no tiene permiso para leer este origen de ClickHouse. Comprueba sus permisos SELECT.",
   "provider.clickhouse.profile": "El perfil de configuración de ClickHouse rechazó la sesión de solo lectura o sus límites de consulta. Comprueba los ajustes por consulta permitidos para esta cuenta de origen.",
   "provider.clickhouse.readonly": "Este origen acepta las observaciones integradas de solo lectura.",
@@ -81,8 +87,10 @@
   "provider.clickhouse.source.view_events": "ejecuciones lentas o fallidas de vistas materializadas (system.query_views_log)",
   "provider.clickhouse.source.worker_executions": "consultas ejecutadas por los workers distribuidos (system.query_log)",
   "provider.clickhouse.source.worker_pool_window": "esperas en la cola del pool global de hilos (system.metric_log)",
+  "provider.clickhouse.table_lock": "Esta lectura esperó una tabla bloqueada hasta su límite de tiempo. Busque la instrucción larga en esa tabla o vuelva a intentarlo cuando haya terminado.",
   "provider.clickhouse.timeline": "Cada ejecución se contabiliza cuando su consulta inicial terminó en este nodo. Los filtros de registro, la retención y la frecuencia de vaciado afectan a la cobertura.",
   "provider.clickhouse.timeout": "ClickHouse detuvo esta lectura al alcanzar su límite de tiempo de ejecución.",
+  "provider.clickhouse.too_large": "La respuesta de ClickHouse supera {size}, el máximo que Culprit acepta de una sentencia.",
   "provider.clickhouse.truncated": "Se alcanzó el límite de filas conservadas. Es posible que existan más registros.",
   "provider.clickhouse.window_changed": "ClickHouse vació más entradas del registro de consultas entre lecturas. Los totales por familia y los intervalos de tiempo abarcan registros distintos."
 }

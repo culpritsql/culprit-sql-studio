@@ -2,7 +2,13 @@
 use super::{CaptureDomain, ExportCapture, OriginalProjection, OriginalProjectionRecord, invalid};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, VerifiedEvidenceRecord};
 use culprit_model::{
-    CaptureIdentity, Result, error_detail::DeliveryProblem, locate_error, time::ObservationBounds, valid_digest,
+    CaptureIdentity, ErrorDetail, OriginalDigest, Result,
+    derived_diagnosis::DerivedContextIssue,
+    error::ReadInterval,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    locate_error,
+    time::ObservationBounds,
+    valid_digest,
 };
 use culprit_protocol::{
     DiagnosticCapturePolicy, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, RetainedRecord,
@@ -140,10 +146,43 @@ type ResolvedPosition<'a, Row> = (Original<'a, Row>, usize);
 pub struct ReferenceIndex<'a, Row: RetainedRecord> {
     originals: &'a [Original<'a, Row>],
     captures: HashMap<&'a CaptureIdentity, Option<IndexedCapture<'a, Row>>>,
+    refused: RefusedCaptures,
+    not_here: &'a [RefusedOriginal],
 }
 
-/// A manifest-selected capture. A native answer may consult only receipts in
-/// this capture, even if a different original is also present in the replay.
+/// The captures that can't be used for what is explained now, each with the reason.
+pub type RefusedCaptures = HashMap<CaptureIdentity, culprit_model::Error>;
+
+/// A capture that belongs to an analysis and that its reader refused, so that it isn't among the originals.
+#[derive(Clone, Debug)]
+pub struct RefusedOriginal {
+    pub capture: DiagnosticCaptureRef,
+    pub why: culprit_model::Error,
+    /// What was read is what `capture` names, so what it says is wrong. Otherwise nobody can read it any more.
+    pub is_intact: bool,
+    /// When that was, if it says what the machines below the server had left. No incident refers to such a read, so only its
+    /// time says which one goes without it.
+    pub machines_at: Option<ReadInterval>,
+}
+
+impl RefusedOriginal {
+    /// Nobody has looked at it: the captures before it took all the room of the analysis.
+    pub fn no_room(capture: DiagnosticCaptureRef) -> Self {
+        Self { capture, why: OutboxProblem::NoRoom.error(), is_intact: false, machines_at: None }
+    }
+
+    /// Whether nothing is known to be wrong with it.
+    pub fn had_no_room(&self) -> bool {
+        self.why.detail == Some(ErrorDetail::Outbox(OutboxProblem::NoRoom))
+    }
+
+    /// What the analysis as a whole says about it.
+    pub fn context_issue(&self) -> DerivedContextIssue {
+        if self.had_no_room() { DerivedContextIssue::ContextLimit } else { DerivedContextIssue::UnavailableOriginal }
+    }
+}
+
+/// A capture selected by its manifest, with the positions of its rows.
 pub struct IndexedCapture<'a, Row: RetainedRecord> {
     original: Original<'a, Row>,
     streams: HashMap<TelemetryStream, OnceLock<Option<Positions<'a>>>>,
@@ -193,14 +232,55 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
                 .and_modify(|entry| *entry = None)
                 .or_insert(Some(IndexedCapture { original, streams }));
         }
-        Self { originals, captures }
+        Self { originals, captures, refused: RefusedCaptures::new(), not_here: &[] }
     }
 
-    pub fn all(&self) -> &'a [Original<'a, Row>] {
-        self.originals
+    /// Whoever asks for one of these gets the reason too, and not that nobody has it.
+    pub fn with_refused(self, not_here: &'a [RefusedOriginal]) -> Self {
+        Self { not_here, ..self }
+    }
+
+    /// The same originals for a reader that can't use some of them. Whoever asks for one of those gets the reason.
+    pub fn refusing(&self, refused: RefusedCaptures) -> Self {
+        Self { refused, not_here: self.not_here, ..Self::new(self.originals) }
+    }
+
+    /// Every original that isn't refused, in the caller's order.
+    pub fn usable(&self) -> Vec<Original<'a, Row>> {
+        let usable = |original: &&Original<'a, Row>| !self.refused.contains_key(original.capture());
+        self.originals.iter().filter(usable).copied().collect()
+    }
+
+    pub fn refused(&self) -> &RefusedCaptures {
+        &self.refused
+    }
+
+    /// Those that aren't among the originals, because whoever read them has refused them.
+    pub fn refused_by_reader(&self) -> &'a [RefusedOriginal] {
+        self.not_here
+    }
+
+    /// Whether somebody has read this very content now, usable or not. A capture with the same name and another digest is
+    /// another one.
+    pub fn holds(&self, reference: &DiagnosticCaptureRef) -> bool {
+        let here = self.captures.get(&reference.capture).and_then(Option::as_ref);
+        here.is_some_and(|here| here.original.original() == reference)
+            || self.not_here.iter().any(|refused| refused.is_intact && refused.capture == *reference)
+    }
+
+    /// Why nobody can have this content, if its reader has refused it. Whoever asks for it under another scope gets the
+    /// same reason, and not that nobody has it.
+    fn refusal(&self, capture: &CaptureIdentity, manifest: &OriginalDigest) -> Option<culprit_model::Error> {
+        let is_it = |refused: &&RefusedOriginal| {
+            refused.capture.capture == *capture && refused.capture.manifest_sha256 == *manifest
+        };
+        self.not_here.iter().find(is_it).map(|refused| refused.why.clone())
     }
 
     fn selected(&self, capture: &CaptureIdentity) -> Result<Option<&IndexedCapture<'a, Row>>> {
+        if let Some(reason) = self.refused.get(capture) {
+            return Err(reason.clone());
+        }
         let Some(selected) = self.captures.get(capture) else { return Ok(None) };
         let selected = selected.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         if selected.streams.len() != selected.original.streams.len() {
@@ -214,7 +294,9 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
         if !reference.is_valid() {
             return Err(locate_error!(invalid()));
         }
-        let Some(selected) = self.selected(&reference.capture)? else { return Ok(None) };
+        let Some(selected) = self.selected(&reference.capture)? else {
+            return self.refusal(&reference.capture, &reference.manifest_sha256).map_or(Ok(None), Err);
+        };
         if selected.original.original() != reference {
             return Err(locate_error!(invalid()));
         }
@@ -267,7 +349,10 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
     /// Once selected, the receipt must match both its ordinal and its canonical payload.
     pub fn resolve(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<ResolvedPosition<'a, Row>>> {
         let Some(selected) = self.selected(&reference.capture)? else {
-            return if reference.is_valid() { Ok(None) } else { Err(locate_error!(invalid())) };
+            if !reference.is_valid() {
+                return Err(locate_error!(invalid()));
+            }
+            return self.refusal(&reference.capture, &reference.manifest_sha256).map_or(Ok(None), Err);
         };
         Ok(selected.position(reference)?.map(|position| (selected.original, position)))
     }
@@ -278,11 +363,7 @@ impl<'a, Row: RetainedRecord + 'a> IndexedCapture<'a, Row> {
         self.original
     }
 
-    pub fn record(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&'a Row>> {
-        Ok(self.position(reference)?.map(|position| &self.original.records()[position].row().record))
-    }
-
-    pub fn position(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<usize>> {
+    fn position(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<usize>> {
         let original = self.original;
         if !reference.is_valid() || !reference.belongs_to(original.original()) {
             return Err(locate_error!(invalid()));

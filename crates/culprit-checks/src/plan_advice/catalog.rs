@@ -12,14 +12,14 @@ use culprit_check_kit::predicate_columns::predicate_columns;
 use culprit_model::catalog::ColumnInfo;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::finding::FindingCause;
-use culprit_model::i18n::{Message, ReportText};
+use culprit_model::i18n::{Message, record};
 use culprit_model::plan::{NativePlanFacts, PlanNode, PlanRegistration, PortablePlan};
-use culprit_model::{EngineId, EngineOwners, Fix, PortablePlanRule, Severity, message, t};
+use culprit_model::{EngineId, EngineOwners, Fix, PortablePlanRule, Severity, message};
 use culprit_plans::insights::{InsightArea, PlanInsight, PlanInsights};
 
 pub trait IndexChanges {
     fn definitions_unavailable(&self, access: EngineAccess) -> bool;
-    fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<String>;
+    fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<Message>;
     fn table_gone(&self, table: &str) -> bool;
     fn fix(&self, shape: IndexShape<'_>, access: EngineAccess) -> IndexFix;
     fn widen(
@@ -183,7 +183,7 @@ impl<C: ScanCatalog, A: IndexChanges, F: NativePlanFacts, E: EngineOwners<Engine
             return;
         }
         let Some(access) = self.access else { return };
-        let fixed = self.changes.fix(shape, access);
+        let (fixed, summary) = with_recipe(|| self.changes.fix(shape, access), |fixed| &fixed.fix.summary);
         if fixed.fix.sql.is_none() && fixed.widens.is_some() {
             insight.severity = Severity::Low;
             let object = format!("{schema}.{table}");
@@ -193,15 +193,13 @@ impl<C: ScanCatalog, A: IndexChanges, F: NativePlanFacts, E: EngineOwners<Engine
                 message!("view.plan_advice.index.matched_request", table = object).into()
             };
         }
-        // A recommendation qualified by this scan's catalog is display-only. Retained
-        // synthesis requires the portable plan's original, independently bound recipe.
-        let mut fix = vec![fixed.fix.summary];
+        let mut fix = vec![summary];
         insight.fix_sql = fixed.fix.sql.as_ref().and_then(culprit_model::SuggestedSql::as_advice).cloned();
         fix.extend(note);
         if wide {
-            fix.push(t!("view.plan_advice.index.wide_include"));
+            fix.push(message!("view.plan_advice.index.wide_include"));
         }
-        insight.fix = ReportText::display_only(fix.join(" "));
+        insight.fix = Message::paragraph(fix).into();
         insight.verify = message!("view.plan_advice.index.verify").into();
     }
     fn lookup_advice(&self, plan: &PortablePlan, insight: &mut PlanInsight) {
@@ -226,24 +224,27 @@ impl<C: ScanCatalog, A: IndexChanges, F: NativePlanFacts, E: EngineOwners<Engine
         let note = self.changes.omit_large(&schema, &table, &mut include);
         let wide = include.len() > MAX_INCLUDE;
         // A lookup can be appropriate for large payloads; never recommend copying the entire row blindly.
-        let mut fix = vec![t!("view.plan_advice.lookup.fix")];
+        let mut fix = vec![message!("view.plan_advice.lookup.fix")];
         fix.extend(note);
         if wide {
-            fix.push(t!("view.plan_advice.lookup.wide"));
+            fix.push(message!("view.plan_advice.lookup.wide"));
         }
         if unknown {
-            fix.push(t!("view.plan_advice.lookup.unknown_columns"));
+            fix.push(message!("view.plan_advice.lookup.unknown_columns"));
         }
         if !unknown
             && !wide
             && !include.is_empty()
             && self.material
-            && let Some(widened) = self.cover_lookup(&nodes, lookup, &insight.nodes, &schema, &table, &include)
+            && let (Some(widened), summary) = with_recipe(
+                || self.cover_lookup(&nodes, lookup, &insight.nodes, &schema, &table, &include),
+                |widened| widened.as_ref().map_or("", |fix| &fix.summary),
+            )
         {
-            fix.push(widened.summary);
+            fix.push(summary);
             insight.fix_sql = widened.sql.as_ref().and_then(culprit_model::SuggestedSql::as_advice).cloned();
         }
-        insight.fix = ReportText::display_only(fix.join(" "));
+        insight.fix = Message::paragraph(fix).into();
         insight.verify = message!("view.plan_advice.lookup.verify").into();
     }
 
@@ -265,6 +266,15 @@ impl<C: ScanCatalog, A: IndexChanges, F: NativePlanFacts, E: EngineOwners<Engine
         }
         self.changes.widen(definition.index, include, access)
     }
+}
+
+/// A change and the recipe of its summary. The change writes plain text, so it is worded once more to learn the recipe.
+fn with_recipe<T>(change: impl Fn() -> T, summary: impl Fn(&T) -> &str) -> (T, Message) {
+    let plain = change();
+    let (recorded, recording) = record(change);
+    let recipe = recording.message(summary(&recorded), summary(&plain));
+    let summary = recipe.unwrap_or_else(|| Message::from(summary(&plain)));
+    (plain, summary)
 }
 
 fn identified_node<'a>(nodes: &[&'a PlanNode], id: u32) -> Option<&'a PlanNode> {

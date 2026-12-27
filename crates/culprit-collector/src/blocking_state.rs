@@ -54,7 +54,7 @@ impl<S: Send + 'static> BlockingAccess<S> {
         let language = culprit_model::i18n::current();
         let ownership = WorkerOwnership { access: self, _guard: guard };
         // Consume the whole ownership value; disjoint closure capture must not strand the guard outside the worker.
-        tokio::task::spawn_blocking(move || ownership.execute(&language.code, operation))
+        culprit_admission::disk::run(move || ownership.execute(&language.code, operation))
             .await
             .map_err(|_| locate_error!(worker_failure()))?
     }

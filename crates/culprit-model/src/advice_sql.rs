@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
@@ -14,6 +15,7 @@ use crate::Result;
 use crate::dialect::{Dialect, GrammarProfile, Online, SettingTextLiteral, strip_asc_desc};
 use crate::disclosure::SqlDisclosure;
 use crate::engine::EngineId;
+use crate::i18n::{MessageValue, MessageWord};
 
 /// Maximum UTF-8 byte length accepted for an identifier rendered into product advice SQL.
 pub const MAX_ADVICE_IDENTIFIER_BYTES: usize = 1024;
@@ -475,6 +477,9 @@ pub struct NewIndexSpec<'a> {
     pub include: &'a [String],
     pub filter: Option<&'a str>,
     pub online: Online,
+    /// The partitions of the table that are known, each before its own. An engine whose server builds the parts by
+    /// itself, and lets others write meanwhile, has no use for them.
+    pub parts: &'a [crate::NewIndexPart<'a>],
 }
 
 /// Typed setting value for product-generated configuration SQL.
@@ -730,8 +735,12 @@ pub struct PresentedJson(pub serde_json::Value);
 
 struct PresentationFrame {
     disclosure: AdviceDisclosure,
+    /// False if nobody said who reads, and [`for_any_reader`] took the least that a reader may see.
+    is_stated: bool,
     current: Option<AdvicePresentation>,
     by_engine: Vec<(EngineId, AdvicePresentation)>,
+    /// What this answer withheld and has to tell apart. A part of the answer goes on with the numbers of the whole.
+    withheld: Rc<RefCell<Vec<String>>>,
 }
 
 thread_local! {
@@ -758,7 +767,7 @@ pub enum ActivePresentation {
 /// Read the active front-door presentation state, if any.
 pub fn active_presentation_state() -> Option<ActivePresentation> {
     PRESENTATION_STACK.with(|stack| {
-        stack.borrow().last().map(|frame| match frame.current {
+        stack.borrow().last().filter(|frame| frame.is_stated).map(|frame| match frame.current {
             Some(target) => ActivePresentation::Target(target),
             None => ActivePresentation::Unscoped,
         })
@@ -797,9 +806,64 @@ fn with_optional_presentation_map<R>(
     f: impl FnOnce() -> R,
 ) -> R {
     PRESENTATION_STACK.with(|stack| {
-        stack.borrow_mut().push(PresentationFrame { disclosure, current: default, by_engine });
+        let mut stack = stack.borrow_mut();
+        let withheld = stack.last().map(|frame| frame.withheld.clone()).unwrap_or_default();
+        stack.push(PresentationFrame { disclosure, is_stated: true, current: default, by_engine, withheld });
     });
     let _guard = PresentationGuard;
+    f()
+}
+
+/// Runs `f` for a reader whose rights are known, without any SQL to write.
+#[cfg(test)]
+pub(crate) fn with_disclosure<R>(disclosure: AdviceDisclosure, f: impl FnOnce() -> R) -> R {
+    with_optional_presentation_map(disclosure, None, Vec::new(), f)
+}
+
+/// Runs `f`, which writes an answer that somebody reads. If no caller said who that is, it's written for somebody without
+/// the originals. Every surface writes its answers through here, so a forgotten scope shows too little and never too much.
+pub fn for_any_reader<R>(f: impl FnOnce() -> R) -> R {
+    if active_presentation_disclosure().is_some() {
+        return f();
+    }
+    PRESENTATION_STACK.with(|stack| {
+        stack.borrow_mut().push(PresentationFrame {
+            disclosure: AdviceDisclosure::Redacted,
+            is_stated: false,
+            current: None,
+            by_engine: Vec::new(),
+            withheld: Rc::default(),
+        });
+    });
+    let _guard = PresentationGuard;
+    f()
+}
+
+/// Which of the different originals this one is that the answer withholds, beginning with 1. `None` if nobody reads, or if
+/// the reader may see it. The number says that two are the same or not, and nothing about either of them.
+pub(crate) fn withheld_number(original: &str) -> Option<usize> {
+    PRESENTATION_STACK.with(|stack| {
+        let stack = stack.borrow();
+        let frame = stack.last().filter(|frame| frame.disclosure == AdviceDisclosure::Redacted)?;
+        let mut withheld = frame.withheld.borrow_mut();
+        let known = withheld.iter().position(|other| other == original).unwrap_or_else(|| {
+            withheld.push(original.to_owned());
+            withheld.len() - 1
+        });
+        Some(known + 1)
+    })
+}
+
+/// Runs `f`, which writes a record for a store or takes its digest. The record gets whole, even while an answer is being
+/// written for a reader: what a reader sees must never become what is stored.
+pub fn for_the_store<R>(f: impl FnOnce() -> R) -> R {
+    struct Readers(Vec<PresentationFrame>);
+    impl Drop for Readers {
+        fn drop(&mut self) {
+            PRESENTATION_STACK.set(std::mem::take(&mut self.0));
+        }
+    }
+    let _readers = Readers(PRESENTATION_STACK.take());
     f()
 }
 
@@ -810,7 +874,7 @@ fn with_optional_presentation_map<R>(
 pub fn with_engine_presentation<R>(engine: &EngineId, f: impl FnOnce() -> R) -> R {
     let next_frame = PRESENTATION_STACK.with(|stack| {
         let borrow = stack.borrow();
-        let top = borrow.last()?;
+        let top = borrow.last().filter(|frame| frame.is_stated)?;
         if let Some((_, target)) = top.by_engine.iter().find(|(id, _)| id == engine) {
             return Some((top.disclosure, Some(*target), top.by_engine.clone()));
         }
@@ -1099,6 +1163,13 @@ impl AdviceSql {
             }
         }
         Ok(out)
+    }
+
+    /// This statement as an argument of a sentence, without the values that a shared copy hides. What is left are our words
+    /// and names, so a shared copy shows them whole, under any argument.
+    pub fn in_a_sentence(&self, dialect: &dyn Dialect, grammar: &GrammarProfile) -> Result<MessageValue> {
+        let shown = self.render(AdviceDisclosure::Redacted, dialect, grammar)?;
+        Ok(MessageValue::Word(MessageWord::setting(&shown)))
     }
 
     /// Take the values out of user expressions and the passwords out of shown values, so a shared record holds neither.
@@ -1780,7 +1851,8 @@ pub(crate) mod tests {
             maintenance: None,
             redact_template_leads: &[],
             redact_ddl_modifiers: &[],
-            declares_parameters: None,
+            redact_definition_kinds: &[],
+            own_syntax: None,
             redact_explain_forms: &[],
             redact_explain_paren_options: &[],
             redact_known_non_template_leads: &[],
@@ -1869,16 +1941,15 @@ pub(crate) mod tests {
             native_plan_extension: None,
             native_plan_save_label: "",
             native_plan_save_hint: "",
-            at_prefixed_compiled_parameters: false,
+            captured_parameters: None,
             primary_key_size_note: None,
             distributed_query_workers: false,
             plans_may_be_generic: false,
             plan_omits_filter_predicates: false,
             supports_plan_trigger_timings: false,
-            deadlock_key_lookup_uses_rcsi: false,
+            deadlock_key_lookup_avoided_by_row_versions: false,
             deadlock_write_lock_hint_sql: "",
             has_uncosted_plan_sort_and_temp_steps: false,
-            supports_memory_grant_feedback: false,
             nested_loop_conditions_support_cross_join_inference: false,
             preserve_subplan_references: false,
             redact_parameter_type: None,
@@ -1899,6 +1970,7 @@ pub(crate) mod tests {
         static CATALOG: CatalogProfile = CatalogProfile {
             tables_dataset_proves_statistics_coverage: false,
             inactive_index_state: |_| IndexState::Active,
+            before_an_index_change: |_, _| None,
             hide_index: |_, _, _, _| None,
             unused_index_advice: |_, _| unreachable!(),
             change_setting: |_, _, _| unreachable!(),
@@ -1928,7 +2000,10 @@ pub(crate) mod tests {
                 generic_plan_context: "",
                 statistics_freshness: StatisticsFreshness::Unavailable,
                 statistics_absence_known: false,
-                workload_windowed_by_default: false,
+                windowed_history: None,
+                spill_hint: None,
+                reads_hint: None,
+                large_values_hint: None,
                 deadlock_source: "",
                 wait_history: "",
                 deadlock_time_window: false,
@@ -1953,6 +2028,7 @@ pub(crate) mod tests {
             refusal_fallback: RefusalKeys { message: KEY, hint: None },
             supports_vacuum_and_not_valid_constraints: false,
             preserves_generated_index_name_case: false,
+            every_index_matters: false,
             requires_sharding_for_index_catalog: false,
             counts_per_index_writes: false,
             enforces_integer_column_bounds: false,
@@ -1969,7 +2045,7 @@ pub(crate) mod tests {
                 planning: PlanningStep::Planning,
                 planning_label: "",
                 planning_setting: None,
-                compilation_history: false,
+                statement_history: None,
                 reads: ReadUnit::Pages,
                 reads_label: "",
                 write_rows: None,
@@ -1994,13 +2070,11 @@ pub(crate) mod tests {
             strips_bracketed_database_prefix: false,
             rounds_windowed_workload_to_intervals: false,
             statement_digests_reset_with_table_counters: false,
-            per_node_index_usage_resets: false,
-            counter_reset_basis: CounterResetBasis::ServerRestart,
             counter_start_override: |_| None,
             many_keys_phrase: |_| unreachable!(),
             bulk_insert_phrase: TextSpec { key: KEY, args: &[] },
             sequence_allocation_advice: |_| unreachable!(),
-            deadlocks_keep_latest_only: false,
+            undated_latest_deadlock: None,
             unstable_query_guidance: UnstableQueryGuidance {
                 verify_log_key: "",
                 storage_wait_key: "",
@@ -2014,11 +2088,14 @@ pub(crate) mod tests {
             connection_slot_uses_processes: None,
             session_wait_reports_lock_type: false,
             idle_in_transaction_prevention_advice: TextSpec { key: KEY, args: &[] },
-            reader_lock_rcsi_advice: None,
+            prepared_transaction_advice: None,
+            reader_lock_advice: None,
             session_activity: crate::profile::default_session_activity,
             blocking_lock_kind: no_lock_kind,
             is_lock_wait_type: no_wait_match,
             is_reader_lock_wait: no_wait_match,
+            start_times_round_to_ms: 0,
+            lock_can_belong_to_session: crate::profile::no_session_lock,
             wait_log_category_meaning: TextSpec { key: KEY, args: &[] },
             wait_log_category_gist: TextSpec { key: KEY, args: &[] },
             explain_aggregate_run_variation: false,
@@ -2146,6 +2223,9 @@ pub(crate) mod tests {
         );
         let shared = advice.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
         assert_eq!(shared.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(), redacted);
+        let mut argument = advice.in_a_sentence(&QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
+        crate::redact::redact_recorded_value(&mut argument, &|_| panic!("it isn't a text of the server"));
+        assert_eq!(argument.render_text(), redacted, "a shared sentence hides nothing more of it");
         let wire = serde_json::to_string(&shared).unwrap();
         for canary in ["canary_expr_secret", "pa55"] {
             assert!(!redacted.contains(canary), "redacted advice leaked {canary}: {redacted}");
@@ -2244,6 +2324,30 @@ pub(crate) mod tests {
                 "ALTER DATABASE \"canary_secret_db\" SET log_output = 'FILE,TABLE' /* '64MB' */;".into()
             )
         );
+    }
+
+    #[test]
+    fn a_reader_nobody_described_sees_the_least_and_a_store_gets_everything() {
+        let client: crate::ClientName = serde_json::from_value("Server=zz;Pwd=ZzqPw5hT2kWd".into()).unwrap();
+        let written = || serde_json::to_string(&client).unwrap();
+        let stored = written();
+        assert!(stored.contains("ZzqPw5hT2kWd"));
+
+        for_any_reader(|| {
+            assert_eq!(active_presentation_disclosure(), Some(AdviceDisclosure::Redacted));
+            assert!(active_presentation_state().is_none(), "nobody named an engine");
+            assert!(!written().contains("ZzqPw5hT2kWd"));
+        });
+        with_presentation(AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR), || {
+            for_any_reader(|| assert_eq!(active_presentation_disclosure(), Some(AdviceDisclosure::Granted)));
+            for_the_store(|| {
+                assert_eq!(active_presentation_disclosure(), None);
+                assert_eq!(written(), stored);
+            });
+            assert_eq!(active_presentation_disclosure(), Some(AdviceDisclosure::Granted), "the reader is back");
+            assert!(!written().contains("ZzqPw5hT2kWd"));
+        });
+        assert_eq!(active_presentation_disclosure(), None);
     }
 
     #[test]

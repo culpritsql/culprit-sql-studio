@@ -11,6 +11,8 @@ pub(super) const NOW: &str = "2020-01-01T06:00:00.000003Z";
 #[derive(Default)]
 pub(super) struct Reader {
     pub notices: u64,
+    /// One more notice comes with this answer.
+    pub warns_with: Option<usize>,
     pub replies: VecDeque<Result<Vec<Row>>>,
     pub calls: Vec<String>,
     pub replace_after: Option<usize>,
@@ -32,7 +34,7 @@ impl QueryRead for Reader {
 }
 impl NoticeRead for Reader {
     fn notices(&self) -> u64 {
-        self.notices
+        self.notices + u64::from(self.warns_with.is_some_and(|call| self.calls.len() >= call))
     }
 }
 
@@ -58,6 +60,20 @@ pub(super) fn probe(changes: &[(&str, Option<&str>)]) -> Row {
     ]);
     fields.extend(changes.iter().copied());
     row(&fields.into_iter().collect::<Vec<_>>())
+}
+/// The node's answer to how many statements it has and how much work gets one of them a place.
+pub(super) fn survey(statements: &str) -> Row {
+    row(&[
+        ("statements", Some(statements)),
+        ("w0", Some("0.25")),
+        ("w1", Some("40")),
+        ("w2", Some("0")),
+        ("w3", Some("0")),
+        ("w4", None),
+        ("calls", Some("9007199254740993")),
+        ("rows", Some("12")),
+        ("total_exec_time", Some("250.5")),
+    ])
 }
 pub(super) fn context(node: &str, started: &str) -> Vec<Result<Vec<Row>>> {
     vec![

@@ -26,9 +26,7 @@ fn findings_use_mariadb_words_and_syntax() {
     assert_eq!(admitted.server().name(), "MariaDB");
     // The demo's counters are an hour old; an index is only called unused after a week of them.
     s.server.started_at = Some("2026-10-01T12:00:00Z".into());
-    if let Some(p) = s.pressure.as_mut() {
-        p.uptime_hours = Some(240.0);
-    }
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     crate::check_analysis::counter_age::digests_counted_since_the_start(&mut s);
     // MariaDB estimates that a filter on an unindexed column keeps every row. The demo's statement ends in `LIMIT ?`,
     // so the rows it returns say nothing about how many the filter kept: no evidence, no index.

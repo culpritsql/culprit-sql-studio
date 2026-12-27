@@ -10,7 +10,6 @@ use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::{Error, ErrorCode, Result, SharedResourceIdentity};
 use culprit_protocol::activity::ActivityWaitClass;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
-use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -21,13 +20,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         lookup: &CompilerLookup,
     ) -> Result<(crate::local_source::Context, CompilerRead)> {
         let origin = lookup.origin.as_origin();
-        if origin.statement_identity.and_then(RequestLocator::from_identity).is_none() {
+        if RequestLocator::of(origin.work()).is_none() {
             return Err(invalid_data());
         }
         if origin.database_writable.is_none() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let owner = database_context::initial(self).await?;
+        owner.require_server()?;
         if !owner.is_qualified() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
@@ -45,6 +45,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let target = shared_target(&owner, shared)?;
         let mut waiter = None;
         let membership;
+        let texts;
         {
             let session = native_id(&origin.actor.session.id)?;
             let request = native_id(&origin.actor.request.as_ref().ok_or_else(invalid_data)?.id)?;
@@ -61,9 +62,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 return Err(CollectionStop::SourceChanged.error());
             }
             let current = frame.records.first().map(|record| Check::from_record(record, &frame.context.at));
-            membership = match current.as_ref().map(|check| {
-                check.verified_state(origin.actor, origin.statement_identity, lookup.query_hash.as_deref())
-            }) {
+            membership = match current
+                .as_ref()
+                .map(|check| check.verified_state(origin.actor, origin.work(), lookup.query_hash.as_deref()))
+            {
                 Some(RequestState::SameStatement)
                     if frame.records[0]
                         .facts
@@ -76,14 +78,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 Some(RequestState::Unverified | RequestState::Changed) => FocusedRequestMembership::Unavailable,
                 _ => FocusedRequestMembership::NotObserved,
             };
+            let still_waits = (membership == FocusedRequestMembership::Observed).then(|| origin.actor.clone());
+            let shown = still_waits.into_iter().collect();
+            texts = self.read_asked_texts(&mut frame, &shown, lookup.ran.as_deref()).await?;
             if membership == FocusedRequestMembership::Observed {
-                self.enrich(
-                    &mut frame,
-                    &BTreeSet::from([origin.actor.clone()]),
-                    false,
-                    self.options.budget.max_sql_bytes,
-                )
-                .await?;
                 let at = frame.context.at.clone();
                 let record = frame.records.into_iter().next().ok_or_else(invalid_data)?;
                 let observed = CompilerWaiterObservation { observed_at: at, request: record.into_redacted_point() };
@@ -113,7 +111,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if let Some((_, partition)) = shared {
             context.partition = partition.clone();
         }
-        Ok((owner, CompilerRead { context, membership, waiter, gateways, gateway_failure }))
+        Ok((owner, CompilerRead { context, membership, waiter, gateways, gateway_failure, texts }))
     }
 
     pub async fn verify_compiler_admission(&mut self, owner: &crate::local_source::Context) -> Result<bool> {

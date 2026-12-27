@@ -4,7 +4,7 @@ use culprit_model::catalog::IndexUsageScope;
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    DatabaseLocation, Result, SnapshotBase,
+    DatabaseLocation, PostureSnapshot, Result, SnapshotBase,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, StatisticsInfo, TableStat},
     events::EventTable,
     resources::{OperationalCounter, SequenceCapacity},
@@ -109,19 +109,8 @@ pub type PostgresStatement = culprit_model::workload::QueryStat<crate::plan_capt
 
 /// PostgreSQL timestamps from the configuration reload and index commit records.
 pub enum CatalogChange {
-    ConfigurationReloaded {
-        at: String,
-    },
-    IndexCreated {
-        at: String,
-        table: EventTable,
-        index: String,
-    },
-    /// When indexes were created couldn't be read.
-    IndexesUnread {
-        since: String,
-        reason: culprit_model::i18n::Message,
-    },
+    ConfigurationReloaded { at: String },
+    IndexCreated { at: String, table: EventTable, index: String },
 }
 
 impl CatalogChange {
@@ -129,7 +118,6 @@ impl CatalogChange {
         match self {
             Self::ConfigurationReloaded { .. } => "reload".into(),
             Self::IndexCreated { table, index, .. } => table.object_subject(index),
-            Self::IndexesUnread { .. } => "indexes".into(),
         }
     }
 
@@ -139,7 +127,6 @@ impl CatalogChange {
             Self::IndexCreated { table, index, .. } => {
                 culprit_model::message!("provider.postgres.change.index", index = index, table = table.qualified())
             }
-            Self::IndexesUnread { .. } => culprit_model::message!("provider.postgres.change.indexes_unread"),
         }
     }
 
@@ -149,7 +136,6 @@ impl CatalogChange {
                 Some(culprit_model::message!("provider.postgres.change.reload_detail"))
             }
             Self::IndexCreated { .. } => None,
-            Self::IndexesUnread { reason, .. } => Some(reason.clone()),
         }
     }
 
@@ -179,7 +165,6 @@ impl CatalogChange {
                 table: Some(table),
                 object: Some(index),
             },
-            Self::IndexesUnread { since, reason } => CatalogChangeEvent::unread(&subject, since, title, reason),
         }
     }
 }
@@ -188,7 +173,7 @@ pub struct PostgresScan {
     pub input: PostgresAcquisition,
     pub workload: Option<PostgresWorkload>,
     pub pressure: Option<pressure::PressureReads>,
-    pub unencrypted_sessions: Option<u64>,
+    pub posture: PostureSnapshot,
     pub jobs: Option<crate::timescale::jobs::acquisition::SettledJobs>,
 }
 

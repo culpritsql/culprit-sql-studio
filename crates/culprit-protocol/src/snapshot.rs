@@ -2,8 +2,11 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    ErrorCode, ObservationBounds, Result, UtcInstant,
-    coverage::{CatalogPart, SourceState, StateSourceCoverage, UnreadCount},
+    ObservationBounds, Result, UtcInstant,
+    coverage::{
+        HiddenRows, OtherMembers, SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadAnswer,
+        UnreadCount,
+    },
     parse_utc_instant,
 };
 use serde::{Deserialize, Serialize};
@@ -34,17 +37,23 @@ pub enum SnapshotScope {
     Available {
         source: String,
         complete: bool,
-        error_code: Option<ErrorCode>,
+        failure: Option<SourceFailure>,
         unread_counts: Vec<UnreadCount>,
-        /// Set when the read ended before the catalog did, or started where an earlier one had ended.
-        part: Option<CatalogPart>,
+        /// Set when the read ended before the source did, or started where an earlier one had ended.
+        part: Option<SourcePart>,
+        /// Set when nobody could say the SQL of its statements. The rows are complete without it.
+        unread_texts: Option<UnreadAnswer>,
+        /// Set when each member of the cluster keeps the counts of these rows for itself.
+        other_members: Option<OtherMembers>,
+        /// Set when the server may have left out rows, and nobody knows whether the login has the right to see them all.
+        unproven_right: Option<&'static str>,
     },
     NotApplicable {
         source: String,
     },
     Unavailable {
         source: String,
-        error_code: ErrorCode,
+        failure: SourceFailure,
     },
 }
 impl SnapshotScope {
@@ -52,10 +61,21 @@ impl SnapshotScope {
         Self::Available {
             source: source.into(),
             complete: true,
-            error_code: None,
+            failure: None,
             unread_counts: Vec::new(),
             part: None,
+            unread_texts: None,
+            other_members: None,
+            unproven_right: None,
         }
+    }
+    /// The server may have left out rows of this source and said nothing.
+    pub fn without_hidden(mut self, hidden: Option<HiddenRows>) -> Self {
+        if let (Self::Available { complete, failure, unproven_right, .. }, Some(hidden)) = (&mut self, hidden) {
+            (*complete, *unproven_right) = (false, hidden.unproven_right());
+            *failure = failure.take().or_else(|| hidden.failure());
+        }
+        self
     }
     pub fn source(&self) -> &str {
         match self {
@@ -182,6 +202,28 @@ pub struct StateSnapshotDescription<D> {
     pub sources: Vec<StateSourceCoverage>,
 }
 impl<D> StateSnapshotDescription<D> {
+    /// When the server that was read started, if one of the sources says it.
+    pub fn server_started_at(&self) -> Option<&UtcInstant> {
+        self.sources.iter().find_map(|source| started_before(source, &self.observed_until))
+    }
+
+    /// Whether the copy of the database that was read is the only one that takes writes.
+    pub fn is_from_only_writer(&self) -> bool {
+        self.sources.iter().any(|source| source.only_writer)
+    }
+
+    /// The header of a read that brought this many rows between two moments. Every reader counts them here, because a
+    /// number that doesn't fit has to stop the capture. Cut off, it would say that a large read saw almost nothing.
+    pub fn of_rows(
+        dataset: D,
+        [observed_from, observed_until]: [String; 2],
+        rows: usize,
+        sources: Vec<StateSourceCoverage>,
+    ) -> Result<Self> {
+        let records = u32::try_from(rows).map_err(|_| CollectionStop::InvalidPage.error())?;
+        Ok(Self { dataset, observed_from, observed_until, records, sources })
+    }
+
     /// One source owns this entire observation. Keep its stopped state even when no rows fit.
     pub fn single_source(dataset: D, context: &NativeReadContext, coverage: StateSourceCoverage) -> Result<Self> {
         let snapshot = Self {
@@ -274,6 +316,12 @@ pub(super) fn valid_coverage(records: u32, sources: &[StateSourceCoverage]) -> b
         && sources.iter().map(|source| u64::from(source.records)).sum::<u64>() == u64::from(records)
 }
 
+/// When the server of this read started. A clock that went back can put the start after the read, and then it proves nothing.
+pub(crate) fn started_before<'a>(source: &'a StateSourceCoverage, read_at: &str) -> Option<&'a UtcInstant> {
+    let started = source.server_started_at.as_ref()?;
+    UtcInstant::parse(read_at).is_ok_and(|read_at| *started <= read_at).then_some(started)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +337,35 @@ mod tests {
                 StateSourceCoverage::observed("usage".into(), 0, false),
             ],
         }
+    }
+
+    #[test]
+    fn a_page_whose_server_may_have_left_out_rows_is_not_complete() {
+        let said = |scope: SnapshotScope| match scope {
+            SnapshotScope::Available { complete, failure, unproven_right, .. } => (complete, failure, unproven_right),
+            _ => panic!("the read has an answer"),
+        };
+        let lacks = Some(HiddenRows::Lacks("SEE NOTES"));
+        let right = SourceFailure::missing(&["SEE NOTES"]);
+        assert_eq!(said(SnapshotScope::complete("notes").without_hidden(None)), (true, None, None));
+        assert_eq!(said(SnapshotScope::complete("notes").without_hidden(lacks)), (false, Some(right), None));
+        let not_known = SnapshotScope::complete("notes").without_hidden(Some(HiddenRows::NotKnown("SEE NOTES")));
+        assert_eq!(said(not_known), (false, None, Some("SEE NOTES")));
+        let elsewhere = SnapshotScope::NotApplicable { source: "notes".into() }.without_hidden(lacks);
+        assert!(matches!(elsewhere, SnapshotScope::NotApplicable { .. }), "a server without the view hides nothing");
+    }
+
+    #[test]
+    fn a_number_of_rows_that_does_not_fit_stops_the_capture() {
+        let StateSnapshotDescription { dataset, observed_from, observed_until, records, sources } = completed();
+        let header = |rows| {
+            let observed = [observed_from.clone(), observed_until.clone()];
+            StateSnapshotDescription::of_rows(dataset.clone(), observed, rows, sources.clone())
+        };
+        assert_eq!(header(records as usize).unwrap(), completed());
+        assert_eq!(header(u32::MAX as usize).unwrap().records, u32::MAX);
+        let error = header(u32::MAX as usize + 1).unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     }
 
     #[test]
@@ -311,13 +388,13 @@ mod tests {
     #[test]
     fn captured_observation_round_trips_the_exact_header_scope_and_coverage_without_a_roster() {
         use crate::source_observation::{SourceObservation, SourceObservationEnvelope};
-        type Capture = SourceObservation<String, (), String, String, (), (), String>;
+        type Capture = SourceObservation<String, (), String, (), (), String>;
 
         let plain = Capture::plain_snapshot(completed());
         let wire = serde_json::to_value(&plain).unwrap();
         assert_eq!(wire, serde_json::json!({"kind":"snapshot","data":{"snapshot":completed()}}));
         let scoped = Capture::engine_snapshot(completed(), "local");
-        let focused = Capture::maintenance_progress(completed(), String::from("captured"));
+        let focused = Capture::focused_request(completed(), String::from("captured"));
         for capture in [plain, scoped, focused] {
             let wire = serde_json::to_vec(&capture).unwrap();
             let decoded: Capture = serde_json::from_slice(&wire).unwrap();

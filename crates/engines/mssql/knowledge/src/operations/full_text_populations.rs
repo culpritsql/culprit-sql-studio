@@ -1,6 +1,11 @@
 //! Selected current populations, not a full-text history, freshness verdict or continuous index incarnation.
-use culprit_model::{Result, StateSourceCoverage, plan::digest, time::ObservationBounds};
-use culprit_protocol::{CollectionStop, NativeReadContext};
+use crate::facts::{
+    MssqlFact,
+    selected::{SelectedRead, lent_read, selected_read},
+    snapshot::{FactIn, OwnSource},
+};
+use culprit_model::{Result, StateSourceCoverage, locate_error, plan::digest, time::ObservationBounds};
+use culprit_protocol::{CollectionStop, NativeReadContext, own_rows::HostRow, saved_report::OwnRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -38,9 +43,9 @@ impl FullTextSelection for MssqlFullTextPopulationTarget {
     }
     fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
+            return Err(locate_error!(invalid()));
         }
-        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
+        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| locate_error!(invalid()))
     }
 }
 
@@ -112,11 +117,11 @@ impl MssqlFullTextPopulation {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
+            return Err(locate_error!(invalid()));
         }
         serde_json::to_vec(&(&self.target, self.position))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| culprit_model::locate_error!(invalid()))
+            .map_err(|_| locate_error!(invalid()))
     }
     pub fn qualifies_capture(
         context: &NativeReadContext,
@@ -145,6 +150,33 @@ impl MssqlFullTextPopulation {
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
+}
+
+/// Where and when a capture read the populations.
+pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
+    original(source).map(FullTextPopulationRead::into_context)
+}
+
+fn original(source: &impl OwnSource) -> Result<FullTextPopulationRead<'_>> {
+    let SelectedRead::FullTextPopulations(read) = selected_read(source)? else {
+        return Err(locate_error!(invalid()));
+    };
+    Ok(read)
+}
+
+pub fn point_fits_source(point: &MssqlFullTextPopulation, source: &impl OwnSource) -> bool {
+    original(source).is_ok_and(|read| read.contains(point))
+}
+
+pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<FullTextPopulationReport> {
+    lent_read(read, |original| {
+        let SelectedRead::FullTextPopulations(original) = original else { return Err(locate_error!(invalid())) };
+        let points = read.rows.iter().map(|row| match row.own()? {
+            MssqlFact::MssqlFullTextPopulation(point) => Ok((row.sample.key, point.as_ref())),
+            _ => Err(locate_error!(invalid())),
+        });
+        original.explain(points, read.is_complete())
+    })
 }
 
 #[cfg(test)]

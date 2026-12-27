@@ -6,6 +6,7 @@
 //! - The other modules are the checks, grouped by what they look at, and the views built from a report (dashboard,
 //!   digest, index advice, drift, agent brief).
 
+pub(crate) mod cases;
 pub(crate) mod checks;
 pub mod evidence;
 pub mod history;
@@ -14,7 +15,7 @@ pub mod pipeline;
 mod portable;
 #[cfg(test)]
 #[path = "test_fixtures/postgres_settings_fixture.rs"]
-mod postgres_settings_fixture;
+pub(crate) mod postgres_settings_fixture;
 #[cfg(test)]
 mod provenance_tests;
 mod refine;
@@ -24,27 +25,21 @@ mod registry;
 mod retention_fixture;
 #[cfg(test)]
 #[path = "test_fixtures/statement_grant_fixture.rs"]
-mod statement_grant_fixture;
+pub(crate) mod statement_grant_fixture;
 mod summary;
 pub(crate) mod support;
 pub(crate) mod views;
 
 // Expose check areas and concrete report views from a single module.
-pub mod tuning {
-    pub(crate) use super::checks::mssql::scope::plan_workload;
-    pub use super::views::tuning::explain;
-}
 pub(crate) use checks::{indexes, pressure, queries};
 #[cfg(test)]
 pub(crate) use views::waits;
 pub(crate) use views::{advisor, brief};
 pub use views::{
-    backup_history, cache_entry_memory, cleanup, columnstore_rowgroups, compilation, completed_spills,
-    connection_outcomes, current_request_work, focused_blocking, history_diff, instance_resources, jobs, labelled,
-    maintenance, maintenance_blocking, maintenance_progress, native_failures, page_server_reads, page_waits,
-    performance_counters, query_runtime_fragments, query_wait_fragments, replication, request_memory,
-    runtime_distributions, session_census, source_overhead, statement_grants, statement_work, storage, table_catalog,
-    wait_counters,
+    cache_entry_memory, cleanup, compilation, connection_outcomes, current_request_work, focused_blocking,
+    history_diff, jobs, maintenance, maintenance_blocking, maintenance_progress, native_failures, page_waits,
+    query_runtime_fragments, query_wait_fragments, replication, session_census, source_overhead, statement_grants,
+    statement_work, table_catalog, wait_counters,
 };
 
 use std::sync::Arc;
@@ -67,7 +62,6 @@ pub use plan_advice::{
     query_plan_insights_with_policies,
 };
 pub use portable::analyze_portable_snapshot;
-pub(crate) use portable::scan_origin;
 pub(crate) use refine::query_is_history;
 pub use registry::RegisteredCheck;
 pub use summary::summarize_in;
@@ -87,6 +81,15 @@ pub fn is_builtin_check_id(id: &str) -> bool {
     static BUILTIN_CHECK_IDS: LazyLock<BTreeSet<&'static str>> =
         LazyLock::new(|| checks::builtins().map(|check| check.declaration().id.as_str()).collect());
     BUILTIN_CHECK_IDS.contains(id)
+}
+
+/// The checks whose findings say that a query runs slower than before, or than its other runs.
+pub fn regression_checks() -> Vec<culprit_model::CheckId> {
+    let declared = checks::builtins().map(|check| check.declaration());
+    declared
+        .filter(|check| check.refine_role.is_some_and(culprit_model::finding::FindingRole::compares_runs))
+        .map(|check| check.id.clone())
+        .collect()
 }
 
 pub fn pipeline_in(extra: &[Arc<dyn Check>], roster: &culprit_model::Roster) -> Pipeline {
@@ -130,18 +133,9 @@ fn test_access(id: &culprit_model::EngineId) -> culprit_model::engine_access::En
     culprit_model::engine_access::EngineAccess::admitted(owner)
 }
 
-pub use views::group_replication;
-
-pub use views::galera;
-
-pub use views::index_configuration;
-
-pub use views::indexed_views;
-
 pub use views::commit_pipeline;
 pub use views::output_grant_retention;
 pub use views::provider_acquisition;
-pub use views::transaction_metadata;
 
 pub use views::readable_secondary_recovery;
 
@@ -167,6 +161,34 @@ mod tests {
     }
 
     #[test]
+    fn a_scan_keeps_its_findings_and_says_so_if_nobody_can_say_who_is_responsible() {
+        let (engine, fixture) = engine_fixtures().into_iter().next().unwrap();
+        let named: Snapshot = serde_json::from_str(fixture).unwrap();
+        let mut nameless = named.clone();
+        // Its rows can't be named.
+        nameless.id.clear();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+        let owner = roster.require(&engine).unwrap();
+        let [named, nameless] =
+            [named, nameless].map(|snapshot| analyze_admitted(snapshot, &[], &roster, owner).unwrap().findings);
+        assert_eq!(nameless.len(), named.len());
+        let mut without_an_answer = 0;
+        for finding in &nameless {
+            let named = named.iter().find(|named| named.id == finding.id).unwrap();
+            let Some(case) = &finding.facts.case else {
+                without_an_answer += 1;
+                let said = finding.caveats.last().unwrap();
+                assert!(said.starts_with("Culprit couldn't work out who is responsible for this: "), "{said}");
+                continue;
+            };
+            // It names no row, so it needs no name for one.
+            assert!(case.participants.is_empty(), "{}", finding.id);
+            assert_eq!((Some(case), &finding.caveats), (named.facts.case.as_ref(), &named.caveats), "{}", finding.id);
+        }
+        assert!((1..nameless.len()).contains(&without_an_answer), "{without_an_answer} of {}", nameless.len());
+    }
+
+    #[test]
     fn pipeline_and_views_execute_across_all_engines() {
         let fixtures = engine_fixtures();
         let builtins = culprit_portable_roster::builtin_roster();
@@ -182,6 +204,10 @@ mod tests {
             let plans = CheckEngines::Admitted(&roster).plans();
             let report = analyze_admitted(snapshot, &[], &roster, owner).unwrap();
             assert_eq!(report.snapshot.server.engine, engine);
+            for finding in &report.findings {
+                let case = finding.facts.case.as_ref();
+                assert!(case.is_some_and(|case| case.is_valid()), "{engine} {}: {:?}", finding.id, finding.caveats);
+            }
             let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
             let _ = dashboard_in(&admitted);
             let _ = index_advice_in(&admitted);

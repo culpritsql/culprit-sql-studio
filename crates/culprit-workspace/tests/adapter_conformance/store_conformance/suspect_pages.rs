@@ -1,4 +1,3 @@
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -39,14 +38,13 @@ pub async fn for_each_verified_suspect_page_history<H: StoreEvidenceHarness>(
 }
 pub async fn changed_retained_count_or_current_native_id_cannot_reuse_an_original_receipt<H: StoreEvidenceHarness>() {
     for (pointer, value) in [
-        ("/sample/row/retained_rows", json!("5")),
-        ("/sample/row/native_database_id", json!(8)),
-        ("/sample/observed_at", json!("2020-01-01T12:00:00.600000000Z")),
+        ("/row/retained_rows", json!("5")),
+        ("/row/native_database_id", json!(8)),
+        ("/observed_at", json!("2020-01-01T12:00:00.600000000Z")),
     ] {
         let (source, rows) =
             crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(SuspectPageHistoryCase::Active);
         let fixture = Fixture::new::<H>(source, rows).await;
-        let object_reads = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
         let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
         let mut rows = fixture.rows.clone();
@@ -55,17 +53,6 @@ pub async fn changed_retained_count_or_current_native_id_cannot_reuse_an_origina
         assert_ne!(*field, value, "{pointer}");
         *field = value;
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..budget() }, None)
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), object_reads, "{pointer}");
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }

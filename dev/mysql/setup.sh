@@ -17,7 +17,7 @@ mysql_in_container() {
 
 case "${1:-all}" in
   down)
-    docker rm -f "$CONTAINER" >/dev/null && echo "removed $CONTAINER"
+    docker rm --force --volumes "$CONTAINER" >/dev/null && echo "removed $CONTAINER"
     exit 0
     ;;
   workload) ;;

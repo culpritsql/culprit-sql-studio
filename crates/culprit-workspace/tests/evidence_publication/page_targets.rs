@@ -1,9 +1,8 @@
-use culprit_core::telemetry::{
-    publication::{project_page_target as project, restore_page_target as restore},
-    *,
-};
+use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::plan::digest;
+use culprit_mssql::publication_references::page_target_context as project;
+use culprit_mssql::publication_references::restore_page_target as restore;
 use culprit_mssql::request_work::page_waits::PageTargetScope;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::{Value, json};

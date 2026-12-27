@@ -5,7 +5,7 @@ use crate::MysqlCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Judges, Scan, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, requirements::Requirement},
     settings::uptime_words,
     workload_finding::total_wait,
@@ -17,48 +17,92 @@ use culprit_model::{
     format, t,
 };
 
-use crate::galera::ClusterHealth;
+use crate::galera::{ClusterHealth, GroupMember, RecentPause};
 
-const MINUTE_MS: f64 = 60_000.0;
+/// From here on it's worth a finding when sessions wait for locks, in an hour and over the whole server.
+pub(crate) const MINUTE_MS: f64 = 60_000.0;
 
 fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
     Subject { kind, name: name.into() }
 }
 
 mod config;
+pub mod metadata_lock_waits;
 pub use config::ConfigDiagnosis;
 
 fn counter_hours(hours: Option<f64>) -> Option<f64> {
     hours.filter(|hours| hours.is_finite() && *hours >= culprit_model::time::RATE_MIN_HOURS)
 }
 
-pub struct ClusterNode {
-    health: ClusterHealth,
-    unavailable: bool,
-    paused: Option<f64>,
+/// A pause at or above this share is worth a finding.
+const PAUSED_SHARE: f64 = 0.1;
+
+/// What is wrong with a Galera node or a replication group.
+pub enum ClusterCase {
+    /// The node can't serve.
+    OutOfService(ClusterHealth),
+    /// Flow control held the cluster back between two captures.
+    PausesNow(ClusterHealth, RecentPause),
+    /// Flow control held it back at some time since the node started.
+    PausedOnce(ClusterHealth, f64),
+    /// These members of a group aren't online.
+    Absent(Vec<GroupMember>),
+    /// All of so many members are online, and the group can't lose one.
+    NoneToSpare(u32),
 }
 
-impl ClusterNode {
+/// A member that joins a group, or comes back to it, is in this state until it has caught up.
+const JOINING: &str = "RECOVERING";
+
+impl ClusterCase {
     fn verdict(&self) -> (Severity, Actionability) {
-        if self.unavailable {
-            (Severity::Medium, Actionability::NeedsAttention)
-        } else {
-            (Severity::Low, Actionability::Information)
+        match self {
+            Self::OutOfService(_) => (Severity::Medium, Actionability::NeedsAttention),
+            Self::Absent(members) if members.iter().any(|member| member.state != JOINING) => {
+                (Severity::Medium, Actionability::NeedsAttention)
+            }
+            Self::PausesNow(..) | Self::NoneToSpare(_) => (Severity::Low, Actionability::NeedsAttention),
+            Self::Absent(_) | Self::PausedOnce(..) => (Severity::Low, Actionability::Information),
+        }
+    }
+
+    fn paused(&self) -> Option<f64> {
+        match self {
+            Self::PausesNow(_, pause) => Some(pause.share),
+            Self::PausedOnce(_, share) => Some(*share),
+            Self::OutOfService(health) => measured_share(health),
+            Self::Absent(_) | Self::NoneToSpare(_) => None,
         }
     }
 }
 
-fn decide_cluster_reading(health: ClusterHealth) -> Option<ClusterNode> {
-    let unavailable =
-        health.ready == Some(false) || health.connected == Some(false) || health.primary_component == Some(false);
-    let paused = health.flow_control_paused.filter(|ratio| ratio.is_finite() && (0.0..=1.0).contains(ratio));
-    (unavailable || paused.is_some_and(|ratio| ratio >= 0.1)).then_some(ClusterNode { health, unavailable, paused })
+fn measured_share(health: &ClusterHealth) -> Option<f64> {
+    let share = health.recent_pause.map(|pause| pause.share).or(health.flow_control_paused);
+    share.filter(|share| share.is_finite() && (0.0..=1.0).contains(share))
+}
+
+fn decide_cluster_reading(health: ClusterHealth) -> Option<ClusterCase> {
+    if let Some(members) = health.absent_members {
+        return match health.none_to_spare {
+            _ if !members.is_empty() => Some(ClusterCase::Absent(members)),
+            small => small.map(ClusterCase::NoneToSpare),
+        };
+    }
+    if health.out_of_service() {
+        return Some(ClusterCase::OutOfService(health));
+    }
+    let share = measured_share(&health).filter(|share| *share >= PAUSED_SHARE)?;
+    Some(match health.recent_pause {
+        Some(pause) => ClusterCase::PausesNow(health, pause),
+        None => ClusterCase::PausedOnce(health, share),
+    })
 }
 
 pub static CLUSTER_HEALTH: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MysqlCheck::ClusterHealth,
         Category::Configuration,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Additional(&[crate::reads::sources::CLUSTER_HEALTH.name])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.cluster_health.info.title"),
@@ -67,6 +111,7 @@ pub static CLUSTER_HEALTH: LazyLock<CheckDecl> = LazyLock::new(|| {
     );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
+    declaration.judges = Judges::WholeServerToo;
     declaration
 });
 
@@ -81,7 +126,7 @@ impl ClusterHealthDiagnosis {
 }
 
 impl Diagnosis for ClusterHealthDiagnosis {
-    type Case<'s> = ClusterNode;
+    type Case<'s> = ClusterCase;
 
     fn declaration(&self) -> &CheckDecl {
         &CLUSTER_HEALTH
@@ -92,12 +137,12 @@ impl Diagnosis for ClusterHealthDiagnosis {
         let database = &scan.server().database;
         Ok(health
             .and_then(decide_cluster_reading)
-            .map(|node| Decision {
+            .map(|case| Decision {
                 subject_key: database.clone(),
                 subject: subject(SubjectKind::Database, database),
                 evidence: Evidence {
-                    metrics: node
-                        .paused
+                    metrics: case
+                        .paused()
                         .into_iter()
                         .map(|paused| {
                             culprit_check_kit::workload_finding::number(
@@ -112,18 +157,18 @@ impl Diagnosis for ClusterHealthDiagnosis {
                 facts: Default::default(),
                 rate_basis: RateBasis::ObservedTotal,
                 tense: Tense::Current,
-                case: node,
+                case,
             })
             .into_iter()
             .collect())
     }
 
-    fn verdict(&self, case: &ClusterNode) -> Verdict {
+    fn verdict(&self, case: &ClusterCase) -> Verdict {
         let (severity, actionability) = case.verdict();
         Verdict { severity, actionability, confidence: Confidence::High, category: Category::Configuration }
     }
 
-    fn word(&self, _: &Wording<'_>, case: &ClusterNode) -> Words {
+    fn word(&self, _: &Wording<'_>, case: &ClusterCase) -> Words {
         cluster_health_words(case)
     }
 }
@@ -132,45 +177,100 @@ culprit_check_kit::diagnose!(ClusterHealthDiagnosis);
 
 #[cfg(test)]
 pub(crate) fn cluster_check_words(row: &ClusterHealth) -> Option<(Words, Severity, Actionability)> {
-    let node = decide_cluster_reading(row.clone())?;
-    let (severity, actionability) = node.verdict();
-    Some((cluster_health_words(&node), severity, actionability))
+    let case = decide_cluster_reading(row.clone())?;
+    let (severity, actionability) = case.verdict();
+    Some((cluster_health_words(&case), severity, actionability))
 }
 
-fn cluster_health_words(node: &ClusterNode) -> Words {
-    let c = &node.health;
+fn cluster_health_words(case: &ClusterCase) -> Words {
+    let (title, summary, impact_label) = match case {
+        ClusterCase::OutOfService(health) => (
+            t!("check.cluster_health.title.unavailable"),
+            [node_state(health), t!("check.cluster_health.summary.unavailable")].join(" "),
+            t!("check.cluster_health.impact.unavailable"),
+        ),
+        ClusterCase::PausesNow(health, pause) => {
+            let (share, time) = (format::percent(pause.share), format::duration(pause.seconds * 1000.0));
+            (
+                t!("check.cluster_health.title.pauses_now", share = &share),
+                [t!("check.cluster_health.summary.pauses_now", share = &share, time = time), node_state(health)]
+                    .join(" "),
+                t!("check.cluster_health.impact.pauses_now", share = &share),
+            )
+        }
+        ClusterCase::PausedOnce(health, _) => (
+            t!("check.cluster_health.title.flow_control"),
+            [node_state(health), t!("check.cluster_health.summary.flow_control")].join(" "),
+            t!("check.cluster_health.impact.flow_control"),
+        ),
+        ClusterCase::Absent(members) => return absent_words(members),
+        ClusterCase::NoneToSpare(members) => return small_group_words(*members),
+    };
     Words {
-        title: if node.unavailable {
-            t!("check.cluster_health.title.unavailable")
-        } else {
-            t!("check.cluster_health.title.flow_control")
-        },
-        summary: [
-            t!(
-                "check.cluster_health.summary.status",
-                ready = flag(c.ready),
-                connected = flag(c.connected),
-                primary = flag(c.primary_component)
-            ),
-            match c.local_state.as_deref() {
-                Some(state) => t!("check.cluster_health.summary.local_state", state = state),
-                None => t!("check.cluster_health.summary.local_state_unknown"),
-            },
-            if node.unavailable {
-                t!("check.cluster_health.summary.unavailable")
-            } else {
-                t!("check.cluster_health.summary.flow_control")
-            },
-        ]
-        .join(" "),
-        impact_label: if node.unavailable {
-            t!("check.cluster_health.impact.unavailable")
-        } else {
-            t!("check.cluster_health.impact.flow_control")
-        },
-        metric_labels: node.paused.into_iter().map(|_| t!("check.cluster_health.metric.paused")).collect(),
+        title,
+        summary,
+        impact_label,
+        metric_labels: case.paused().into_iter().map(|_| t!("check.cluster_health.metric.paused")).collect(),
         fix: Some(Fix { summary: t!("check.cluster_health.fix"), sql: None, cost: None }),
         verify: vec![t!("check.cluster_health.verify")],
+        ..Words::default()
+    }
+}
+
+/// How the node answered when it was asked, for the finding and for the waits.
+pub(crate) fn node_state(health: &ClusterHealth) -> String {
+    [
+        t!(
+            "check.cluster_health.summary.status",
+            ready = flag(health.ready),
+            connected = flag(health.connected),
+            primary = flag(health.primary_component)
+        ),
+        match health.local_state.as_deref() {
+            Some(state) => t!("check.cluster_health.summary.local_state", state = state),
+            None => t!("check.cluster_health.summary.local_state_unknown"),
+        },
+    ]
+    .join(" ")
+}
+
+fn absent_words(members: &[GroupMember]) -> Words {
+    let joining = members.iter().all(|member| member.state == JOINING);
+    let count = format::count(members.len() as f64);
+    let named = members
+        .iter()
+        .map(|member| t!("check.cluster_health.summary.member", member = member.name.shown(), state = &member.state));
+    Words {
+        title: if joining {
+            t!("check.cluster_health.title.joining", n = members.len(), count = &count)
+        } else {
+            t!("check.cluster_health.title.absent", n = members.len(), count = &count)
+        },
+        summary: named
+            .chain([if joining {
+                t!("check.cluster_health.summary.joining")
+            } else {
+                t!("check.cluster_health.summary.absent")
+            }])
+            .collect::<Vec<_>>()
+            .join(" "),
+        impact_label: t!("check.cluster_health.impact.absent", n = members.len(), count = &count),
+        fix: Some(Fix { summary: t!("check.cluster_health.fix_absent"), sql: None, cost: None }),
+        verify: vec![t!("check.cluster_health.verify_absent")],
+        ..Words::default()
+    }
+}
+
+fn small_group_words(members: u32) -> Words {
+    let count = format::count(f64::from(members));
+    let summary =
+        [t!("check.cluster_health.summary.none_to_spare", n = members), t!("check.cluster_health.summary.who_left")];
+    Words {
+        title: t!("check.cluster_health.title.none_to_spare", n = members, count = &count),
+        summary: summary.join(" "),
+        impact_label: t!("check.cluster_health.impact.none_to_spare"),
+        fix: Some(Fix { summary: t!("check.cluster_health.fix_none_to_spare"), sql: None, cost: None }),
+        verify: vec![t!("check.cluster_health.verify_none_to_spare")],
         ..Words::default()
     }
 }
@@ -264,7 +364,8 @@ pub static ROW_LOCK_WAITS: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MysqlCheck::RowLockWaits,
         Category::Queries,
-        &[Requirement::Pressure { signal: Some(signal_id::ROW_LOCK_AVG), timed_files: false, complete: true }],
+        culprit_check_kit::who::LOCK_TIME,
+        &[Requirement::WholeServer(&[signal_id::ROW_LOCK_WAITS, signal_id::ROW_LOCK_TIME, signal_id::ROW_LOCK_AVG])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.row_lock_waits.info.title"),
             description: culprit_model::t!("check.row_lock_waits.info.description"),
@@ -288,6 +389,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
         let fields = scan.base().fields();
         let Some(pressure) = &fields.pressure else { return Ok(Vec::new()) };
         let waits = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_WAITS));
+        let since_start = waits.and_then(|signal| signal.hours_at_most(fields.taken_at.as_str()));
         let workload = fields.workload.as_ref();
         let serializable = ["transaction_isolation", "tx_isolation"].into_iter().any(|name| {
             scan.base().setting(name).is_some_and(|setting| setting.value.to_ascii_uppercase().contains("SERIALIZABLE"))
@@ -317,7 +419,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
             }
         }
         let Some(waits) = decide_row_lock_waits(&LockInput {
-            counter_hours: pressure.uptime_hours,
+            counter_hours: waits.and_then(|s| s.counted_hours).or(since_start),
             waits: waits.map(|s| s.value),
             waits_are_per_hour: waits.is_some_and(|s| s.unit == culprit_model::resources::SignalUnit::PerHour),
             total_ms: pressure
@@ -355,7 +457,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
             facts: Default::default(),
             rate_basis: Default::default(),
             tense: Tense::Current,
-            case: RowLockFinding { waits, product, uptime_hours: pressure.uptime_hours },
+            case: RowLockFinding { waits, product, since_start },
         }])
     }
 
@@ -369,7 +471,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
     }
 
     fn word(&self, _: &Wording<'_>, case: &RowLockFinding) -> Words {
-        row_lock_words(&case.waits, case.product, case.uptime_hours)
+        row_lock_words(&case.waits, case.product, case.since_start)
     }
 }
 
@@ -378,19 +480,20 @@ culprit_check_kit::diagnose!(RowLockWaitsDiagnosis);
 pub struct RowLockFinding {
     waits: RowLockWaits,
     product: &'static str,
-    uptime_hours: Option<f64>,
+    /// The hours since the server started.
+    since_start: Option<f64>,
 }
 
-fn row_lock_words(r: &RowLockWaits, engine: &str, uptime_hours: Option<f64>) -> Words {
+fn row_lock_words(r: &RowLockWaits, engine: &str, since_start: Option<f64>) -> Words {
     let total = total_wait(r.total_ms);
     let average = format::duration(r.avg_ms);
     let title = t!(
         "check.row_lock_waits.title",
         total = &total,
-        since = uptime_words(uptime_hours, engine, false),
+        since = uptime_words(since_start, engine, false),
         average = &average
     );
-    let since = uptime_words(uptime_hours, engine, true);
+    let since = uptime_words(since_start, engine, true);
     let (count, per_hour) = (format::count(r.count), format::duration(r.per_hour_ms));
     let mut summary = vec![match r.share {
         Some(s) => t!(

@@ -20,7 +20,7 @@ mod scope_tests {
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.workload.as_mut().unwrap().population_catalog = Some(RuntimePopulationCatalog {
             membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
-            source: crate::source_id::QUERY_STORE.into(),
+            source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
             partitioned: false,
             requires_selection: false,
             populations: Vec::new(),

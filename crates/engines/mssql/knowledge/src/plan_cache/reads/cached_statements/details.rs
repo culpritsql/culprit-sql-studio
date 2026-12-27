@@ -5,7 +5,7 @@ use crate::plan_cache::definitions::{
 };
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::query_store::reads::payload::Payload;
-use crate::row::{NativeRow, invalid_data, optional_integer, optional_text, text};
+use crate::row::{NativeRow, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
@@ -168,7 +168,7 @@ pub fn selectors_per_read(budget: &CollectionBudget, with_plan: bool, current_ty
 }
 
 fn decode(row: &NativeRow, with_plan: bool, budget: &CollectionBudget) -> Result<Detail> {
-    let bytes = |column| optional_integer(row, column)?.map(crate::row::narrow).transpose();
+    let bytes = |column| crate::row::optional_code(row, column);
     let context = super::context(row)?;
     let module_parameters =
         if with_plan { crate::plan_cache::reads::relational_inputs::parameters(row, &context)? } else { None };

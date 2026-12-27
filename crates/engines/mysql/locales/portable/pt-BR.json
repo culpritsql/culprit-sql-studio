@@ -1,8 +1,10 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.blocking.advice.prepared.mysql": "9dafcf5cd28e194f545821d1e342f874d191e86c1a6484f17601e19962548bba",
       "core.blocking.advice.prevent.mysql": "57c1eeed0af3f0237e1364ae9b9e2b538511c27a45b1980cc122879e06aadec8",
       "core.engines.mysql.accepts": "09d465121cc824a709d0828e5c094c194b49f8855b4348337a749856c2729d18",
+      "core.engines.mysql.buffer_pool_hit": "0ce1694907d89135b655d96f99585c24d455185790f91762c6f891d1526693e8",
       "core.engines.mysql.change_setting.global": "c8e59f0aea839bd5eb63e38278c0038fe1a9974226e37247d1ed391283614721",
       "core.engines.mysql.change_setting.persist": "09bd0b17912589f673caa93740714c6ae6f1934e7b3d6465815be5d0a9aaa8d0",
       "core.engines.mysql.index_advice_sources.logged": "2fbdde352c4140b72224335562f44acb0b6726641508f2b861507ac8fa6fd120",
@@ -10,6 +12,7 @@
       "core.engines.mysql.limitation.digests": "7f90aa6a01c69411b50cfbcbdfe415f846ea8e676ee6d2023d61c550e2300e0f",
       "core.engines.mysql.limitation.innodb_status": "1676a29155975b5d2c0ec41c4ca24a62fdc29acb66c9f05fd89e8ee88f15362b",
       "core.engines.mysql.limitation.products": "b8f6e5413b3f8af0b48edcabeb61d87e666bc070ee899c567a4b04b45157bc62",
+      "core.engines.mysql.look_before_a_create": "dd0345c8ca563b7e185aeca35da713ce4a94ea7345f5b20d022be39c771468bd",
       "core.engines.mysql.mariadb_plan_format": "451c3879a517a5501f28ffbcf68d1cbab15570260611e3ec097822ee103f17d1",
       "core.engines.mysql.missing_costs_note": "81128a4825b1aa586a3fe1b45ad7de1e38c52a78268ee0be012a6802db3b1e96",
       "core.engines.mysql.plan_format": "dbf428259381d2879a52347540e641eec91d753b49f574668ae656eee78862a7",
@@ -39,8 +42,10 @@
       "view.dashboard.storage.no_performance_schema": "1a3eea27edb915d961522b1cdcd617611582dbb2f6bcac9dcb15354560f62a4d"
     }
   },
+  "core.blocking.advice.prepared.mysql": "Não há sessão para encerrar: esta transação foi preparada para um commit em duas fases (XA). Ela mantém seus bloqueios até que alguém a termine, mesmo depois de uma reinicialização. XA RECOVER a lista. Descubra na aplicação que a preparou como ela deveria terminar e depois execute XA COMMIT ou XA ROLLBACK com o XID dela.",
   "core.blocking.advice.prevent.mysql": "Mantenha as transações curtas; as sessões em espera desistem após innodb_lock_wait_timeout (50 s por padrão).",
   "core.engines.mysql.accepts": "Uma URL mysql://, mariadb:// ou JDBC, uma string de conexão .NET (Server=…;Uid=…) ou host:porta/banco.",
+  "core.engines.mysql.buffer_pool_hit": "A fração de leituras atendidas pelo buffer pool do InnoDB em todo o servidor. Uma taxa de falhas, por si só, não estabelece falta de memória neste banco de dados.",
   "core.engines.mysql.change_setting.global": "Defina {setting} como {value} agora e também no arquivo de opções do servidor (my.cnf) para que persista após uma reinicialização.",
   "core.engines.mysql.change_setting.persist": "Defina {setting} como {value}; SET PERSIST mantém o valor após reinicializações.",
   "core.engines.mysql.index_advice_sources.logged": "{server} não registra solicitações de índices ausentes. As sugestões vêm dos planos de instruções registradas em log e de chaves estrangeiras; o performance_schema adicionaria linhas lidas sem índice.",
@@ -48,6 +53,7 @@
   "core.engines.mysql.limitation.digests": "Os resumos de instruções guardam totais agregados, não o rastreamento de requisições da aplicação, os limites de transação ou o plano de cada execução histórica. O Culprit compara apenas intervalos registrados pelas próprias varreduras ou pelo log de consultas lentas.",
   "core.engines.mysql.limitation.innodb_status": "O status do InnoDB guarda apenas o deadlock mais recente. Um histórico completo de incidentes exige o log de erros; um relato recente vazio ou antigo não prova que outros deadlocks não ocorreram.",
   "core.engines.mysql.limitation.products": "MySQL e MariaDB diferem em detalhes do plano, instrumentação e sintaxe. Medições de execução, visibilidade de bloqueios de metadados e diagnósticos de replicação dependem do produto, da versão e das permissões.",
+  "core.engines.mysql.look_before_a_create": "O {server} não lista um índice enquanto ele está sendo construído. Logo antes de criar este, procure em SHOW FULL PROCESSLIST um ALTER TABLE ou CREATE INDEX na mesma tabela. Isso exige o privilégio PROCESS; sem ele, o {server} mostra somente as suas próprias sessões.",
   "core.engines.mysql.mariadb_plan_format": "EXPLAIN FORMAT=JSON ou ANALYZE FORMAT=JSON",
   "core.engines.mysql.missing_costs_note": "{engine} não guarda tempo de planejamento nem bytes de redo por instrução.",
   "core.engines.mysql.plan_format": "EXPLAIN FORMAT=JSON, EXPLAIN ANALYZE ou FORMAT=TREE",

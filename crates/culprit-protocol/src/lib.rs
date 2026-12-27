@@ -2,15 +2,19 @@
 
 mod statement_counters;
 pub use statement_counters::{
-    StatementContribution, StatementCounter, StatementCounterRead, StatementCounterRow, StatementCounterSample,
-    StatementCounterSnapshot, StatementDistribution, StatementObservation, StatementPoint, StatementQueryMetrics,
+    CountedHistory, CountedSource, CountedStatements, EarlierTotals, MAX_BLOCK_STATEMENTS, ShownStatements,
+    StatementCapture, StatementContribution, StatementCounter, StatementCounterBlock, StatementCounterRead,
+    StatementCounterRow, StatementCounterSample, StatementCounterSnapshot, StatementDistribution, StatementObservation,
+    StatementPoint, StatementPopulation, StatementQueryMetrics, StatementsSince, UnlistedStatements,
 };
 mod sample_history;
 pub use sample_history::{SampleHistoryDescription, SampleHistoryHeader};
 
 pub mod activity;
+pub mod list_parts;
 mod local_resource_scope;
 pub mod maintenance;
+pub mod maintenance_progress;
 pub mod runtime_population;
 pub mod wait_semantics;
 pub use activity::{
@@ -18,7 +22,8 @@ pub use activity::{
     ActivitySnapshotDescription, ActivityWaitClass, ActivityWaitOwner, BlockingObservation, TransactionWaitOwner,
     UnknownWaitOwner,
 };
-pub use local_resource_scope::{LocalResourceReadScope, NativeSourceReadScope};
+pub use local_resource_scope::LocalResourceReadScope;
+pub use shared_resource_scope::SharedResourceReadScope;
 mod admission;
 mod archive_metrics;
 mod archive_outbox;
@@ -29,15 +34,14 @@ mod capture_files;
 mod capture_source;
 pub use capture_source::{
     BindFrozenFrame, CaptureSource, FrozenBinding, FrozenDomain, FrozenObservation, HistoryBinding, PageBinding,
-    ProfileDomain, ProfileSelection, SnapshotDomain, SourceDomain, invalid_source,
+    ProfileDomain, ProfileSelection, SettingsBinding, SnapshotDomain, SourceDomain, invalid_source,
 };
 mod capture_headers;
 pub mod capture_history;
 pub mod capture_references;
 pub mod captured_snapshot;
 pub use capture_headers::{
-    ActivityCaptureHeader, FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotCompletionHeader,
-    SourceReadHeader,
+    ActivityCaptureHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotCompletionHeader, SourceReadHeader,
 };
 pub mod connection;
 mod event_history;
@@ -54,7 +58,8 @@ mod diagnostic_inputs;
 pub use diagnostic_capture::{
     CheckpointEpisode, DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
     DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticLifecycle,
-    DiagnosticRecoveryProof, DiagnosticScopeKey, diagnostic_checkpoint_key,
+    DiagnosticRecoveryProof, DiagnosticScopeKey, RefusalCause, diagnostic_checkpoint_key, named_refusals,
+    qualify_history_reader,
 };
 pub use diagnostic_inputs::{DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS};
 mod diagnostic_restore;
@@ -74,10 +79,25 @@ mod observation;
 pub mod text_query;
 pub use observation::{ObservedSample, ObservedSourceId, SamplePayload};
 mod outbox;
-mod page_prerequisite;
+pub mod own_cached_statements;
+pub mod own_datasets;
+pub mod own_explanations;
+pub mod own_failures;
+pub mod own_focus;
+pub mod own_followups;
+pub mod own_histories;
+pub mod own_incidents;
+pub mod own_intervals;
+pub mod own_promised_rows;
+pub mod own_recipes;
+pub mod own_remote_reads;
+pub mod own_rows;
+pub mod own_scan;
+pub mod own_settings_sources;
 mod published_resources;
 mod range_domain;
 mod read_connections;
+mod recorded_hour;
 pub use read_connections::{
     MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
     ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
@@ -99,21 +119,27 @@ pub mod query_definitions;
 mod query_history;
 pub mod query_progress;
 pub use query_history::{
-    QueryExecutionPopulation, QueryHistoryDescription, QueryHistoryPopulationBinding,
-    QueryHistoryPopulationBindingEntry,
+    IntervalRecording, PartlyRecorded, QueryExecutionPopulation, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, QueryIdGeneration, QueryIdOwner,
 };
 mod dataset;
 pub use dataset::{DatasetFields, DeclaredDataset, NativeDatasetRules};
 pub mod collection_selection;
 pub mod connection_control;
+pub mod own_logs;
 pub mod recipes;
 mod request;
 pub mod request_work;
+pub mod required_answers;
+pub mod saved_catalog;
+pub mod saved_report;
+pub mod saved_scan;
 pub mod scan_sources;
 pub mod scheduler;
 pub mod secondary_recovery;
 mod session;
 pub mod settings;
+mod shared_resource_scope;
 mod snapshot;
 pub mod source_observation;
 pub mod source_overhead;
@@ -150,10 +176,13 @@ pub use admission::{
     ScanRecoveryStatus, SourceAdmissionRoute, SourceAdmissionStart,
 };
 pub use archive_metrics::{
-    CollectedEvidenceMetrics, DecodedProjection, EvidenceGap, EvidenceGapReason, MAX_DERIVED_OUTPUT_BYTES,
+    ArchiveRootRead, CollectedEvidenceMetrics, DamagedRows, DecodedProjection, EvidenceGap, EvidenceGapReason,
+    MAX_DERIVED_OUTPUT_BYTES,
 };
 pub use archive_outbox::{ArchiveOutbox, ArchivedCapture};
 pub use archive_selector::IncidentDatabaseSelector;
+#[cfg(feature = "native-test-support")]
+pub use budget::QueryAllowance;
 pub use budget::{CollectionBudget, ReadBudget};
 pub use capture::{
     CapturedRead, CapturedReadFields, CollectionDescription, CollectionDescriptionFields, CollectionReadFields,
@@ -176,16 +205,17 @@ pub use file_feed::{FileFeedPosition, FileFeedRange};
 pub use fleet_lifecycle::{
     ChangedDatabase, FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetHealthInventory,
     FleetHealthSchedule, FleetScheduleRetry, FleetSummary, FleetWork, MonitoringEnrollmentSummary, MonitoringGap,
-    MonitoringGapReason, MonitoringScheduleSummary, OutboxHealthSample, OutboxHealthStatus, RefusedFollowup,
+    MonitoringGapReason, MonitoringScheduleSummary, OutboxHealthSample, OutboxHealthStatus, PoolRest, RefusedFollowup,
+    RestReason, UntrackedSessions, WorkTimes,
 };
 pub use incident_read::*;
 pub use native_read_sql::{CatalogDefinitionKind, GenericExplain, NativeRow};
 pub use outbox::*;
-pub use page_prerequisite::{PageInvestigation, PagePrerequisite};
 pub use published_resources::*;
 pub use range_domain::{RangeDomain, StreamAdvance};
 pub use read_fingerprint::declared_read_fingerprint;
 pub use recipes::{RecipeQualificationAssessment, RecipeQualificationState, RecipeQualificationSummary};
+pub use recorded_hour::{AnalyzedHour, RecordedHour, RecordedText};
 pub use request::{
     CollectionRequest, CollectionRequestFields, Dataset, MAX_HISTORY_WINDOW_SECONDS, RequestBinding, Selection,
     SelectionFields, history_bounds,
@@ -201,11 +231,11 @@ pub use subject::{
     scoped_id,
 };
 pub use subject::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_REQUEST_OBSERVATIONS};
-pub use synthesis_catalog::{CatalogCandidate, CatalogHeads, ProjectedCatalog, ProjectedCatalogRow};
+pub use synthesis_catalog::{CatalogCandidate, CatalogHeads, ProjectedCatalog, ProjectedCatalogRow, WithOwn};
 pub use synthesis_contract::{
     AssessedChecks, CollectedAnalysisRecord, CollectedEvidenceContext, EvaluationSink, MAX_SYNTHESIS_CAPTURES,
-    MeaningKey, ProjectedEvidence, ReplayOrigin, ReplaySource, ReportInput, ReportParts, RetainedRead,
-    SynthesisProjection, assemble_report,
+    MeaningKey, ProjectedEvidence, ProjectedFindings, RefusedEvidence, ReplayOrigin, ReplaySource, ReportInput,
+    ReportParts, RetainedRead, SynthesisProjection, assemble_report,
 };
 pub use warehouse_artifact::*;
 pub use warehouse_connection::*;

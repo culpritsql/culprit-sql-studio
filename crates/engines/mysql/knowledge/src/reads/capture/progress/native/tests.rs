@@ -54,7 +54,7 @@ fn current_statement_counters_use_the_shared_native_actor_projection_and_preserv
         assert!(!sql.contains("ORDER BY") && !sql.contains("GROUP BY"));
         assert_eq!(*limit, 2);
         assert_eq!(parameters.len(), 3);
-        assert!(io.explains.is_empty());
+        assert!(io.live_plans().is_empty());
     });
 }
 

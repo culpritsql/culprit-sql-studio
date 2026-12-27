@@ -1,7 +1,7 @@
 use super::{AlertEvaluator, IncidentAlertInput, parse_utc, timestamp};
 use crate::{
     AlertCategory, AlertSeverity, AlertTransition, SanitizedAlertEvent,
-    event::AlertFacts,
+    event::{AlertFacts, AlertedStatement},
     store::{DeduplicationState, EpisodeAlertStatus, TrackedEpisode},
 };
 use chrono::{DateTime, Utc};
@@ -43,6 +43,8 @@ impl<'a> Observation<'a> {
             // Enrichment of an existing episode can never trigger a second page.
             (false, Some(Triggered)) => (Triggered, None),
             (false, Some(SuppressedBackfill)) => (SuppressedBackfill, None),
+            // An incident that was over can come back. When it began long ago doesn't matter then.
+            (false, Some(Resolved)) if self.until >= horizon => (Triggered, Some(AlertTransition::Triggered)),
             (false, _) if self.first < horizon => (SuppressedBackfill, None),
             (false, _) => (Triggered, Some(AlertTransition::Triggered)),
         };
@@ -85,7 +87,7 @@ impl AlertEvaluator {
                 resource: &incident.connection_alias,
                 database: incident.database_name.as_deref(),
                 environment: incident.environment.as_deref(),
-                culprit_query: incident.culprit_query.as_deref(),
+                statement: incident.statement.clone().map(AlertedStatement::Case),
                 observed_at: &timestamp(row.until),
                 availability: None,
             }));

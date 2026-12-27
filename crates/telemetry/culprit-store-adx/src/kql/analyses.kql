@@ -1,0 +1,4 @@
+let JudgedReads=materialize($PUBLISHED
+    | where isnotempty(AnalysisId)
+    | project RangeId,JudgedRead=tostring(pack_array($JUDGED_READ)),ConfiguredRules=$IS_CONFIGURED,RecordedAt,AnalysisId,ConclusiveChecks=tostring(ConclusiveChecks)
+    | distinct *);

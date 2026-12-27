@@ -87,7 +87,7 @@ brief:
     Ship the fix's index change the way this project ships schema changes (a migration), keeping the options the fix's SQL already has. SQLite builds an index under the database's write lock, so the application's writes wait until it finishes: run it when writes are quiet. After any change is live, run `culprit scan sqlite-demo` and check `unindexed-fk:main.orders(customer_id)` the way *How to verify* says.
 
 === finding unindexed-fk:main.order_items(product_id)
-Optional improvement · low severity · high confidence · indexes
+Optional improvement · low severity · low confidence · indexes
 title: order_items has no index on product_id, its foreign key to products
 summary: Deleting a row from main.products, or changing its key, makes the database look for matching rows in main.order_items (200K rows) without an index, which means reading the whole table. Queries that load order_items rows for one products row can't seek either.
 impact: 200K rows unindexed
@@ -106,7 +106,7 @@ caveats:
 brief:
     # order_items has no index on product_id, its foreign key to products
 
-    Database: **sqlite-demo** (SQLite, database `demo.db`, development environment). Finding `unindexed-fk:main.order_items(product_id)`: Optional improvement, low impact, high confidence. Scanned 2026-10-16T21:01:15Z.
+    Database: **sqlite-demo** (SQLite, database `demo.db`, development environment). Finding `unindexed-fk:main.order_items(product_id)`: Optional improvement, low impact, low confidence. Scanned 2026-10-16T21:01:15Z.
 
     ## What's happening
 

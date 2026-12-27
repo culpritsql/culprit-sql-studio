@@ -3,8 +3,16 @@ pub mod archive;
 
 use std::collections::BTreeMap;
 
-use crate::maintenance::{OPTIONS_SQL, storage_options};
+use crate::{
+    family::{
+        index_builds::{ANSWER, IndexBuild},
+        index_parts::{self, MISSING},
+    },
+    index_builds,
+    maintenance::{OPTIONS_SQL, storage_options},
+};
 use culprit_model::catalog::{IndexStat, TableStat, TableStorage};
+use culprit_postgres_portable::PARTITIONED_TABLE_KIND;
 
 /// Projects a PostgreSQL table `NativeCounterSet` into `TableStat`, keeping negative/uncounted row estimates as `None`.
 pub fn project_table(properties: &BTreeMap<String, String>, counter: impl Fn(&str) -> Option<f64>) -> TableStat {
@@ -14,7 +22,7 @@ pub fn project_table(properties: &BTreeMap<String, String>, counter: impl Fn(&st
     TableStat {
         schema: label("schema_name"),
         name: label("table_name"),
-        kind: None,
+        kind: properties.get("relation_kind").filter(|kind| *kind == "p").map(|_| PARTITIONED_TABLE_KIND.to_owned()),
         definition: None,
         rows: counter("rows").filter(|v| v.is_finite() && *v >= 0.0),
         total_bytes: counter("total_bytes"),
@@ -44,6 +52,8 @@ pub fn project_table(properties: &BTreeMap<String, String>, counter: impl Fn(&st
         overflow_bytes: None,
         partition_of: optional_label("partition_of"),
         counters_since: None,
+        counted_from: None,
+        unfinished_index_operation: None,
     }
 }
 
@@ -54,26 +64,135 @@ pub enum SizeRead {
     Physical,
     CatalogEstimate,
 }
-pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<usize>) -> String {
+
+/// Which tables a statement of the collector is about.
+#[derive(Clone, Copy)]
+pub enum OfTables {
+    Every,
+    /// Those with these two numbers and all between them.
+    Between(u32, u32),
+    /// Those whose numbers are the parameter of the statement.
+    These,
+}
+
+/// What one statement of the collector takes, in the order of the tables.
+#[derive(Clone, Copy)]
+pub struct ListPart {
+    pub of: OfTables,
+    pub rows: usize,
+    /// No further relation is looked up after this time, so that the server ends the statement in good order and the read
+    /// keeps what it has.
+    pub within: std::time::Duration,
+}
+
+/// The relations of a list, and which column has the number of the table that each belongs to.
+struct Relations {
+    all: String,
+    table: &'static str,
+}
+
+/// A temporary table belongs to one session and is gone with it, so a list that somebody judges later has none.
+const LASTING: &str = "ns.nspname !~ '^pg_(toast|temp)'";
+
+impl Relations {
+    fn tables(kinds: &str, schemas: &str) -> Self {
+        Self { all: Self::of("pg_class k", kinds, schemas), table: "k.oid" }
+    }
+
+    fn indexes() -> Self {
+        let indexes = "pg_index of_table JOIN pg_class k ON k.oid = of_table.indexrelid";
+        Self { all: Self::of(indexes, "'i', 'I'", LASTING), table: "of_table.indrelid" }
+    }
+
+    fn of(classes: &str, kinds: &str, schemas: &str) -> String {
+        format!(
+            "{classes} JOIN pg_namespace ns ON ns.oid = k.relnamespace
+         WHERE k.relkind IN ({kinds}) AND ns.nspname NOT IN ('pg_catalog', 'information_schema') AND {schemas}"
+        )
+    }
+
+    fn part(&self, of: OfTables) -> String {
+        let table = self.table;
+        let these = match of {
+            OfTables::Every => String::new(),
+            OfTables::Between(first, last) => format!(" AND {table} BETWEEN {first} AND {last}"),
+            OfTables::These => format!(" AND {table} = ANY ($1::bigint[]::oid[])"),
+        };
+        format!("{}{these}", self.all)
+    }
+}
+
+/// The view has a partitioned table since PostgreSQL 14.
+fn counted_kinds(version_num: u32) -> &'static str {
+    if version_num >= 140_000 { "'r', 'm', 'p'" } else { "'r', 'm'" }
+}
+
+/// Which tables there are, in the order of their numbers. The indexes of a partitioned table are listed on every version.
+pub fn table_numbers_query(version_num: u32, for_indexes: bool, rows: usize) -> String {
+    let kinds = if for_indexes { "'r', 'm', 'p'" } else { counted_kinds(version_num) };
+    let tables = Relations::tables(kinds, LASTING).all;
+    format!("SELECT k.oid::text AS table_oid FROM {tables} ORDER BY k.oid LIMIT {rows}")
+}
+
+/// Looks up `details` for one `listed.oid` after the other. The list comes first: with a limit at the end of the
+/// statement, the planner compares every index with every relation, and 6,000 indexes took PostgreSQL 18 two seconds of CPU
+/// instead of 0.2. `OFFSET 0` keeps the planner from looking up all of them at once.
+///
+/// Each row of a part says how many the part has. The first relation is always looked up. Without it nobody would know.
+/// They are counted while they are listed: a second read of them made a part of 500 tables twice as expensive.
+fn one_by_one(details: &str, relations: &Relations, part: Option<ListPart>) -> String {
+    let (listed, all_rows, order) = match part {
+        None => (format!("SELECT k.oid FROM {} ORDER BY k.oid", relations.all), "", "oid"),
+        Some(ListPart { of, rows, within }) => {
+            let (relations, table) = (relations.part(of), relations.table);
+            let listed = format!(
+                "SELECT placed.oid, placed.all_rows, placed.place
+                 FROM (SELECT part.oid, part.all_rows, row_number() OVER () AS place
+                         FROM (SELECT k.oid, count(*) OVER () AS all_rows
+                                 FROM {relations} ORDER BY {table}, k.oid LIMIT {rows}) part) placed
+              WHERE placed.place = 1 OR clock_timestamp() < statement_timestamp() + interval '{} ms' OFFSET 0",
+                within.as_millis()
+            );
+            (listed, ", listed.all_rows", "place")
+        }
+    };
+    format!(
+        "SELECT found.*{all_rows}
+         FROM ({listed}) listed CROSS JOIN LATERAL ({details} OFFSET 0) found
+         ORDER BY listed.{order}"
+    )
+}
+
+/// How many rows the server has for the statement that this row belongs to.
+pub fn all_rows(row: &impl NativeRow) -> Result<u64> {
+    integer(row, "all_rows")
+}
+
+/// The pages of the table itself. A partitioned table has none, and PostgreSQL writes -1 for it once somebody analyzes it.
+const OWN_PAGES: &str = "greatest(c.relpages, 0)::bigint";
+
+pub fn table_query(version_num: u32, sizes: SizeRead, part: Option<ListPart>) -> String {
     let exact = "pg_total_relation_size(s.relid) AS total_bytes, pg_table_size(s.relid) AS data_bytes, pg_indexes_size(s.relid) AS index_bytes,
                  pg_relation_size(s.relid) AS in_row_bytes,
                  CASE WHEN c.reltoastrelid = 0 THEN 0 ELSE pg_total_relation_size(c.reltoastrelid) END AS lob_bytes";
-    let estimated = "(c.relpages::bigint + coalesce((SELECT sum(i.relpages) FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid WHERE x.indrelid = s.relid), 0)) * current_setting('block_size')::bigint AS total_bytes,
-                     (c.relpages::bigint + coalesce((SELECT t.relpages FROM pg_class t WHERE t.oid = c.reltoastrelid), 0)) * current_setting('block_size')::bigint AS data_bytes,
+    let estimated = format!(
+        "({OWN_PAGES} + coalesce((SELECT sum(i.relpages) FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid WHERE x.indrelid = s.relid), 0)) * current_setting('block_size')::bigint AS total_bytes,
+                     ({OWN_PAGES} + coalesce((SELECT t.relpages FROM pg_class t WHERE t.oid = c.reltoastrelid), 0)) * current_setting('block_size')::bigint AS data_bytes,
                      coalesce((SELECT sum(i.relpages) FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid WHERE x.indrelid = s.relid), 0) * current_setting('block_size')::bigint AS index_bytes,
-                     c.relpages::bigint * current_setting('block_size')::bigint AS in_row_bytes,
-                     coalesce((SELECT t.relpages FROM pg_class t WHERE t.oid = c.reltoastrelid), 0)::bigint * current_setting('block_size')::bigint AS lob_bytes";
+                     {OWN_PAGES} * current_setting('block_size')::bigint AS in_row_bytes,
+                     coalesce((SELECT t.relpages FROM pg_class t WHERE t.oid = c.reltoastrelid), 0)::bigint * current_setting('block_size')::bigint AS lob_bytes"
+    );
     let size_basis = match sizes {
         SizeRead::Physical => "physical",
         SizeRead::CatalogEstimate => "catalog-estimate",
     };
     let sizes = match sizes {
         SizeRead::Physical => exact,
-        SizeRead::CatalogEstimate => estimated,
+        SizeRead::CatalogEstimate => &estimated,
     };
-    let sql = {
-        format!(
-            "SELECT s.schemaname AS schema_name, s.relname AS table_name,
+    let schemas = if part.is_some() { LASTING } else { "ns.nspname !~ '^pg_toast'" };
+    let details = format!(
+        "SELECT s.schemaname AS schema_name, s.relname AS table_name,
                     {rows} AS rows,
                     {sizes},
                     EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = s.relid AND k.contype = 'p') AS has_pk,
@@ -88,17 +207,14 @@ pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<usize>) -> S
                     pg_catalog.to_jsonb(s)::text AS native_stats,
                     (SELECT oid::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AS database_oid,
                     '{size_basis}'::text AS size_basis
-             FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid",
-            rows = ROWS_SQL,
-            vacuum = iso_micros("greatest(s.last_vacuum, s.last_autovacuum)"),
-            analyze = iso_micros("greatest(s.last_analyze, s.last_autoanalyze)"),
-            partition_of = if version_num >= 100_000 { partition_parent("c") } else { "NULL::text".to_string() },
-        )
-    };
-    match limit {
-        Some(limit) => format!("{sql} LIMIT {limit}"),
-        None => sql,
-    }
+             FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid
+             WHERE s.relid = listed.oid",
+        rows = ROWS_SQL,
+        vacuum = iso_micros("greatest(s.last_vacuum, s.last_autovacuum)"),
+        analyze = iso_micros("greatest(s.last_analyze, s.last_autoanalyze)"),
+        partition_of = if version_num >= 100_000 { partition_parent("c") } else { "NULL::text".to_string() },
+    );
+    one_by_one(&details, &Relations::tables(counted_kinds(version_num), schemas), part)
 }
 
 /// A table's row count. `n_live_tup` is a statistics counter: after a reset (`pg_stat_reset()`, crash recovery, a
@@ -142,31 +258,16 @@ fn counted_since(version_num: u32) -> String {
     ))
 }
 
-pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Option<usize>) -> String {
+pub fn index_query(version_num: u32, deparse: bool, part: Option<ListPart>) -> String {
     let last_read = if version_num >= 160_000 { iso_micros("s.last_idx_scan") } else { "NULL::text".to_string() };
-    // An index being built or rebuilt by CREATE/REINDEX CONCURRENTLY has indisvalid = false until the build finishes;
-    // pg_stat_progress_create_index (PostgreSQL 12+) distinguishes a live build from a failed leftover.
-    let usable = if version_num >= 120_000 {
-        "(x.indisvalid AND x.indisready) OR EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = x.indexrelid OR p.relid = x.indrelid)"
-    } else {
-        "x.indisvalid AND x.indisready"
-    };
-    let usable = if timescale && version_num >= 120_000 {
-        format!(
-            "({usable}) OR EXISTS (SELECT 1 FROM pg_stat_progress_create_index p
-           JOIN pg_class chunk ON chunk.oid = p.relid JOIN pg_namespace cn ON cn.oid = chunk.relnamespace
-           JOIN timescaledb_information.chunks tc ON tc.chunk_schema = cn.nspname AND tc.chunk_name = chunk.relname
-          WHERE tc.hypertable_schema = n.nspname AND tc.hypertable_name = t.relname)"
-        )
-    } else {
-        usable.to_string()
-    };
+    let build = index_builds::answer_sql(version_num);
+    let missing_parts = index_parts::missing_sql();
     let key_expression = if deparse { "pg_get_indexdef(x.indexrelid, k, true)" } else { "NULL::text" };
     let filter = if deparse { "pg_get_expr(x.indpred, x.indrelid, true)" } else { "NULL::text" };
     let definition = if deparse { "pg_get_indexdef(x.indexrelid)" } else { "NULL::text" };
-    let sql = format!(
+    let details = format!(
         "SELECT n.nspname AS schema_name, t.relname AS table_name, i.relname AS index_name, am.amname AS kind,
-                x.indisunique, x.indisprimary, x.indisexclusion, x.indisready, {usable} AS usable,
+                x.indisunique, x.indisprimary, x.indisexclusion, x.indisready, {build} AS {answer}, {missing_parts} AS {MISSING},
                 (SELECT string_agg(
                     CASE WHEN x.indkey[k - 1] <> 0
                          THEN (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1])
@@ -199,6 +300,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
                 x.indkey::text AS native_keys, x.indnkeyatts::text AS native_key_count,
                 x.indclass::text AS native_opclasses, x.indcollation::text AS native_collations,
                 x.indoption::text AS native_options, x.indisvalid AS native_valid, x.indislive AS native_live,
+                t.relhassubclass AS table_has_children,
                 (x.indpred IS NOT NULL) AS has_predicate,
                 md5(x.indpred::text) AS predicate_md5, md5(x.indexprs::text) AS expressions_md5
          FROM pg_index x
@@ -207,17 +309,13 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
          JOIN pg_namespace n ON n.oid = t.relnamespace
          JOIN pg_am am ON am.oid = i.relam
          LEFT JOIN pg_stat_user_indexes s ON s.indexrelid = x.indexrelid
-         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-           AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'
-           AND t.relkind IN ('r', 'm', 'p')",
+         WHERE x.indexrelid = listed.oid",
+        answer = ANSWER,
         partition_of = partition_parent("i"),
         counted_since = counted_since(version_num),
         null_place = crate::family::catalog::NULL_PLACE,
     );
-    match limit {
-        Some(limit) => format!("{sql} LIMIT {limit}"),
-        None => sql,
-    }
+    one_by_one(&details, &Relations::indexes(), part)
 }
 
 pub const INDEX_SIZES_SQL: &str =
@@ -349,10 +447,13 @@ pub fn decode_table(row: &impl NativeRow, database_oid: &str) -> Result<TableEvi
 pub struct IndexEvidence {
     pub identity: NativeIdentity,
     pub properties: BTreeMap<String, String>,
+    pub digests: BTreeMap<String, culprit_model::OriginalDigest>,
     pub definition: Option<String>,
     pub predicate: Option<String>,
     pub has_predicate: bool,
     pub scans: Option<u64>,
+    /// The latest that its scans can be counted since.
+    pub counted_since: Option<String>,
     pub estimated_bytes: Option<u64>,
     pub index_name: String,
 }
@@ -376,6 +477,8 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
         "indisready",
         "native_valid",
         "native_live",
+        ANSWER,
+        "table_has_children",
         "native_keys",
         "native_key_count",
         "native_opclasses",
@@ -390,6 +493,9 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
             properties.insert(name.into(), value);
         }
     }
+    if let Some(answer) = row.value(MISSING).flatten() {
+        properties.insert(MISSING.into(), index_parts::to_save(answer).ok_or_else(invalid)?);
+    }
     let optional = |name| row.value(name).flatten().map(str::to_owned);
     let optional_count =
         |name| row.value(name).flatten().map(|value| value.parse::<u64>().map_err(|_| invalid())).transpose();
@@ -398,13 +504,19 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
         Some("f" | "false" | "off" | "0") => false,
         _ => return Err(invalid()),
     };
+    let digests = crate::family::catalog::take_digests(
+        &mut properties,
+        [("predicate_md5", "predicate"), ("expressions_md5", "expressions")],
+    );
     Ok(IndexEvidence {
         identity,
         properties,
+        digests,
         definition: optional("definition"),
         predicate: optional("filter"),
         has_predicate,
         scans: optional_count("idx_scan")?,
+        counted_since: optional("counted_since"),
         estimated_bytes: optional_count("estimated_bytes")?,
         index_name: text(row, "index_name")?.to_owned(),
     })
@@ -421,6 +533,8 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
             .map(|value| value.split('\u{1f}').filter(|value| !value.is_empty()).map(str::to_owned).collect())
             .unwrap_or_default()
     };
+    let build = IndexBuild::of(flag("native_valid") && flag("indisready"), row.value(ANSWER).flatten());
+    let reads = number("idx_scan").filter(|_| build.counts_reads());
     IndexStat {
         filter_facts: None,
         schema: string("schema_name"),
@@ -434,22 +548,24 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
         is_primary_key: flag("indisprimary"),
         is_exclusion: flag("indisexclusion"),
         is_clustered: false,
-        is_disabled: !flag("usable"),
-        state: None,
+        is_disabled: build.is_disabled(),
+        state: build.state(),
         maintained: Some(flag("indisready")),
         has_statistics: None,
         size_bytes: number("estimated_bytes"),
-        reads: number("idx_scan"),
+        reads,
         writes: None,
         seeks: None,
-        scans: number("idx_scan"),
+        scans: reads,
         lookups: None,
         last_read: optional("last_read"),
         definition: optional("definition"),
         created_at_latest: None,
+        unread_days: None,
         partition_of: optional("partition_of"),
+        missing_parts: index_parts::missing(row.value(MISSING).flatten()),
         opclasses: opclasses(optional("key_opclasses").as_deref()),
-        counters_since: number("idx_scan").and(optional("counted_since")),
+        counters_since: reads.and(optional("counted_since")),
     }
 }
 
@@ -465,7 +581,7 @@ mod index_tests {
     #[test]
     fn the_read_dates_its_counters_and_compares_keys_by_all_that_orders_them() {
         for (version, dated) in [(150_000, "'r', 'm')"), (160_000, "'r', 'm', 'i')")] {
-            let sql = index_query(version, false, true, None);
+            let sql = index_query(version, true, None);
             assert!(sql.contains(dated) && sql.contains("LIMIT 5000)"), "{version}: {sql}");
             assert_eq!(sql.contains("pg_stat_get_lastscan"), version == 160_000);
             assert!(sql.contains(
@@ -491,6 +607,27 @@ mod index_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_server_with_declarative_partitioning_can_name_a_tables_parent() {
+        for (version, supported) in [(90_600, false), (100_000, true)] {
+            let query = table_query(version, SizeRead::CatalogEstimate, None);
+            assert_eq!(query.contains("c.relispartition"), supported);
+            assert_eq!(query.contains("NULL::text AS partition_of"), !supported);
+        }
+    }
+
+    /// An index of a partitioned table is created and dropped with other statements than any other.
+    #[test]
+    fn a_table_with_partitions_says_so() {
+        let kind = |relation: Option<&str>| {
+            let properties = relation.map(|kind| ("relation_kind".to_owned(), kind.to_owned()));
+            project_table(&properties.into_iter().collect(), |_| None).kind
+        };
+        assert_eq!(kind(Some("p")).as_deref(), Some(PARTITIONED_TABLE_KIND));
+        assert_eq!([Some("r"), Some("m"), None].map(kind), [None, None, None]);
+    }
+
     #[test]
     fn retained_sequence_projects_exact_signed_limits_only_after_first_value() {
         let mut values = BTreeMap::from([
@@ -521,8 +658,8 @@ mod tests {
 pub fn project_archived_index(
     properties: &BTreeMap<String, String>,
     table_oid: &str,
-    filter: Option<String>,
-    columns: &BTreeMap<(String, u32), String>,
+    texts: crate::family::retained_catalog::IndexTexts,
+    columns: &crate::family::retained_catalog::ColumnNames<'_>,
     counter: impl Fn(&str) -> Option<f64>,
 ) -> Option<IndexStat> {
     let prop = |name| properties.get(name).cloned().unwrap_or_default();
@@ -532,12 +669,14 @@ pub fn project_archived_index(
         key_count: properties.get("native_key_count")?,
         attribute_count: None,
         options: properties.get("native_options")?,
-        expression_digest: properties.get("expressions_md5").map(String::as_str),
+        expressions: texts.expressions.as_deref(),
     }
     .resolve(table_oid, columns)?;
     use crate::family::retained_catalog::recorded_flag;
     let valid = recorded_flag(properties, "native_valid")?;
     let ready = recorded_flag(properties, "indisready")?;
+    let build = IndexBuild::of(valid && ready, properties.get(ANSWER).map(String::as_str));
+    let reads = counter("idx_scan").filter(|_| build.counts_reads());
     let opclasses = crate::family::catalog::archived_index_opclasses(properties, key_cols.len());
     let schema = prop("schema_name");
     let table = prop("table_name");
@@ -549,25 +688,27 @@ pub fn project_archived_index(
         kind: prop("kind"),
         columns: key_cols,
         include: include_cols,
-        filter,
+        filter: texts.filter,
         is_unique: recorded_flag(properties, "indisunique")?,
         is_primary_key: recorded_flag(properties, "indisprimary")?,
         is_exclusion: recorded_flag(properties, "indisexclusion")?,
         is_clustered: false,
-        is_disabled: !(valid && ready),
-        state: None,
+        is_disabled: build.is_disabled(),
+        state: build.state(),
         maintained: Some(ready),
         has_statistics: None,
         size_bytes: counter("estimated_bytes"),
-        reads: counter("idx_scan"),
+        reads,
         writes: None,
         seeks: None,
-        scans: counter("idx_scan"),
+        scans: reads,
         lookups: None,
         last_read: None,
         definition: None,
         created_at_latest: None,
+        unread_days: None,
         partition_of: properties.get("partition_of").cloned(),
+        missing_parts: index_parts::missing(properties.get(MISSING).map(String::as_str)),
         opclasses,
         counters_since: None,
     })
@@ -604,7 +745,7 @@ pub fn sequence_query(limit: Option<usize>) -> String {
  ) own ON true
  WHERE s.schemaname NOT IN ('pg_catalog', 'information_schema')";
     match limit {
-        Some(limit) => format!("{sql} LIMIT {limit}"),
+        Some(limit) => format!("{sql} ORDER BY sc.oid LIMIT {limit}"),
         None => sql.into(),
     }
 }

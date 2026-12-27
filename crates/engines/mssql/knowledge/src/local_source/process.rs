@@ -1,15 +1,26 @@
 //! Process startup is an opaque local source epoch. It is neither a UTC timestamp nor a stable compute ID.
+use crate::rights::database_right;
 use crate::row::{NativeRow, boolean, invalid_data, optional_counter, optional_text};
-use culprit_model::Result;
-use culprit_model::plan::digest;
+use culprit_model::{Result, UtcInstant, plan::digest};
 use serde::Serialize;
 
-#[derive(Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct ProcessEpoch {
     process_id: Option<String>,
     started_ticks: String,
     started_without_offset: String,
+    /// For how long the process has run. Every read of the same process finds another one.
+    #[serde(skip)]
+    ran_for_ms: u64,
 }
+impl PartialEq for ProcessEpoch {
+    fn eq(&self, other: &Self) -> bool {
+        self.process_id == other.process_id
+            && self.started_ticks == other.started_ticks
+            && self.started_without_offset == other.started_without_offset
+    }
+}
+impl Eq for ProcessEpoch {}
 
 impl ProcessEpoch {
     pub fn decode(row: &NativeRow) -> Result<Option<Self>> {
@@ -28,10 +39,16 @@ impl ProcessEpoch {
             return Ok(None);
         };
         let ticks = |value: &str| value.parse::<u64>().map_err(|_| invalid_data());
-        if process_id.as_deref().map(ticks).transpose()? == Some(0) || ticks(&started_ticks)? > ticks(&now_ticks)? {
+        let ran_for_ms = ticks(&now_ticks)?.checked_sub(ticks(&started_ticks)?).ok_or_else(invalid_data)?;
+        if process_id.as_deref().map(ticks).transpose()? == Some(0) {
             return Err(invalid_data());
         }
-        Ok(Some(Self { process_id, started_ticks, started_without_offset: crate::sql_time::native_time(&started)? }))
+        let started_without_offset = crate::sql_time::native_time(&started)?;
+        Ok(Some(Self { process_id, started_ticks, started_without_offset, ran_for_ms }))
+    }
+
+    pub(crate) fn ran_for_ms(&self) -> u64 {
+        self.ran_for_ms
     }
 
     /// Existing counter point columns supply the same process/startup witness without a second sys-info read.
@@ -54,16 +71,23 @@ impl ProcessEpoch {
     }
 }
 
+/// When a process started that had run for so long at `read_at`. SQL Server counts this without a jump, and its own start
+/// time doesn't say which time zone it is in.
+pub(crate) fn started_at(read_at: &str, ran_for_ms: u64) -> Option<UtcInstant> {
+    let read_at = UtcInstant::parse(read_at).ok()?.millis();
+    UtcInstant::from_millis(read_at.checked_sub(i64::try_from(ran_for_ms).ok()?)?).ok()
+}
+
 pub(crate) const COLUMNS: &str = "@local_process_id AS local_process_id,@local_started_ticks AS local_started_ticks,@local_now_ticks AS local_now_ticks,@local_started_without_offset AS local_started_without_offset,@local_epoch_visible AS local_epoch_visible";
 
 /// Azure SQL Database returns NULL for SERVERPROPERTY('ProcessID'); startup ticks and start time from
 /// sys.dm_os_sys_info form the local process epoch when readable. Standalone tiers grant sys.dm_os_sys_info
 /// through VIEW DATABASE [PERFORMANCE] STATE to contained users, while elastic pools and S0/S1 require server
-/// state access; permission errors (229/297/300) withhold only this authority, preserving the actor baseline.
+/// state access; a missing right withholds only this authority, preserving the actor baseline.
 /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-sys-info-transact-sql
 /// https://learn.microsoft.com/azure/azure-sql/database/security-server-roles
 macro_rules! azure_epoch_read {
-    ($($permission:literal)+) => {
+    ($($permission:expr),+) => {
         concat!(
             r#"
 DECLARE /* culprit */ @local_process_id bigint=TRY_CONVERT(bigint,SERVERPROPERTY('ProcessID')),
@@ -80,7 +104,9 @@ BEGIN
   SET @local_epoch_visible=1;
  END TRY
  BEGIN CATCH
-  IF ERROR_NUMBER() NOT IN(229,297,300) THROW;
+  IF ERROR_NUMBER() NOT IN("#,
+            crate::activity::reads::visibility::missing_right_errors!(),
+            r#") THROW;
   SET @local_started_ticks=NULL;
   SET @local_now_ticks=NULL;
   SET @local_started_without_offset=NULL;
@@ -93,9 +119,13 @@ END;
 macro_rules! visible_epoch_read {
     ($database:literal) => {
         azure_epoch_read!(
-            $database
-            " AND (HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1
- OR HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1
+            $database,
+            " AND (",
+            database_right!("'VIEW DATABASE STATE'"),
+            "=1
+ OR ",
+            database_right!("'VIEW DATABASE PERFORMANCE STATE'"),
+            "=1
  OR IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1
  OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1
  OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1)"
@@ -111,6 +141,14 @@ const POOL_READ: &str = azure_epoch_read!(
 );
 
 pub(super) const UNAVAILABLE_COLUMNS: &str = "CAST(NULL AS bigint) AS local_process_id,CAST(NULL AS bigint) AS local_started_ticks,CAST(NULL AS bigint) AS local_now_ticks,CAST(NULL AS varchar(40)) AS local_started_without_offset,CAST(0 AS bit) AS local_epoch_visible";
+
+/// The start of the process that serves this database, for a caller that already knows whose process it is.
+pub(crate) fn start_query() -> String {
+    format!("{AZURE_READ} SELECT /* culprit */ {COLUMNS}")
+}
+pub(crate) async fn read_start(reader: &mut impl crate::session::SqlServerSession) -> Result<Option<ProcessEpoch>> {
+    ProcessEpoch::decode(&crate::session::one(reader, &start_query()).await?)
+}
 
 /// The pool checks its effective native permission and reuses the same startup body/decoder. No username grants scope.
 pub struct Observation {

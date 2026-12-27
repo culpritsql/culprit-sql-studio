@@ -3,6 +3,7 @@
 pub mod advice_fragments;
 #[cfg(feature = "native-profile")]
 mod brief_rules;
+pub mod partitioned;
 pub mod plan;
 
 #[cfg(feature = "native-profile")]
@@ -17,6 +18,9 @@ use culprit_model::{
     MaintenanceKind, Result, SqlToken as Token,
     dialect::maintenance::{group_end, invalid, name_end, word},
 };
+
+/// What a scan calls a table that is split into partitions.
+pub const PARTITIONED_TABLE_KIND: &str = "partitioned";
 
 pub fn is_catalog_schema(schema: &str) -> bool {
     ["pg_catalog", "pg_toast"].iter().any(|name| name.eq_ignore_ascii_case(schema))
@@ -214,7 +218,7 @@ pub static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWo
         },
     }),
     buffered_loop: None,
-    exclude_loop_inner: None,
+    judges_loop: None,
 };
 
 fn not_in_subplans(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_model::plan::PlanNode>> {
@@ -243,6 +247,12 @@ pub const IDLE_IN_TRANSACTION_ADVICE: TextSpec =
 
 pub fn is_postgres_lock_wait(wait_type: &str) -> bool {
     wait_type.starts_with("Lock")
+}
+
+/// An advisory lock can last until the session ends. The activity view names the kind after "Lock: ".
+pub fn lock_can_belong_to_session(wait_type: Option<&str>, resource: Option<&str>) -> bool {
+    let kind = wait_type.and_then(|wait| wait.strip_prefix("Lock: "));
+    [kind, resource].into_iter().flatten().any(|kind| matches!(kind, "advisory" | "userlock"))
 }
 
 pub fn classify_postgres_lock(
@@ -412,9 +422,13 @@ pub fn fk_type_affinity(_: &str) -> Option<&'static str> {
 }
 
 pub const REDACT_TEMPLATE_LEADS: &[&str] =
-    &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE"];
+    &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE", "CALL"];
 
-pub const REDACT_DDL_MODIFIERS: &[&str] = &["OR REPLACE", "TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL", "UNIQUE"];
+pub const REDACT_DDL_MODIFIERS: &[&str] =
+    &["OR REPLACE", "TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL", "UNIQUE", "RECURSIVE", "CONSTRAINT", "EVENT"];
+
+pub const REDACT_DEFINITION_KINDS: &[&str] =
+    &["FUNCTION", "PROCEDURE", "TRIGGER", "DATABASE", "SCHEMA", "USER", "ROLE", "EXTENSION", "SERVER", "TABLESPACE"];
 
 pub const REDACT_EXPLAIN_FORMS: &[&[&str]] = &[&["ANALYZE", "VERBOSE"], &["ANALYZE"], &["VERBOSE"], &[]];
 
@@ -435,27 +449,6 @@ pub const REDACT_EXPLAIN_PAREN_OPTIONS: &[&str] = &[
 
 pub const REDACT_KNOWN_NON_TEMPLATE_LEADS: &[&[&str]] = &[
     &["ALTER", "SYSTEM"],
-    &["ALTER", "DATABASE"],
-    &["ALTER", "ROLE"],
-    &["ALTER", "USER"],
-    &["CREATE", "USER"],
-    &["CREATE", "ROLE"],
-    &["CREATE", "DATABASE"],
-    &["CREATE", "EXTENSION"],
-    &["CREATE", "FUNCTION"],
-    &["CREATE", "PROCEDURE"],
-    &["CREATE", "TRIGGER"],
-    &["CREATE", "SERVER"],
-    &["CREATE", "TABLESPACE"],
-    &["DROP", "USER"],
-    &["DROP", "ROLE"],
-    &["DROP", "DATABASE"],
-    &["DROP", "EXTENSION"],
-    &["DROP", "FUNCTION"],
-    &["DROP", "PROCEDURE"],
-    &["DROP", "TRIGGER"],
-    &["DROP", "SERVER"],
-    &["DROP", "TABLESPACE"],
     &["CREATE"],
     &["ALTER"],
     &["DROP"],
@@ -468,6 +461,7 @@ pub const REDACT_KNOWN_NON_TEMPLATE_LEADS: &[&[&str]] = &[
     &["DO"],
     &["EXECUTE"],
     &["PREPARE"],
+    &["PREPARE", "TRANSACTION"],
     &["DEALLOCATE"],
     &["GRANT"],
     &["REVOKE"],
@@ -477,11 +471,31 @@ pub const REDACT_KNOWN_NON_TEMPLATE_LEADS: &[&[&str]] = &[
     &["CLUSTER"],
     &["TRUNCATE"],
     &["BEGIN"],
+    &["BEGIN", "WORK"],
+    &["BEGIN", "TRANSACTION"],
     &["START"],
+    &["START", "TRANSACTION"],
     &["COMMIT"],
+    &["COMMIT", "WORK"],
+    &["COMMIT", "TRANSACTION"],
+    &["COMMIT", "AND", "CHAIN"],
+    &["COMMIT", "PREPARED"],
+    &["END"],
+    &["END", "WORK"],
+    &["END", "TRANSACTION"],
     &["ROLLBACK"],
+    &["ROLLBACK", "WORK"],
+    &["ROLLBACK", "TRANSACTION"],
+    &["ROLLBACK", "AND", "CHAIN"],
+    &["ROLLBACK", "PREPARED"],
+    &["ROLLBACK", "TO"],
+    &["ROLLBACK", "TO", "SAVEPOINT"],
+    &["ABORT"],
+    &["ABORT", "WORK"],
+    &["ABORT", "TRANSACTION"],
     &["SAVEPOINT"],
     &["RELEASE"],
+    &["RELEASE", "SAVEPOINT"],
     &["LOCK"],
     &["LISTEN"],
     &["NOTIFY"],
@@ -627,6 +641,17 @@ pub fn is_public_maintenance_phase(phase: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_advisory_lock_can_belong_to_the_session() {
+        assert!(lock_can_belong_to_session(Some("Lock: advisory"), None));
+        assert!(lock_can_belong_to_session(None, Some("advisory")));
+        for (wait, resource) in
+            [(Some("Lock: transactionid"), Some("transactionid")), (Some("Lock"), None), (None, None)]
+        {
+            assert!(!lock_can_belong_to_session(wait, resource), "{wait:?}");
+        }
+    }
 
     #[test]
     fn tls_keeps_raw_allow_alias_and_verified_remote_default() {

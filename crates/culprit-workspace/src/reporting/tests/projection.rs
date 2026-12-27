@@ -22,6 +22,10 @@ struct LiteralPolicy {
 }
 
 impl Check for LiteralPolicy {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: CheckId::parse(POLICY).unwrap(),

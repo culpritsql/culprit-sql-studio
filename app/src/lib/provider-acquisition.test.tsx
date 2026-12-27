@@ -85,7 +85,7 @@ test("Health omits client acquisition accounting from database health views", ()
     snapshot: { server: { engine: "postgres" }, sources: [], resources: [], pressure: null },
   });
   const html = renderToStaticMarkup(
-    <HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />,
+    <HealthTab report={report} pressure={null} resources={[]} />,
   );
   expect(html).not.toContain(t("view.provider_acquisition.title"));
   expect(html).not.toContain("current-client-acquisition");

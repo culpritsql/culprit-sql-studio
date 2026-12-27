@@ -3,13 +3,14 @@ use std::collections::BTreeMap;
 
 use culprit_model::plan::{
     ContributionInput, InsightArea, InsightDraft as Draft, MISESTIMATE_FACTOR, NodeKind, PlanFacts, PlanInsight,
-    PlanKind, PlanNode, PlanWarning, PortablePlan,
+    PlanKind, PlanNode, PlanWarning, PortablePlan, SCAN_ROWS,
 };
 use culprit_model::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_model::{PlanPolicy, PlanRuleId, Result, Severity, format, t};
 
 use super::MssqlPlanFacts;
 
+mod access;
 mod conversions;
 mod indexes;
 mod memory;
@@ -17,16 +18,25 @@ mod parameters;
 mod predicates;
 mod query;
 mod statistics;
+mod table_input_loops;
+mod table_inputs;
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod tests;
 
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence};
 pub use indexes::original_indexed_view_input;
+#[cfg(test)]
+pub(super) use memory::disabled_feedback;
 #[cfg(not(target_arch = "wasm32"))]
 pub use parameters::retained::{RetainedParameterMechanism, retained_parameter_mechanism};
+pub(super) use parameters::reuse::judge_same_inputs;
 pub use predicates::{MismatchAdvice, current_conversions, mismatch_fix};
 pub use statistics::{StaleIndexStatistics, stale_index_statistics, stale_index_statistics_detail};
+pub(crate) use table_input_loops::has_relational_input;
 
 const MANY_RUNS: f64 = 1_000.0;
-const MANY_ROWS: f64 = 10_000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MssqlPlanRule {
@@ -38,6 +48,8 @@ pub enum MssqlPlanRule {
     EagerSpool,
     MemoryGrant,
     MemoryGrantFeedback,
+    RelationalInputAccess,
+    ParameterContext,
     MissingStatistics,
     OptimizerTimeout,
     LegacyCe,
@@ -56,6 +68,8 @@ impl MssqlPlanRule {
             Self::EagerSpool => "eager-spool",
             Self::MemoryGrant => "memory-grant",
             Self::MemoryGrantFeedback => "memory-grant-feedback",
+            Self::RelationalInputAccess => "relational-input-access",
+            Self::ParameterContext => "parameter-context",
             Self::MissingStatistics => "missing-statistics",
             Self::OptimizerTimeout => "optimizer-timeout",
             Self::LegacyCe => "legacy-ce",
@@ -84,24 +98,27 @@ pub(super) fn contribute(
         query::scalar_udf,
         query::parallelism_blocked,
         indexes::eager_spool,
+        memory::exchange_spill,
         memory::memory_grant,
         memory::memory_grant_feedback,
+        parameters::context,
+        table_input_loops::tvp_loops,
         statistics::missing_statistics,
         query::optimizer_limits,
         indexes::many_to_many,
         query::remote_query,
     ];
+    table_inputs::correct_advice(&cx, out);
     let mut owned: Vec<PlanInsight> = Vec::new();
-    for rule in rules {
-        for draft in rule(&cx) {
-            if owned.iter().any(|seen| seen.rule == draft.rule && seen.nodes.first() == draft.nodes.first())
-                || on_system_objects(&cx, &draft)
-                || indexes::is_original_indexed_view(&cx, &draft)
-            {
-                continue;
-            }
-            owned.push(draft.finish(cx.plan, cx.policy));
+    let drafts = rules.iter().flat_map(|rule| rule(&cx)).chain(table_inputs::access_misestimates(&cx, out));
+    for draft in drafts {
+        if owned.iter().any(|seen| seen.rule == draft.rule && seen.nodes.first() == draft.nodes.first())
+            || on_system_objects(&cx, &draft)
+            || indexes::is_original_indexed_view(&cx, &draft)
+        {
+            continue;
         }
+        owned.push(draft.finish(cx.plan, cx.policy));
     }
     out.extend(owned);
     Ok(())
@@ -192,14 +209,6 @@ fn on_system_objects(cx: &Cx<'_>, draft: &Draft) -> bool {
         && objects.all(|name| cx.policy.is_system_object(name) || (catalog_plan && !name.contains('.')))
 }
 
-fn rows_out(n: &PlanNode) -> f64 {
-    n.act_rows.unwrap_or_else(|| n.est_rows_total())
-}
-
-fn rows_read(n: &PlanNode) -> f64 {
-    n.rows_read_total().unwrap_or_else(|| rows_out(n))
-}
-
 fn relation_has_non_plain(relation: &culprit_model::PlanRelationName, grammar: &culprit_model::GrammarProfile) -> bool {
     relation
         .catalog
@@ -229,12 +238,16 @@ fn first_object(n: &PlanNode) -> Option<String> {
 }
 
 fn first_object_leaf_label(n: &PlanNode, grammar: &culprit_model::GrammarProfile) -> Option<String> {
-    let node = first_object_node(n)?;
-    node.names
+    leaf_label(first_object_node(n)?, grammar)
+}
+
+/// The name of what this step reads, without its schema.
+fn leaf_label(n: &PlanNode, grammar: &culprit_model::GrammarProfile) -> Option<String> {
+    n.names
         .relation
         .as_ref()
         .map(|relation| culprit_model::plan::format_plan_ident_for_grammar(relation.relation.as_str(), grammar))
-        .or_else(|| node.object.as_deref().map(table_leaf))
+        .or_else(|| n.object.as_deref().map(table_leaf))
 }
 
 fn first_object_node(n: &PlanNode) -> Option<&PlanNode> {
@@ -261,14 +274,20 @@ fn conditions(n: &PlanNode) -> String {
 }
 
 fn table_leaf(table: &str) -> String {
-    clean_identifier(table.rsplit('.').next().unwrap_or(table))
+    culprit_model::sql::identifier_parts(table)
+        .and_then(|mut parts| parts.pop())
+        .unwrap_or_else(|| clean_identifier(table))
 }
 
+/// A native classification can establish kind. A variable/temporary-shaped identifier without classification can
+/// only withhold advice that requires a persistent table; it cannot establish a local table variable or TVP.
 fn relational_input_kind(n: &PlanNode) -> Option<culprit_model::plan_facts::RelationalInputKind> {
     n.facts().relational_input.map(|input| input.qualified_kind()).or_else(|| {
-        n.object
-            .as_deref()
-            .map(table_leaf)
+        n.names
+            .relation
+            .as_ref()
+            .map(|relation| relation.relation.as_str().to_owned())
+            .or_else(|| n.object.as_deref().map(table_leaf))
             .filter(|name| name.starts_with(['@', '#']))
             .map(|_| culprit_model::plan_facts::RelationalInputKind::Unknown)
     })

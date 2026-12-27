@@ -23,12 +23,16 @@ import { can, serverName } from "../lib/engines";
 import { bytes, count, duration, oneLine, when } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t } from "../lib/i18n";
+import { whySqlIsMissing } from "../lib/missing-sql";
+import { requestCodeNote, requestCodeText } from "../lib/request-code";
+import { statementLabel } from "../lib/statement-label";
 import { waitResourceLabel } from "../lib/wait-resources";
 import { currentReport, useStore } from "../lib/store";
 import { DEADLOCK_GRAPHS_TAB, type LiveTab } from "../lib/live-tabs";
 import { canOpenDeadlocks, openLive } from "../lib/navigation";
 import { tabListKeys } from "../lib/keys";
 import { slot, withElements } from "../lib/message-parts";
+import { Shortages } from "./Shortages";
 
 /** Live for engines with sessions; for one without a server (SQLite) a calm word on where lock waits show instead. */
 export default function Live({ connection }: { connection: string }) {
@@ -57,7 +61,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
   const canDeadlocks = canOpenDeadlocks(owner);
   const activeTab = useStore((state) => canDeadlocks ? state.liveTab : "sessions");
   const recentDeadlocks = useStore((s) => databaseDeadlockGraphCount(currentReport(s)?.snapshot.deadlocks));
-  const { state, failure, census, history, age, paused, hidden, togglePolling, returningToSessions, refresh } =
+  const { state, failure, census, history, age, paused, hidden, togglePolling, returningToSessions, refresh, refreshByHand } =
     useLiveSessions(connection, activeTab === "sessions");
   const error = failure?.error;
   const detail = useSessionDetail(census, activeTab === "sessions");
@@ -90,6 +94,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
 
   const sessions = state?.sessions ?? [];
   const chains = state?.blocking?.chains ?? [];
+  const shortages = state?.shortages ?? [];
   const heads = new Set(chains.map((chain) => chain.head));
   // The engine's own classification, made in the backend; never read from the native state text.
   const idleInTransaction = new Set(state?.idle_in_transaction ?? []);
@@ -152,8 +157,10 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           {error.hint && <span className="muted"> {error.hint}</span>}
           <NativeErrorDetail text={failure?.nativeDetail} />
         </div>
-      ) : chains.length > 0 && state?.blocking ? (
-        <BlockingChains
+      ) : state && (chains.length > 0 || shortages.length > 0) ? (
+        <>
+        {shortages.length > 0 && <Shortages shortages={shortages} />}
+        {chains.length > 0 && state.blocking && <BlockingChains
           blocking={state.blocking}
           connection={connection}
           route={route}
@@ -161,7 +168,9 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           actionsNote={state.session_actions_note}
           onInterrupt={interrupt}
           onLocate={locate}
-        />
+          onRefresh={paused || hidden ? null : refreshByHand}
+        />}
+        </>
       ) : (
         <LiveCalm state={state} active={census.active} stopped={paused || hidden} />
       )}
@@ -268,6 +277,7 @@ function SessionRow({
   /** Show (or hide) how far along its running statement is. */
   onOpen: () => void;
 }) {
+  const sql = s.sql ?? (s.code ? requestCodeText(s.code) : null) ?? "";
   return (
     <tr
       data-session={s.id}
@@ -293,12 +303,17 @@ function SessionRow({
           </small>
         ))}
       </td>
-      <td className="mono">{s.blocked_by ?? ""}</td>
+      <td>
+        <span className="mono">{s.blocked_by ?? ""}</span>
+        {s.blocking_status === "only-candidate" && <small className="live-counter-detail muted">{t("ui.live.blocked_by_likely")}</small>}
+      </td>
       <td className="r">{s.cpu_ms != null ? duration(s.cpu_ms) : "—"}</td>
       <td className="r">{s.reads != null ? count(s.reads) : "—"}{s.resource_usage && <small className="live-counter-detail muted">{t("ui.live.resource_usage", {memory: bytes(Number(s.resource_usage.memory_bytes)), read: bytes(Number(s.resource_usage.read_bytes)), written: bytes(Number(s.resource_usage.written_bytes))})}</small>}</td>
-      <td className="sqlcell" title={s.sql ?? ""}>
-        {s.sql_context && <small className="live-counter-detail muted">{s.sql_context === "current-request" ? t("view.session_census.sql.current") : t("view.session_census.sql.previous")}</small>}
-        {s.sql ? oneLine(s.sql) : ""}
+      <td className="sqlcell" title={sql}>
+        {s.sql_context && <small className="live-counter-detail muted">{statementLabel(s.sql_context)}</small>}
+        {s.code && <small className="live-counter-detail muted">{requestCodeNote(s.code)}</small>}
+        {s.sql_unavailable && <small className="live-counter-detail muted">{whySqlIsMissing(s.sql_unavailable)}</small>}
+        {oneLine(sql)}
       </td>
       <td className="muted">{s.application ?? ""}</td>
       {actions.length > 0 && (

@@ -1,10 +1,12 @@
 //! Bounded native ownership. Snapshot/Live projections and telemetry share source queries over this interface.
 pub(crate) mod accounting;
+mod innodb_copy;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod native_acceptance;
 #[cfg(test)]
 mod native_tests;
 mod owned;
+pub(crate) use innodb_copy::CopyReads;
 pub(crate) use owned::{AUTOCOMMIT, StatementKind, VERSION};
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
@@ -17,13 +19,14 @@ use crate::{
 };
 use culprit_driver_stream::{RowOutput, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
+use culprit_mysql_knowledge::reads::innodb_copy::WAITS_AT_MOST;
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
 };
 use culprit_read::{
-    ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress,
-    ReadTaskOutcome, SettledSession, confirm_shutdown,
+    Connecting, ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress,
+    ReadTaskOutcome, ReadTime, SessionRecord, SettledSession, confirm_shutdown,
 };
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
@@ -36,7 +39,6 @@ use std::{
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
-    time::Instant,
 };
 
 pub(crate) use culprit_mysql_knowledge::reads::session::QueryRead;
@@ -46,6 +48,8 @@ pub(crate) use culprit_mysql_knowledge::reads::session::QueryRead;
 pub(crate) trait OwnedRead: QueryRead {
     fn query_count(&self) -> u32;
     fn read_metrics(&self) -> Option<ClientReadMetrics>;
+    /// Which statement ended the read. None when the session keeps no account of its statements.
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead>;
     async fn close(&mut self) -> SourceShutdown;
 }
 
@@ -81,20 +85,28 @@ impl QueryRead for Borrowed<'_> {
             prepared: false,
         };
         if request.parameters.is_empty() {
-            let result = self.0.query_iter(crate::rows::tagged(sql)).await.map_err(crate::connect::map_error)?;
+            let result =
+                self.0.query_iter(crate::rows::tagged(sql)).await.map_err(crate::connect::map_statement_error)?;
             owned::drain(result, &request, &progress, limits, RowOutput::buffered())
                 .await
-                .map_err(crate::connect::map_error)?
+                .map_err(crate::connect::map_statement_error)?
         } else {
             let result = self
                 .0
                 .exec_iter(crate::rows::tagged(sql), crate::rows::wire_parameters(&request.parameters))
                 .await
-                .map_err(crate::connect::map_error)?;
+                .map_err(crate::connect::map_statement_error)?;
             owned::drain(result, &request, &progress, limits, RowOutput::buffered())
                 .await
-                .map_err(crate::connect::map_error)?
+                .map_err(crate::connect::map_statement_error)?
         }
+    }
+    fn queries_left(&self) -> u32 {
+        u32::MAX
+    }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        tokio::time::sleep(culprit_mysql_knowledge::reads::innodb_copy::RENEWED_AFTER).await;
+        Ok(true)
     }
 }
 
@@ -102,6 +114,7 @@ pub(super) struct Peer {
     client: Conn,
     control: Conn,
     initialized: bool,
+    recorded: Option<culprit_protocol::lost_read::RecordedSession>,
 }
 pub(super) struct Reply<T = Vec<Rec>> {
     peer: Option<Peer>,
@@ -113,10 +126,14 @@ pub struct ReadSession {
     scope: Scope,
     peer: Option<Peer>,
     active: Option<JoinHandle<Reply>>,
+    /// How far the active read got.
+    connecting: Connecting,
     streaming: Option<StreamingCursor<Rec>>,
     accounting: Accounting,
     observation: Option<culprit_read::StatementSettlement>,
     closed: bool,
+    /// Whoever no longer wants the read waits until this session is closed.
+    _unanswered: culprit_read::Unanswered,
 }
 impl ReadSession {
     /// Manual scans collect several independent source groups. Their total work is bounded here, and every query
@@ -128,14 +145,26 @@ impl ReadSession {
         Self::new(connector, culprit_read::application_budget(window), scope)
     }
     pub(crate) fn new(connector: Arc<Connector>, budget: CollectionBudget, scope: Scope) -> Self {
-        let mut accounting = Accounting::new(budget);
+        let mut accounting = Accounting::new(budget, connector.sessions.clone());
         let observation = connector.observation.as_ref().map(|observer| {
             let receipt = observer.reader_started(connector.owner);
             accounting.observation = Some(receipt.checkpoint);
             receipt.settle
         });
         accounting.connection_work = Some(Default::default());
-        Self { connector, scope, peer: None, active: None, streaming: None, closed: false, accounting, observation }
+        let connecting = connector.connecting();
+        Self {
+            connector,
+            scope,
+            peer: None,
+            active: None,
+            connecting,
+            streaming: None,
+            closed: false,
+            accounting,
+            observation,
+            _unanswered: culprit_read::Unanswered::begin(),
+        }
     }
     async fn start(&mut self, request: owned::Request, output: RowOutput<Rec>) -> Result<oneshot::Sender<()>> {
         self.connector.fence.ensure_available()?;
@@ -148,6 +177,7 @@ impl ReadSession {
             return Err(CollectionStop::QueryLimit.error());
         }
         let (owner, cancellation) = oneshot::channel();
+        self.connecting = self.connector.connecting();
         self.active = Some(tokio::spawn(
             owned::Task {
                 peer: self.peer.take(),
@@ -155,6 +185,7 @@ impl ReadSession {
                 scope: self.scope,
                 operation: owned::Rows { request, output },
                 accounting: self.accounting.clone(),
+                connecting: self.connecting.clone(),
             }
             .run(cancellation),
         ));
@@ -168,6 +199,9 @@ impl ReadSession {
             return None;
         }
         stream.generation().filter(|generation| Some(*generation) == self.accounting.connection_generation())
+    }
+    pub(crate) fn elapsed(&self) -> Duration {
+        self.accounting.time.elapsed()
     }
     pub(crate) async fn begin_stream(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<()> {
         let generation = self.connection_generation();
@@ -258,8 +292,7 @@ impl QueryRead for ReadSession {
             prepared: true,
         };
         let owner = self.start(request, RowOutput::buffered()).await?;
-        let result = self.finish_active().await;
-        drop(owner);
+        let result = culprit_read::until_settled(self.finish_active(), owner).await;
         result.map(|mut rows| rows.pop())
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {
@@ -271,9 +304,14 @@ impl QueryRead for ReadSession {
             prepared: false,
         };
         let owner = self.start(request, RowOutput::buffered()).await?;
-        let result = self.finish_active().await;
-        drop(owner);
-        result
+        culprit_read::until_settled(self.finish_active(), owner).await
+    }
+    fn queries_left(&self) -> u32 {
+        self.accounting.queries_left()
+    }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        let at_most = self.accounting.time.remaining().min(WAITS_AT_MOST);
+        Ok(self.connector.innodb_copy.until_renewed(at_most).await)
     }
 }
 
@@ -285,6 +323,9 @@ impl OwnedRead for ReadSession {
     fn read_metrics(&self) -> Option<ClientReadMetrics> {
         ReadSession::read_metrics(self)
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        Some(self.accounting.stopped_read())
+    }
     async fn close(&mut self) -> SourceShutdown {
         ReadSession::close(self).await
     }
@@ -292,11 +333,12 @@ impl OwnedRead for ReadSession {
 impl Drop for ReadSession {
     fn drop(&mut self) {
         self.accounting.publish();
-        if self.active.is_some() {
+        // The detached native task retains the clients and route. Releasing the query token asks it to retire;
+        // missing proof permanently fences the connector rather than admitting a replacement query. A task that hadn't
+        // sent anything yet sends nothing from here on.
+        if self.active.is_some() && self.connecting.leave().may_run() {
             self.connector.fence.mark_uncertain();
         }
-        // The detached native task retains the clients and route. Releasing the query token asks it to retire;
-        // missing proof permanently fences the connector rather than admitting a replacement query.
     }
 }
 impl Peer {
@@ -350,7 +392,8 @@ pub(crate) async fn preview(
 }
 
 /// Run an operation in a task that keeps its connections until the server answers or confirms that it stopped.
-/// Dropping the caller cancels the work on the server. Nobody waits for the proof then, so this provider stays closed.
+/// Dropping the caller cancels the work on the server. Nobody waits for the proof then, so this provider stays closed,
+/// unless no statement had been sent yet. A caller who asks for a stop waits for the proof.
 async fn until_settled<O: owned::Operation + 'static>(
     connector: Arc<Connector>,
     operation: O,
@@ -359,21 +402,23 @@ async fn until_settled<O: owned::Operation + 'static>(
     if let Some(observer) = &connector.observation {
         observer.untracked_enrichment();
     }
-    let caller = connector.fence.start_work()?;
+    let connecting = connector.connecting();
+    let caller = connector.fence.start_connecting(&connecting)?;
     let (owner, cancellation) = oneshot::channel();
     let language = culprit_model::i18n::LanguageContext::current();
     let task = tokio::spawn(async move {
         let _permit = permit;
-        language.run_async(settled_work(connector, None, operation, cancellation)).await
+        language.run_async(settled_work(connector, connecting, None, operation, cancellation)).await
     });
-    let reply = task.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
-    drop(owner);
+    let reply =
+        culprit_read::until_settled(task, owner).await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
     caller.complete(reply.shutdown);
     reply.result
 }
 
 async fn settled_work<O: owned::Operation>(
     connector: Arc<Connector>,
+    connecting: Connecting,
     peer: Option<Peer>,
     operation: O,
     cancellation: oneshot::Receiver<()>,
@@ -382,8 +427,8 @@ async fn settled_work<O: owned::Operation>(
         statement_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
-    let accounting = Accounting::new(budget);
-    let task = owned::Task { connector, peer, scope: Scope::Database, operation, accounting };
+    let accounting = Accounting::new(budget, connector.sessions.clone());
+    let task = owned::Task { connector, peer, scope: Scope::Database, operation, accounting, connecting };
     let mut reply = task.run(cancellation).await;
     if let Some(peer) = reply.peer.take() {
         peer.close().await;
@@ -393,7 +438,6 @@ async fn settled_work<O: owned::Operation>(
 
 fn preview_error(error: culprit_model::Error) -> culprit_model::Error {
     match CollectionStop::from_error(&error) {
-        CollectionStop::Cancelled => culprit_model::limits::timeout_error(),
         CollectionStop::CancellationUnconfirmed => culprit_model::Error::new(
             culprit_model::ErrorCode::Timeout,
             culprit_model::t!("provider.mysql.preview.cancel_unconfirmed"),
@@ -415,8 +459,9 @@ pub(crate) async fn preview_with_clients(
 ) -> Result<culprit_model::interactive::ResultSet> {
     let kind = owned::StatementKind::Preview;
     let preview = owned::Statement { sql: sql.into(), limit, kind, setting: Some(setting.into()) };
-    let peer = Peer { client, control, initialized: true };
-    settled_work(connector, Some(peer), preview, cancellation).await.result.map_err(preview_error)
+    let peer = Peer { client, control, initialized: true, recorded: None };
+    let connecting = connector.connecting();
+    settled_work(connector, connecting, Some(peer), preview, cancellation).await.result.map_err(preview_error)
 }
 
 #[cfg(test)]

@@ -2,8 +2,9 @@
 import type { CacheEntryStatement } from "./CacheEntryStatement";
 import type { CacheKeyAttribute } from "./CacheKeyAttribute";
 import type { Counter } from "./Counter";
+import type { Handle } from "./Handle";
 
-export type MssqlCacheEntryMemory = { observed_at: string, plan_handle: string, sql_handle: string, 
+export type MssqlCacheEntryMemory = { observed_at: string, plan_handle: Handle, sql_handle: Handle, 
 /**
  * sys.dm_exec_cached_plans.size_in_bytes for the whole object, counted once for all selected statements.
  */

@@ -14,20 +14,26 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::{SourceContinuity, TelemetryInterval},
 };
-use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
+use culprit_protocol::lost_read::{EndUnknown, ReadEnd, RecordedSessions};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, EXPORT_FORMAT_VERSION,
     FleetCollectionEvent, OutboxLimits, QueryHistoryDescription, ReferenceCoverage, SampleHistoryDescription,
-    SourceWorkState,
+    SourcePartition, SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+    query_definitions::seen::SeenStatement,
 };
-use std::sync::Mutex;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 pub(super) struct Backend {
     pub(super) requests: Mutex<Vec<CollectionRequest>>,
     pub(super) discoveries: Mutex<u32>,
     pub(super) failure: Mutex<Option<CollectionStop>>,
     pub(super) database: Mutex<DatabaseIdentity>,
+    /// The server that answers each connection. Left out, it doesn't say who it is.
+    pub(super) servers: Mutex<BTreeMap<&'static str, SourcePartition>>,
     /// This connection leads to a database of its own.
     pub(super) elsewhere: Mutex<Option<(String, DatabaseIdentity)>>,
     pub(super) target_override: Mutex<Option<CollectionTarget>>,
@@ -42,11 +48,25 @@ pub(super) struct Backend {
     /// The next read of this connection is lost, and nobody knows whether it still runs.
     pub(super) loses: Mutex<Option<String>>,
     pub(super) unsettled: Mutex<Vec<UnsettledRead>>,
+    /// These saved connections can't be used.
+    pub(super) wrong: Mutex<Vec<&'static str>>,
+    /// The engine of this connection declares these reads.
+    pub(super) recipes: Mutex<Option<(&'static str, Vec<RecipeDescriptor>)>>,
     /// The queue refuses this connection, because it remembers a lost read.
     pub(super) refused: Mutex<Option<String>>,
     /// What the server says about the lost read, one answer for each question. Nothing more to say means no answer.
     pub(super) answers: Mutex<std::collections::VecDeque<ReadEnd>>,
     pub(super) questions: Mutex<Vec<tokio::time::Instant>>,
+    /// While this is set, a server answers a question only when it is told to.
+    pub(super) silent: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// What the record of the next lost read says about its sessions.
+    pub(super) sessions: Mutex<RecordedSessions>,
+    /// The sessions with which a hold ended by time.
+    pub(super) ended: Mutex<Vec<RecordedSessions>>,
+    /// How long the server keeps its samples, as its engine declares it.
+    pub(super) keeps_seconds: Mutex<Option<u32>>,
+    /// What the sessions of the next read show of a statement.
+    pub(super) shows: Mutex<Option<SeenStatement>>,
 }
 impl Backend {
     fn database_of(&self, connection: &str) -> DatabaseIdentity {
@@ -65,6 +85,7 @@ impl Backend {
             // The lost read may still have its owner when the runner looks for the first time.
             owned: true,
             unreadable: None,
+            sessions: self.sessions.lock().unwrap().clone(),
         });
         Err(CollectionStop::CancellationUnconfirmed.error())
     }
@@ -80,6 +101,7 @@ impl Backend {
                 1433,
                 None,
             )),
+            servers: Mutex::default(),
             elsewhere: Mutex::default(),
             target_override: Mutex::new(None),
             resource_bounds: Mutex::new(None),
@@ -93,45 +115,87 @@ impl Backend {
             reads: Mutex::default(),
             loses: Mutex::default(),
             unsettled: Mutex::default(),
+            wrong: Mutex::default(),
+            recipes: Mutex::default(),
             refused: Mutex::default(),
             answers: Mutex::default(),
             questions: Mutex::default(),
+            silent: Mutex::default(),
+            sessions: Mutex::default(),
+            ended: Mutex::default(),
+            keeps_seconds: Mutex::default(),
+            shows: Mutex::default(),
         }
     }
 }
 #[async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {
-    fn validate_target(&self, _: &str) -> Result<()> {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+    fn validate_target(&self, connection: &str) -> Result<()> {
+        if self.wrong.lock().unwrap().contains(&connection) {
+            return Err(culprit_model::Error::invalid(format!("{connection} is wrong")));
+        }
         Ok(())
+    }
+    fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
+        let keeps_seconds = *self.keeps_seconds.lock().unwrap();
+        let samples = keeps_seconds.map(|_| RecipeDescriptor {
+            id: "fixture.samples".into(),
+            version: 1,
+            purpose: culprit_protocol::RecipePurpose::Baseline,
+            selector: RecipeSelector::Collection(TelemetryCollection::ResourceHistory),
+            subjects: vec![culprit_protocol::recipes::RecipeSubject::Database],
+            budget: CollectionBudget::default(),
+            admission: RecipeAdmission::Unqualified,
+            keeps_seconds,
+            uses: None,
+            late_by_seconds: 0,
+        });
+        let recipes = self.recipes.lock().unwrap();
+        let declared = recipes.iter().filter(|(name, _)| *name == connection).flat_map(|(_, recipes)| recipes.clone());
+        Ok(declared.chain(samples).collect())
     }
     async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
         Ok(UnsettledReads { reads: self.unsettled.lock().unwrap().clone(), unreadable: vec![] })
     }
     async fn check_lost_read(&self, observation_id: &str) -> ReadEnd {
         self.questions.lock().unwrap().push(tokio::time::Instant::now());
+        let silent = self.silent.lock().unwrap().clone();
+        if let Some(until) = silent {
+            until.notified().await;
+        }
         let next = self.answers.lock().unwrap().pop_front();
         if next == Some(ReadEnd::Ended) {
             self.unsettled.lock().unwrap().retain(|read| read.observation_id != observation_id);
         }
         next.unwrap_or(ReadEnd::Unknown(EndUnknown::NoAnswer))
     }
+    async fn end_lost_read(&self, observation_id: &str, sessions: &RecordedSessions) -> bool {
+        self.ended.lock().unwrap().push(sessions.clone());
+        self.unsettled.lock().unwrap().retain(|read| read.observation_id != observation_id);
+        true
+    }
     async fn discover(
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
-        admission.window.check_start()?;
+        let window = admission.start.admit(&request.budget).await;
+        window.and_then(|window| window.check_start()).map_err(FleetMetadataFailure::not_started)?;
         self.start(connection)?;
         *self.discoveries.lock().unwrap() += 1;
         // A run on the real clock is long after the day of these two hours, so it finds none.
         let same_day = request.bounds()?.1 < now() + chrono::TimeDelta::days(1);
         let page = IntervalDiscoveryPage {
-            partition: culprit_protocol::SourcePartition::Target,
+            partition: SourcePartition::Target,
             database: self.database_of(connection),
             source: "query_store".into(),
             observed_at: "2026-11-10T12:00:00Z".into(),
             metadata_from: Some(request.from.clone()),
+            records: Some(true),
             intervals: if same_day { vec![interval(10), interval(11)] } else { vec![] },
             next_cursor: None,
         };
@@ -144,12 +208,20 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         request: CollectionRequest,
         _: &mut Outbox,
         _: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
+        if let Err(error) = self.validate_target(connection) {
+            let source_work = SourceWorkState::NotStarted;
+            return FleetCaptureOutcome { result: Err(error), diagnostic: None, source_work, attempt: None };
+        }
         let result = async {
-            admission.window.check_start()?;
+            admission.start.admit(&request.budget).await?.check_start()?;
             self.start(connection)?;
             self.requests.lock().unwrap().push(request.clone());
+            let shown = self.shows.lock().unwrap().take();
+            if let (Some(statement), Some(seen)) = (shown, &admission.statements) {
+                seen.keep(&self.database_of(connection).into(), vec![statement]).await?;
+            }
             if self.refused.lock().unwrap().as_deref() == Some(connection) {
                 return Err(OutboxProblem::SourceUnconfirmed.error());
             }
@@ -159,6 +231,8 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             let observation = match &request.selection {
                 CollectionSelection::QueryHistory { from, .. } => {
                     SourceObservation::QueryHistory(QueryHistoryDescription {
+                        recording: culprit_protocol::IntervalRecording::Throughout,
+                        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                         acquisition_owner: None,
                         population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                         population_catalog: None,
@@ -176,7 +250,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                         .into(),
                     })
                 }
-                CollectionSelection::Snapshot { dataset, input: None | Some(SnapshotInput::After(_)) } => {
+                CollectionSelection::Snapshot { dataset, input: None } => {
                     let sources = self
                         .state_sources
                         .lock()
@@ -227,7 +301,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 finished_at: Some("2026-11-10T12:00:01Z".into()),
                 request,
                 description: Some(self.description_override.lock().unwrap().clone().unwrap_or(CollectionDescription {
-                    partition: culprit_protocol::SourcePartition::Target,
+                    partition: self.servers.lock().unwrap().get(connection).cloned().unwrap_or(SourcePartition::Target),
                     target,
                     source: "query_store".into(),
                     continuity: SourceContinuity::Unverified,
@@ -236,6 +310,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 status: self.status.lock().unwrap().clone(),
                 source_queries: 1,
                 read_metrics: None,
+                stopped_read: None,
                 directory_synced: true,
                 files: vec![],
                 references: self.reference_coverage.lock().unwrap().clone(),
@@ -269,6 +344,22 @@ pub(super) fn inventory(collection: ScheduledCollection) -> FleetInventory {
             }],
         }],
     }
+}
+/// So small that the scheduler takes the read for a poll that looks for incidents.
+#[cfg(test)]
+pub(super) fn budget_of_a_poll() -> CollectionBudget {
+    CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 15_000, max_queries: 12, ..Default::default() }
+}
+#[cfg(test)]
+pub(super) fn servers(collection: ScheduledCollection) -> FleetInventory {
+    let mut inventory = inventory(collection);
+    let target = inventory.targets.remove(0);
+    for (name, group) in [("first", "pool"), ("second", "pool"), ("other", "server")] {
+        let mut target = target.clone();
+        (target.id, target.connection, target.admission_group) = (name.into(), name.into(), group.into());
+        inventory.targets.push(target);
+    }
+    inventory
 }
 pub(super) fn periodic_job(work: Work) -> Job {
     let Work::Scheduled(job) = work else { panic!("expected a configured periodic job") };
@@ -342,6 +433,9 @@ pub async fn rejected_pool_capture() -> (FleetInventory, FleetCollectionEvent) {
     assert_eq!(checkpoint.pending.unwrap().subject, job.subject);
     (inventory, result.event)
 }
+
+#[path = "fixture/simulation.rs"]
+pub mod simulation;
 
 #[path = "fixture/incomplete_capture.rs"]
 mod incomplete_capture;

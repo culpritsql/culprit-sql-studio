@@ -8,6 +8,8 @@ import type { ActivityWait } from "./ActivityWait";
 import type { Counter } from "./Counter";
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { NativeIdentity } from "./NativeIdentity";
+import type { PreviousRequest } from "./PreviousRequest";
+import type { RequestCode } from "./RequestCode";
 import type { StatementMaintenance } from "./StatementMaintenance";
 
 export type ActivityPoint<Session, Lock> = { session_context?: Session, blocking_status: ActivityBlockingStatus, 
@@ -32,9 +34,24 @@ session_counters: ActivityCounters, request_counters: ActivityCounters | null, w
  * Source-owned current-statement identity, independent of query hash or SQL text. Native qualification and
  * observation bounds remain necessary before using it for a later, focused read.
  */
-statement_identity?: NativeIdentity, client: ActivityClient | null, statement: DefinitionPayload, 
+statement_identity?: NativeIdentity, 
 /**
- * Typed maintenance classification derived once at ingress from the original statement text
- * before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
+ * What the request ran if the server named no current statement in it, and else the procedure around the statement,
+ * if somebody read its name.
+ */
+code?: RequestCode, client: ActivityClient | null, 
+/**
+ * The text of the current statement. A whole batch isn't one, and stays with `code`. What an idle session ran last
+ * isn't one either, and stays with `previous`.
+ */
+statement: DefinitionPayload, 
+/**
+ * Only for a session that runs nothing. `None` if nobody asked the server for it.
+ */
+previous?: PreviousRequest, 
+/**
+ * Typed maintenance classification derived once at ingress, from the original statement text before S5 cuts
+ * maintenance statements, or from what the server calls the work if it doesn't show the text. Carries only a closed
+ * enum, never SQL text or relation names.
  */
 statement_maintenance?: StatementMaintenance, };

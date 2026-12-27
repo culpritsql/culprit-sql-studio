@@ -93,22 +93,7 @@ async fn changed_point_clock_population_flag_exact_value_or_null_cannot_borrow_a
         let mut detail: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *detail.pointer_mut(pointer).unwrap() = value;
         rows[0][column] = json!(serde_json::to_string(&detail).unwrap());
-        fixture.replies(vec![rows]);
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        assert!(
-            fixture
-                .reader()
-                .read_capture(
-                    &fixture.range,
-                    &[EvidenceFamily::OperationalSamples],
-                    EvidenceReadBudget::default(),
-                    Some(fixture.recovery.as_ref())
-                )
-                .await
-                .is_err(),
-            "{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }
 
@@ -181,14 +166,14 @@ async fn individual_schedulers_replay_the_same_original_identity_nullable_fields
             .unwrap()
             .sources
             .iter()
-            .find(|source| source.source == culprit_core::source_id::SCHEDULERS)
+            .find(|source| source.source == culprit_mssql::read_sources::resources::SCHEDULERS.id)
             .unwrap();
         let restored = capture
             .records()
             .iter()
             .filter_map(|row| match &row.row().record {
                 TelemetryRecord::Operational(observation)
-                    if observation.source == culprit_core::source_id::SCHEDULERS =>
+                    if observation.source == culprit_mssql::read_sources::resources::SCHEDULERS.id =>
                 {
                     let culprit_core::ObservationBody::CounterSet(sample) = &observation.body else { panic!() };
                     Some(sample.as_ref())
@@ -226,22 +211,7 @@ async fn changed_scheduler_identity_status_null_or_exact_counter_cannot_borrow_i
         let mut details: Value = serde_json::from_str(rows[1][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = value;
         rows[1][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        assert!(
-            fixture
-                .reader()
-                .read_capture(
-                    &fixture.range,
-                    &[EvidenceFamily::OperationalSamples],
-                    EvidenceReadBudget::default(),
-                    Some(fixture.recovery.as_ref())
-                )
-                .await
-                .is_err(),
-            "{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }
 

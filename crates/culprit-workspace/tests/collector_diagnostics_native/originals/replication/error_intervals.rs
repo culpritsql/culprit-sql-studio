@@ -1,7 +1,9 @@
 //! Original counter movements must survive pinning, delayed analysis and authenticated archive replay.
 
 use culprit_postgres_knowledge::{
-    replication_errors::PostgresReplicationError, secondary_recovery::PostgresRecoveryConflictKind,
+    diagnostic_incident::PostgresDiagnosticIncident,
+    replication_errors::{PostgresErrorInterval, PostgresReplicationError},
+    secondary_recovery::PostgresRecoveryConflictKind,
 };
 
 use super::*;
@@ -13,11 +15,7 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
 };
-use culprit_native_collector::collector::delivery::{
-    object_store::{ObjectRecoveryStore, files::FileObjects},
-    recovery::RecoveryStore,
-};
-use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition, collector_fleet::ActivityPolicy};
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 fn errors(error: PostgresReplicationError, second: u32, count: u64, member: &str) -> Frame {
     let source_name = error.native_source();
@@ -71,13 +69,26 @@ fn evidence(frame: &Frame, id: &str) -> DiagnosticOriginalEvidence {
     .unwrap()
 }
 
+/// What changed between two captures, as the incidents record it.
+fn error_intervals(
+    before: &DiagnosticOriginalEvidence,
+    after: &DiagnosticOriginalEvidence,
+) -> Vec<PostgresErrorInterval> {
+    let incidents = after.counter_frame().unwrap().changes_since(before.counter_frame());
+    let interval = |incident| match incident {
+        EngineIncident::Postgres(PostgresDiagnosticIncident::PostgresReplicationErrors { interval }) => *interval,
+        other => panic!("expected an error interval, not {other:?}"),
+    };
+    incidents.into_iter().map(interval).collect()
+}
+
 #[test]
 fn a_two_capture_interval_refuses_an_unrelated_baseline() {
     let frame = |second, count, id| evidence(&errors(PostgresReplicationError::Apply, second, count, "primary"), id);
     let unrelated = frame(0, 2, "unrelated");
     let before = frame(2, 4, "before");
     let after = frame(4, 5, "after");
-    let intervals = after.postgres_error_frame().unwrap().changes_since(before.postgres_error_frame().unwrap());
+    let intervals = error_intervals(&before, &after);
     let [change] = intervals.as_slice() else { panic!("expected a single counter movement") };
     let interval = culprit_core::telemetry::CounterIncidentInterval::Postgres(change);
     assert!(interval.authenticates(&before, &after).unwrap());
@@ -159,7 +170,7 @@ fn error_increases_require_the_same_native_owner_generation_role_and_reset() {
                 _ => (),
             }
             let after = evidence(&frame, "later");
-            let intervals = after.postgres_error_frame().unwrap().changes_since(before.postgres_error_frame().unwrap());
+            let intervals = error_intervals(&before, &after);
             if case == "increase" {
                 assert_eq!(intervals.len(), 1);
                 assert_eq!(intervals[0].increase(), Some(1));
@@ -173,47 +184,33 @@ fn error_increases_require_the_same_native_owner_generation_role_and_reset() {
 
 #[tokio::test]
 async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_from_the_archive() {
-    let dir = tempfile::tempdir().unwrap();
-    let contract =
-        Contract::new("pipeline".into(), "shard".into(), "file:subscription-errors".into(), digest(b"schema")).unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&dir.path().join("recovery")), contract.clone()).await.unwrap();
-    let owner = store.acquire().await.unwrap();
-    let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-    harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
+    let mut history = sealed_history::SealedHistory::new().await;
+    // All five wait before the first one is diagnosed, so each has to keep the read that it's compared with.
     let mut captures = vec![];
-    for (second, count, member) in [(0, 15, "a"), (2, 16, "a"), (4, 16, "a"), (6, 95, "b")] {
-        let capture = harness.capture(errors(PostgresReplicationError::Apply, second, count, member)).await;
-        super::super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &capture).await;
-        captures.push(capture);
+    for (second, count, member) in [(0, 15, "a"), (2, 25, "a"), (4, 34, "a"), (6, 44, "a"), (8, 95, "b")] {
+        captures.push(history.capture(errors(PostgresReplicationError::Apply, second, count, member)).await);
     }
+    let mut opened = None;
     for (index, capture) in captures.iter().enumerate() {
-        let input = harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
-        assert_eq!(input.parent.capture, *capture);
-        let analyzed = analyze(&input, &ActivityPolicy::default(), "2020-01-01T12:01:00Z").unwrap();
+        let revisions = history.analyze_and_replay(capture).await;
         if index == 1 {
-            let [revision] = analyzed.revisions.as_slice() else { panic!("expected one subscription incident") };
-            let interval = revision.episode.signal.postgres_error_interval().unwrap();
+            let [revision] = revisions.as_slice() else { panic!("expected one subscription incident") };
+            let Some(CounterIncidentInterval::Postgres(interval)) = revision.episode.signal.counter_interval() else {
+                panic!("expected the interval of the errors")
+            };
             assert_eq!(interval.subject, "orders_sub");
-            assert_eq!(interval.increase(), Some(1));
+            assert_eq!(interval.increase(), Some(10));
             assert_eq!(interval.before.reference.capture, captures[0]);
             assert!(revision.inputs.contains(&interval.before.reference));
-            assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Uncertain);
+            assert_eq!(sealed_history::times(revision, [&captures[0], capture]), 1);
+            opened = Some(revision.episode.id.clone());
+        } else if index == 3 {
+            let [revision] = revisions.as_slice() else { panic!("the same incident again") };
+            assert_eq!(sealed_history::times(revision, [&captures[2], capture]), 2, "nine errors aren't a time of it");
+            assert_eq!(Some(&revision.episode.id), opened.as_ref());
         } else {
-            assert!(analyzed.revisions.is_empty());
+            assert!(revisions.is_empty(), "unexpected incident at {index}");
         }
-        assert_eq!(harness.work(1).await, 1);
-        let derived=harness.outbox.status(40,None).await.unwrap().entries.into_iter()
-            .find(|entry| matches!(&entry.request.selection,CollectionSelection::Diagnostics{parent,..} if parent.capture == *capture)).unwrap().capture;
-        super::super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &derived).await;
-        let heads = store.diagnostic_heads(None, 10).await.unwrap();
-        let restored = culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
-            &store,
-            &heads.heads[0],
-        )
-        .await
-        .unwrap();
-        assert_eq!(restored.checkpoint(), &harness.checkpoint().await);
     }
-    assert_eq!(harness.calls.counts(), [4; 4]);
+    assert_eq!(history.native_calls(), [5; 4]);
 }

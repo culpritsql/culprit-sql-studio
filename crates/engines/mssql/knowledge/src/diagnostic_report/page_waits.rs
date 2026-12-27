@@ -1,13 +1,12 @@
-//! A checked page may justify a later writer or holder question. Only a separate,
-//! newer participant guard can establish recovery from the original wait.
+//! A checked page may justify a later writer or holder question. It says nothing about whether others still wait for it.
 use super::MssqlDiagnosticReport;
 use crate::request_work::page_waits::{
-    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, RequestPageEvidence,
+    busy_page::PageContent,
     focus::{ActivityWaitFocusResult, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
     holders::{PageTaskHolderObservation, PageTaskHolderRelation},
     writers::{PageWaitWriterObservation, PageWriterTargetState},
 };
-use culprit_model::ObservationBounds;
 use culprit_mssql_portable::reports::{focus::FocusSourceState, page_writers::PageWriterRelation};
 use culprit_protocol::{
     DiagnosticEvidenceRef, StateSnapshotDescription,
@@ -27,27 +26,24 @@ impl MssqlDiagnosticReport {
             _ => false,
         }
     }
+
+    pub fn matches_holder_focus<Row>(&self, focus: &PageTaskHolderFocus<Row>) -> bool {
+        matches!(self, Self::PageTaskHolders { page, parent, .. }
+            if **page == focus.page && **parent == focus.participant.parent)
+    }
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
+    /// What this answer says about the page.
     pub fn page_analysis(
         &self,
         source: &impl ActivityFocusSource,
         row: Option<(&DiagnosticEvidenceRef, &PageWaitObservation<RequestPoint<N, L>>)>,
-        last_seen_at: &str,
         blocking_contexts: Vec<DiagnosticEvidenceRef>,
     ) -> FocusResult<MssqlDiagnosticReport> {
-        let outcome = match row {
+        match row {
             Some((receipt, page)) => self.mapped_page(source, receipt, page, blocking_contexts),
             None => FocusResult::unresolved(None, self.missing_page_issue()),
-        };
-        let parent = &self.focus.participant().parent;
-        if self.confirms_disappearance(parent, last_seen_at) {
-            outcome.participant_gone(parent)
-        } else if !self.permits_page_lookup() && ObservationBounds::new(last_seen_at, &self.observed_until).is_some() {
-            outcome.uncertain_participant()
-        } else {
-            outcome
         }
     }
 
@@ -58,24 +54,36 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N,
         page: &PageWaitObservation<RequestPoint<N, L>>,
         blocking_contexts: Vec<DiagnosticEvidenceRef>,
     ) -> FocusResult<MssqlDiagnosticReport> {
-        let report = MssqlDiagnosticReport::PageWait { observation: receipt.clone(), blocking_contexts };
+        let of = |after_wait| MssqlDiagnosticReport::PageWait {
+            observation: receipt.clone(),
+            blocking_contexts,
+            after_wait,
+        };
         if page.target.is_some() && PageWaitWriterFocus::eligibility(source, page, &self.focus).is_err() {
-            return FocusResult::analyzed(report);
+            return FocusResult::analyzed(of(false));
         }
         let issue = match page.resolution {
             PageWaitResolution::Limit => Issue::BudgetExhausted,
             PageWaitResolution::Unsupported | PageWaitResolution::OutsideDatabase => Issue::Unsupported,
+            // The next question would be refused as well.
+            PageWaitResolution::PermissionDenied => Issue::EvidenceUnavailable,
+            // What the page belonged to later is worth showing. The next wait for it can still show more.
+            _ if page.came_after_wait() => {
+                return FocusResult::unresolved(Some(of(true)), Issue::NativeContextGone).with_gaps();
+            }
+            // The request still waits, and nobody can say more about a page of another database.
+            PageWaitResolution::ReadOnce if page.content().is_some_and(|content| content != PageContent::Unknown) => {
+                return FocusResult::analyzed(of(false));
+            }
             _ => Issue::EvidenceUnavailable,
         };
-        FocusResult::partial(Some(report), issue)
+        FocusResult::partial(Some(of(false)), issue)
     }
 
     fn missing_page_issue(&self) -> Issue {
-        match (self.source, self.request) {
-            (FocusSourceState::Changed, _) => Issue::SourceChanged,
-            (FocusSourceState::Matched, PageWaitRequestState::Missing | PageWaitRequestState::Changed) => {
-                Issue::NativeContextGone
-            }
+        match self.source {
+            FocusSourceState::Changed => Issue::SourceChanged,
+            FocusSourceState::Matched if self.request.ends_wait(self.wait) => Issue::NativeContextGone,
             _ => Issue::EvidenceUnavailable,
         }
     }
@@ -86,23 +94,16 @@ impl<Row> PageWaitWriterFocus<Row> {
         &self,
         snapshot: &StateSnapshotDescription<D>,
         row: Option<(&DiagnosticEvidenceRef, &PageWaitWriterObservation<Row>)>,
-        previous: Option<&MssqlDiagnosticReport>,
     ) -> FocusResult<MssqlDiagnosticReport> {
         let Some((receipt, point)) = row else {
             return FocusResult::unresolved(None, Issue::EvidenceUnavailable);
-        };
-        let blocking_contexts = match previous {
-            Some(
-                MssqlDiagnosticReport::PageWait { blocking_contexts, .. }
-                | MssqlDiagnosticReport::PageWaitWriters { blocking_contexts, .. },
-            ) => blocking_contexts.clone(),
-            _ => vec![],
         };
         let report = MssqlDiagnosticReport::PageWaitWriters {
             observation: receipt.clone(),
             page: Box::new(self.page.clone()),
             candidates: self.candidates.iter().map(|candidate| candidate.parent.clone()).collect(),
-            blocking_contexts,
+            // Only the answer about the page says who blocked those who waited for it.
+            blocking_contexts: vec![],
         };
         match point.target_state {
             PageWriterTargetState::ChangedTarget => FocusResult::unresolved(Some(report), Issue::SourceChanged),
@@ -170,3 +171,6 @@ fn point_issue<Row>(point: &PageTaskHolderObservation<Row>) -> Option<Issue> {
         .any(|point| point.holder.relation != PageTaskHolderRelation::QualifiedRequest)
         .then_some(Issue::MissingNativeIdentity { part: MissingIdentity::Holder })
 }
+
+#[cfg(test)]
+mod tests;

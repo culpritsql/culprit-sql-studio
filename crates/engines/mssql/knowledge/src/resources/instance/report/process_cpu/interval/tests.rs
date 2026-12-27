@@ -29,7 +29,7 @@ impl Read {
         Self {
             capture: DiagnosticCaptureRef {
                 capture: CaptureIdentity { observation_id: format!("pools-{second}"), revision: None },
-                manifest_sha256: digest(b"manifest"),
+                manifest_sha256: digest(b"manifest").into(),
                 source_scope_id: digest(b"scope"),
             },
             context: NativeReadContext {

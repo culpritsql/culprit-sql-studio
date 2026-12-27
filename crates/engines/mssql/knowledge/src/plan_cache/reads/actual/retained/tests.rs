@@ -25,6 +25,7 @@ fn row() -> NativeRow {
         ("module_object_id".into(), Val::Null),
         ("module_number".into(), Val::Null),
         ("last_start_without_offset".into(), Val::Text("2020-01-01T08:00:00.003".into())),
+        ("last_start_at".into(), Val::Text("2020-01-01T06:00:00Z".into())),
     ]);
     let identities = replace(
         &crate::query_store::reads::fixture::summary_row(),
@@ -71,11 +72,28 @@ async fn retained_lookup_binds_selectors_and_requires_the_current_compilation_da
     let call = &reader.calls[2];
     assert!(call.sql.contains(cached_statements::DATABASE_PREDICATE));
     assert!(call.sql.contains("q.query_id=@P1"));
+    assert_eq!(plan.last_start_at.as_ref().map(|at| at.as_str()), Some("2020-01-01T06:00:00Z"));
+    assert!(call.sql.contains("DATEDIFF(minute, GETDATE(), GETUTCDATE()), qs.last_execution_time"));
     assert!(call.sql.contains("p.plan_id=@P2"));
     assert!(matches!(call.parameters[0], SqlParameter::Integer(7)));
     assert!(matches!(call.parameters[1], SqlParameter::Integer(9)));
     assert_eq!(reader.calls.len(), 4);
     assert!(reader.calls[3].sql.contains("sys.dm_exec_plan_attributes(selected.plan_handle)"));
+}
+#[tokio::test]
+async fn an_unknown_last_start_stays_unknown_and_a_broken_one_is_refused() {
+    let binding =
+        crate::plan_cache::reads::relational_inputs::fixture::binding_row(&cached_statements::context(&row()).unwrap());
+    for (at, expected) in [(Val::Null, Some(None)), (Val::Text("yesterday".into()), None)] {
+        let mut reader = FakeRead::new(vec![
+            Ok(vec![layout()]),
+            Ok(vec![NativeRow::of(&[("value", Val::Int(1))])]),
+            Ok(vec![replace(&row(), &[("last_start_at", at)])]),
+            Ok(vec![binding.clone()]),
+        ]);
+        let last_start = read(&mut reader, &request(None), 1024).await.map(|read| read.plan.unwrap().last_start_at);
+        assert_eq!(last_start.ok(), expected);
+    }
 }
 #[tokio::test]
 async fn failed_setting_reads_never_continue_with_a_plan_lookup() {
@@ -132,7 +150,7 @@ async fn original_tvp_metadata_travels_with_the_retained_read_and_is_withheld_wh
     columns.extend(
         row()
             .columns()
-            .filter(|(name, _)| name.starts_with("query_store_"))
+            .filter(|(name, _)| name.starts_with("query_store_") || *name == "last_start_at")
             .map(|(name, value)| (name.to_string(), value.clone())),
     );
     let native = NativeRow::of(&columns.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>());
@@ -330,7 +348,7 @@ fn owned_reader(native: NativeRow, after: crate::session::ReadResult<Vec<NativeR
 }
 
 #[tokio::test]
-async fn retained_plan_provenance_keeps_read_owner_and_statement_identity_without_borrowing_execution_time() {
+async fn retained_plan_provenance_keeps_read_owner_statement_identity_and_last_start() {
     let native = owned_payload();
     let mut reader =
         owned_reader(native.clone(), Ok(vec![crate::activity::reads::held::database_context::fixture::row(5)]));
@@ -348,7 +366,7 @@ async fn retained_plan_provenance_keeps_read_owner_and_statement_identity_withou
     assert_eq!(result.provenance.native_plan.as_ref().unwrap().plan_id, "9");
     assert!(result.provenance.read.partition.is_qualified());
     assert_eq!(result.plan.kind, culprit_model::plan::PlanKind::Actual);
-    assert!(result.plan.facts().last_run_at.is_none());
+    assert_eq!(result.plan.facts().last_run_at.as_ref().map(|at| at.as_str()), Some("2020-01-01T06:00:00Z"));
     assert!(!result.plan.props.contains_key("CachedExecutions"));
     assert_eq!(reader.queries(), 7);
     assert_eq!(reader.closed, 0);

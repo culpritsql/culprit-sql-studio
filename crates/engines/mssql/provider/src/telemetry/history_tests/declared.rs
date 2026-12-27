@@ -63,6 +63,8 @@ impl Store {
             ("id", Val::Int(1)),
             ("starts", Val::Text("2020-01-01T06:00:00Z".into())),
             ("ends", Val::Text("2020-01-01T07:00:00Z".into())),
+            ("has_older", Val::Int(1)),
+            ("has_newer", Val::Int(1)),
         ]);
         vec![
             (&["sys.dm_db_resource_stats"], vec![pressure()]),

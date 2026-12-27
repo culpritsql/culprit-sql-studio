@@ -59,22 +59,41 @@ pub enum OriginalRefusal {
     ForeignOwner,
     /// A sibling from a different owner also fails the native source check after normalization.
     ForeignUnscopedSample,
+    /// The capture claims one engine and names a dataset of another.
+    ForeignDataset,
     UnscopedSample,
     MssqlDataset,
     CachedSample,
 }
 
 impl OriginalRefusal {
+    /// The writer and the reader compare the owners before they ask the rule of a row.
     pub fn check(self, refusal: &culprit_model::Error) {
-        let locator = match self {
-            Self::ForeignOwner | Self::ForeignUnscopedSample => "telemetry.export.owner_matches_capture",
-            Self::UnscopedSample => "telemetry.export.unscoped_operational_row_matches",
+        let owner = matches!(self, Self::ForeignOwner | Self::ForeignUnscopedSample | Self::ForeignDataset);
+        self.named(refusal, if owner { Some("telemetry.export.owner_matches_capture") } else { self.row_rule() });
+    }
+
+    /// The same for a check that doesn't compare the owners.
+    pub fn check_row(self, refusal: &culprit_model::Error) {
+        self.named(refusal, self.row_rule());
+    }
+
+    /// `None` if the row fits its capture, and only the owner is wrong.
+    pub fn row_rule(self) -> Option<&'static str> {
+        Some(match self {
+            Self::ForeignOwner => return None,
+            Self::ForeignDataset => "telemetry.export.operational_dataset_engine_matches",
+            Self::ForeignUnscopedSample | Self::UnscopedSample => "telemetry.export.unscoped_operational_row_matches",
             Self::MssqlDataset => "telemetry.export.mssql_operational_row_matches_dataset",
             Self::CachedSample => "telemetry.export.cached_sample_matches",
-        };
+        })
+    }
+
+    fn named(self, refusal: &culprit_model::Error, rule: Option<&str>) {
+        assert!(rule.is_some(), "{self:?} has no rule for a row");
         assert_eq!(
-            refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
-            Some(locator),
+            refusal.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()),
+            rule,
             "an unrelated refusal cannot be used to manufacture a historical original",
         );
     }
@@ -214,6 +233,7 @@ impl<F: FixtureBinding> Recovery<F> {
         export: impl Fn(&Source<F>, &CaptureIdentity, Row<F>) -> Result<ExportedRecord<Row<F>>>,
     ) -> Result<Self> {
         let contract = Contract::new("pipeline".into(), "shard-0".into(), destination.into(), schema.into())?;
+        let advances = F::Domain::file_feed_advance(&source)?.into_iter().collect();
         // Real manifest bytes are exercised by the collector's sealed-manifest fixtures.
         let mut manifest = RangeManifest::<F::Domain> {
             capture_manifest_sha256: digest(b"fixture-manifest"),
@@ -229,7 +249,7 @@ impl<F: FixtureBinding> Recovery<F> {
             source_queries: 0,
             read_metrics: None,
             batches: Vec::new(),
-            advances: Vec::new(),
+            advances,
         };
         let streams = F::Domain::streams(&manifest.source);
         let mut objects = BTreeMap::new();

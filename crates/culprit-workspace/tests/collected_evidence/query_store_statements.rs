@@ -177,13 +177,12 @@ async fn a_short_unicode_preview_requires_explicit_bounded_hydration_before_sql_
         .await;
     let TelemetryRecord::QueryDefinition(hydrated_def) = &hydrated.records()[0].row().record else { panic!() };
     assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
-    let expected_preview = format!("{} …", short_unicode_select());
+    let expected_preview = format!("{} OPTION(RECOMPILE)", short_unicode_select());
     let analysis = collected_resources::page_server_reads(&current, Some(&hydrated)).unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
     assert!(!statement.preview_truncated);
     assert_eq!(statement.preview.as_deref(), Some(expected_preview.as_str()));
-    assert!(!statement.preview.as_ref().unwrap().contains("OPTION"));
     assert_eq!(hydrated.metrics().recovery_objects, 1);
     assert_eq!(fixture.recovery_object_reads(), opens + 1);
 }
@@ -232,13 +231,12 @@ async fn same_capture_binding_does_not_turn_a_unicode_warehouse_prefix_into_a_co
         .await;
     let TelemetryRecord::QueryDefinition(hydrated_def) = &definitions.records()[0].row().record else { panic!() };
     assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
-    let expected_preview = format!("{} …", short_unicode_select());
+    let expected_preview = format!("{} OPTION(RECOMPILE)", short_unicode_select());
     let analysis = collected_resources::page_server_reads(&runtime, Some(&definitions)).unwrap();
     let statement = analysis.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Captured);
     assert!(statement.definition.is_some());
     assert_eq!(statement.preview.as_deref(), Some(expected_preview.as_str()));
-    assert!(!statement.preview.as_ref().unwrap().contains("OPTION"));
     assert!(!statement.preview_truncated);
     assert_eq!(definitions.metrics().recovery_objects, 1);
     assert_eq!(fixture.recovery_object_reads(), opens + 1);

@@ -4,10 +4,12 @@ use culprit_model::{EngineOwners, Result, version_at_least};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use self::capture::recipes::rights;
 use crate::invalid;
 
 pub mod acquire;
 pub mod capture;
+pub mod innodb_copy;
 pub mod native;
 pub mod session;
 pub mod sources;
@@ -43,11 +45,24 @@ impl Flavor {
         self.product().label
     }
 
+    /// What the declarations of the rights call this server.
+    pub(crate) fn platforms(self) -> &'static [&'static str] {
+        match self {
+            Flavor::Mysql => &[rights::MYSQL],
+            Flavor::Mariadb => &[rights::MARIADB],
+        }
+    }
+
     pub fn version_at_least(self, version: &str, minimum: [u32; 3]) -> bool {
         version_at_least(
             if self == Self::Mariadb { version.strip_prefix("5.5.5-").unwrap_or(version) } else { version },
             minimum,
         )
+    }
+
+    /// An answer can then count its rows beside them, also those that a limit cuts off.
+    pub fn has_window_functions(self, version: &str) -> bool {
+        self.version_at_least(version, if self == Self::Mariadb { [10, 2, 0] } else { [8, 0, 0] })
     }
 }
 
@@ -98,7 +113,7 @@ impl AvailabilityRule {
             StatementHistogram => {
                 mysql && features.performance_schema && version_at_least(features.version, [8, 0, 19])
             }
-            GroupReplication => mysql && features.performance_schema && version_at_least(features.version, [5, 7, 17]),
+            GroupReplication => mysql && version_at_least(features.version, [5, 7, 17]),
             Galera => !mysql && has_mariadb_uid(features.version),
             Jobs if mysql => version_at_least(features.version, [5, 7, 0]),
             Jobs => has_mariadb_uid(features.version),

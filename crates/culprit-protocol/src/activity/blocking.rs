@@ -1,5 +1,6 @@
 //! A native blocking owner at one observation, including its qualified current request population.
 use super::{ActivityFrameEntry, ActivityWaitOwner};
+use crate::read_metrics::ReadCost;
 use culprit_model::{ActivityKey, Counter, NativeIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -39,6 +40,24 @@ impl<Native> LockWait<Native> {
             index: self.index,
             native: self.native.map(|native| Box::new(bind(*native))),
         }
+    }
+}
+
+/// The locks that waiting sessions asked for, and what the server spent on listing them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedLocks<Native> {
+    pub waits: Vec<LockWait<Native>>,
+    pub cost: ReadCost,
+}
+
+impl<Native> ListedLocks<Native> {
+    /// From a server that doesn't say what the list cost it.
+    pub fn without_cost(waits: Vec<LockWait<Native>>) -> Self {
+        Self { waits, cost: ReadCost::default() }
+    }
+
+    pub fn map_native<Bound>(self, bind: impl Fn(Native) -> Bound) -> ListedLocks<Bound> {
+        ListedLocks { waits: self.waits.into_iter().map(|wait| wait.map_native(&bind)).collect(), cost: self.cost }
     }
 }
 
@@ -186,6 +205,9 @@ mod tests {
         }
         fn entry_is_valid(&self) -> bool {
             true
+        }
+        fn is_kind(&self, _: crate::activity::SessionKind) -> bool {
+            false
         }
     }
 

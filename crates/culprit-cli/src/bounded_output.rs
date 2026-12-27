@@ -1,5 +1,5 @@
 //! Complete bounded serialization precedes stdout writes, so an output-limit failure never emits partial JSON.
-use culprit_model::{error::Result, t};
+use culprit_model::{advice_sql::for_any_reader, error::Result, t};
 use serde::Serialize;
 use std::io::{self, Write};
 
@@ -53,7 +53,7 @@ pub(crate) fn json(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
         return Err(output_limit());
     }
     let mut buffer = Buffer { bytes: Vec::new(), limit };
-    serde_json::to_writer(&mut buffer, value).map_err(|_| output_limit())?;
+    for_any_reader(|| serde_json::to_writer(&mut buffer, value)).map_err(|_| output_limit())?;
     buffer.write_all(b"\n").map_err(|_| output_limit())?;
     Ok(buffer.bytes)
 }

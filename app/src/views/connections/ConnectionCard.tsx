@@ -43,7 +43,7 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
     ? c.last_report.no_workload
       ? t("ui.connection_card.no_query_history", { reason: c.last_report.no_workload })
       : (c.last_report.takeaway ?? t("ui.connection_card.no_takeaway"))
-    : null;
+    : c.last_report_error ?? null;
   const askPassword = async () => {
     const result = await requestPasswordPrompt(c, await api());
     if (!isSavedConnectionRouteCurrent(c)) return;
@@ -80,7 +80,7 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
         </span>
         <span className="conn-count">
           {c.last_report ? <><b>{c.last_report.opportunities}</b><span>{t("ui.connection_card.opportunities", { count: c.last_report.opportunities })}</span></>
-            : <span className="conn-scan">{t("ui.connection_card.first_scan")} <ArrowRight size={12} /></span>}
+            : !c.last_report_error && <span className="conn-scan">{t("ui.connection_card.first_scan")} <ArrowRight size={12} /></span>}
         </span>
         <span className="conn-endpoint" title={c.display}>
           <span>{file ? t("ui.connection_card.file") : t("ui.connection_card.host")}</span><span>{endpoint}</span>
@@ -126,7 +126,14 @@ function RemoveItem({ onSelect }: { onSelect: () => void }) {
 /** When the saved report was read: a day or more ago says the database may have moved on. */
 function LastScan({ connection: c }: { connection: ConnectionInfo }) {
   if (!c.last_report) {
-    return <span className="conn-when"><Clock3 size={12} aria-hidden />{t("ui.connection_card.no_report")}</span>;
+    // A report that can't be read isn't a database that nobody has scanned.
+    const damaged = !!c.last_report_error;
+    return (
+      <span className={`conn-when ${damaged ? "stale" : ""}`}>
+        <Clock3 size={12} aria-hidden />
+        {damaged ? t("ui.connection_card.unreadable_report") : t("ui.connection_card.no_report")}
+      </span>
+    );
   }
   const old = stale(c.last_report.taken_at);
   return (

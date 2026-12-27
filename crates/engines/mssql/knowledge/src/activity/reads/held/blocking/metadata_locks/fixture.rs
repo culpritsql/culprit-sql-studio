@@ -1,8 +1,10 @@
 use crate::activity::locks::{MssqlLockTransaction, MssqlObjectLockResource};
-use crate::activity::reads::held::blocking::fixture::bound;
+use crate::activity::reads::held::blocking::fixture::{Answers, bound};
 use crate::activity::reads::held::blocking::metadata_locks::data::{NativeEntry, NativeLock, NativeTask};
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::page_targets::fixture::participant;
+use crate::activity::reads::roster::fixture::position;
+use crate::resources::reads::history::fixture::instance_pressure_row;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 
@@ -93,12 +95,15 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
         ("ordinal", Val::Int(-1)),
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
         ("population_visible", Val::Bool(true)),
+        ("list", Val::Text("read".into())),
+        ("locks_held", Val::Int(43)),
         ("lock_payload", Val::Text(serde_json::to_string(&entries).unwrap())),
     ])];
-    for (ordinal, row) in actors().iter().enumerate() {
-        let session = [42, 55, 66][ordinal];
-        let checked = participant(ordinal, row);
-        let checked = if ordinal == 2 {
+    let actors = actors();
+    for (row, session) in actors.iter().zip([42, 55, 66]) {
+        let checked = participant(position(&actors, &session.to_string()), row);
+        let is_idle = session == 66;
+        let checked = if is_idle {
             fields(
                 &checked,
                 &[
@@ -124,8 +129,8 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
             &[
                 ("native_session_id", Val::Int(session)),
                 ("native_login", Val::Text("2020-01-01T07:00:00.1533333".into())),
-                ("current_requests", Val::Int(if ordinal == 2 { 0 } else { 1 })),
-                ("request_transaction_id", if ordinal == 2 { Val::Null } else { Val::Int(1000 + session) }),
+                ("current_requests", Val::Int(if is_idle { 0 } else { 1 })),
+                ("request_transaction_id", if is_idle { Val::Null } else { Val::Int(1000 + session) }),
                 ("population_visible", Val::Bool(true)),
                 ("lock_payload", Val::Null),
             ],
@@ -134,16 +139,22 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
     rows
 }
 
+/// The reader proves the request and its server, obtains SQL, then asks about locks.
+/// The last lock list shares its statement with the three source results.
+pub const CHECK: usize = super::super::fixture::SESSIONS + 1;
+pub const TEXTS: usize = CHECK + 4;
+pub const FIRST_LOCKS: usize = TEXTS + 1;
+pub const LAST_LOCKS: usize = FIRST_LOCKS + 1;
+pub const AFTER_LOCKS: usize = LAST_LOCKS + 4;
+
 pub fn replies(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
-    let mut replies = bound();
-    replies.push(Ok(actors()));
-    replies.push(Ok(first));
-    replies.push(Ok(vec![
-        details(42, "SELECT id FROM dbo.orders"),
-        details(55, "ALTER TABLE dbo.orders ADD pending int NULL"),
-    ]));
-    replies.push(Ok(last));
-    replies.push(Ok(vec![participant(0, &actors()[0])]));
-    replies.extend(bound());
-    replies
+    Answers {
+        server: bound,
+        load: Ok(vec![instance_pressure_row()]),
+        sessions: Ok(actors()),
+        locks: vec![Ok(first), Ok(last)],
+        check: Some(Ok(vec![participant(position(&actors(), "42"), &actors()[0])])),
+        parts: vec![Ok(vec![details(1, "SELECT id FROM dbo.orders")])],
+    }
+    .in_order()
 }

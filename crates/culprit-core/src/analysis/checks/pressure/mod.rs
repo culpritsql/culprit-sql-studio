@@ -1,6 +1,6 @@
-//! Pressure checks: memory grants, compile load, worker and connection limits, open transactions that hold cleanup
-//! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
-//! of the snapshot's waits, pressure signals and resource samples.
+//! Pressure checks: worker and connection limits, open transactions that hold cleanup back, results the application
+//! reads slowly and row-lock waits. Pure functions of the snapshot's waits, pressure signals and
+//! resource samples.
 
 pub(crate) use crate::Finding;
 #[cfg(test)]
@@ -28,27 +28,6 @@ mod tests;
 pub(crate) mod words;
 pub(crate) mod worker_pressure;
 
-pub(crate) use crate::analysis::checks::mssql::compilation_policy::CompilationPolicyCheck;
-pub(crate) use crate::analysis::checks::mssql::compile_pressure::CompilePressureCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::compile_pressure::compile_pressure;
-pub(crate) use crate::analysis::checks::mssql::compile_queue::CompileQueueCheck;
-pub(crate) use crate::analysis::checks::mssql::memory_grant::MemoryGrantCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::memory_grant::memory_grant;
-pub(crate) use crate::analysis::checks::mssql::memory_queue::MemoryQueueCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::memory_queue::memory_queue;
-pub(crate) use crate::analysis::checks::mssql::sync_stats_refresh::SyncStatsRefreshCheck;
-pub(crate) use crate::analysis::checks::mssql::tier_limit::TierLimitCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::tier_limit::tier_limit;
-pub(crate) use crate::analysis::checks::mysql::row_lock_waits::RowLockWaitsCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mysql::row_lock_waits::row_lock_waits;
-pub(crate) use crate::analysis::checks::postgres::checkpoint_pressure::CheckpointPressureCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::postgres::checkpoint_pressure::checkpoint_pressure;
 pub(crate) use held_cleanup::HeldCleanupCheck;
 #[cfg(test)]
 pub(crate) use held_cleanup::held_cleanup;
@@ -58,6 +37,36 @@ pub(crate) use network_wait::network_wait;
 pub(crate) use worker_pressure::WorkerPressureCheck;
 #[cfg(test)]
 pub(crate) use worker_pressure::worker_pressure;
+
+#[cfg(test)]
+pub(crate) fn checkpoint_pressure(snapshot: &Snapshot) -> Vec<Finding> {
+    super::test_own_run(&culprit_postgres_knowledge::checkpoint_pressure::DECLARATION, snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn compile_pressure(snapshot: &Snapshot) -> Vec<Finding> {
+    super::test_own_run(&culprit_mssql::pressure_checks::compile_pressure::DECLARATION, snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn memory_grant(snapshot: &Snapshot) -> Vec<Finding> {
+    super::test_own_run(&culprit_mssql::memory_grant::DECLARATION, snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn memory_queue(snapshot: &Snapshot) -> Vec<Finding> {
+    super::test_own_run(&culprit_mssql::memory_queue::DECLARATION, snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn tier_limit(snapshot: &Snapshot) -> Vec<Finding> {
+    crate::analysis::checks::test_own_run(&culprit_mssql::pressure_checks::tier_limit::DECLARATION, snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn row_lock_waits(snapshot: &Snapshot) -> Vec<Finding> {
+    super::test_own_run(&culprit_mysql_knowledge::checks::ROW_LOCK_WAITS, snapshot)
+}
 
 /// A minute of waiting an hour: below it, a share of waiting is a share of very little.
 #[cfg(test)]
@@ -72,8 +81,21 @@ fn startup_wait(
     use culprit_model::resources::Signal;
     Signal {
         measurement_scope: Some(scope),
-        ..Signal::new(key, key, milliseconds, SignalUnit::Milliseconds, culprit_model::SignalScope::SinceStartup)
+        ..Signal::new(key, key, milliseconds, SignalUnit::Milliseconds, culprit_model::SignalScope::Cumulative)
     }
+}
+
+/// The server started `hours` ago. The totals of SQL Server's readers belong to the database.
+#[cfg(test)]
+fn started(mut snapshot: Snapshot, hours: f64) -> Snapshot {
+    use culprit_model::SignalScope;
+    if snapshot.server.engine == culprit_portable_roster::engine_ids::MSSQL {
+        let signals = &mut snapshot.pressure.get_or_insert_default().signals;
+        let totals = signals.iter_mut().filter(|signal| signal.scope != SignalScope::Now);
+        totals.for_each(|signal| signal.scope = SignalScope::Cumulative);
+    }
+    crate::dated_counters::counted_for(&mut snapshot, hours);
+    snapshot
 }
 
 /// Normalize counters and their periods before checks; queue/cleanup grades then follow the final findings.

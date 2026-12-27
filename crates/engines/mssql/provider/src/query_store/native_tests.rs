@@ -251,8 +251,8 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert_eq!(compile_queue.minimum_wait_ms, 1000);
     reader.read_rows(&costs::database_compilation_sql()).await.unwrap();
     let snapshots =
-        reader.read(&costs::compilation_snapshot_sql(), vec![Parameter::Integer(1000)], 1000).await.unwrap();
-    let snapshots = snapshots.iter().map(costs::Compilation::decode).collect::<Result<Vec<_>>>().unwrap();
+        reader.read(&costs::compilation_snapshot_sql(), vec![], costs::RECORDED_COMPILATIONS + 1).await.unwrap();
+    let snapshots = snapshots.iter().map(costs::Compilation::decode).collect::<Result<Vec<_>, _>>().unwrap();
     assert!(
         snapshots.iter().any(|row| row.identity.query_id == query_id && row.count > 0 && row.observation().is_valid())
     );
@@ -491,7 +491,7 @@ async fn owned_read_metrics_cover_bound_commands_and_timeout_without_persisting_
     let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
     // master has no Query Store requirement: client work remains observable when native history is unavailable.
     let pool = Arc::new(Pool::new(config(port, "master", &password, "culprit"), None));
-    let warmed = pool.get_observed(None, None).await.unwrap();
+    let warmed = pool.get_observed(None, None, &pool.connecting()).await.unwrap();
     pool.put(warmed);
     // Positive commands use the production collection budget. The delayed command, rather than host speed,
     // establishes the intentional timeout; a 200 ms deadline also races normal startup/compilation work.
@@ -535,7 +535,7 @@ async fn interrupted_owned_read_cannot_be_replaced_before_the_old_task_is_settle
     let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse::<u16>().unwrap();
     let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
     let pool = Arc::new(Pool::new(config(port, "master", &password, "culprit"), None));
-    let warmed = pool.get_observed(None, None).await.unwrap();
+    let warmed = pool.get_observed(None, None, &pool.connecting()).await.unwrap();
     pool.put(warmed);
     let mut reader = ReadSession::new(pool, CollectionBudget::default());
     {

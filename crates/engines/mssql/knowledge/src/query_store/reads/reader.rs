@@ -521,6 +521,12 @@ impl<R: SqlServerSession> SqlServerSession for Reader<R> {
     ) -> crate::session::ReadResult<Vec<NativeRow>> {
         self.query_native(sql, parameters, row_limit).await
     }
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.io.declared_use()
+    }
+    fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
+        self.io.measured_loads(loads);
+    }
     fn queries(&self) -> u32 {
         self.io.queries()
     }

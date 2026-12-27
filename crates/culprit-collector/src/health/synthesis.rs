@@ -1,6 +1,8 @@
 //! Analysis health stays distinct from source, archive and analytical transport health.
 use super::*;
-use crate::synthesis_health::{SynthesisBacklog, SynthesisDeferral, SynthesisFailureWatermark, SynthesisTurn};
+use crate::synthesis_health::{
+    LostMemory, SynthesisBacklog, SynthesisDeferral, SynthesisFailureWatermark, SynthesisTurn,
+};
 use culprit_model::locate_error;
 use std::io::Write;
 
@@ -12,8 +14,14 @@ pub(super) struct SynthesisHealth {
     oldest_queued_at: Option<chrono::DateTime<chrono::Utc>>,
     pub(super) updated_at: Option<Instant>,
     completed: u64,
+    without_news: u64,
     pub(super) failures: u64,
     retirement_pending: u64,
+    lost_hours: u64,
+    lost_answers: u64,
+    /// Incidents, not parts.
+    without_a_part: u64,
+    refused_captures: u64,
     pub(super) deferred: Option<SynthesisDeferral>,
 }
 impl CollectorHealth {
@@ -25,13 +33,25 @@ impl CollectorHealth {
             let synthesis = state.synthesis.get_or_insert_default();
             synthesis.deferred = None;
             match turn {
-                SynthesisTurn::Committed { queue_retired, .. } => {
+                SynthesisTurn::Committed { queue_retired, lost, refused, refused_captures, .. } => {
                     synthesis.completed = synthesis.completed.saturating_add(1);
+                    let incidents: BTreeSet<_> = refused.iter().map(|refused| &refused.incident).collect();
+                    synthesis.without_a_part = synthesis.without_a_part.saturating_add(incidents.len() as u64);
+                    let captures = refused_captures.len() as u64;
+                    synthesis.refused_captures = synthesis.refused_captures.saturating_add(captures);
+                    match lost {
+                        Some(LostMemory::Hours) => synthesis.lost_hours = synthesis.lost_hours.saturating_add(1),
+                        Some(LostMemory::IncidentAnswers) => {
+                            synthesis.lost_answers = synthesis.lost_answers.saturating_add(1);
+                        }
+                        None => {}
+                    }
                     if !queue_retired {
                         synthesis.retirement_pending = synthesis.retirement_pending.saturating_add(1);
                     }
                 }
                 SynthesisTurn::Failed { .. } => synthesis.failures = synthesis.failures.saturating_add(1),
+                SynthesisTurn::NothingNew { .. } => synthesis.without_news = synthesis.without_news.saturating_add(1),
                 SynthesisTurn::Deferred { reason } => synthesis.deferred = Some(*reason),
                 SynthesisTurn::Idle => {}
             }
@@ -74,9 +94,14 @@ impl SynthesisHealth {
             ("pending_captures", u64::from(self.pending)),
             ("failed_captures", u64::from(self.failed)),
             ("completed_analyses_total", self.completed),
+            ("captures_without_news_total", self.without_news),
             ("failed_analyses_total", self.failures),
             ("durable_failed_analyses_total", self.failure_watermark.total),
             ("pending_retirement_total", self.retirement_pending),
+            ("lost_comparison_hours_total", self.lost_hours),
+            ("lost_incident_answers_total", self.lost_answers),
+            ("incidents_without_a_part_total", self.without_a_part),
+            ("refused_captures_total", self.refused_captures),
         ] {
             writeln!(body, "culprit_collector_synthesis_{name} {value}").map_err(|_| locate_error!(metric_error()))?;
         }
@@ -119,7 +144,7 @@ impl SynthesisHealth {
 mod tests {
     use super::super::readiness::tests::reasons;
     use super::*;
-    use crate::synthesis_health::SynthesisQueuedCapture;
+    use crate::synthesis_health::{RefusedCapture, RefusedIncident, SynthesisQueuedCapture};
 
     fn initialized() -> CollectorHealth {
         let health = super::super::tests::health();
@@ -167,10 +192,50 @@ mod tests {
         assert!(body.contains("culprit_collector_synthesis_pending_captures 1"));
         assert!(body.contains("culprit_collector_synthesis_oldest_pending_queue_clock_ahead 1"));
         assert!(!body.contains(&primary.capture.observation_id));
-        assert!(!body.contains(&primary.manifest_sha256));
+        assert!(!body.contains(primary.manifest_sha256.as_str()));
         assert!(health.synthesis_backlog(&SynthesisBacklog { pending: 1, ..empty() }).is_err());
         let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
         assert!(body.contains("culprit_collector_synthesis_pending_captures 1"));
+    }
+
+    #[test]
+    fn an_analysis_whose_hour_or_answer_could_not_be_saved_is_counted() {
+        let health = initialized();
+        health.synthesis_registered().unwrap();
+        let committed = |lost| SynthesisTurn::Committed {
+            primary: fixture_reference(),
+            output: fixture_reference(),
+            queue_retired: true,
+            lost,
+            refused: ["a rule", "another rule"]
+                .map(|rule| RefusedIncident { incident: "an incident".into(), rule: rule.into() })
+                .into(),
+            refused_captures: vec![RefusedCapture { capture: fixture_reference(), rule: "a rule".into() }],
+        };
+        for lost in [None, Some(LostMemory::Hours), Some(LostMemory::IncidentAnswers), Some(LostMemory::Hours)] {
+            health.synthesis(&committed(lost)).unwrap();
+        }
+        let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(body.contains("culprit_collector_synthesis_completed_analyses_total 4"));
+        assert!(body.contains("culprit_collector_synthesis_lost_comparison_hours_total 2"));
+        assert!(body.contains("culprit_collector_synthesis_lost_incident_answers_total 1"));
+        assert!(body.contains("culprit_collector_synthesis_incidents_without_a_part_total 4"));
+        assert!(body.contains("culprit_collector_synthesis_refused_captures_total 4"));
+        assert!(body.contains("culprit_collector_synthesis_failed_analyses_total 0"));
+    }
+
+    #[test]
+    fn a_capture_that_says_nothing_new_is_counted_and_is_no_analysis() {
+        let health = initialized();
+        health.synthesis_registered().unwrap();
+        health.synthesis_backlog(&empty()).unwrap();
+        for _ in 0..2 {
+            health.synthesis(&SynthesisTurn::NothingNew { primary: fixture_reference() }).unwrap();
+        }
+        assert_eq!(reasons(&health), (true, vec![]));
+        let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(body.contains("culprit_collector_synthesis_captures_without_news_total 2"));
+        assert!(body.contains("culprit_collector_synthesis_completed_analyses_total 0"));
     }
 
     #[test]
@@ -222,7 +287,9 @@ mod failure_tests {
         health.synthesis_backlog(&empty()).unwrap();
         assert!(health.ready().unwrap());
         let failure = failure();
-        health.synthesis(&SynthesisTurn::Failed { primary: failure.primary, code: failure.code }).unwrap();
+        health
+            .synthesis(&SynthesisTurn::Failed { primary: failure.primary, code: failure.code, rule: "a rule".into() })
+            .unwrap();
         health.synthesis_backlog(&empty()).unwrap();
         health.synthesis(&SynthesisTurn::Idle).unwrap();
         assert_eq!(reasons(&health), (true, vec!["analysis-failed".into()]));
@@ -241,7 +308,7 @@ mod failure_tests {
         assert!(body.contains("culprit_collector_synthesis_durable_failed_analyses_total 1"));
         assert!(body.contains("culprit_collector_synthesis_last_failure_settlement_age_seconds"));
         assert!(!body.contains(&failure.primary.capture.observation_id));
-        assert!(!body.contains(&failure.primary.manifest_sha256));
+        assert!(!body.contains(failure.primary.manifest_sha256.as_str()));
         assert!(health.synthesis_backlog(&empty()).is_err());
         let mut changed = state;
         changed.failure_watermark.latest.as_mut().unwrap().code = culprit_model::ErrorCode::QueryFailed;

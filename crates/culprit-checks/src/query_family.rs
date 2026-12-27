@@ -14,6 +14,11 @@ use culprit_model::finding::{
 use culprit_model::workload::{QueryFamily, Workload};
 use culprit_model::{FindingFacts, Fix, MetricKey, QueryFamilyGrouping, Result, Severity, Unit, format, t};
 
+pub mod call_pattern;
+pub mod followed;
+pub mod judged;
+pub mod recorded;
+
 pub struct QueryFamilyDiagnosis {
     policy: FamilyPolicy,
 }
@@ -198,6 +203,7 @@ fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>, policy: FamilyPolicy
     let ran = match differ {
         Differ::Declarations(examples) => t!(
             "check.query_family.summary.declarations",
+            engine = wording.profile().label(),
             variants = &variants,
             executions = &executions,
             timed = timed,
@@ -211,6 +217,7 @@ fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>, policy: FamilyPolicy
         ),
         Differ::Literals => t!(
             "check.query_family.summary.literals",
+            engine = wording.profile().label(),
             variants = &variants,
             executions = &executions,
             timed = timed,

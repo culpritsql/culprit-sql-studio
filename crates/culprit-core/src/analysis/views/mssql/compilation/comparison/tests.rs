@@ -57,7 +57,7 @@ fn source(state: SourceState) -> SourceOutcome {
     }
 }
 fn baseline(row: &crate::Observation) -> CompilationBaseline {
-    crate::telemetry::compilation_baseline_from_observations(
+    culprit_mssql::query_store::compilation::baseline::CompilationBaseline::from_rows(
         &row.source,
         Some(before()),
         Some(SourceState::Collected),
@@ -318,7 +318,7 @@ fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_s
     let row = observation(2);
     let rows = vec![&row; MAX_QUERY_COMPILATION_OBSERVATIONS + 1];
     assert!(
-        crate::telemetry::compilation_baseline_from_observations(
+        culprit_mssql::query_store::compilation::baseline::CompilationBaseline::from_rows(
             &row.source,
             Some(before()),
             Some(SourceState::Partial),
@@ -339,7 +339,7 @@ fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_s
         })
         .collect();
     let refs: Vec<_> = rows.iter().collect();
-    let error = crate::telemetry::compilation_baseline_from_observations(
+    let error = culprit_mssql::query_store::compilation::baseline::CompilationBaseline::from_rows(
         &row.source,
         Some(before()),
         Some(SourceState::Partial),
@@ -365,7 +365,7 @@ fn a_shared_comparison_keeps_its_counts_and_its_servers_and_hides_the_statement(
     snapshot.server.database.clone_from(&database.database);
     snapshot.identity = Some(database);
     let row = current(3);
-    crate::facts::mssql::set_query_compilation(
+    culprit_mssql::facts::scan::set_query_compilation(
         &mut snapshot,
         Some(CompilationSnapshot {
             source: row.source.to_string(),
@@ -394,7 +394,7 @@ fn a_shared_comparison_keeps_its_counts_and_its_servers_and_hides_the_statement(
     {
         assert!(json.contains(name), "{name}");
     }
-    let current = crate::facts::mssql::query_compilation(&shared).unwrap();
+    let current = culprit_mssql::facts::scan::query_compilation(&shared).unwrap();
     let previous = shared.mssql().unwrap().compilations_before.as_ref().unwrap();
     assert!(current.is_valid() && previous.is_valid());
     let rows: Vec<_> = current.observations.iter().collect();

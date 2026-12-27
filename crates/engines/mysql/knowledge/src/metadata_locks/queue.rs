@@ -1,7 +1,8 @@
 //! A same-table request, pending exclusive and granted holder are candidate context.
 //! Neither Performance Schema flavor records the pending-blocker edge.
 use super::{
-    MysqlMetadataLockAvailability, MysqlMetadataLockPoint, MysqlMetadataLockResource, MysqlMetadataLockTicket, unsigned,
+    MysqlMetadataLockAvailability, MysqlMetadataLockPoint, MysqlMetadataLockResource, MysqlMetadataLockTicket,
+    conflicts::MODES, unsigned,
 };
 use crate::invalid;
 use culprit_model::{
@@ -22,8 +23,8 @@ use ts_rs::TS;
 const EXCLUSIVE: &str = "EXCLUSIVE";
 const DURATIONS: [&str; 3] = ["STATEMENT", "TRANSACTION", "EXPLICIT"];
 
-pub(crate) fn valid_projection<Resource>(
-    evidence: &MetadataQueueEvidence<Resource, MetadataQueueCandidate>,
+pub(crate) fn valid_projection(
+    evidence: &MetadataQueueEvidence<MetadataQueueCandidate>,
     source_scope: &str,
     subject: &ActivityKey,
     cohort: &BTreeSet<&ActivityKey>,
@@ -106,33 +107,21 @@ impl MetadataQueueCandidate {
 }
 
 fn known_mode(value: &str) -> bool {
-    matches!(
-        value,
-        "SHARED"
-            | "SHARED_HIGH_PRIO"
-            | "SHARED_READ"
-            | "SHARED_WRITE"
-            | "SHARED_WRITE_LOW_PRIO"
-            | "SHARED_UPGRADABLE"
-            | "SHARED_READ_ONLY"
-            | "SHARED_NO_WRITE"
-            | "SHARED_NO_READ_WRITE"
-            | EXCLUSIVE
-    )
+    MODES.contains(&value)
 }
 fn known_duration(value: &str) -> bool {
     DURATIONS.contains(&value)
 }
 
 /// Ticket selection needs the authenticated frame's membership and scope, never other activity rows.
-pub fn explain<Resource, Row: ActivityFrameEntry>(
+pub(super) fn explain<Row: ActivityFrameEntry>(
     point: Option<&MysqlMetadataLockPoint>,
     request_end: BlockingRequestState,
     read_complete: bool,
     qualified_original: bool,
     index: &ActivityIndex<'_, Row>,
     source_scope: &str,
-) -> Result<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
+) -> Result<MetadataQueueEvidence<MetadataQueueCandidate>> {
     let mut issues = BTreeSet::new();
     if !read_complete {
         issues.insert(MetadataQueueIssue::IncompleteRead);

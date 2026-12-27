@@ -13,7 +13,10 @@ use culprit_model::{
     plan::{INDEX_KEEPS_AT_MOST, NodeKind, PortablePlan},
 };
 
-use super::{admitted_catalog, catalog_counted_on, prepared_scans, writing::WRITES_INDEXES};
+use super::{
+    admitted_catalog, catalog_counted_on, prepared_scans,
+    writing::{LOCKED_BY_A_DROP, WARNING, WRITES_INDEXES},
+};
 use crate::indexes::{
     CatalogCheck, CatalogRule, catalog::CatalogReview, foreign_keys::ForeignKeyCheck, notes::index_notes,
     scan_heavy::ScanHeavyCheck,
@@ -114,6 +117,38 @@ fn index_checks_report() {
     assert_reports("unused-index:app.invoices", Severity::Low, catalog(unread(100.0 * MB), CatalogRule::Unused, 10.0));
 }
 
+/// Some tables can't lose an index while others work with them. Whoever runs the statement has to read that first.
+#[test]
+fn every_rule_says_first_that_others_wait_for_its_drop() {
+    let warning = culprit_model::i18n::Message::catalog(WARNING, &[]).render();
+    let fix = |rule, kind: Option<&str>| {
+        let fixture = ScanFixture::of(&WRITES_INDEXES).table("events", |table| {
+            (table.inserts, table.kind) = (Some(500_000.0), kind.map(Into::into));
+        });
+        let read = |reads| move |index: &mut culprit_model::catalog::IndexStat| index.reads = Some(reads);
+        let fixture = fixture
+            .index("events", "ix_same", &["same"], read(100_000.0))
+            .index("events", "ix_same_2", &["same"], read(100_000.0))
+            .index("events", "ix_day_note", &["day", "note"], read(10.0))
+            .index("events", "ix_day_state_note", &["day", "state", "note"], read(100_000.0))
+            .index("events", "ix_unread", &["unread"], |index| {
+                // Below 64 KB nobody would miss it, and the rule keeps quiet.
+                (index.reads, index.size_bytes) = (Some(0.0), Some(MB));
+            })
+            .index("events", "ix_a", &["a"], read(100_000.0))
+            .index("events", "ix_b", &["b"], read(100_000.0));
+        let mut found = catalog(fixture, rule, 10.0);
+        assert!(!found.is_empty(), "{rule:?} finds nothing");
+        found.remove(0).fix.unwrap()
+    };
+    use CatalogRule::{Duplicate, OverIndexed, Overlapping, Unused};
+    for rule in [Duplicate, Overlapping, OverIndexed, Unused] {
+        let (waited_for, other) = (fix(rule, Some(LOCKED_BY_A_DROP)), fix(rule, None));
+        assert!(waited_for.sql.is_some() && other.sql.is_some(), "{}", other.summary);
+        assert_eq!(waited_for.summary, format!("{warning} {}", other.summary));
+    }
+}
+
 /// Another server may read the index that is barely read here.
 #[test]
 fn an_overlap_counted_on_one_server_has_nothing_to_run() {
@@ -168,6 +203,26 @@ fn a_server_that_reads_little_lists_its_twenty_largest_unread_indexes() {
     }
 }
 
+/// A tool that writes the schema gives every table the same index twice, on any server.
+#[test]
+fn a_schema_with_every_index_twice_lists_the_twenty_largest_and_not_hundreds() {
+    let fixture = (0..22).fold(ScanFixture::healthy(), |scan, at| {
+        let table = format!("t{at:02}");
+        ["ix_a", "ix_b"].into_iter().fold(scan.table(&table, |_| {}), |scan, name| {
+            scan.index(&table, name, &["a"], |index| index.size_bytes = Some(f64::from(at + 1) * MB))
+        })
+    });
+    let fixture = fixture.admit();
+    for scope in [IndexUsageScope::ConnectedMember, IndexUsageScope::AllReadMembers] {
+        let check = CatalogCheck::bind(catalog_counted_on(&fixture, scope, 10.0), CatalogRule::Duplicate);
+        let found = check.run(&fixture.scan()).unwrap();
+        let mut left: Vec<_> = found.unlisted.into_iter().map(culprit_model::FindingId::into_string).collect();
+        left.sort();
+        assert_eq!(found.listed.len(), 20);
+        assert_eq!(left, ["duplicate-index:app.t00.ix_b", "duplicate-index:app.t01.ix_b"]);
+    }
+}
+
 #[test]
 fn an_index_is_unused_only_after_a_week_of_counting() {
     let unread = |size, days| severity(catalog(unread(size), CatalogRule::Unused, days));
@@ -192,7 +247,7 @@ fn a_note_is_as_severe_as_the_finding_it_opens() {
             fields.taken_at.as_str(),
             scan.engine().spec(),
         );
-        let mut notes = index_notes(&review, "in 10 days", None, &findings);
+        let mut notes = index_notes(&review, "in 10 days", &findings);
         assert_eq!(notes.len(), 1, "{notes:?}");
         let note = notes.remove(0);
         (note.tone, note.finding.map(culprit_model::FindingId::into_string))
@@ -266,7 +321,8 @@ fn an_unread_index_is_judged_by_how_long_it_was_watched() {
         found.first().map(|finding| finding.confidence)
     };
     assert_eq!(confidence(29.9, None), Some(Confidence::Medium));
-    assert_eq!(confidence(30.0, None), Some(Confidence::High));
+    assert_eq!(confidence(30.0, None), Some(Confidence::Medium), "nobody knows how old it is");
+    assert_eq!(confidence(30.0, Some(30.0)), Some(Confidence::High));
     assert_eq!(confidence(60.0, Some(6.9)), None);
     assert_eq!(confidence(60.0, Some(7.0)), Some(Confidence::Medium));
     assert_eq!(confidence(60.0, Some(30.0)), Some(Confidence::High));
@@ -302,11 +358,11 @@ fn index_checks_change_their_mind_at_the_stated_values() {
     let unread = foreign_key_with(1_000_000.0, 100.0, None, false);
     assert_eq!(severity(unread), None, "an index may be there, but nobody read them");
 
-    assert_eq!(severity(full_scans(49.0, 5e6)), None);
-    assert_eq!(severity(full_scans(50.0, 4.9e6)), None);
-    assert_eq!(severity(full_scans(50.0, 5e6)), Some(Low));
-    assert_eq!(severity(full_scans(101.0, 5e6)), None, "a table under 50,000 rows");
-    assert_eq!(severity(full_scans(100.0, 5e6)), Some(Low));
+    assert_eq!(severity(full_scans(49.0, 1e8)), None);
+    assert_eq!(severity(full_scans(50.0, 9.9e7)), None);
+    assert_eq!(severity(full_scans(50.0, 1e8)), Some(Low));
+    assert_eq!(severity(full_scans(2_001.0, 1e8)), None, "a table under 50,000 rows");
+    assert_eq!(severity(full_scans(2_000.0, 1e8)), Some(Low));
     // Rows alone never make it worse: nothing here says how much of the database's time they take.
     assert_eq!(severity(full_scans(100_000.0, 1e12)), Some(Low));
 }

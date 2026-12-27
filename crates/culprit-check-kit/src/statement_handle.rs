@@ -261,6 +261,17 @@ pub fn same_statement<P, C, V, W, Q, D, X, Y>(query: &QueryStat<P, C, V, W>, ori
         && query.plan.is_some() == original.plan.is_some()
 }
 
+/// The admitted plan of each statement. A plan may only stand beside the statement that it was recorded for.
+pub fn admitted_plans<'a, F: NativePlanFacts, C, V, W>(
+    base: &culprit_model::SnapshotBase,
+    originals: &'a [QueryStat<PlanWire<F>, C, V, W>],
+    admission: CheckPlans<'_>,
+) -> culprit_model::Result<Vec<Option<&'a culprit_model::plan::PortablePlan>>> {
+    verify_plan_rows(base, originals)?;
+    let admitted = |query| Some(check_query_plan_view(query, Some(admission))?.wire().portable());
+    Ok(originals.iter().map(admitted).collect())
+}
+
 /// Verify the complete positional join before any plan can contribute to
 /// a finding. Roster admission still determines which plans supply evidence.
 pub fn verify_plan_rows<F: NativePlanFacts, C, V, W>(
@@ -328,6 +339,39 @@ pub fn application_plan_rows<'a, F: NativePlanFacts, C, V, W>(
         let plan = ApplicationPlan::for_query(original, owner, Some(plans))?;
         Some((position, query, plan))
     }))
+}
+
+/// A statement of the application with its admitted plan, and what only the scan's own engine read from that plan.
+pub struct AppStatement<'a, Own> {
+    /// Its place among all statements of the scan.
+    pub position: usize,
+    pub query: &'a QueryStat,
+    pub grammar: &'static GrammarProfile,
+    pub plan: Option<&'a culprit_model::plan::PortablePlan>,
+    pub own: Option<&'a Own>,
+}
+
+impl<Own> AppStatement<'_, Own> {
+    pub fn touches(&self, target: &TableTarget) -> bool {
+        target.access(&self.query.text, self.plan, self.grammar).is_some()
+    }
+}
+
+/// [`application_plan_rows`] for a check of one engine. `own` finds this engine's part of a plan's native facts.
+pub fn app_statements<'a, F: NativePlanFacts, C, V, W, Own>(
+    base: &'a culprit_model::SnapshotBase,
+    originals: &'a [QueryStat<PlanWire<F>, C, V, W>],
+    plans: CheckPlans<'_>,
+    own: impl Fn(&'a F) -> Option<&'a Own>,
+) -> culprit_model::Result<Vec<AppStatement<'a, Own>>> {
+    let rows = application_plan_rows(base, originals, plans)?.map(|(position, query, plan)| AppStatement {
+        position,
+        query,
+        grammar: plan.grammar,
+        plan: plan.portable(),
+        own: plan.view.and_then(|view| own(view.wire().native()?)),
+    });
+    Ok(rows.collect())
 }
 
 /// A captured modification must identify the same destination throughout the plan. If it has
@@ -612,6 +656,25 @@ mod tests {
 
     fn statement_handle(text: &str) -> String {
         super::statement_handle(text, &sqlite_grammar())
+    }
+
+    #[test]
+    fn application_statements_only_touch_tables_the_query_can_identify() {
+        let fixture = crate::test_support::ScanFixture::healthy()
+            .query("41", "SELECT * FROM orders WHERE state = 'jobs'", |_| {})
+            .admit();
+        let statement = AppStatement::<()> {
+            position: 0,
+            query: &fixture.base().queries()[0],
+            grammar: fixture.engine().spec().grammar(),
+            plan: None,
+            own: None,
+        };
+        let target = |name| {
+            TableTarget::from_catalog("demo.db", "main", name, [("main", "orders"), ("main", "jobs")].into_iter())
+        };
+        assert!(statement.touches(&target("orders")));
+        assert!(!statement.touches(&target("jobs")));
     }
 
     #[test]

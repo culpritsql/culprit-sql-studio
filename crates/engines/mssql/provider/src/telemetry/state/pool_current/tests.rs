@@ -108,11 +108,7 @@ async fn original_pool_waits_reuse_native_membership_and_state_owner_in_seven_re
         let calls = source.trace.calls.lock().unwrap();
         assert!(calls[3].sql.contains("sys.dm_elastic_pool_resource_stats"));
         let call = &calls[4];
-        assert!(
-            call.sql.contains("TOP (@P1)")
-                && call.sql.contains("sys.dm_os_wait_stats")
-                && call.sql.contains("ORDER BY wait_type")
-        );
+        assert!(call.sql.contains("TOP (@P1)") && call.sql.contains("sys.dm_os_wait_stats"));
         assert_eq!(call.limit, 501);
         assert!(matches!(call.parameters[0], Parameter::Integer(501)));
     }

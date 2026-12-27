@@ -6,6 +6,7 @@ fn fixture_engine(roster: &culprit_model::Roster, id: &culprit_model::EngineId) 
 
 mod each_engine;
 mod inspect_tests;
+mod long_statement_tests;
 #[cfg(feature = "native-profile")]
 mod maintenance_tests;
 mod predicate_tests;

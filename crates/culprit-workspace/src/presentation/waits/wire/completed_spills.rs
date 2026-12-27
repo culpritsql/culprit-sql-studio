@@ -77,7 +77,7 @@ pub(crate) fn entry_details(entry: &CompletedSpillEntry) -> Value {
 }
 
 fn reference(reference: &CompletedSpillReference, policy: SqlDisclosure) -> Result<Value> {
-    if !reference.is_valid_with(culprit_protocol::DiagnosticEvidenceRef::is_valid) {
+    if !reference.is_valid_with(culprit_protocol::DiagnosticEvidenceRef::can_be_opened) {
         return Err(DeliveryProblem::Integrity.error());
     }
     Ok(match reference {

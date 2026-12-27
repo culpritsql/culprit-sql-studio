@@ -3,6 +3,7 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_model::plan::digest;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_mssql::suspect_pages;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -17,12 +18,7 @@ async fn suspect_pages_page_one_replays_only_the_committed_range_and_ordinal() {
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let capture = replay(&fixture, &fixture.reader).await.unwrap();
         assert_readback(case, &capture, &source, &records, &fixture.range, &fixture.catalog);
-        let selected = culprit_core::retained_synthesis::collected_resources::labelled_section_in(
-            &capture,
-            &culprit_portable_roster::builtin_roster(),
-            culprit_mssql_portable::capture::LabelledSection::SuspectPages,
-        )
-        .unwrap();
+        let selected = crate::capture_fixtures::own_reports::suspect_pages::explain(&capture).unwrap();
         assert_eq!(selected.context.source, source);
         let expected_clock = (!records.is_empty()).then_some(assertions::ACQUIRED_AT);
         assert_eq!(selected.report.value("observed_at").map(|cell| cell.shown()).as_deref(), expected_clock);
@@ -48,7 +44,7 @@ async fn suspect_pages_page_one_replays_only_the_committed_range_and_ordinal() {
             assert_eq!(request.row_limit, 2);
             let schema = fixture.catalog.get(STREAM).unwrap();
             let row = &fixture.rows[0];
-            assert_eq!(row[column(schema, "FactKind")], json!("declared-sample"));
+            assert_eq!(row[column(schema, "FactKind")], json!("mssql:suspect-pages"));
             assert_eq!(row[column(schema, "NativeSource")], json!("suspect_pages"));
             let projected = schema.logical_values(row).unwrap();
             assert_eq!(projected["FormatVersion"], json!(culprit_protocol::EXPORT_FORMAT_VERSION));
@@ -73,12 +69,12 @@ async fn suspect_pages_with_an_unrecognized_preparation_header_refuses_before_cl
 }
 
 #[tokio::test]
-async fn suspect_pages_rejects_forged_details_under_original_custody() {
+async fn suspect_pages_leaves_out_forged_details_under_original_custody() {
     let fixture = active_fixture().await;
     for (field, forged) in [
-        ("/sample/row/retained_rows", json!("9007199254740994")),
-        ("/sample/row/native_database_id", json!(8)),
-        ("/sample/observed_at", json!("2020-01-01T12:00:00.500000002Z")),
+        ("/row/retained_rows", json!("9007199254740994")),
+        ("/row/native_database_id", json!(8)),
+        ("/observed_at", json!("2020-01-01T12:00:00.500000002Z")),
     ] {
         let original = fixture.rows[0].clone();
         let details_column = column(fixture.catalog.get(STREAM).unwrap(), "Details");
@@ -89,15 +85,13 @@ async fn suspect_pages_rejects_forged_details_under_original_custody() {
         let mut changed = original.clone();
         changed[details_column] = json!(serde_json::to_string(&details).unwrap());
 
-        for rows in [vec![changed.clone()], vec![original.clone(), changed.clone()], vec![changed, original]] {
-            fixture.replies(vec![rows]);
-            assert_integrity(replay(&fixture, &fixture.reader).await);
-        }
+        assert_one_good_copy_is_enough(&fixture, FAMILY, &changed).await;
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &[changed]).await;
     }
 }
 
 #[tokio::test]
-async fn suspect_pages_rejects_foreign_scope_tag_and_out_of_range_ordinal() {
+async fn suspect_pages_leaves_out_a_foreign_scope_tag_or_an_out_of_range_ordinal() {
     let fixture = active_fixture().await;
     let schema = fixture.catalog.get(STREAM).unwrap();
     for (name, value) in [
@@ -112,13 +106,15 @@ async fn suspect_pages_rejects_foreign_scope_tag_and_out_of_range_ordinal() {
         let column = column(schema, name);
         assert_ne!(row[column], value);
         row[column] = value;
-        fixture.replies(vec![vec![row]]);
-        assert_integrity(replay(&fixture, &fixture.reader).await);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &[row]).await;
     }
 
-    // A row outside the requested page still fails the range membership audit.
-    fixture.query.replies.lock().unwrap().extend([vec![fixture.publication.clone()], vec![vec![json!(1)]]]);
-    assert_integrity(replay(&fixture, &fixture.reader).await);
+    // A row outside the requested page is damage of the capture. The audit finds it, and the known rows are there.
+    let audit = vec![vec![json!(1)]];
+    fixture.query.replies.lock().unwrap().extend([vec![fixture.publication.clone()], audit, fixture.rows.clone()]);
+    let uncertain = replay(&fixture, &fixture.reader).await.unwrap();
+    assert_eq!(uncertain.gaps(), [damaged_capture()]);
+    assert_eq!(uncertain.records().len(), 1);
 }
 
 #[tokio::test]
@@ -130,10 +126,10 @@ async fn suspect_pages_missing_custody_does_not_create_a_zero_point() {
     let unpublished = replay(&fixture, &fixture.reader).await.unwrap();
     assert_gap(&unpublished, EvidenceGapReason::NotPublished, None, None, None, 1);
 
-    let mut publication = fixture.publication.clone();
-    publication[column(fixture.catalog.publication(), "ReceiptsSha256")] = json!(digest(b"uncommitted-receipts"));
-    fixture.query.replies.lock().unwrap().push_back(vec![publication]);
-    assert_integrity(replay(&fixture, &fixture.reader).await);
+    let mut uncommitted = active_fixture().await;
+    let receipts = column(uncommitted.catalog.publication(), "ReceiptsSha256");
+    uncommitted.publication[receipts] = json!(digest(b"uncommitted-receipts"));
+    assert_changes_cost_only_themselves(&uncommitted, FAMILY, &uncommitted.rows).await;
 
     let reader = culprit_store_clickhouse::evidence::new(
         fixture.query.clone(),
@@ -173,13 +169,6 @@ fn column(schema: &Schema, name: &str) -> usize {
     schema.columns().iter().position(|column| column.name == name).unwrap()
 }
 
-fn assert_integrity(result: Result<EvidenceCapture>) {
-    assert_eq!(
-        result.unwrap_err().detail,
-        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
-    );
-}
-
 fn assert_gap(
     capture: &EvidenceCapture,
     reason: EvidenceGapReason,
@@ -198,7 +187,7 @@ fn assert_gap(
     assert_eq!(capture.metrics().queries, queries);
     assert_eq!(capture.captured_rows(STREAM), Some(1));
     assert!(capture.records().is_empty());
-    let read = retained_suspect_pages(capture.source(), &[], capture.is_read_complete()).unwrap();
+    let read = suspect_pages::read_rows(capture.source(), &[], capture.is_read_complete()).unwrap();
     assert!(!read.read_complete);
     assert!(read.rows.is_empty());
 }

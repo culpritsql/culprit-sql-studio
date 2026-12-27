@@ -1,6 +1,11 @@
 //! Portable outbox limits, lifecycle, replay and recovery status.
-use culprit_model::CaptureIdentity;
+use culprit_model::{
+    CaptureIdentity,
+    error::{DatabaseFailure, SourceRefusal},
+    error_detail::CollectionStop,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 const MIN_OUTBOX_BYTES: u64 = 1024 * 1024;
@@ -60,16 +65,18 @@ pub struct OutboxRecovery {
     pub committed: u32,
     pub interrupted: u32,
     pub quarantined: u32,
-    pub quarantine_details: Vec<RecoveredQuarantine>,
+    pub quarantine_details: Vec<QuarantinedCapture>,
     pub quarantine_rules: crate::QuarantineCounts,
     pub omitted_quarantine_details: u32,
     pub source_debts: u32,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
-pub struct RecoveredQuarantine {
+pub struct QuarantinedCapture {
     pub observation_id: String,
+    /// As the queue knows it, so that its status can be searched for it.
+    pub connection: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rule: Option<culprit_model::error::NamedRule>,
@@ -125,16 +132,118 @@ pub struct OutboxStatus<Req> {
     pub connection_controls_pending: u32,
     #[ts(type = "number")]
     pub charged_bytes: u64,
+    /// For each connection, how many kinds of saved capture its analyses miss because the outbox needed the room.
+    pub dropped_context: BTreeMap<String, u32>,
+    /// The stages of the collector whose work on these captures failed.
+    pub failed_work: Vec<FailedStage>,
+    /// The databases that the collector hadn't read for a while when it looked last, or only in part. The worst come first,
+    /// and among those the longest.
+    pub unread: Vec<UnreadDatabase>,
+    /// The pools that rested when the collector looked last, because two of their databases gave no answer.
+    pub resting_pools: Vec<RestingPool>,
     pub entries: Vec<OutboxEntry<Req>>,
     pub next_cursor: Option<String>,
 }
 
 impl<Req> OutboxStatus<Req> {
     pub fn held(&self) -> HeldCaptures {
-        let crate::QuarantineCounts { by_rule, unknown, overflow } = &self.quarantine_rules;
-        let quarantined = by_rule.values().sum::<u32>() + unknown + overflow;
-        HeldCaptures { unconfirmed: self.unconfirmed_sources, quarantined }
+        HeldCaptures { unconfirmed: self.unconfirmed_sources, quarantined: self.quarantine_rules.total() }
     }
+}
+
+/// What failed in one stage of the collector's own work.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[ts(export)]
+pub struct FailedStage {
+    /// The word that `/ready` and `/metrics` have for it.
+    pub stage: String,
+    /// The place in the code at which every piece fails now. Nothing is given up then.
+    pub broken: Option<String>,
+    /// It's broken because its work takes longer than it may. So no code is wrong, but this machine is too slow for it.
+    pub out_of_time: bool,
+    /// How many are to be tried again.
+    pub resting: u32,
+    pub given_up_today: u32,
+    /// Since this machine keeps the list.
+    #[ts(type = "number")]
+    pub given_up: u64,
+    /// One that is to be tried again, or the newest that was given up.
+    pub example: Option<FailedPiece>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct FailedPiece {
+    pub piece: String,
+    /// The place in the code at which it failed last.
+    pub rule: String,
+}
+
+/// What the collector should have read of a database and hasn't for a while. Each database is there once, with the worst.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct UnreadDatabase {
+    /// A database and the pool that it is in can use one connection, each with a target of its own.
+    pub target: String,
+    pub connection: String,
+    pub missing: MissingRead,
+    /// Whether nobody would notice a new incident there because of it. If only sources are missing, that holds for the
+    /// incidents that only show there.
+    pub incidents_unseen: bool,
+    /// When that was last read, or when the collector began to, on the clock of its machine.
+    #[ts(type = "number")]
+    pub since_ms: i64,
+    /// None if nobody knows a reason.
+    pub cause: Option<UnreadCause>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum MissingRead {
+    /// Nothing at all has been read.
+    Everything,
+    /// The read that looks for incidents. Another one was answered.
+    Incidents,
+    /// The server has more for these sources than one statement may go over, or it answers too slowly. Everything else is
+    /// there.
+    Sources(Vec<String>),
+}
+
+/// Nothing is read from this pool. When its rest is over, one database is asked first, and the others follow only when it
+/// answers.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct RestingPool {
+    pub pool: String,
+    /// On the clock of the collector's machine.
+    pub since: String,
+    /// The connections of the two databases that gave no answer, the first one first.
+    pub databases: [String; 2],
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum UnreadCause {
+    /// Its saved settings are wrong, so no server is asked.
+    Unusable,
+    /// Its server refuses the read.
+    Refused(SourceRefusal),
+    /// The outbox has no room for what a read would bring.
+    OutboxFull,
+    /// The server accepted no connection when the last read was tried.
+    NoConnection {
+        /// On the clock of the collector's machine.
+        #[ts(type = "number")]
+        tried_ms: i64,
+    },
+    /// Why no read may start, or why the last one ended early.
+    Stopped {
+        stop: CollectionStop,
+        /// What went wrong in the database, if somebody could tell.
+        failure: Option<DatabaseFailure>,
+    },
 }
 
 /// A quarantined capture that an operator gave up.
@@ -175,6 +284,7 @@ impl<Req> crate::OutboxHealthStatus for OutboxStatus<Req> {
             unconfirmed_sources: self.unconfirmed_sources,
             unfinished: self.unfinished,
             quarantine_rules: self.quarantine_rules.clone(),
+            dropped_context: self.dropped_context.clone(),
         }
     }
 }

@@ -9,14 +9,14 @@ use culprit_model::{engine_access::EngineAccess, locate_error};
 use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
 
 pub(super) fn explain(
-    result: &AnswerCapture<'_>,
+    result: AnswerCapture<'_>,
     answer: &QueryCompilationAnswer,
     roster: &Roster,
 ) -> Result<Explanation> {
     let result_original = result.projection();
     let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(
         result_original,
-        crate::source_id::QUERY_COMPILATION,
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
     )?;
     let context = result_original.source().snapshot_read_context()?;
     let engine = EngineAccess::admitted(roster.require(&context.target.engine())?);

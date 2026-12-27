@@ -3,4 +3,4 @@ import type { TerminationReason } from "./TerminationReason";
 import type { UtcInstant } from "./UtcInstant";
 import type { YsqlStorageRequest } from "./YsqlStorageRequest";
 
-export type YugabyteDiagnosticIncident = { "kind": "ysql-storage-wait", request: YsqlStorageRequest, } | { "kind": "tserver-memory-limit", node: string, } | { "kind": "ysql-termination", node: string, reason: TerminationReason, ended_at: UtcInstant, };
+export type YugabyteDiagnosticIncident = { "kind": "ysql-storage-wait", request: YsqlStorageRequest, } | { "kind": "tserver-memory-limit", node: string, } | { "kind": "temp-file-limit", node: string, } | { "kind": "ysql-termination", node: string, reason: TerminationReason, ended_at: UtcInstant, };

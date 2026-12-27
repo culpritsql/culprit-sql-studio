@@ -1,0 +1,42 @@
+//! Keep the admitted readable-secondary question and original activity receipt at the host.
+
+use super::capture_binding::CaptureBinding;
+use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
+use culprit_mssql::activity::reads::held::telemetry::recovery::RecoveryRequest;
+use culprit_mssql::replication::recovery::{RecoveryCapture, RecoveryRead, recovery_origin};
+
+fn invalid() -> culprit_model::error::Error {
+    CollectionStop::InvalidPage.error()
+}
+
+fn bind_recovery_point(read: RecoveryRead, focus: &SourceReadFocus) -> Result<MssqlReadableSecondaryRecoveryPoint> {
+    read.bind_original(focus.readable_secondary_request().ok_or_else(invalid)?)
+}
+
+fn bind_recovery_read(captured: RecoveryCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
+    let RecoveryCapture { read, unread_counts } = captured;
+    let focus = request.selection.captured_read(&read.context)?;
+    let point = bind_recovery_point(read, focus)?;
+    let (description, record) = culprit_core::telemetry::recovery_source_read(point, focus, unread_counts)?;
+    if let Err(mismatch) = description.matches_request(request) {
+        return Err(invalid().with_diagnostic_from(&mismatch));
+    }
+    Ok(FrozenObservation { description, records: vec![record] })
+}
+
+impl CaptureBinding for RecoveryRequest {
+    type Frame = RecoveryCapture;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        let (focus, scope) = request.selection.local_read(SourceReadQuestion::ReadableSecondaryRecovery)?;
+        let origin = recovery_origin(focus.readable_secondary_request().ok_or_else(invalid)?, scope)?;
+        Ok(Self { selection: (origin, scope.clone()), profile: None })
+    }
+
+    fn bind(captured: RecoveryCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_recovery_read(captured, request)
+    }
+}

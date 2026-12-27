@@ -46,7 +46,7 @@ impl Shard<Samples> {
         self.archive.find_everything_again();
         for (database, _) in DATABASES {
             let diagnoses = self.diagnoses(database, until).await;
-            let refused = diagnoses.iter().filter(|diagnosis| diagnosis.refusal.is_some()).count();
+            let refused = diagnoses.iter().filter(|diagnosis| !diagnosis.refusals.is_empty()).count();
             assert_eq!(refused, 0, "{database}: {diagnoses:#?}");
             assert!(diagnoses.last().unwrap().records > 0, "{database} has an open incident");
         }
@@ -140,7 +140,7 @@ async fn a_sign_in_to_the_archive_that_fails_for_ten_minutes_stops_no_read_and_l
                 shard.goes_on().await;
             }
             let outage = shard.log.outages.lock().unwrap().last().cloned().flatten().expect("it counts as silent");
-            assert_eq!((outage.collecting, outage.sign_in.as_deref()), (true, Some("no token")));
+            assert_eq!((&outage.awaited, outage.sign_in.as_deref()), (&None, Some("no token")));
             shard.archive.signs_in(true);
             let until = Instant::now();
             for _ in 0..3 {

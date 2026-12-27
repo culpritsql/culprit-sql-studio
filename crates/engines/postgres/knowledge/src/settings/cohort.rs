@@ -4,11 +4,14 @@ use culprit_protocol::settings::{
 };
 use std::collections::BTreeSet;
 
+use crate::facts::PostgresFact;
+use culprit_check_kit::own_settings::{KeepsSettings, OwnSettings, SavedSettings};
 use culprit_model::{
-    DatabaseIdentity, LocalizedText, MeasurementScope, SharedResourceKind,
+    DatabaseIdentity, LocalizedText, MeasurementScope, Platform, SharedResourceKind,
     catalog::Setting,
     coverage::{SourceOutcome, source_gap},
     message,
+    products::ProductDescriptor,
 };
 use culprit_postgres_portable::ID;
 use culprit_protocol::{NativeReadContext, SourcePartition};
@@ -22,6 +25,33 @@ use super::applies_to_role;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum PostgresSettingsFormat {
     PostgresSettings,
+}
+
+impl OwnSettings for PostgresSettingsFormat {
+    fn project(self, row: &SettingObservation) -> Option<Setting> {
+        project(row)
+    }
+
+    fn product_version(self, version: &str) -> Option<(&'static str, String)> {
+        Some((culprit_postgres_portable::PRIMARY_PRODUCT.id, super::normalize_version(version)?))
+    }
+
+    fn product_label(self, product: &ProductDescriptor, version: &str) -> String {
+        format!("{} {version}", product.label)
+    }
+
+    /// The settings are saved in this format on every service.
+    fn platform(self) -> Option<Platform> {
+        None
+    }
+
+    fn partition(self, read: &NativeReadContext) -> Option<&SourcePartition> {
+        read.names_its_instance().then_some(&SourcePartition::Target)
+    }
+
+    fn governs(self, row: &SettingObservation, database_writable: Option<bool>) -> Option<bool> {
+        (row.scope == MeasurementScope::Server).then(|| applies_to_role(&row.name, database_writable))
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -43,22 +73,6 @@ impl PostgresSettingsContext {
 
     pub fn project(&self, observation: &SettingObservation) -> Option<Setting> {
         self.is_valid().then(|| project(observation)).flatten()
-    }
-}
-
-/// An inapplicable setting contributes no advice. An absent value or a session
-/// override is a gap in the catalog, even on a standby.
-pub fn catalog_advice_setting(
-    row: &SettingObservation,
-    database_writable: Option<bool>,
-) -> Result<Option<Setting>, PostgresSettingsAdviceLimit> {
-    match configuration_for_role(row, database_writable) {
-        Ok(setting) => Ok(Some(setting)),
-        Err(
-            PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive
-            | PostgresSettingsAdviceLimit::UnqualifiedAcquisition,
-        ) => Ok(None),
-        Err(issue) => Err(issue),
     }
 }
 
@@ -84,10 +98,11 @@ fn configuration_for_role(
 
 /// Project the observed native value independently of catalog completeness and action authority.
 pub fn project(row: &SettingObservation) -> Option<Setting> {
-    if !row.is_valid()
-        || row.nature != SettingNature::Configuration
-        || !matches!(row.scope, MeasurementScope::Server | MeasurementScope::Session)
-    {
+    // A report also shows what our own session or login chose. That is a state, and no configuration of the server.
+    let is_ours = row.scope == MeasurementScope::Session && row.nature == SettingNature::State;
+    let is_configured = matches!(row.scope, MeasurementScope::Server | MeasurementScope::Session)
+        && row.nature == SettingNature::Configuration;
+    if !row.is_valid() || !(is_ours || is_configured) {
         return None;
     }
     crate::family::settings::project(
@@ -191,6 +206,17 @@ impl PostgresSettingsRead {
             }
     }
 
+    /// What the settings of a scan are good for. A scan without the read can't tell, and says so.
+    pub fn advice(read: Option<&Self>, database: Option<&DatabaseIdentity>) -> PostgresConfigurationAdvice {
+        read.map_or_else(
+            || PostgresConfigurationAdvice {
+                settings: vec![],
+                limitations: vec![PostgresSettingsAdviceLimit::MissingAcquisition],
+            },
+            |read| read.configuration(database),
+        )
+    }
+
     pub fn configuration(&self, database: Option<&DatabaseIdentity>) -> PostgresConfigurationAdvice {
         let mut advice = PostgresConfigurationAdvice { settings: vec![], limitations: vec![] };
         if !self.is_valid() {
@@ -253,27 +279,24 @@ impl PostgresSettingsRead {
             }
         }
     }
+}
 
-    pub fn prepare_retained(
-        version: String,
-        observations: Vec<SettingObservation>,
-        population_complete: bool,
-        acquisition: NativeReadContext,
-        database: Option<&DatabaseIdentity>,
-    ) -> Option<(RecordedConfiguration, Self)> {
-        let read = Self {
-            settings_context: PostgresSettingsContext::new(version),
-            observations,
-            population_complete,
-            acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(acquisition) },
+/// The read says whether it met a primary, so the checks need it whole.
+impl<Row, Focus, Actor, Original, Conflicts, Replay> KeepsSettings
+    for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
+{
+    fn keep(read: SavedSettings<'_>) -> Option<(RecordedConfiguration, Self)> {
+        let database = read.database;
+        let kept = PostgresSettingsRead {
+            settings_context: PostgresSettingsContext::new(read.version.to_owned()),
+            observations: read.rows.into_iter().cloned().collect(),
+            population_complete: read.complete,
+            acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(read.acquisition.clone()) },
         };
-        if !read.is_valid() {
-            return None;
-        }
-        let recorded = read.recorded_configuration(database);
-        Some((recorded, read))
+        kept.is_valid().then(|| (kept.recorded_configuration(database), Self::SettingsRead(Box::new(kept))))
     }
 }
+
 fn qualified_context(context: &NativeReadContext) -> bool {
     context.has_qualified_local_owner()
         && context.target.database().is_some()
@@ -338,5 +361,7 @@ mod problem_tests {
     }
 }
 
+#[cfg(test)]
+mod acquisition;
 #[cfg(test)]
 mod observations;

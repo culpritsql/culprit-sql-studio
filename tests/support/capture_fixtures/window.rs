@@ -12,11 +12,10 @@ use culprit_protocol::CollectionTarget;
 use culprit_protocol::PublishedResourceWindow;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
+/// Hour 24 is the first one of the next day.
 pub fn window(from: u32, until: u32) -> PublishedResourceWindow {
-    PublishedResourceWindow {
-        from: format!("2020-01-01T{from:02}:00:00Z"),
-        until: format!("2020-01-01T{until:02}:00:00Z"),
-    }
+    let day = |hour: u32| format!("2020-01-{:02}T{:02}:00:00Z", 1 + hour / 24, hour % 24);
+    PublishedResourceWindow { from: day(from), until: day(until) }
 }
 
 pub fn case(hour: u32, epoch: Option<&str>) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -54,6 +53,23 @@ pub fn move_interval(source: &mut CollectionDescription, rows: &mut [TelemetryRe
             *value = (chrono::DateTime::parse_from_rfc3339(value).unwrap() + delta).to_rfc3339();
         }
     }
+}
+
+/// The hash of its text is what makes a recorded query a statement that can be ranked.
+pub fn hash_queries(source: &CollectionDescription, rows: &mut [TelemetryRecord], hash: &str) {
+    for row in &mut *rows {
+        let qualifiers = match row {
+            TelemetryRecord::QueryDefinition(query) => &mut query.identity.qualifiers,
+            TelemetryRecord::PlanDefinition(plan) => &mut plan.identity.query.qualifiers,
+            TelemetryRecord::QueryRuntime(runtime) => {
+                &mut runtime.key.references.query.as_mut().unwrap().native.qualifiers
+            }
+            TelemetryRecord::QueryWaits(wait) => &mut wait.key.references.query.as_mut().unwrap().native.qualifiers,
+            _ => panic!("a recorded hour has only these rows"),
+        };
+        qualifiers.insert("query_hash".into(), hash.into());
+    }
+    rebind(source, rows);
 }
 
 pub fn rebind(source: &CollectionDescription, rows: &mut [TelemetryRecord]) {

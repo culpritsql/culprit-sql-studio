@@ -69,6 +69,7 @@ pub fn blocking_evidence_with_backend_context() -> (CollectionDescription, Vec<T
                 database_oid: Some("42".into()),
                 database_name: observation.database.clone(),
                 backend_type: Some("client backend".into()),
+                ..Default::default()
             }))),
         }));
         assert!(observation.is_valid());
@@ -171,6 +172,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
         coverage.stopped = Some(CollectionStop::RowLimit);
     }
     let result = ActivityBlockingFocusResult {
+        chain: Default::default(),
         focus,
         membership,
         binding: match case {
@@ -210,6 +212,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
                 scope: MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: rows.len() as u32,
+                counted: Default::default(),
                 observations: rows.len() as u32,
                 coverage,
             },
@@ -246,6 +249,7 @@ fn original_source() -> CollectionDescription {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected("pg_stat_activity".into(), 1),
         }),

@@ -7,6 +7,8 @@ use culprit_model::plan::{NodeKind, PlanKind, PlanWarning};
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::{CheckPlans, Severity};
 
+use crate::cause::recorded_work;
+
 use super::{
     RefinableFinding, RefineContext, RefinePlan, RefineSnapshot, RefineTable, admitted_query_plan,
     does_not_explain_elapsed_time, lifecycle,
@@ -19,6 +21,8 @@ pub enum Policy {
     ForeignKey,
     Regression,
     Heavy,
+    /// One finding about each recorded statement. It names what the others name too.
+    Statement,
 }
 
 impl Policy {
@@ -29,6 +33,7 @@ impl Policy {
             Self::ForeignKey => "index-covers-foreign-key",
             Self::Regression => "regression-covers-plan-change",
             Self::Heavy => "cause-covers-heavy-query",
+            Self::Statement => "one-finding-for-each-statement",
         }
     }
 
@@ -39,6 +44,7 @@ impl Policy {
             Self::ForeignKey => "an index to add covers the foreign key",
             Self::Regression => "a regression carries its plan change",
             Self::Heavy => "a heavy query another finding explains",
+            Self::Statement => "another finding about the same statement says it too",
         }
     }
 }
@@ -196,6 +202,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .into_iter()
                     .collect()
             }
+            Policy::Statement => main_finding(f_entry, findings).filter(|&by| by != at).into_iter().collect(),
             _ => Vec::new(),
         };
         if !by.is_empty() {
@@ -238,6 +245,18 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
         keep
     });
     trace
+}
+
+/// Among the findings that only say how much of the recorded work the statement did, the most severe one.
+fn main_finding<F: RefinableFinding>(finding: &F, findings: &[F]) -> Option<usize> {
+    let statement = recorded_work(finding.facts())?;
+    let role = |finding: &F| match finding.facts().refine_role {
+        Some(FindingRole::HeavyQuery) => 2,
+        Some(FindingRole::LockTime) => 1,
+        _ => 0,
+    };
+    let same = findings.iter().enumerate().filter(|(_, other)| recorded_work(other.facts()) == Some(statement));
+    same.max_by_key(|&(at, other)| (other.finding().severity, role(other), std::cmp::Reverse(at))).map(|(at, _)| at)
 }
 
 fn heavy_causes<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(

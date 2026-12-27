@@ -179,9 +179,7 @@ pub fn check_operational_header(description: &Description) -> Result<()> {
     if description.source.as_str() != source.name()
         || coverage.iter().any(|item| {
             !super::READS.iter().any(|read| {
-                read.source.name == item.source
-                    && item.records <= read.row_limit
-                    && operational_accepts(read, &description.scope)
+                read.accepts_operational(&item.source, &description.scope) && item.records <= read.row_limit
             })
         })
     {
@@ -260,12 +258,22 @@ pub fn operational_row_matches(
     key: &str,
 ) -> bool {
     row.source_name() == source
-        && super::READS.iter().any(|read| read.source.name == source && operational_accepts(read, &description.scope))
-        && row.fits(description)
+        && operational_point_fits(description, row)
         && identity_key(&row.identity()).is_ok_and(|expected| expected == key)
 }
 
+/// Whether one of the reads behind this description can return the row.
+pub fn operational_point_fits(description: &Description, row: &ClickHouseObservation) -> bool {
+    super::READS.iter().any(|read| read.accepts_operational(row.source_name(), &description.scope))
+        && row.fits(description)
+}
+
 impl Read {
+    /// A coverage receipt and a row from it must name the same read at the same scope.
+    fn accepts_operational(&self, source: &str, scope: &ReadScope) -> bool {
+        self.source.name == source && operational_accepts(self, scope)
+    }
+
     fn matches_scope(&self, scope: &ReadScope) -> bool {
         matches!(
             (self.target, scope),
@@ -380,7 +388,7 @@ impl NativeRow for ClickHouseObservation {
             (ReadScope::Database, Self::ExecutionPressure(row)) => {
                 culprit_model::parse_utc_instant(from).is_ok_and(|clock| {
                     let upper = clock.timestamp_micros();
-                    let lower = upper.saturating_sub(CLICKHOUSE_PRESSURE_WINDOW_MINUTES * 60_000_000);
+                    let lower = upper.saturating_sub(CLICKHOUSE_RECENT_WINDOW.num_microseconds().unwrap_or_default());
                     (lower..upper).contains(&row.request.ended_us)
                 })
             }
@@ -392,6 +400,7 @@ impl NativeRow for ClickHouseObservation {
             (ReadScope::Database, Self::ActivityMinute(row)) => minute_precedes(row.minute, from),
             (ReadScope::Database, Self::PartsMinute(row)) => minute_precedes(row.minute, from),
             (ReadScope::Database, Self::DiskSpace(row)) => instant_in_bounds(row.observed_us, from, until),
+            (ReadScope::Database, Self::PartLimit(row)) => instant_in_bounds(row.observed_us, from, until),
             (
                 ReadScope::Database,
                 Self::Parts(_)
@@ -474,6 +483,7 @@ observation_rows! {
     ClickHouseExecutionPressure => ExecutionPressure,
     ClickHouseFailure => Failure,
     ClickHouseParts => Parts,
+    ClickHousePartLimit => PartLimit,
     ClickHouseMerge => Merge,
     ClickHouseMutation => Mutation,
     ClickHouseReplica => Replica,

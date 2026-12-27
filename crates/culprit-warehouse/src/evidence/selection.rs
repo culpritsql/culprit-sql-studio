@@ -293,7 +293,7 @@ mod tests {
             );
         }
         assert_eq!(Analysis::Compilation.admission(), Admission::Scoped);
-        assert_eq!(Analysis::Storage.admission(), Admission::Originals);
+        assert_eq!(Analysis::ConnectionOutcomes.admission(), Admission::Originals);
         assert!(Analysis::MaintenanceBlocking.plan(&primary, None, CompanionReadPlan::default()).is_err());
     }
 

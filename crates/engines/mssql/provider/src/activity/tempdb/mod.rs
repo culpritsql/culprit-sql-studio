@@ -10,9 +10,6 @@ use culprit_mssql_knowledge::request_work::task_space::TaskRequestContext;
 #[cfg(feature = "native-test-support")]
 use std::collections::BTreeMap;
 
-#[cfg(test)]
-pub(crate) use culprit_mssql_knowledge::activity::TASK_SPACE_PERMISSION;
-
 #[cfg(feature = "native-test-support")]
 mod native_tests;
 

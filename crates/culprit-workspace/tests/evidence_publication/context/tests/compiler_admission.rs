@@ -94,7 +94,7 @@ async fn another_valid_compiler_question_cannot_reuse_the_sealed_investigation_o
     else {
         panic!()
     };
-    result.focus.parent.payload_sha256 = digest(b"another valid compiler admission parent payload");
+    result.focus.parent.payload_sha256 = digest(b"another valid compiler admission parent payload").into();
     assert!(result.is_valid());
     let error = reopen(&recovery, &recovery.manifest.range_id).await.err().unwrap();
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));

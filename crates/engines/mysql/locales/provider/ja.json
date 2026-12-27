@@ -1,26 +1,38 @@
 {
   "_meta": {
     "source_hashes": {
+      "provider.mysql.change.unknown.settings": "c618b101abd96925bbfa5a57e5108d7e0db911453025ae04d0171bbcf6447214",
+      "provider.mysql.change.unknown.statements": "b46b2dd8051bba01e8e9ea2c19311fbe744e1a20d095a4f220ba20142e32912e",
       "provider.mysql.change.unread.routines": "132b07d666e4ad6561e3563f9e62e040d84e2b7866ceda2741485320ff520fd7",
       "provider.mysql.change.unread.settings": "ebed6f6de67a2fb561aefad8a4d08fb539910c8aa9284d7282a1bd4baa77877f",
+      "provider.mysql.change.unread.tables": "279b6157d113646e70ff9cf84d13a65269b56401e98ea3de740349d74c94c134",
       "provider.mysql.change.unread.triggers": "de200f66f3b1b19163323b5729e02617fa268ee93218011adb54ad4663ebc77b",
       "provider.mysql.error.certificate": "720941b8234f1ba33973e8a749ea42ffc7fb9d34b5ea57ea3a4faff5c67d5247",
       "provider.mysql.error.timeout_hint": "82f9b2166493e2e366a618638090329147177403d770d6f97a5710a1a2bf5637",
+      "provider.mysql.locks.left_out": "b05cdce5c6a6b368280f88a214984bb320ab212d29d5fd125885d95d82a8d696",
+      "provider.mysql.locks.unnamed": "f55f46f42532e0179254734aef173c4fd7036325c7d0be6e6e7bd4085df71ca2",
       "provider.mysql.source.galera": "04f1cb746ea52e318bc621c654e86f836b078f65785b18d3739283088c29081c",
       "provider.mysql.source.group_replication": "5efb9f2d8f0b451c23456b80caaa0b4e32b2bfae3d80185f3de6e3a7dd958bab",
       "provider.mysql.source.partitions": "55f04705aafe36dd3c683863750c6d73fb865fadbd7b87afac31ee33e410563e",
+      "provider.mysql.source.routines": "6e0cdf67163f45017bbe6f7e06bc85fb3920ca487406a2c797efe5bde1ef146e",
       "provider.mysql.source.triggers": "51936fd380f6c8ca4dffd578c0b486e8fa4f1029ddd7af00eb680c2aea77a688",
       "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f"
     }
   },
+  "provider.mysql.change.unknown.settings": "{settings} がサーバー全体に対して設定されたかどうか、またその日時を判別できませんでした",
+  "provider.mysql.change.unknown.statements": "MySQL は設定ごとに日時を 1 つだけ保持し、セッションが自身の値だけを設定した場合にもその日時が更新されます。{why, select, since {ステートメント統計で両者を区別できますが、その時点までさかのぼれません。無効になっているか、リセットされたか、サーバーが再起動しています。} full {ステートメント統計で両者を区別できますが、上限に達しているため新しいステートメントが含まれません。} program {ステートメント統計で両者を区別できますが、プロシージャや EXECUTE が実行した内容は含まれず、その後にいずれかが実行されています。} failed {ステートメント統計で両者を区別できますが、設定したステートメントは少なくとも 1 回失敗しており、最後の実行がどれだったかは統計からわかりません。} other {ステートメント統計で両者を区別できますが、件数が多すぎてすべてを読み取れません。}}",
   "provider.mysql.change.unread.routines": "どのプロシージャと関数が作成または変更されたかを読み取れませんでした",
   "provider.mysql.change.unread.settings": "サーバー設定が最後に設定された日時を読み取れませんでした",
+  "provider.mysql.change.unread.tables": "どのテーブルとビューが作成または変更されたかを読み取れませんでした",
   "provider.mysql.change.unread.triggers": "どのトリガーが作成されたかを読み取れませんでした",
   "provider.mysql.error.certificate": "サーバーの TLS 証明書を検証できませんでした",
   "provider.mysql.error.timeout_hint": "ロック待機時間または実行時間が上限に達したため、サーバーがステートメントを停止しました。",
+  "provider.mysql.locks.left_out": "行を待機しているセッションが非常に多く、サーバーが開いているトランザクションとそのロックの一覧を作成する間、誰も行を変更できなくなります。そのため、Culprit は一覧を要求しませんでした。誰が行を待機しているか、誰が保持しているか、トランザクションがいつから開いているかは、ここでは分かりません。",
+  "provider.mysql.locks.unnamed": "少なくとも 1 件のセッションが行ロックを待機していますが、サーバーの一覧からは誰のロックか分かりません。このセッションはブロック元なしで表示されます。",
   "provider.mysql.source.galera": "ネイティブの MariaDB Galera ノードステータス",
   "provider.mysql.source.group_replication": "Group Replication のメンバー、認証、およびトランザクションキュー",
   "provider.mysql.source.partitions": "パーティション",
+  "provider.mysql.source.routines": "プロシージャと関数",
   "provider.mysql.source.triggers": "トリガー",
   "provider.mysql.wait_sample.instruments_unread": "performance_schema の待機の合計を読み取れなかったため、これらは処理中の各セッションの動作を 1 秒ごとにサンプリングした値です。"
 }

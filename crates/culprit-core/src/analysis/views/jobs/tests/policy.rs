@@ -15,16 +15,20 @@ fn snapshot() -> Box<crate::SnapshotDraft> {
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
     snapshot
-        .set_jobs_fact(Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobs {
-            snapshot: Box::new(read),
-            read_complete: true,
-        })))
+        .set_jobs_fact(Some(crate::facts::EngineFact::Postgres(
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobs {
+                snapshot: Box::new(read),
+                read_complete: true,
+            },
+        )))
         .unwrap();
     snapshot
 }
 fn replace_target(snapshot: &mut crate::SnapshotDraft, change: &str) {
-    let crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobs { snapshot: read, .. }) =
-        snapshot.jobs_fact_mut().unwrap()
+    let crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobs {
+        snapshot: read,
+        ..
+    }) = snapshot.jobs_fact_mut().unwrap()
     else {
         panic!()
     };

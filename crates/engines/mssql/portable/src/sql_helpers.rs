@@ -35,6 +35,7 @@ mod tests {
             ("/* before */ UPDATE /* nested /* why */ */ STATISTICS [dbo].[Order Lines]", "Order Lines"),
             ("(@P1 int) UPDATE STATISTICS dbo.Orders", "Orders"),
             ("UPDATE STATISTICS [dbo].[set] WITH FULLSCAN", "set"),
+            ("UPDATE STATISTICS #set WITH FULLSCAN", "#set"),
             ("UPDATE STATISTICS [dbo].[Order]]Lines]", "Order]Lines"),
         ] {
             assert_eq!(mssql_statistics_target(text).as_deref(), Some(table), "{text}");
@@ -125,6 +126,7 @@ mod tests {
             mark("SELECT @select, selected FROM #select"),
             "SELECT /* culprit */ @select, selected FROM #select"
         );
+        assert_eq!(mark("SELECT t.exec FROM ##delete t"), "SELECT /* culprit */ t.exec FROM ##delete t");
     }
 
     #[test]

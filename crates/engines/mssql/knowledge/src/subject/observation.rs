@@ -134,8 +134,10 @@ impl<'a> HeldSubject<'a> {
         if self.instance_generation.is_some_and(|original| generation != Some(original)) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        if let Identity::LocalDatabase(owner) = self.owner {
-            owner.check_transport(generation)?;
+        match self.owner {
+            Identity::LocalDatabase(owner) => owner.check_transport(generation)?,
+            Identity::PoolServed(pool) => pool.check_transport(io)?,
+            _ => {}
         }
         Ok(())
     }

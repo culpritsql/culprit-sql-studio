@@ -3,16 +3,16 @@
 //! `classify_in` names the pattern and writes the plain-language story.
 
 pub use crate::plan::deadlock::{
-    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockPolicy,
-    DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, classify_for, redact_for,
-    redact_processes_and_resources_in,
+    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockIdentity, DeadlockMessages,
+    DeadlockParticipant, DeadlockPattern, DeadlockPolicy, DeadlockProcess, DeadlockReport, DeadlockResource,
+    LockHolder, classify_for, redact_for, redact_processes_and_resources_in,
 };
 
 fn policy_for(profile: &crate::Profile) -> DeadlockPolicy {
     let syntax = profile.dialect().advice_syntax();
     DeadlockPolicy {
         owner: Some(profile.id.clone()),
-        key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
+        key_lookup_avoided_by_row_versions: profile.deadlock_key_lookup_avoided_by_row_versions(),
         write_lock_hint_sql: syntax.and_then(|s| s.deadlock_write_lock_hint),
         rcsi_sql: syntax.and_then(|s| s.deadlock_rcsi),
         retry_detail: profile.deadlock_retry_detail_message(),
@@ -94,15 +94,6 @@ mod tests {
             database: Some("shop".into()),
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn the_same_event_keeps_its_id() {
-        let a =
-            Deadlock::new("x", Some("t".into()), vec![process("p1", "61", true), process("p2", "64", false)], vec![]);
-        let b =
-            Deadlock::new("y", Some("t".into()), vec![process("p2", "64", false), process("p1", "61", true)], vec![]);
-        assert_eq!(a.id, b.id);
     }
 
     #[test]

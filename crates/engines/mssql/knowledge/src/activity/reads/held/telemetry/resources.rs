@@ -4,9 +4,9 @@ use crate::request_work::{
     compiler::{CompilerLookup, CompilerRead, MAX_FOCUSED_COMPILER_GATEWAYS},
     memory::capture::{GrantLookup, GrantRead},
     task_space::TaskSpaceRead,
-    workers::{MAX_WORKER_TASKS, MAX_WORKER_WAITERS, NativeWorkerStarvationPoint, WorkerReadScope},
+    workers::{MAX_WORKER_TASKS, MAX_WORKER_WAITERS, WorkerReadScope, WorkerStarvationRead},
 };
-use crate::{local_source::Context, row::invalid_data};
+use crate::{local_source::Context, row::invalid_data, statement_texts};
 use culprit_model::{ObservationBounds, Result};
 use culprit_protocol::{CollectionBudget, CollectionStop, LocalResourceReadScope, NativeReadContext};
 
@@ -44,6 +44,11 @@ impl HeldProof for CompilerProof {
         reader.verify_compiler_admission(&proof.0).await
     }
 }
+/// One load reading precedes the worker batch. The batch brackets its inventory with participant checks.
+const WORKER_QUERIES: u32 = super::super::database_context::CHECKED_SOURCE_QUERIES + 1 + 1;
+/// Text is optional and last. Nothing follows it if the deadline expires.
+pub const MAX_WORKER_QUERIES: u32 = WORKER_QUERIES + statement_texts::MOST_QUERIES;
+
 pub fn worker_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: 1,
@@ -52,34 +57,20 @@ pub fn worker_budget(caller: &CollectionBudget) -> CollectionBudget {
         page_bytes: 1024 * 1024,
         total_bytes: 4 * 1024 * 1024,
         max_sql_bytes: 4096,
-        max_queries: 13,
+        max_queries: MAX_WORKER_QUERIES,
         statement_timeout_ms: 1000,
         total_timeout_ms: 5000,
         ..CollectionBudget::default()
     })
 }
 
-pub struct WorkerProof {
-    owner: Context,
-    until: String,
-}
-
 #[async_trait::async_trait]
 impl HeldRequest for WorkerReadScope {
-    type Frame = NativeWorkerStarvationPoint;
-    type Proof = WorkerProof;
+    type Frame = WorkerStarvationRead;
+    type Proof = ();
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        let captured = reader.capture_worker_starvation(self).await?;
-        let proof = WorkerProof { owner: captured.owner, until: captured.point.context.observed_until.clone() };
-        Ok((captured.point, proof))
-    }
-}
-
-#[async_trait::async_trait]
-impl HeldProof for WorkerProof {
-    async fn verify<S: SqlServerSession>(proof: Option<&Self>, reader: &mut ActivityReader<S>) -> Result<bool> {
-        let proof = proof.ok_or_else(invalid_data)?;
-        reader.verify_worker_starvation(&proof.owner, &proof.until).await
+        let point = reader.capture_worker_starvation(self).await?;
+        Ok((WorkerStarvationRead { point, unread_counts: reader.unread_of_record() }, ()))
     }
 }
 pub struct TaskSpaceRequest(pub Option<LocalResourceReadScope>);
@@ -114,8 +105,8 @@ impl HeldRequest for TaskSpaceRequest {
                 context,
                 snapshot,
                 unread_counts: captured.unread_counts,
-                complete_scope: !captured.limited && captured.context_complete,
-                error_code: captured.context_error_code,
+                complete_scope: !captured.limited && !captured.partly_visible && captured.context_complete,
+                failure: captured.failure,
             },
             proof,
         ))
@@ -140,12 +131,12 @@ impl HeldRequest for GrantRequest {
     type Frame = GrantRead;
     type Proof = GrantProof;
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        let (captured, participants) = match &self.0 {
+        let (captured, participants, texts) = match &self.0 {
             Some(lookup) => {
-                let (capture, selected) = Box::pin(reader.capture_grant_participants(lookup)).await?;
-                (capture, Some(selected))
+                let (capture, selected, texts) = Box::pin(reader.capture_grant_participants(lookup)).await?;
+                (capture, Some(selected), texts)
             }
-            None => (reader.capture_memory().await?, None),
+            None => (reader.capture_memory().await?, None, None),
         };
         let observed_from =
             if participants.is_some() { captured.owner.activity.at.clone() } else { captured.context.at.clone() };
@@ -159,7 +150,15 @@ impl HeldRequest for GrantRequest {
         let output_context = self.0.as_ref().is_some_and(|lookup| lookup.execution.is_some()).then(|| context.clone());
         let proof = GrantProof { owner: captured.owner, output_context };
         Ok((
-            GrantRead { context, complete_scope: captured.complete_scope, participants, grants: captured.observations },
+            GrantRead {
+                context,
+                complete_scope: captured.complete_scope,
+                participants,
+                choice: captured.choice,
+                grants: captured.observations,
+                unread_counts: captured.unread_counts,
+                texts,
+            },
             proof,
         ))
     }

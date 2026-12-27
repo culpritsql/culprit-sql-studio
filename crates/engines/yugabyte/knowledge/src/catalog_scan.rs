@@ -4,15 +4,21 @@ pub mod archive;
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Result,
+    Error, GrammarProfile, Result,
     catalog::{IndexStat, TableStat, TableStorage},
+    own_facts::{OwnTable, ShareOwn},
+    redact::public,
 };
 use culprit_protocol::NativeRow;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    family::catalog::{IndexRow, TableRow, USER_SCHEMA as USER_RELATIONS},
+    family::{
+        catalog::{IndexRow, TableRow, USER_SCHEMA as USER_RELATIONS},
+        index_builds::{ANSWER, INCOMPLETE, IndexBuild},
+        index_parts::{self, MISSING},
+    },
     row::{Columns, invalid},
 };
 
@@ -30,6 +36,51 @@ pub struct DocdbTable {
 pub struct DocdbIndex {
     pub hash_columns: Vec<String>,
     pub tablets: Option<u32>,
+}
+
+/// Names, settings and counts.
+impl ShareOwn for DocdbTable {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { tablets, hash_key_columns, colocated, tablegroup } = self;
+        public((tablets, hash_key_columns, colocated, tablegroup));
+    }
+}
+
+/// A plan names the table. Its tablets have no names in SQL.
+impl OwnTable for DocdbTable {
+    fn parts(&self) -> Vec<(&str, &str)> {
+        Vec::new()
+    }
+}
+
+/// Names and counts.
+impl ShareOwn for DocdbIndex {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { hash_columns, tablets } = self;
+        public((hash_columns, tablets));
+    }
+}
+
+impl DocdbIndex {
+    /// The hashed columns of a key always come first.
+    fn of_key(index: &IndexStat, hashed: usize, tablets: Option<u32>) -> Option<Self> {
+        let hash_columns = index.key_names().get(..hashed)?.iter().map(|name| (*name).to_owned()).collect();
+        Some(Self { hash_columns, tablets })
+    }
+
+    /// What a capture of the indexes says about their sharding. It doesn't have the number of tablets.
+    pub fn recorded(properties: &BTreeMap<String, String>, index: &IndexStat) -> Option<Self> {
+        /// `INDOPTION_HASH` in YugabyteDB's `pg_index.h`, beside the bits for the order of the other columns.
+        const HASHED: i32 = 4;
+        let options = properties.get("options")?.split_ascii_whitespace();
+        let is_hashed =
+            options.map(|option| Some(option.parse::<i32>().ok()? & HASHED != 0)).collect::<Option<Vec<_>>>()?;
+        let hashed = is_hashed.iter().take_while(|hashed| **hashed).count();
+        if is_hashed[hashed..].contains(&true) {
+            return None;
+        }
+        Self::of_key(index, hashed, None)
+    }
 }
 
 /// The ordered suffix is usable only after all known hash columns are bound.
@@ -58,10 +109,18 @@ pub fn tables_sql() -> String {
     )
 }
 
+/// What the server knows of the build of an index `i`. A build shows only on the node that runs it, and nobody asks all
+/// nodes. The index of a partitioned table has none: it's invalid until every partition has its part.
+fn build_sql() -> String {
+    format!("CASE WHEN i.relkind = 'I' AND NOT x.indisvalid THEN '{INCOMPLETE}' END")
+}
+
 pub fn indexes_sql() -> String {
+    let (build, missing_parts) = (build_sql(), index_parts::missing_sql());
     format!("SELECT n.nspname AS schema,t.relname AS table,i.relname AS name,am.amname AS kind,
         i.oid::text AS index_oid,t.oid::text AS relation_oid,x.indkey::text AS key_ordinals,
         x.indisprimary AS pk,x.indisunique AS unique,x.indisready AS ready,x.indisvalid AS usable,
+        {build} AS {ANSWER},{missing_parts} AS {MISSING},
         pg_get_indexdef(i.oid) AS definition,pg_get_expr(x.indpred,x.indrelid) AS filter,
         (SELECT pn.nspname || '.' || p.relname FROM pg_inherits inh JOIN pg_class p ON p.oid=inh.inhparent
          JOIN pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=i.oid LIMIT 1) AS partition_of,
@@ -77,17 +136,18 @@ pub fn indexes_sql() -> String {
         array_to_json(ARRAY(SELECT a.attname FROM generate_series(x.indnkeyatts+1,x.indnatts) k
           JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=x.indkey[k-1] ORDER BY k))::text AS included
         FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class t ON t.oid=x.indrelid
-        JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_am am ON am.oid=i.relam WHERE i.relkind='i' AND {USER_RELATIONS} ORDER BY 1,2,3")
+        JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_am am ON am.oid=i.relam WHERE i.relkind IN ('i','I') AND {USER_RELATIONS} ORDER BY 1,2,3")
 }
 
 pub fn properties_sql() -> String {
     format!(
         "SELECT n.nspname AS schema,c.relname AS name,p.* FROM pg_class c
         JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL yb_table_properties(c.oid) p
-        WHERE c.relkind IN ('r','m','i') AND {USER_RELATIONS}"
+        WHERE c.relkind IN ('r','p','m','i','I') AND {USER_RELATIONS}"
     )
 }
 
+/// Only partitions hold rows, so nobody asks for the size of a partitioned table or its indexes.
 pub fn sizes_sql() -> String {
     format!(
         "SELECT n.nspname AS schema,c.relname AS name,c.relkind::text AS kind,
@@ -98,6 +158,11 @@ pub fn sizes_sql() -> String {
         WHERE c.relkind IN ('r','m','i') AND {USER_RELATIONS}
           AND NOT EXISTS(SELECT 1 FROM pg_index x WHERE x.indexrelid=c.oid AND x.indisprimary)"
     )
+}
+
+/// What a scan calls a table of this kind of `pg_class`.
+fn table_kind(relation_kind: &str) -> &'static str {
+    if relation_kind == "p" { culprit_yugabyte_portable::PARTITIONED_TABLE_KIND } else { "docdb" }
 }
 
 pub fn table(row: &impl NativeRow) -> Result<TableStat> {
@@ -112,7 +177,7 @@ pub fn table(row: &impl NativeRow) -> Result<TableStat> {
     Ok(TableStat {
         schema: native.schema_name,
         name: native.table_name,
-        kind: Some(if native.relation_kind == "p" { "partitioned" } else { "docdb" }.into()),
+        kind: Some(table_kind(&native.relation_kind).into()),
         rows: native.planner_rows,
         has_primary_key: c.flag("pk")?,
         partition_of: c.value("parent")?.map(str::to_owned),
@@ -138,6 +203,8 @@ pub fn table(row: &impl NativeRow) -> Result<TableStat> {
         lob_bytes: None,
         overflow_bytes: None,
         counters_since: None,
+        counted_from: None,
+        unfinished_index_operation: None,
         definition: None,
     })
 }
@@ -162,6 +229,7 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         ready: c.flag("ready")?,
         valid: c.flag("usable")?,
     };
+    let build = IndexBuild::of(native.valid && native.ready, c.value(ANSWER)?);
     Ok(IndexStat {
         schema: native.schema_name,
         table: native.table_name,
@@ -177,9 +245,9 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         is_exclusion: false,
         is_clustered: native.is_primary,
         is_unique: native.is_unique,
-        is_disabled: !native.valid,
+        is_disabled: build.is_disabled(),
         maintained: Some(native.ready),
-        state: None,
+        state: build.state(),
         has_statistics: None,
         size_bytes: None,
         reads: None,
@@ -189,8 +257,10 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         lookups: None,
         last_read: None,
         created_at_latest: None,
+        unread_days: None,
         counters_since: None,
         filter_facts: None,
+        missing_parts: index_parts::missing(c.value(MISSING)?),
     })
 }
 
@@ -273,7 +343,7 @@ pub fn apply_storage(
             })
         };
         if let Some((Some(hash_keys), tablets)) = data
-            && hash_keys as usize <= index.columns.len()
+            && let Some(facts) = DocdbIndex::of_key(index, hash_keys as usize, tablets)
         {
             storage.indexes.insert(
                 position,
@@ -281,15 +351,7 @@ pub fn apply_storage(
                     schema: index.schema.clone(),
                     table: index.table.clone(),
                     name: index.name.clone(),
-                    facts: DocdbIndex {
-                        hash_columns: index
-                            .key_names()
-                            .into_iter()
-                            .take(hash_keys as usize)
-                            .map(str::to_owned)
-                            .collect(),
-                        tablets,
-                    },
+                    facts,
                 },
             );
         }
@@ -320,7 +382,17 @@ pub struct OriginalCatalogRow {
     pub identity: culprit_model::NativeIdentity,
     pub relation: OriginalRelation,
     pub properties: BTreeMap<String, String>,
+    pub digests: BTreeMap<String, culprit_model::OriginalDigest>,
     pub estimate: Option<f64>,
+    /// Only of an index.
+    pub reads: Option<NodeReads>,
+}
+
+/// How often the node that listed an index has read it.
+pub struct NodeReads {
+    pub count: u64,
+    /// It counts at least since then.
+    pub since: Option<String>,
 }
 
 impl OriginalRelation {
@@ -331,57 +403,95 @@ impl OriginalRelation {
         }
     }
 
+    /// A node keeps no catalog of its own that a new session could use, so each row that a statement looks up by itself can
+    /// cost a question to the master. With 2,000 tables, that took 12 s for the indexes, and joining whole sets takes less
+    /// than one. `all_rows` says how many the database has, also if the limit leaves out some of them.
     pub fn sql(self, limit: usize) -> String {
         match self {
-            Self::Table=>format!("SELECT c.oid::text AS native_id,
-                n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
-                EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisprimary) AS has_pk,
-                (SELECT pn.nspname || '.' || p.relname FROM pg_catalog.pg_inherits inh
-                        JOIN pg_catalog.pg_class p ON p.oid=inh.inhparent
-                        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=c.oid LIMIT 1) AS partition_of,
-                c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,
-                c.reltuples::text AS row_estimate FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} LIMIT {limit}"),
-            Self::Index=>format!("SELECT i.oid::text AS native_id,
-                n.nspname AS schema_name,i.relname AS name,t.relname AS table_name,x.indrelid::text AS relation_oid,
-                am.amname AS access_method,x.indisprimary AS \"primary\",x.indisunique AS \"unique\",
-                x.indisready AS ready,x.indisvalid AS valid,
+            Self::Table => format!(
+                "SELECT c.oid::text AS native_id,n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
+                keys.indrelid IS NOT NULL AS has_pk,parents.partition_of,
+                c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,c.reltuples::text AS row_estimate,
+                (count(*) OVER ())::text AS all_rows
+                FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                LEFT JOIN (SELECT x.indrelid FROM pg_catalog.pg_index x WHERE x.indisprimary) keys ON keys.indrelid=c.oid
+                LEFT JOIN ({PARENTS}) parents ON parents.inhrelid=c.oid
+                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY c.oid LIMIT {limit}"
+            ),
+            Self::Index => format!(
+                "SELECT i.oid::text AS native_id,{build} AS {ANSWER},{missing_parts} AS {MISSING},
+                n.nspname AS schema_name,i.relname AS name,t.relname AS table_name,
+                x.indrelid::text AS relation_oid,am.amname AS access_method,
+                x.indisprimary AS \"primary\",x.indisunique AS \"unique\",x.indisready AS ready,x.indisvalid AS valid,
                 x.indkey::text AS key_numbers,x.indnkeyatts::text AS key_count,x.indnatts::text AS attribute_count,
                 x.indoption::text AS options,x.indclass::text AS native_opclasses,x.indcollation::text AS native_collations,
-                (SELECT string_agg(concat_ws(' ',
-                        CASE WHEN NOT opc.opcdefault THEN opc.opcname END,
-                        CASE WHEN x.indcollation[k - 1] <> 0
-                              AND x.indcollation[k - 1] IS DISTINCT FROM coalesce(
-                                  (SELECT a.attcollation FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1]),
-                                  100)
-                             THEN 'COLLATE ' || quote_ident(coll.collname) END, {NULL_PLACE}), chr(31) ORDER BY k)
-                     FROM generate_series(1, x.indnkeyatts) AS k
-                     JOIN pg_catalog.pg_opclass opc ON opc.oid = x.indclass[k - 1]
-                     LEFT JOIN pg_catalog.pg_collation coll ON coll.oid = x.indcollation[k - 1]) AS key_opclasses,
-                (SELECT pn.nspname || '.' || p.relname FROM pg_catalog.pg_inherits inh
-                        JOIN pg_catalog.pg_class p ON p.oid=inh.inhparent
-                        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=i.oid LIMIT 1) AS partition_of,
-                md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5
+                keys.key_opclasses,parents.partition_of,
+                md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5,
+                CASE WHEN i.relkind='i' THEN pg_catalog.pg_stat_get_numscans(i.oid)::text END AS idx_scan,
+                ({COUNTED_SINCE}) AS counted_since,(count(*) OVER ())::text AS all_rows
                 FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
                 JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
-                JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} LIMIT {limit}"),
+                JOIN pg_catalog.pg_am am ON am.oid=i.relam
+                LEFT JOIN (SELECT x.indexrelid,string_agg(concat_ws(' ',
+                        CASE WHEN NOT opc.opcdefault THEN opc.opcname END,
+                        CASE WHEN x.indcollation[k - 1] <> 0
+                              AND x.indcollation[k - 1] IS DISTINCT FROM coalesce(a.attcollation, 100)
+                             THEN 'COLLATE ' || quote_ident(coll.collname) END, {NULL_PLACE}), chr(31) ORDER BY k) AS key_opclasses
+                     FROM pg_catalog.pg_index x CROSS JOIN LATERAL generate_series(1, x.indnkeyatts) AS k
+                     JOIN pg_catalog.pg_opclass opc ON opc.oid = x.indclass[k - 1]
+                     LEFT JOIN pg_catalog.pg_collation coll ON coll.oid = x.indcollation[k - 1]
+                     LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1]
+                          AND a.attnum > 0 AND a.attcollation <> 0
+                     GROUP BY x.indexrelid) keys ON keys.indexrelid=x.indexrelid
+                LEFT JOIN ({PARENTS}) parents ON parents.inhrelid=i.oid
+                WHERE {USER_SCHEMA} ORDER BY i.oid LIMIT {limit}",
+                build = build_sql(),
+                missing_parts = index_parts::missing_sql()
+            ),
         }
+    }
+
+    /// How many rows the whole list has, also if the read has only the first ones.
+    pub fn all_rows(row: &impl NativeRow) -> Result<u64> {
+        Columns(row).required("all_rows")
     }
 
     pub fn decode(self, row: &impl NativeRow, database_oid: u32) -> Result<OriginalCatalogRow> {
         let c = Columns(row);
         let identity = culprit_model::NativeIdentity::new(c.text("native_id")?)
             .qualified("database_oid", database_oid.to_string());
-        let properties = relation_properties(self, row)?;
+        let mut properties = relation_properties(self, row)?;
+        let digests = crate::family::catalog::take_digests(
+            &mut properties,
+            [("predicate_md5", "predicate"), ("expression_md5", "expressions")],
+        );
         let estimate = match self {
             Self::Table => c.finite("row_estimate")?.filter(|estimate| *estimate >= 0.0),
             Self::Index => None,
         };
-        Ok(OriginalCatalogRow { identity, relation: self, properties, estimate })
+        let reads = match self {
+            Self::Table => None,
+            Self::Index => c.value("idx_scan")?.map(|count| {
+                let count = count.parse().map_err(|_| invalid())?;
+                Ok::<_, Error>(NodeReads { count, since: c.value("counted_since")?.map(str::to_owned) })
+            }),
+        };
+        Ok(OriginalCatalogRow { identity, relation: self, properties, digests, estimate, reads: reads.transpose()? })
     }
 }
 
 use crate::family::catalog::{NULL_PLACE, USER_SCHEMA};
+
+/// Since when a node counts at least. It can keep its counters over a restart, but nobody knows whether it did.
+const COUNTED_SINCE: &str = "SELECT pg_catalog.to_char(greatest(pg_catalog.pg_postmaster_start_time(),
+    pg_catalog.pg_stat_get_db_stat_reset_time(d.oid)) AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
+    FROM pg_catalog.pg_database d WHERE d.datname=pg_catalog.current_database()";
+
+/// What each partition is a part of. A partition has one parent.
+const PARENTS: &str =
+    "SELECT inh.inhrelid,min(pn.nspname || '.' || p.relname) AS partition_of FROM pg_catalog.pg_inherits inh
+    JOIN pg_catalog.pg_class p ON p.oid=inh.inhparent JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace
+    GROUP BY inh.inhrelid";
 
 fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<BTreeMap<String, String>> {
     let c = Columns(row);
@@ -392,7 +502,7 @@ fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<B
         }
         OriginalRelation::Index => (
             &["schema_name", "name", "table_name", "access_method"],
-            &["key_opclasses", "partition_of", "expression_md5", "predicate_md5"],
+            &["key_opclasses", "partition_of", "expression_md5", "predicate_md5", ANSWER],
             &["primary", "unique", "ready", "valid"],
             &["relation_oid", "key_count", "attribute_count"],
         ),
@@ -412,6 +522,9 @@ fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<B
         properties.insert((*name).to_owned(), c.required::<u32>(name)?.to_string());
     }
     if matches!(kind, OriginalRelation::Index) {
+        if let Some(answer) = c.value(MISSING)? {
+            properties.insert(MISSING.into(), index_parts::to_save(answer).ok_or_else(invalid)?);
+        }
         for name in ["key_numbers", "options", "native_opclasses", "native_collations"] {
             // Fixed-type native vectors, including their original textual spelling.
             let value = c.value(name)?.ok_or_else(invalid)?;
@@ -428,8 +541,9 @@ fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<B
 pub fn project_archived_index(
     properties: &BTreeMap<String, String>,
     table_oid: &str,
-    filter: Option<String>,
-    columns: &BTreeMap<(String, u32), String>,
+    texts: crate::family::retained_catalog::IndexTexts,
+    columns: &crate::family::retained_catalog::ColumnNames<'_>,
+    reads: Option<NodeReads>,
 ) -> Option<IndexStat> {
     use crate::family::{catalog as family_catalog, retained_catalog::recorded_flag};
     let index_name = properties.get("name").cloned().unwrap_or_default();
@@ -438,45 +552,50 @@ pub fn project_archived_index(
         key_count: properties.get("key_count")?,
         attribute_count: Some(properties.get("attribute_count")?),
         options: properties.get("options")?,
-        expression_digest: properties.get("expression_md5").map(String::as_str),
+        expressions: texts.expressions.as_deref(),
     }
     .resolve(table_oid, columns)?;
     let primary = recorded_flag(properties, "primary")?;
     let unique = recorded_flag(properties, "unique")?;
     let ready = recorded_flag(properties, "ready")?;
     let valid = recorded_flag(properties, "valid")?;
+    let build = IndexBuild::of(valid && ready, properties.get(ANSWER).map(String::as_str));
+    let reads = reads.filter(|_| build.counts_reads());
+    let count = reads.as_ref().map(|reads| reads.count as f64);
     let schema = properties.get("schema_name").cloned().unwrap_or_default();
     let table = properties.get("table_name").cloned().unwrap_or_default();
     let opclasses = family_catalog::archived_index_opclasses(properties, key_cols.len());
     Some(IndexStat {
         filter_facts: None,
+        missing_parts: index_parts::missing(properties.get(MISSING).map(String::as_str)),
         schema,
         table,
         name: index_name,
         kind: properties.get("access_method").cloned().unwrap_or_default(),
         columns: key_cols,
         include: include_cols,
-        filter,
+        filter: texts.filter,
         is_unique: unique,
         is_primary_key: primary,
         is_exclusion: false,
         is_clustered: primary,
-        is_disabled: !(valid && ready),
-        state: None,
+        is_disabled: build.is_disabled(),
+        state: build.state(),
         maintained: Some(ready),
         has_statistics: None,
         size_bytes: None,
-        reads: None,
+        reads: count,
         writes: None,
         seeks: None,
-        scans: None,
+        scans: count,
         lookups: None,
         last_read: None,
         definition: None,
         created_at_latest: None,
+        unread_days: None,
         partition_of: properties.get("partition_of").cloned(),
         opclasses,
-        counters_since: None,
+        counters_since: reads.and_then(|reads| reads.since),
     })
 }
 
@@ -485,7 +604,7 @@ fn project_archived_table(props: &BTreeMap<String, String>, estimated_rows: Opti
     let schema = props.get("schema_name").filter(|name| !name.is_empty())?.clone();
     let name = props.get("name").filter(|name| !name.is_empty())?.clone();
     let has_pk = crate::family::retained_catalog::recorded_flag(props, "has_pk")?;
-    let kind = Some(if props.get("kind").is_some_and(|k| k == "p") { "partitioned".into() } else { "docdb".into() });
+    let kind = Some(table_kind(props.get("kind").map_or("", String::as_str)).into());
     Some(TableStat {
         schema,
         name,
@@ -516,6 +635,8 @@ fn project_archived_table(props: &BTreeMap<String, String>, estimated_rows: Opti
         storage: None,
         partition_of: props.get("partition_of").cloned(),
         counters_since: None,
+        counted_from: None,
+        unfinished_index_operation: None,
     })
 }
 
@@ -529,6 +650,67 @@ pub fn project_check_constraint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The answers are from a node with 2026.1.
+    #[test]
+    fn the_index_of_a_partitioned_table_says_which_partitions_lack_their_part() {
+        const MISSING_ONE: &str = r#"{"count" : 1, "of_a_constraint" : false, "listed" : [{"schema" : "public",
+            "table" : "events_1", "partition" : "table", "part_of" : {"index" : {"schema" : "public",
+            "name" : "by_kind"}}, "present" : null}], "foreign" : null, "attach_again" : null}"#;
+        let read = |usable: &str, build: Option<&str>, missing: Option<&str>| {
+            let said = [
+                ("index_oid", "16400"),
+                ("relation_oid", "16390"),
+                ("schema", "public"),
+                ("table", "events"),
+                ("name", "by_kind"),
+                ("kind", "lsm"),
+                ("key_ordinals", "3"),
+                ("pk", "f"),
+                ("unique", "f"),
+                ("ready", "t"),
+                ("usable", usable),
+                ("keys", r#"["kind"]"#),
+                ("opclasses", r#"[""]"#),
+                ("included", "[]"),
+            ];
+            let unsaid = ["definition", "filter", "partition_of"].map(|name| (name.to_owned(), None));
+            let own =
+                [(ANSWER, build), (MISSING, missing)].map(|(name, value)| (name.into(), value.map(str::to_owned)));
+            let said = said.map(|(name, value)| (name.to_owned(), Some(value.to_owned())));
+            index(&culprit_protocol::text_query::Row::from_fields(said.into_iter().chain(unsaid).chain(own))).unwrap()
+        };
+        let incomplete = read("f", Some(INCOMPLETE), Some(MISSING_ONE));
+        assert_eq!(incomplete.state, Some(culprit_model::IndexState::Incomplete));
+        assert_eq!(incomplete.missing_parts.unwrap().listed[0].table, "events_1");
+        let complete = read("t", None, None);
+        assert_eq!((complete.is_disabled, complete.state, complete.missing_parts), (false, None, None));
+        let of_a_partition = read("f", None, None);
+        assert_eq!(of_a_partition.state, Some(culprit_model::IndexState::MaybeBuilding), "nobody asked all nodes");
+    }
+
+    #[test]
+    fn retained_tables_keep_the_partitioned_parent_distinct_from_its_physical_relations() {
+        for (kind, expected) in
+            [("p", culprit_yugabyte_portable::PARTITIONED_TABLE_KIND), ("r", "docdb"), ("m", "docdb")]
+        {
+            let properties = [
+                ("schema_name".into(), "public".into()),
+                ("name".into(), "orders".into()),
+                ("has_pk".into(), "t".into()),
+                ("kind".into(), kind.into()),
+            ]
+            .into();
+            let table = project_archived_table(&properties, None).unwrap();
+            assert_eq!(table.kind.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_retained_key_compares_collations_only_against_collatable_user_columns() {
+        let sql = OriginalRelation::Index.sql(10);
+        assert!(sql.contains("a.attnum > 0 AND a.attcollation <> 0"), "{sql}");
+    }
 
     #[test]
     fn both_reads_of_the_indexes_compare_keys_by_all_that_orders_them() {

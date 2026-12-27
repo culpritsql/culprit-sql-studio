@@ -2,6 +2,7 @@ use super::fixture::Fixture;
 use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
 use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
+use crate::capture_fixtures::own_reports;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::CaptureIdentity;
@@ -15,19 +16,12 @@ async fn selected_runtime_populations_replay_the_same_original_rows_and_gaps_wit
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert_operational_capture(&capture, &source, &records);
-        let analysis = culprit_workspace::collected_resources::full_text_populations(&capture).unwrap();
-        let observations = records
-            .iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { panic!() };
-                row
-            })
-            .collect::<Vec<_>>();
-        let expected =
-            culprit_core::telemetry::full_text_populations_from_original(&source, &observations, true).unwrap();
-        assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
+        let analysis = own_reports::full_text_populations::replayed(&capture);
+        let report = own_reports::full_text_populations::only(&analysis.report);
+        let expected = own_reports::full_text_populations::explained(&source, &records);
+        assert_eq!(serde_json::to_value(report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
-        assert_eq!(analysis.report.observed_rows, records.len() as u32);
+        assert_eq!(report.observed_rows, records.len() as u32);
         assert_eq!(fixture.recovery_object_reads(), before);
         assert_eq!(capture.metrics().recovery_objects, 0);
     }

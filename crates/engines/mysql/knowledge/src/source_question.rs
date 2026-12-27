@@ -1,16 +1,29 @@
-//! The native follow-up question and the typed witness it publishes.
-use crate::metadata_locks::queue::{MetadataQueueCandidate, valid_projection};
-use culprit_model::{ActivityKey, NativeIdentity, SourceState, i18n::Message};
+//! The follow-up questions that only MySQL has, what justifies each and what it finds.
+use crate::{
+    capture_dataset::MysqlCaptureDataset,
+    facts::MysqlFact,
+    member_log::{MEMBER_LOG_SOURCE, MemberLogAnswer},
+    member_loss::GroupMemberLoss,
+    metadata_locks::queue::{MetadataQueueCandidate, valid_projection},
+};
+use culprit_model::{ActivityKey, NativeIdentity, SharedResourceKind, SourceState, i18n::Message, message};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::blocking::queue::MetadataQueueEvidence;
-use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, ReadSource, SnapshotReceipts};
+use culprit_protocol::own_datasets::OwnQuestions;
+use culprit_protocol::source_read::{
+    QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotReceipts, SnapshotRows,
+};
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
-    NativeRecordIdentity, TelemetryStream,
+    CollectionStop, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS,
+    NativeReadContext, NativeRecordIdentity, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
+
+mod answers;
+mod followups;
+mod scopes;
 
 pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-context";
 
@@ -19,22 +32,47 @@ pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-contex
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MysqlQuestion {
     MetadataLockContext,
+    /// What the server logged about a member that its group lacks.
+    GroupMemberLog,
 }
 
-impl MysqlQuestion {
-    pub const ALL: &[Self] = &[Self::MetadataLockContext];
+impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
+    const QUESTIONS: &'static [MysqlQuestion] = &[MysqlQuestion::MetadataLockContext, MysqlQuestion::GroupMemberLog];
 
-    pub const fn policy(self) -> ReadPolicy {
-        match self {
-            Self::MetadataLockContext => ReadPolicy {
+    fn definition(question: MysqlQuestion) -> QuestionDefinition<DatasetFields<MysqlCaptureDataset>> {
+        match question {
+            MysqlQuestion::MetadataLockContext => QuestionDefinition::Activity(ReadPolicy {
                 order: 9,
                 authority: ReadAuthority::Local,
                 source: ReadSource::Selected(MYSQL_METADATA_LOCK_CONTEXT_SOURCE),
                 needs_live_episode: true,
                 prompt: None,
                 missing_right: None,
-            },
+                without_answer: |why| message!("view.metadata_lock.without_answer", why = why),
+            }),
+            MysqlQuestion::GroupMemberLog => QuestionDefinition::Snapshot(SnapshotQuestion {
+                dataset: DatasetFields::Native(MysqlCaptureDataset::GroupMemberLog),
+                rows: SnapshotRows::Restricted,
+                policy: ReadPolicy {
+                    order: 11,
+                    authority: ReadAuthority::LocalOrShared(&[SharedResourceKind::Instance]),
+                    source: ReadSource::Selected(MEMBER_LOG_SOURCE),
+                    // The entries stay in the log when the member is back.
+                    needs_live_episode: false,
+                    prompt: Some(|| message!("incident.mysql.group.log.question")),
+                    missing_right: Some(|| message!("incident.mysql.group.log.missing_right")),
+                    without_answer: |why| message!("incident.mysql.group.log.without_answer", why = why),
+                },
+            }),
         }
+    }
+
+    fn admit_before(_: MysqlQuestion) -> Option<MysqlQuestion> {
+        None
+    }
+
+    fn history_reuse(_: MysqlQuestion) -> Option<(Message, [Message; 2])> {
+        None
     }
 }
 
@@ -42,13 +80,35 @@ impl MysqlQuestion {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MysqlPrerequisite<Focus> {
-    ObservedMetadataLockWait { request: Box<Focus> },
+    ObservedMetadataLockWait {
+        request: Box<Focus>,
+    },
+    /// Two lists in a row lack the member.
+    MemberGone {
+        loss: Box<GroupMemberLoss>,
+    },
 }
 
 impl<Focus> MysqlPrerequisite<Focus> {
-    pub fn request(&self) -> &Focus {
+    pub fn question(&self) -> MysqlQuestion {
         match self {
-            Self::ObservedMetadataLockWait { request } => request,
+            Self::ObservedMetadataLockWait { .. } => MysqlQuestion::MetadataLockContext,
+            Self::MemberGone { .. } => MysqlQuestion::GroupMemberLog,
+        }
+    }
+
+    /// The request that waits for the metadata lock.
+    pub fn waiting_request(&self) -> Option<&Focus> {
+        match self {
+            Self::ObservedMetadataLockWait { request } => Some(request),
+            Self::MemberGone { .. } => None,
+        }
+    }
+
+    pub fn member_loss(&self) -> Option<&GroupMemberLoss> {
+        match self {
+            Self::MemberGone { loss } => Some(loss),
+            Self::ObservedMetadataLockWait { .. } => None,
         }
     }
 }
@@ -57,7 +117,7 @@ impl<Focus> MysqlPrerequisite<Focus> {
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct MetadataLockContextAnswer<Evidence> {
+pub struct MetadataLockContextAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,
     pub result: DiagnosticCaptureRef,
@@ -65,10 +125,17 @@ pub struct MetadataLockContextAnswer<Evidence> {
     pub source_state: SourceState,
     /// Whole authenticated selected Activity cohort, including zero rows for an ended original.
     pub observations: Vec<DiagnosticEvidenceRef>,
-    pub evidence: Evidence,
+    pub evidence: MetadataQueueEvidence<MetadataQueueCandidate>,
 }
 
-impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
+impl culprit_protocol::source_read::SeenWork for MetadataLockContextAnswer {
+    /// It is about the locks of one session.
+    fn saw_work_at(&self) -> Option<&str> {
+        None
+    }
+}
+
+impl MetadataLockContextAnswer {
     pub fn is_valid(&self) -> bool {
         let NativeRecordIdentity::Activity(subject) = &self.basis.native_key else { return false };
         let mut record_ids = BTreeSet::new();
@@ -91,7 +158,7 @@ impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, Metadat
         read: SnapshotReceipts,
         declared_rows: u32,
         observations: Vec<DiagnosticEvidenceRef>,
-        evidence: MetadataQueueEvidence<Resource, MetadataQueueCandidate>,
+        evidence: MetadataQueueEvidence<MetadataQueueCandidate>,
     ) -> culprit_model::Result<Self> {
         if declared_rows > MAX_BLOCKING_PARTICIPANTS {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
@@ -112,7 +179,7 @@ impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, Metadat
     }
 }
 
-impl<Evidence> MetadataLockContextAnswer<Evidence> {
+impl MetadataLockContextAnswer {
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(&self.observations)
     }
@@ -122,36 +189,34 @@ impl<Evidence> MetadataLockContextAnswer<Evidence> {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum MysqlAnswer<Evidence> {
-    MetadataLockContext(Box<MetadataLockContextAnswer<Evidence>>),
-}
+culprit_protocol::own_answers! {
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
+    #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+    pub enum MysqlAnswer to MysqlQuestion {
+        MetadataLockContext(MetadataLockContextAnswer) => MetadataLockContext,
+        GroupMemberLog(MemberLogAnswer) => GroupMemberLog,
+    }
+    {
+        fn next_step(&self) -> Option<Message> {
+            None
+        }
 
-impl<Evidence> MysqlAnswer<Evidence> {
-    pub fn question(&self) -> MysqlQuestion {
-        match self {
-            Self::MetadataLockContext(_) => MysqlQuestion::MetadataLockContext,
+        fn history(&self) -> Vec<Message> {
+            vec![match self {
+                Self::MetadataLockContext(_) => crate::incident_history::metadata_lock_context(),
+                Self::GroupMemberLog(answer) => answer.words(),
+            }]
+        }
+
+        /// The answer about a member has what the log said.
+        fn without_capture(&self) -> Option<Message> {
+            match self {
+                Self::MetadataLockContext(_) => Some(crate::incident_history::missing_metadata_lock_context()),
+                Self::GroupMemberLog(_) => None,
+            }
         }
     }
-
-    pub fn metadata_lock(&self) -> &MetadataLockContextAnswer<Evidence> {
-        match self {
-            Self::MetadataLockContext(answer) => answer,
-        }
-    }
-
-    pub fn history_reason(&self) -> Message {
-        match self {
-            Self::MetadataLockContext(_) => crate::incident_history::metadata_lock_context(),
-        }
-    }
-}
-
-/// Only the owner of the source-read union can open a checked metadata-lock prerequisite.
-pub trait MetadataLockSelection<Row> {
-    fn metadata_lock_request(&self) -> Option<&ActivityRequestFocus<Row>>;
 }
 
 pub trait MysqlMetadataLockFocus {

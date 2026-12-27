@@ -135,7 +135,6 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
               report={report}
               pressure={report.snapshot.pressure ?? null}
               resources={report.snapshot.resources}
-              engineLabel={engine}
               engine={report.snapshot.server.engine}
               cloud={<CloudLimits
                 connection={connection}
@@ -454,7 +453,7 @@ function SampleView({ sample, history }: { sample: WaitSample; history: WaitsRep
       {sample.signals.length > 0 && (
         <div className="signal-grid compact">
           {sample.signals.map((s) => (
-            <SignalTile key={s.key} signal={s} />
+            <SignalTile key={s.key} signal={s} takenAt={sample.taken_at} />
           ))}
         </div>
       )}

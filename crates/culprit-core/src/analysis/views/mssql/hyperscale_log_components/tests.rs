@@ -2,11 +2,11 @@ use crate::telemetry::{
     CollectionDescription, HyperscaleLogComponentRead, NativeDataset, SnapshotDataset, SourceObservation,
     StateSnapshotDescription,
 };
-use culprit_evidence::original_projection::state::reports::SnapshotEvidence;
 use culprit_model::{Counter, GenericSection, SectionCell, SectionStatus, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
-use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 mod captured;
 fn read() -> HyperscaleLogComponentRead {
@@ -46,13 +46,11 @@ fn read() -> HyperscaleLogComponentRead {
     HyperscaleLogComponentRead::from_source(&source, vec![row], true).unwrap()
 }
 fn explain(read: &HyperscaleLogComponentRead) -> culprit_model::Result<GenericSection> {
-    crate::analysis::labelled::explain_recorded(
-        LabelledSection::HyperscaleLogComponents,
-        SnapshotEvidence {
-            source: &read.description,
-            observations: &read.observations.iter().collect::<Vec<_>>(),
-            read_complete: read.read_complete,
-        },
+    crate::test_support::recorded_labels(
+        MssqlReportKind::HyperscaleLogComponents,
+        &read.description,
+        &read.observations,
+        read.read_complete,
     )
 }
 fn shown(report: &GenericSection, key: &str) -> String {
@@ -69,6 +67,10 @@ fn large_native_values_zero_and_report_clock_are_not_rounded_or_converted_to_acq
     assert_eq!(
         shown(&report, "current_max_log_rate_bps"),
         t!("view.hyperscale_log_components.rate", value = value("9007199254740993"))
+    );
+    assert_eq!(
+        report.value("configured_max_log_rate_bps").unwrap().shown(),
+        t!("view.hyperscale_log_components.rate", value = value("9007199254740995"))
     );
     assert_eq!(shown(&report, "catchup_rate_bps"), t!("view.hyperscale_log_components.rate", value = "0"));
     assert_eq!(

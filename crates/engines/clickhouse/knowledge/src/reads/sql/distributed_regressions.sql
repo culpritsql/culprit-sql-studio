@@ -1,6 +1,5 @@
 /* culprit */
-WITH {until:DateTime64(6, 'UTC')} AS upper,
-    upper - INTERVAL 15 MINUTE AS boundary, boundary - INTERVAL 15 MINUTE AS lower,
+WITH {until:DateTime64(6, 'UTC')} AS upper, {since:DateTime64(6, 'UTC')} AS boundary, {compared_since:DateTime64(6, 'UTC')} AS lower,
     tuple(query_duration_ms, toUnixTimestamp64Micro(event_time_microseconds), query_id,
         toUnixTimestamp64Micro(query_start_time_microseconds)) AS candidate,
     maxIf(candidate, event_time_microseconds < boundary) AS earlier_witness,
@@ -14,6 +13,7 @@ SELECT hostName() AS node, currentDatabase() AS database, toString(normalized_qu
     tuple(recent_witness.3, recent_witness.4, recent_witness.2) AS example
 FROM system.query_log
 PREWHERE event_date BETWEEN toDate(lower, timezone()) AND toDate(upper, timezone())
+    AND event_time >= toDateTime(lower) AND event_time <= toDateTime(upper)
     AND event_time_microseconds >= lower AND event_time_microseconds < upper
     AND is_initial_query = 1 AND type = 'QueryFinish' AND databases = [currentDatabase()]
     AND (hasAny(used_table_functions, ['remote','remoteSecure','cluster','clusterAllReplicas'])

@@ -1,16 +1,22 @@
 //! Fleet request and schedule contracts over portable values.
 use chrono::{DateTime, Utc};
 use culprit_model::{
-    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, Result, TelemetryInterval, ids::valid_evidence_key,
-    parse_utc_instant, t, time::canonical_time, valid_digest,
+    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, OriginalDigest, Result, TelemetryInterval,
+    error::{PressureReading, SourceRefusal},
+    ids::valid_evidence_key,
+    parse_utc_instant, t,
+    time::canonical_time,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
 
 use crate::{
     CollectionBudget, CollectionStop, CollectionSubject, FleetHealthInventory, FleetHealthSchedule, MAX_CURSOR_BYTES,
     MAX_HISTORY_WINDOW_SECONDS, SourcePartition,
 };
+
+mod reasons;
 
 pub const MIN_ACTIVITY_POLL_SECONDS: u32 = 60;
 
@@ -20,21 +26,36 @@ pub const MIN_ACTIVITY_POLL_SECONDS: u32 = 60;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ActivityPolicy {
     pub blocked_after_ms: u32,
-    pub running_after_ms: u32,
+    /// Only what an operator chose. `None` leaves it to [`Self::running_limit_ms`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub running_after_ms: Option<u32>,
 }
+
+/// A request that can't go on for this long is blocked.
+pub const BLOCKED_AFTER_MS: u32 = 30_000;
+/// From when on a request runs for long if nobody chose a value and nobody knows how long it usually takes.
+pub const UNKNOWN_RUN_MS: u32 = 5 * 60 * 1_000;
 impl Default for ActivityPolicy {
     fn default() -> Self {
-        Self { blocked_after_ms: 30_000, running_after_ms: 60_000 }
+        Self { blocked_after_ms: BLOCKED_AFTER_MS, running_after_ms: None }
     }
 }
 impl ActivityPolicy {
     pub fn validate(&self) -> Result<()> {
         if !(1_000..=604_800_000).contains(&self.blocked_after_ms)
-            || !(1_000..=604_800_000).contains(&self.running_after_ms)
+            || self.running_after_ms.is_some_and(|after| !(1_000..=604_800_000).contains(&after))
         {
             return Err(Error::invalid(t!("collection.invalid_budget")));
         }
         Ok(())
+    }
+
+    /// From when on the duration of a request is worth an incident. `known_limit_ms` comes from its earlier runs. `None` if
+    /// it never is: a backup or an index build takes as long as the data is large. If it blocks somebody, that opens the
+    /// incident.
+    pub fn running_limit_ms(&self, is_maintenance: bool, known_limit_ms: Option<u32>) -> Option<u32> {
+        self.running_after_ms.or((!is_maintenance).then_some(known_limit_ms.unwrap_or(UNKNOWN_RUN_MS)))
     }
 }
 
@@ -64,6 +85,8 @@ impl MonitoringPolicy {
     }
 }
 
+/// No schedule reads less often, and its jitter adds at most half of its period.
+pub const MAX_SCHEDULE_SECONDS: u32 = 86_400;
 pub const MAX_INTERVAL_DISCOVERY_ROWS: u32 = 128;
 pub const MAX_INTERVAL_DISCOVERY_SECONDS: u32 = 7 * 86_400;
 
@@ -104,6 +127,8 @@ pub struct IntervalDiscoveryPage {
     pub observed_at: String,
     /// Earliest native interval metadata still present. It does not establish that runtime or waits were retained.
     pub metadata_from: Option<String>,
+    /// Whether the source records at the moment. `None` if it doesn't say.
+    pub records: Option<bool>,
     pub intervals: Vec<TelemetryInterval>,
     pub next_cursor: Option<String>,
 }
@@ -306,9 +331,15 @@ impl<D: Eq> FleetInventory<D> {
     }
 }
 impl<D> FleetSchedule<D> {
+    /// Two reads were due by then. A source that is silent for longer is late.
+    pub fn longest_silence(&self) -> Duration {
+        let seconds = u64::from(self.every_seconds) * 2 + u64::from(self.jitter_seconds);
+        Duration::from_secs(seconds) + Duration::from_millis(self.budget.total_timeout_ms.into())
+    }
+
     pub fn validate(&self) -> Result<()> {
         if !identifier(&self.id)
-            || !(MIN_ACTIVITY_POLL_SECONDS..=86_400).contains(&self.every_seconds)
+            || !(MIN_ACTIVITY_POLL_SECONDS..=MAX_SCHEDULE_SECONDS).contains(&self.every_seconds)
             || self.jitter_seconds > self.every_seconds / 2
         {
             return Err(invalid_inventory());
@@ -365,9 +396,8 @@ impl<D: Eq> FleetHealthInventory for FleetInventory<D> {
                     connection: &target.connection,
                     admission_group: &target.admission_group,
                     schedule: &schedule.id,
-                    every_seconds: schedule.every_seconds,
-                    jitter_seconds: schedule.jitter_seconds,
-                    timeout_ms: schedule.budget.total_timeout_ms,
+                    finds_incidents: matches!(schedule.collection, ScheduledCollection::Activity { .. }),
+                    longest_silence: schedule.longest_silence(),
                 })?;
             }
         }
@@ -382,12 +412,12 @@ impl<D: Eq> FleetHealthInventory for FleetInventory<D> {
 pub struct DiagnosticAttemptReceipt {
     pub capture: CaptureIdentity,
     /// Absent when exact manifest bytes could not be attested.
-    pub manifest_sha256: Option<String>,
+    pub manifest_sha256: Option<OriginalDigest>,
 }
 
 impl DiagnosticAttemptReceipt {
     pub fn is_valid(&self) -> bool {
-        self.capture.is_valid() && self.manifest_sha256.as_deref().is_none_or(valid_digest)
+        self.capture.is_valid() && self.manifest_sha256.as_ref().is_none_or(OriginalDigest::is_valid)
     }
 }
 
@@ -418,7 +448,7 @@ pub enum MissingIdentity {
     Holder,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -427,28 +457,74 @@ pub enum DiagnosticAnalysisIssue {
     Queued,
     /// The polls take so much of the time that the follow-up never fits between two of them.
     NoGapBetweenPolls,
+    /// Nothing is read from the pool of its database, because these two databases of it gave no answer.
+    PoolRests {
+        since: String,
+        databases: [String; 2],
+    },
+    /// This try broke a rule: while the question was planned, or because its answer was damaged or is about something
+    /// else. The collector tries again after a pause.
+    NotPlanned {
+        rule: Option<String>,
+    },
+    /// The same, after so many tries that nobody asks it any more.
+    GivenUp {
+        rule: String,
+        tries: u32,
+    },
     CostUnqualified,
     PolicyChanged,
     MissingNativeIdentity {
         part: MissingIdentity,
     },
     NativeContextGone,
+    /// The wait was over, and the read still brought statements that the poll had named.
+    OnlyStatements,
     SourceChanged,
     SourceUnavailable {
         code: Option<ErrorCode>,
         stopped: Option<CollectionStop>,
     },
+    /// A check of the server's load put it off, before the read or between two parts of it. The load says what was
+    /// measured, or what is missing.
+    PutOff {
+        load: PressureReading,
+    },
+    /// The server is healthy, and it says what keeps it from answering this one question.
+    Refused {
+        refusal: SourceRefusal,
+    },
     BudgetExhausted,
     Unsupported,
     EvidenceUnavailable,
+    /// Nothing on the collector's own disk shows that the connection recorded the original, as after the loss of that
+    /// disk. The archive doesn't say so either, and without the proof nobody may ask a server about it.
+    ConnectionUnproven,
+    /// None of the saved connections has led to the place of the incident for some time, so there is nobody to ask.
+    NoRoute,
+    /// The incident turned out to be about the same as another one, which has the question.
+    AskedByAnother,
     Interrupted,
     Capacity,
 }
 
 impl DiagnosticAnalysisIssue {
+    /// A read, or a part of it, ran into its time limit, and the server confirmed that it stopped.
+    pub fn not_in_time() -> Self {
+        Self::SourceUnavailable { code: Some(ErrorCode::Timeout), stopped: Some(CollectionStop::TimedOut) }
+    }
+
+    pub fn is_not_in_time(&self) -> bool {
+        matches!(self, Self::SourceUnavailable { stopped: Some(CollectionStop::TimedOut), .. })
+    }
+
     /// The source refused the login itself. A failed login, a timeout or a busy server is not this.
     pub fn lacks_permission(&self) -> bool {
-        matches!(self, Self::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), .. })
+        matches!(
+            self,
+            Self::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), .. }
+                | Self::Refused { refusal: SourceRefusal::MissingRight { .. } }
+        )
     }
 }
 

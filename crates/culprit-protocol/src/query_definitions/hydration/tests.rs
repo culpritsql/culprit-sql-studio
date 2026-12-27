@@ -39,6 +39,18 @@ fn priority_preserves_every_miss_and_groups_compatible_projections_before_other_
 }
 
 #[test]
+fn a_missing_body_that_the_server_did_not_deliver_says_so() {
+    let (slow, changed, new) = (key(BodyKind::Plan, 1, 100), key(BodyKind::Plan, 2, 100), key(BodyKind::Query, 3, 100));
+    let reasons = [(slow.digest.clone(), PayloadUnavailable::NotInTime)].into();
+    let queue = HistoryDefinitions::new(Arc::new(Empty)).explained_by(reasons);
+    assert_eq!(queue.why_missing(&slow), PayloadUnavailable::NotInTime);
+    let changed = BodyVersion { identity: slow.identity.clone(), ..changed };
+    for version in [changed, new] {
+        assert_eq!(queue.why_missing(&version), PayloadUnavailable::NotCollected);
+    }
+}
+
+#[test]
 fn work_never_mixes_kinds_or_exceeds_rows_or_bytes_even_if_every_body_grows_to_the_selected_limit() {
     let mut budget = CollectionBudget { page_rows: 2, page_bytes: 4096, ..CollectionBudget::default() };
     let mut keys = (1..=4).map(|id| key(BodyKind::Plan, id, 100)).collect::<Vec<_>>();

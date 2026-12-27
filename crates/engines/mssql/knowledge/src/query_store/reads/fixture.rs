@@ -1,3 +1,7 @@
+pub mod closing_hour;
+pub mod history;
+pub mod recorded_hours;
+
 use crate::query_store::fragment::QueryStoreFragment;
 use crate::row::replace;
 use crate::row::{NativeRow, Val};
@@ -81,6 +85,7 @@ pub fn runtime_row(duration: i64) -> NativeRow {
         ("stdev_page_server_io_reads", Val::Null),
         ("first_execution_at", Val::Text("2020-01-01T06:00:00.1533333Z".into())),
         ("last_execution_at", Val::Text("2020-01-01T06:00:01.3066667Z".into())),
+        ("is_forced", Val::Int(0)),
     ]))
 }
 

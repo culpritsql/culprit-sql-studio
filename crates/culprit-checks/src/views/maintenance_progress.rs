@@ -1,9 +1,11 @@
 //! A native maintenance point retains its actor and phase, independent of readback gaps.
 use super::focused_request::Status;
-use culprit_model::t;
+use culprit_model::{Result, StateSourceCoverage, t};
 use culprit_protocol::{
+    NativeReadContext,
+    maintenance_progress::ProgressCapture,
     reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport},
-    request_work::FocusedRequestRead,
+    request_work::{FocusedRequestOutcome, FocusedRequestRead, FocusedRequestResult},
 };
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
@@ -47,6 +49,35 @@ pub fn report<Command, Wait>(
         limitations,
         entries: read.observations,
     })
+}
+
+/// Refuses a read whose rows don't belong to the request, and turns the others into the entries of a report.
+pub fn prepare_progress_read<Row, Request, Entry>(
+    context: NativeReadContext,
+    coverage: &StateSourceCoverage,
+    result: &FocusedRequestResult<Request>,
+    rows: &[Row],
+    read_complete: bool,
+    invalid: impl Fn() -> culprit_model::Error,
+    mut entry: impl FnMut(&Row, &mut Vec<String>) -> Result<Entry>,
+) -> Result<(FocusedRequestRead<Entry>, Vec<String>)>
+where
+    FocusedRequestResult<Request>: ProgressCapture<Row>,
+{
+    if !result.accepts_progress(&context, coverage, rows, read_complete) {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    let mut native_limits = Vec::new();
+    let observations = rows.iter().map(|row| entry(row, &mut native_limits)).collect::<Result<_>>()?;
+    Ok((
+        FocusedRequestRead {
+            context,
+            coverage: coverage.clone(),
+            outcome: FocusedRequestOutcome { binding: result.binding, membership: result.membership },
+            observations,
+        },
+        native_limits,
+    ))
 }
 
 fn summary(status: Status) -> String {

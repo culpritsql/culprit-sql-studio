@@ -31,12 +31,8 @@ pub fn body(work: &SessionWork) -> SourceSessionWork {
     work.snapshot().unwrap()
 }
 
-pub fn empty_client() -> ClientReadMetrics {
-    ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] }
-}
-
 pub fn captured(work: &SessionWork) -> SourceReadMetrics {
-    SourceReadMetrics::unqualified(empty_client(), Some(body(work)))
+    SourceReadMetrics::unqualified(ClientReadMetrics::default(), Some(body(work)))
 }
 
 pub fn public(work: &SessionWork) -> NativeSessionReadSummary {

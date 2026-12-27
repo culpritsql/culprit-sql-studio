@@ -1,9 +1,10 @@
 use super::*;
 use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::fleet::investigations::evidence::resolve_optional_evidence;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::ErrorDetail;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::error_detail::OutboxProblem;
 use culprit_model::plan::digest;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::batch_id;
@@ -17,15 +18,28 @@ fn absent(reference: &DiagnosticEvidenceRef) -> DiagnosticEvidenceRef {
     reference
 }
 
+async fn only_incident(harness: &Harness) -> DiagnosticEpisode {
+    let page = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+    let [checkpoint] = page.checkpoints.as_slice() else { panic!("one database") };
+    let [episode] = checkpoint.episodes.as_slice() else { panic!("one incident") };
+    episode.clone()
+}
+
 #[tokio::test]
-async fn a_missing_optional_cost_capture_withholds_planning_without_source_work_or_new_history() {
+async fn an_incident_says_once_that_the_measured_cost_of_its_question_is_missing_and_the_server_is_not_asked() {
     let mut harness = Harness::new(1).await;
     let RecipeAdmission::Measured(receipt) = &mut harness.backend.recipe.admission else { panic!() };
     receipt.evidence = absent(&receipt.evidence);
-    let before = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
-    let after = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-    assert_eq!(after.checkpoints, before.checkpoints);
+    let before = only_incident(&harness).await;
+    let mut told = vec![];
+    for _ in 0..2 {
+        assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
+        told.push(only_incident(&harness).await);
+    }
+    assert_eq!(told[0].issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+    assert!(told[0].analysis.needs_work());
+    assert_eq!((told[0].revision, &told[0].latest), (before.revision.checked_next().unwrap(), &before.latest));
+    assert_eq!(told[1], told[0], "the next round has nothing to add");
     assert!(harness.journal.focused_intents().await.unwrap().is_empty());
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.calls.opened.load(Ordering::SeqCst), 0);
@@ -62,12 +76,12 @@ async fn an_uncommitted_archive_capture_is_temporarily_unavailable_without_becom
 }
 
 #[tokio::test]
-async fn a_forged_optional_receipt_still_fails_integrity_before_cost_verification_or_source_work() {
+async fn a_forged_optional_receipt_costs_its_question_before_cost_verification_or_source_work() {
     let mut harness = Harness::new(1).await;
     let RecipeAdmission::Measured(receipt) = &mut harness.backend.recipe.admission else { panic!() };
-    receipt.evidence.payload_sha256 = digest(b"forged native experiment payload");
-    let error = harness.prepare(&CancellationToken::new()).await.err().unwrap();
-    assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::Integrity)));
+    receipt.evidence.payload_sha256 = digest(b"forged native experiment payload").into();
+    assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
+    assert_eq!(failed_questions(&harness.outbox), 1);
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.calls.opened.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.calls.captured.load(Ordering::SeqCst), 0);

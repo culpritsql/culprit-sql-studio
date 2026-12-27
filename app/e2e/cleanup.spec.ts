@@ -6,9 +6,9 @@ import type { RetentionSnapshot } from "../src/gen/RetentionSnapshot";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
 import {
-  EXACT_REASON_COUNT, NATIVE_COLUMN_CANARY, PREPARED_AT, PVS_SOURCE, cleanupPressure,
+  EXACT_REASON_COUNT, NATIVE_COLUMN_CANARY, PREPARED_AT, PVS_SOURCE,
   persistentVersionObservation, persistentVersionRead, persistentVersionReport,
-  preparedRetainer, retainer, retentionEvidence, retentionReport,
+  preparedRetainer, retainer, retentionEvidence, retentionObservation, retentionReport,
 } from "../src/test/cleanup";
 import { openConnection } from "./demo";
 import { exactTime, openAbout, openEvidence } from "./evidence";
@@ -21,23 +21,23 @@ async function inject(page: Page, reads: CleanupSnapshot[], retention: Retention
     const report = getState().report;
     return report.status === "ready" && !report.scanning;
   }, "/src/lib/store.ts")).toBe(true);
-  await page.evaluate(async ({ path, reads, pressure, view, sources }) => {
+  await page.evaluate(async ({ path, reads, retained, view, sources }) => {
     const { getState, setState, removeDetail, setShared } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
-    report.snapshot.pressure = pressure;
+    report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.sources = sources;
-    report.snapshot.observations = reads.map((read) => ({
+    report.snapshot.observations = [...reads.map((read) => ({
       source: read.source,
       scope: "database" as const,
       body: { kind: "engine" as const, data: { engine: "mssql" as const, fact: { kind: "cleanup" as const, data: read } } },
-    }));
+    })), ...retained];
     removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory", "page_waits", "task_space", "query_compilation", "cleanup");
     if (view) setShared(report, { kind: "cleanup", body: view });
     setState({ report: { ...state.report, report } });
-  }, { path: "/e2e/report-store.ts", reads, pressure: retention ? cleanupPressure(retention) : null, view, sources });
+  }, { path: "/e2e/report-store.ts", reads, retained: retention ? [retentionObservation(retention)] : [], view, sources });
 }
 
 test("native PVS cleanup counts and columns stay exact escaped and source-qualified in collapsed evidence", async ({ page }, info) => {

@@ -135,7 +135,7 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
         base.settings = server.settings;
         base.query_families = server.query_families;
         for coverage in signals.coverage.into_iter().chain([posture_coverage]) {
-            coverage.apply_to(&mut base.server, &mut base.notes, &mut base.sources);
+            self.account(coverage, &mut base);
         }
         let storage = operations::collect(
             self.sessions,
@@ -171,8 +171,8 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
         Ok(MssqlAcquisition {
             base,
             originals,
-            followup_coverage: extra.coverage,
-            workloads: workloads.into_readings(),
+            followup_coverage: extra.coverage.into_iter().map(|part| self.seen(part)).collect(),
+            workloads: workloads.into_readings(self.platforms()),
         })
     }
 
@@ -187,6 +187,7 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
         let probe = &self.probe;
         let taken_at = self.request.taken_at;
         let mut outcome = Coverage::default();
+        super::coverage::server_start(&mut outcome, probe);
         let (expected_have, expected_missing) = probe::expected_capabilities(probe);
         for capability in [Capability::EstimatedPlans, Capability::Sessions] {
             if expected_have.contains(&capability) {
@@ -218,21 +219,29 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
         if !resource_signals.is_empty() {
             server.pressure.get_or_insert_with(Default::default).base.signals.extend(resource_signals);
         }
-        let sources = outcome.outcomes();
-        let (have, missing, notes) = outcome.finish();
-
         let mut base = super::database_fields(
             taken_at.format("%Y%m%dT%H%M%SZ").to_string(),
             self.request.connection.to_owned(),
             self.request.environment,
             UtcInstant::parse(&taken_at.format("%Y-%m-%dT%H:%M:%SZ").to_string())?,
             self.request.elapsed_ms(),
-            probe::server_info(probe, have, missing, self.request.engine),
+            probe::server_info(probe, Vec::new(), Vec::new(), self.request.engine),
         );
-        base.notes = notes;
-        base.sources = sources;
-
+        self.account(outcome, &mut base);
         Ok(base)
+    }
+
+    fn platforms(&self) -> &'static [&'static str] {
+        crate::rights::platforms(self.probe.capabilities)
+    }
+
+    /// What a part of the scan read. A part doesn't know which server it comes from, nor what the login may see there.
+    fn seen(&self, part: Coverage) -> Coverage {
+        part.on_platforms(self.platforms()).seen_with(|right| self.probe.held(right))
+    }
+
+    fn account(&self, part: Coverage, base: &mut SnapshotBaseFields) {
+        self.seen(part).apply_to(&mut base.server, &mut base.notes, &mut base.sources, &mut base.closed);
     }
 
     async fn followups(&self) -> Followups {
@@ -269,3 +278,6 @@ struct Followups {
     extended_events: Option<crate::native_failures::extended_events::MssqlExtendedEventsSnapshot>,
     coverage: Vec<Coverage>,
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,9 +1,8 @@
 //! Native diagnostic eligibility and focus are decided against the authenticated original.
 use super::{
     BuiltinCaptureFiles, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticOriginalCondition, DiagnosticSourceKind,
-    Error, FocusedAnalysis, Result, SnapshotDataset, SourceObservation, SourceReadFocus, StateSnapshotDescription,
-    TelemetryRecord, diagnostic_original_source_kind,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSourceKind, Error, FocusedAnalysis,
+    Result, SourceObservation, SourceReadFocus, TelemetryRecord, diagnostic_original_source_kind,
 };
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::locate_error;
@@ -21,7 +20,7 @@ pub(crate) enum DiagnosticRoute<'a> {
     Original(DiagnosticSourceKind),
     RecordedExecution,
     SourceRead,
-    Focused(FocusedAnalysis<'a>, Option<&'a DiagnosticInvestigationIntent>),
+    Focused(FocusedAnalysis, Option<&'a DiagnosticInvestigationIntent>),
 }
 
 pub(crate) fn diagnostic_route<'a>(
@@ -37,7 +36,7 @@ pub(crate) fn diagnostic_route<'a>(
     if matches!(intent.map(|intent| &intent.focus), Some(DiagnosticFocus::RecordedExecution { .. })) {
         return Ok(database.then_some(RecordedExecution));
     }
-    if matches!(source.observation, SourceObservation::Activity { header: None, scope: None, .. }) {
+    if source.is_poll() {
         return Ok((database && intent.is_none()).then_some(Activity));
     }
     // A shared worker read is bound by the exact target, member, epoch and question above.
@@ -85,12 +84,12 @@ pub fn evidence_cache_source(
             && source.observation.covers_request()
             && investigation.is_none());
     }
-    if source.page_wait_targets().is_some() {
+    if source.finds_incidents() {
         return Ok(source.partition_is_consistent()
             && source.observation.covers_request()
             && (investigation.is_none() || eligible_source(source, investigation)?));
     }
-    if shared_owner_source(source) {
+    if source.is_shared_resource_poll() {
         return Ok(investigation.is_none());
     }
     eligible_source(source, investigation)
@@ -106,20 +105,6 @@ pub fn investigation_intent<'a>(
         .map_err(|_| locate_error!(integrity(), "outbox.investigation.lineage_matches_source"))
 }
 
-pub fn shared_owner_source(source: &CollectionDescription) -> bool {
-    matches!(
-        (&source.target, &source.observation),
-        (
-            CollectionTarget::Shared(resource),
-            SourceObservation::Snapshot {
-                snapshot: StateSnapshotDescription { dataset: SnapshotDataset::Operational, .. },
-                header: None,
-                scope: None,
-            }
-        ) if source.partition.epoch_for_member(resource).is_some()
-    )
-}
-
 /// The result selection comes from authenticated intent lineage, never a dataset or source-name guess.
 pub fn source_read_result_focus<'a>(
     source: &CollectionDescription,
@@ -133,17 +118,19 @@ pub fn source_read_result_focus<'a>(
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
         return Err(locate_error!(integrity(), "outbox.source_read.focus_variant"));
     };
-    Ok(focus.retains_result_rows().then_some(focus.as_ref()))
+    Ok(Some(focus.as_ref()))
 }
 
-/// Query Store returns every query, statement and plan of its interval, which can be many megabytes. Only the row of a
-/// failed query can start an incident, so a diagnosis takes no other row back from the archive.
+/// Such a capture has every query, statement and plan of its interval, which can be many megabytes. A diagnosis can only
+/// need the row of a failed query again, so it takes no other row back from the archive. The incident of a statement that
+/// needed much of an hour is decided while the capture is still here, and it asks nothing about its rows later.
 pub fn takes_back_incident_rows_only(source: &CollectionDescription) -> bool {
-    diagnostic_original_source_kind(source) == Some(DiagnosticSourceKind::QueryHistory)
+    let kind = diagnostic_original_source_kind(source);
+    matches!(kind, Some(DiagnosticSourceKind::QueryHistory | DiagnosticSourceKind::StatementCounters))
 }
 
 pub fn takes_back(source: &CollectionDescription, row: &TelemetryRecord) -> bool {
-    !takes_back_incident_rows_only(source) || DiagnosticOriginalCondition::from_record(source, row).is_some()
+    !takes_back_incident_rows_only(source) || source.counts_failed_runs(row)
 }
 
 pub fn source_read_retains_rows(

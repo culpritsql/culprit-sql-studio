@@ -2,13 +2,12 @@ use crate::catalog_scan;
 use crate::{reads::probe::Probe, scan_sources as sources};
 use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::{
-    Coverage, Result,
+    Bounded, Coverage, Result,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting},
 };
 use culprit_protocol::text_query::{QueryRead, query};
 
-use crate::family::catalog::{self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText};
-use crate::family::row_helpers::invalid;
+use crate::family::catalog::{self as family_catalog, CatalogRow, DefinitionKind, DefinitionRead, DefinitionText};
 
 fn incomplete_catalog() -> culprit_model::Error {
     culprit_model::Error::invalid(culprit_model::t!("provider.yugabyte.error.incomplete_catalog"))
@@ -45,27 +44,18 @@ pub(crate) async fn details(
     catalog_scan::apply_storage(tables, indexes, &properties, &sizes)
 }
 
-pub(crate) async fn columns(reader: &mut impl QueryRead, probe: &Probe) -> Result<Vec<ColumnInfo>> {
-    DefinitionRead::new(DefinitionKind::Columns, probe.compatibility, DefinitionText::Observed, CATALOG_ROW_LIMIT + 1)
+pub(crate) async fn columns(reader: &mut impl QueryRead, probe: &Probe) -> Result<Bounded<ColumnInfo>> {
+    DefinitionRead::new(DefinitionKind::Columns, probe.compatibility, DefinitionText::Observed)
         .acquire(|sql, limit| async move { reader.query(&sql, limit).await })
         .await?
-        .into_iter()
-        .map(|row| family_catalog::project_column(&row.properties, row.definition).ok_or_else(invalid))
-        .collect()
+        .read_as(family_catalog::project_columns)
 }
 
-pub(crate) async fn foreign_keys(reader: &mut impl QueryRead, probe: &Probe) -> Result<Vec<ForeignKey>> {
-    DefinitionRead::new(
-        DefinitionKind::ForeignKeys,
-        probe.compatibility,
-        DefinitionText::Withheld,
-        CATALOG_ROW_LIMIT + 1,
-    )
-    .acquire(|sql, limit| async move { reader.query(&sql, limit).await })
-    .await?
-    .into_iter()
-    .map(|row| family_catalog::project_foreign_key(&row.properties).ok_or_else(invalid))
-    .collect()
+pub(crate) async fn foreign_keys(reader: &mut impl QueryRead, probe: &Probe) -> Result<Bounded<ForeignKey>> {
+    DefinitionRead::new(DefinitionKind::ForeignKeys, probe.compatibility, DefinitionText::Withheld)
+        .acquire(|sql, limit| async move { reader.query(&sql, limit).await })
+        .await?
+        .read_as(family_catalog::project_foreign_keys)
 }
 
 pub(crate) async fn settings(client: &mut impl QueryRead, node: Option<&str>) -> Result<Vec<Setting>> {
@@ -80,27 +70,15 @@ pub(crate) async fn settings(client: &mut impl QueryRead, node: Option<&str>) ->
     crate::settings::project_node(rows, node)
 }
 
-pub(crate) async fn constraints(
-    reader: &mut impl QueryRead,
-    compatibility: u32,
-) -> Result<(Vec<ConstraintIssue>, bool)> {
-    let batch = DefinitionRead::new(
-        DefinitionKind::UnvalidatedConstraints,
-        compatibility,
-        DefinitionText::Withheld,
-        CATALOG_ROW_LIMIT + 1,
-    )
-    .acquire_prefix(CATALOG_ROW_LIMIT, |sql, limit| async move { reader.query(&sql, limit).await })
-    .await?;
-    let constraints = batch
-        .rows
-        .into_iter()
-        .filter_map(|row| {
+pub(crate) async fn constraints(reader: &mut impl QueryRead, compatibility: u32) -> Result<Bounded<ConstraintIssue>> {
+    DefinitionRead::new(DefinitionKind::UnvalidatedConstraints, compatibility, DefinitionText::Withheld)
+        .acquire(|sql, limit| async move { reader.query(&sql, limit).await })
+        .await?
+        .read_as(|rows| {
             // YSQL validation cannot establish PostgreSQL heap inheritance behavior.
-            crate::catalog_scan::project_check_constraint(&row.properties)
+            let issue = |row: CatalogRow| crate::catalog_scan::project_check_constraint(&row.properties);
+            Ok(rows.into_iter().filter_map(issue).collect())
         })
-        .collect();
-    Ok((constraints, !batch.complete))
 }
 
 #[cfg(test)]
@@ -165,14 +143,14 @@ mod tests {
     #[async_trait::async_trait]
     impl QueryRead for ConstraintReader {
         async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
-            assert!(sql.ends_with(&format!("LIMIT {}", CATALOG_ROW_LIMIT + 1)));
-            assert_eq!(row_limit, CATALOG_ROW_LIMIT + 1);
+            assert!(sql.ends_with(&format!("ORDER BY k.conrelid,k.oid LIMIT {CATALOG_ROW_LIMIT}) native_catalog")));
+            assert_eq!(row_limit, CATALOG_ROW_LIMIT, "one row more would end the connection");
             Ok(std::mem::take(&mut self.0))
         }
     }
 
     #[tokio::test]
-    async fn constraints_distinguish_an_exact_limit_from_a_truncated_prefix() {
+    async fn constraints_that_were_cut_say_so() {
         let constraint = Row::from_fields([
             ("native_id".into(), Some("42".into())),
             (
@@ -186,15 +164,10 @@ mod tests {
             ("definition".into(), None),
             ("has_definition".into(), Some("t".into())),
         ]);
-        for extra_row in [false, true] {
-            let mut rows = vec![constraint.clone(); CATALOG_ROW_LIMIT];
-            if extra_row {
-                // The sentinel proves truncation and never enters the decoder.
-                rows.push(Row::from_fields([]));
-            }
-            let (issues, truncated) = constraints(&mut ConstraintReader(rows), 150_002).await.unwrap();
-            assert_eq!(truncated, extra_row);
-            assert_eq!(issues.len(), CATALOG_ROW_LIMIT);
+        for (sent, cut) in [(CATALOG_ROW_LIMIT - 1, false), (CATALOG_ROW_LIMIT, true)] {
+            let rows = vec![constraint.clone(); sent];
+            let (issues, more) = constraints(&mut ConstraintReader(rows), 150_002).await.unwrap().into_parts();
+            assert_eq!((issues.len(), more), (CATALOG_ROW_LIMIT - 1, cut));
             assert!(issues.iter().all(|issue| !issue.inheritance_child));
         }
     }

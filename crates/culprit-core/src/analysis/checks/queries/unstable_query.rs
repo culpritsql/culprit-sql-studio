@@ -21,7 +21,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Unst
             Some((position, local_plan_owner(snapshot.queries().get(position)?, plans, workload_owner)?))
         })
         .collect();
-    let waits = crate::native_spec(source.engine()).waits();
+    let waits = crate::own_policies(&source.engine().id()).waits;
     UnstableDiagnosis::bind(
         Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), plan_owners),
         log_lock_waits,
@@ -498,7 +498,7 @@ mod tests {
                 culprit_checks::unstable_query::verify_new_runs(
                     base.base().fields().workload.as_ref().unwrap(),
                     access.profile(),
-                    crate::native_spec(access.resolved()).waits().history,
+                    crate::own_policies(&access.resolved().id()).waits.history,
                 )
             };
             assert!(step.contains("keeps running totals") && step.contains("use the new log samples"), "{step}");
@@ -511,7 +511,7 @@ mod tests {
             culprit_checks::unstable_query::verify_new_runs(
                 base.base().fields().workload.as_ref().unwrap(),
                 access.profile(),
-                crate::native_spec(access.resolved()).waits().history,
+                crate::own_policies(&access.resolved().id()).waits.history,
             )
         };
         assert!(step.contains("equal Query Store windows") && step.contains("only runs after it"), "{step}");
@@ -526,7 +526,7 @@ mod tests {
             culprit_checks::unstable_query::verify_new_runs(
                 base.base().fields().workload.as_ref().unwrap(),
                 access.profile(),
-                crate::native_spec(access.resolved()).waits().history,
+                crate::own_policies(&access.resolved().id()).waits.history,
             )
         };
         assert!(step.contains("actual execution plans") && step.contains("Plan cache keeps running totals"), "{step}");
@@ -537,7 +537,7 @@ mod tests {
             culprit_checks::unstable_query::verify_new_runs(
                 base.base().fields().workload.as_ref().unwrap(),
                 access.profile(),
-                crate::native_spec(access.resolved()).waits().history,
+                crate::own_policies(&access.resolved().id()).waits.history,
             )
         };
         assert!(step.contains("equal-length query-log samples") && step.contains("timestamps"), "{step}");
@@ -551,7 +551,7 @@ mod tests {
                 culprit_checks::unstable_query::verify_new_runs(
                     base.base().fields().workload.as_ref().unwrap(),
                     access.profile(),
-                    crate::native_spec(access.resolved()).waits().history,
+                    crate::own_policies(&access.resolved().id()).waits.history,
                 )
             }
             .contains("equal-length query-log samples")

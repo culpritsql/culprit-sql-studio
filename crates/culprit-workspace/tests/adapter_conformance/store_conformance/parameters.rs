@@ -2,7 +2,7 @@ use super::*;
 use crate::capture_fixtures::object_definitions::parameters::{ParameterEvidenceCase as Case, parameter_evidence};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -60,7 +60,6 @@ pub async fn scalar_proof_receipts_reject_replaced_node_comparison_source_native
     let fixture = Fixture::new::<H>(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::ObjectDefinitions).unwrap();
     let details = schema.columns().iter().position(|column| column.name == "Details").unwrap();
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     for (column, pointer, value) in [
         ("Details", "/parameter_context_proof/context/uses/0/node_id", json!(8)),
@@ -80,14 +79,7 @@ pub async fn scalar_proof_receipts_reject_replaced_node_comparison_source_native
             let at = schema.columns().iter().position(|field| field.name == column).unwrap();
             rows[0][at] = value;
         }
-        fixture.replies(vec![rows]);
-        let error = read(&fixture, true).await.unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{column}{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 
@@ -102,12 +94,7 @@ pub async fn missing_membership_and_unverified_native_tail_never_return_a_scalar
     assert!(missing.records().is_empty());
     assert_eq!(missing.gaps()[0].reason, EvidenceGapReason::MissingRows);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
-    for fault in [Fault::Corrupt, Fault::Truncate, Fault::LateError] {
-        *fixture.recovery.fault.lock().unwrap() = fault;
-        fixture.reply_families(FAMILY, 1);
-        assert!(read(&fixture, true).await.is_err());
-    }
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 3);
+    assert_broken_originals_give_nothing(&fixture, FAMILY).await;
 }
 
 async fn read(fixture: &Fixture, recovery: bool) -> culprit_model::Result<EvidenceCapture> {

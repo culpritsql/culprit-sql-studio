@@ -91,6 +91,13 @@ pub struct ActualSummary {
     pub triggers: Vec<TriggerTiming>,
     pub elapsed_ms: Option<f64>,
     pub cpu_ms: Option<f64>,
+    /// The part of `elapsed_ms` and of `cpu_ms` that the statement spent in scalar functions, where the engine says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub udf_elapsed_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub udf_cpu_ms: Option<f64>,
     pub logical_reads: Option<f64>,
     pub physical_reads: Option<f64>,
     pub rows: Option<f64>,
@@ -107,6 +114,8 @@ pub struct ActualSummary {
     pub operator_time_ms: Option<f64>,
     pub spill_pages: Option<f64>,
     pub skew: Option<WorkerSkew>,
+    /// When the last completed run started. The rows can come from a newer run that hasn't completed: SQL Server
+    /// sometimes keeps the plan of a run that is still going or was stopped.
     pub last_run_at: Option<String>,
     pub workers: Option<f64>,
 }
@@ -180,6 +189,8 @@ pub fn actual_summary_for(plan: &PortablePlan, triggers: impl FnOnce() -> Vec<Tr
         triggers: triggers(),
         elapsed_ms: known(facts.elapsed_ms.or(plan.root.act_time_ms)),
         cpu_ms: known(facts.cpu_ms.or_else(|| sum(&|n| n.runtime.as_ref().and_then(|r| r.cpu_ms)))),
+        udf_elapsed_ms: known(facts.udf_elapsed_ms),
+        udf_cpu_ms: known(facts.udf_cpu_ms),
         logical_reads: sum(&|n| n.runtime.as_ref().and_then(|r| r.logical_reads)),
         physical_reads: sum(&|n| n.runtime.as_ref().and_then(|r| r.physical_reads)),
         rows: plan.root.act_rows,

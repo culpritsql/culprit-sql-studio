@@ -1,7 +1,7 @@
 use super::*;
+use crate::adapter_conformance::store_conformance::damaged::{Contradicts, assert_a_copy_costs_only_itself};
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{
     TelemetryStream,
     wait_semantics::{WaitCaptureCoverage, WaitCaptureState},
@@ -60,6 +60,7 @@ async fn authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_e
             continue;
         }
         let range = &scenario.range.manifest().range_id;
+        let mut before = result;
         if index == 0 {
             let waits =
                 culprit_store_clickhouse::schema::quote(catalog.get(TelemetryStream::QueryWaits).unwrap().table());
@@ -70,6 +71,7 @@ async fn authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_e
             assert_eq!(missing.gaps().len(), 1);
             assert_eq!(missing.gaps()[0].stream, Some(TelemetryStream::QueryWaits));
             assert_eq!(missing.gaps()[0].reason, EvidenceGapReason::MissingRows);
+            before = missing;
         }
 
         let publication = culprit_store_clickhouse::schema::quote(catalog.publication().table());
@@ -90,7 +92,7 @@ async fn authenticated_wait_meanings_preserve_empty_unknown_and_missing_native_e
         }
         let changed = serde_json::to_string(&description).unwrap().replace('\'', "''");
         server.execute(&format!("INSERT INTO {publication} SELECT * REPLACE('{changed}' AS SourceDescription) FROM {publication} WHERE RangeId='{range}' LIMIT 1"));
-        let error = reader.read_capture(&scenario.range, &families, budget, None).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        let copied = reader.read_capture(&scenario.range, &families, budget, None).await.unwrap();
+        assert_a_copy_costs_only_itself(&scenario.range, Contradicts::TheCompletion, &before, &copied);
     }
 }

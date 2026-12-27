@@ -20,6 +20,42 @@ pub struct CollectionBudget {
     pub total_timeout_ms: u32,
 }
 
+/// What a made-up session still lets a read send. It refuses the next statement as a driver does, and it remembers that even
+/// if the read goes on without the answer.
+#[cfg(feature = "native-test-support")]
+pub struct QueryAllowance {
+    left: u32,
+    refused: bool,
+}
+
+#[cfg(feature = "native-test-support")]
+impl QueryAllowance {
+    pub fn of(queries: u32) -> Self {
+        Self { left: queries, refused: false }
+    }
+
+    /// The next read begins. What an earlier one was refused stays known.
+    pub fn renew(&mut self, queries: u32) {
+        self.left = queries;
+    }
+
+    pub fn charge(&mut self, queries: u32) -> Result<()> {
+        let left = self.left.checked_sub(queries);
+        self.refused |= left.is_none();
+        self.left = left.ok_or_else(|| CollectionStop::QueryLimit.error())?;
+        Ok(())
+    }
+
+    pub fn left(&self) -> u32 {
+        self.left
+    }
+
+    /// Whether the read wanted to send more than it may.
+    pub fn refused(&self) -> bool {
+        self.refused
+    }
+}
+
 impl Default for CollectionBudget {
     fn default() -> Self {
         Self {
@@ -52,6 +88,17 @@ impl CollectionBudget {
             max_queries: 100_000,
             statement_timeout_ms: 60_000,
             total_timeout_ms: 900_000,
+        }
+    }
+    /// The most that the collector takes with one read. Its configuration can allow more, because a long list of tables
+    /// or indexes needs more. Such a list declares a limit of its own.
+    pub const fn ordinary_read() -> Self {
+        Self {
+            max_snapshot_rows: 10_000,
+            total_bytes: 64 * 1024 * 1024,
+            max_pages: 64,
+            max_queries: 128,
+            ..Self::upper_limits()
         }
     }
     pub fn validate(&self) -> Result<()> {

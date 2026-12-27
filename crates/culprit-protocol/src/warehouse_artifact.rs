@@ -41,7 +41,7 @@ impl WarehouseArtifactQuery {
         field(
             "references",
             (1..=MAX_WAREHOUSE_ARTIFACT_REFERENCES).contains(&self.references.len())
-                && self.references.iter().all(DiagnosticEvidenceRef::is_valid),
+                && self.references.iter().all(DiagnosticEvidenceRef::can_be_opened),
         )?;
         field("expected_sql_sha256", self.expected_sql_sha256.as_deref().is_none_or(valid_digest))
     }
@@ -202,13 +202,14 @@ impl<Plan: Clone> WarehouseArtifactReport<Plan> {
         not_found_message: impl FnOnce() -> String,
     ) -> culprit_model::error::Result<(Plan, String, Vec<String>)> {
         use culprit_model::{error::Error, error_detail::DeliveryProblem};
-        let verified_key =
-            |reference: &crate::DiagnosticEvidenceRef| reference.key().map_err(|_| DeliveryProblem::Integrity.error());
-        let target_key = verified_key(target_ref)?;
+        let is_the_target = |reference: &crate::DiagnosticEvidenceRef| {
+            let can_be_opened = reference.can_be_opened() && target_ref.can_be_opened();
+            can_be_opened.then(|| target_ref.means(reference)).ok_or_else(|| DeliveryProblem::Integrity.error())
+        };
         for record in &self.records {
             let mut matches_record = false;
             for reference in std::iter::once(&record.reference).chain(&record.linked_from) {
-                if verified_key(reference)? == target_key {
+                if is_the_target(reference)? {
                     matches_record = true;
                     break;
                 }
@@ -261,10 +262,10 @@ pub struct DefinitionReference<'a> {
     pub payload: &'a DefinitionPayload,
 }
 
-/// A statement carried by a generic activity, focus or recovery record.
-/// The owning engine identifies its location in the serialized evidence.
+/// The text carried by a generic activity, focus or recovery record, and where the record keeps it.
+/// The owning engine identifies the location of the record in the serialized evidence.
 pub trait StatementPayload {
-    fn recorded_statement(&self) -> &DefinitionPayload;
+    fn recorded_text(&self) -> (&'static str, &DefinitionPayload);
 }
 
 /// Native owners supply paths relative to their fact. The caller supplies the
@@ -286,6 +287,12 @@ impl<'record, 'path> DefinitionFields<'record, 'path> {
         payload: &'record DefinitionPayload,
     ) {
         self.entries.push(DefinitionReference { kind, pointer: format!("{}/{path}", self.prefix).into(), payload });
+    }
+
+    /// A request has the text of its statement or of its whole batch.
+    pub fn add_request(&mut self, path: impl std::fmt::Display, request: &'record impl StatementPayload) {
+        let (field, payload) = request.recorded_text();
+        self.add(DefinitionContentKind::Sql, format_args!("{path}/{field}"), payload);
     }
 
     pub fn into_references(self) -> Vec<DefinitionReference<'record>> {

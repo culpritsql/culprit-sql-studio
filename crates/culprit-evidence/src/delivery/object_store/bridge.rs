@@ -156,7 +156,7 @@ mod tests {
 
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
         let diagnostic = error.diagnostic().unwrap();
-        assert!(diagnostic.locator().is_some());
+        assert!(diagnostic.locator_in_test().is_some());
         assert_eq!(diagnostic.class, None);
     }
 
@@ -168,7 +168,7 @@ mod tests {
         let error = open_upload(path, 0).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
         let diagnostic = error.diagnostic().unwrap();
-        assert!(diagnostic.locator().is_some());
+        assert!(diagnostic.locator_in_test().is_some());
         assert_eq!(diagnostic.class, None);
         assert!(culprit_model::error::local_operation_error_detail(&error).is_none());
     }
@@ -181,7 +181,7 @@ mod tests {
         let error = open_upload(&missing, 0).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
         let diagnostic = error.diagnostic().unwrap();
-        assert!(diagnostic.locator().is_some());
+        assert!(diagnostic.locator_in_test().is_some());
         let cause = std::fs::symlink_metadata(&missing).unwrap_err();
         assert_eq!(
             diagnostic.class,
@@ -195,7 +195,7 @@ mod tests {
         let error = open_upload(directory, 0).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         let diagnostic = error.diagnostic().unwrap();
-        assert_eq!(diagnostic.locator(), Some("evidence.recovery_upload.path_type"));
+        assert_eq!(diagnostic.locator_in_test(), Some("evidence.recovery_upload.path_type"));
         assert_eq!(diagnostic.class, None);
     }
 

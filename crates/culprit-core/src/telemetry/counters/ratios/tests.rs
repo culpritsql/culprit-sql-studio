@@ -204,7 +204,7 @@ fn sharing_does_not_repair_a_malformed_original_pair_or_hide_its_failure_as_empt
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![point]);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().native.resource_counters.is_none());
-    assert!(shared.source_problem(&[crate::source_id::PERFORMANCE_COUNTERS]).is_some());
+    assert!(shared.source_problem(&[culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id]).is_some());
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-forged-input"));
 }
 

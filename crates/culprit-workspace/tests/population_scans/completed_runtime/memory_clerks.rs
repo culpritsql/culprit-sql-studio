@@ -26,7 +26,8 @@ async fn capture(partial: bool) -> Captured {
         else {
             panic!()
         };
-        header.sources[0] = StateSourceCoverage::observed(culprit_core::source_id::MEMORY_CLERKS.into(), 2, false);
+        header.sources[0] =
+            StateSourceCoverage::observed(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 2, false);
     }
     Captured::from_source("shop", source, rows).await
 }
@@ -36,23 +37,17 @@ fn input<'a>(
     cancellation: &'a CancellationToken,
 ) -> CompletedCaptureScanInput<'a> {
     CompletedCaptureScanInput {
-        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(LabelledSection::MemoryClerks),
-        )),
+        analysis: CompletedCaptureAnalysis::new(crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS),
         ..captured.input(delivery, cancellation)
     }
 }
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
-    let result = captured
-        .analyze(LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-            LabelledSection::MemoryClerks,
-        )))
-        .await;
+    let result = captured.analyze(crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS).await;
     let LocalCapturedAnalysis::Snapshot(result) = result else { panic!("clerk result") };
     result
 }
 fn assert_original(report: &Report, source: &CollectionDescription) {
-    let read = culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::MemoryClerks).unwrap();
+    let read = culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::MemoryClerks).unwrap();
     assert!(read.is_valid());
     assert_eq!(&read.description, source);
     assert!(read.read_complete);
@@ -69,8 +64,8 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     assert_eq!(view.value("observed_from").unwrap().shown(), context.observed_from);
     assert_eq!(view.body.entries[0].value("pages_kb").unwrap().shown(), "9007199254740993");
     assert_eq!(view.body.entries[0].value("shared_memory_reserved_kb"), Some(&SectionCell::Missing));
-    let evidence = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
-    assert_eq!(culprit_core::facts::mssql::saved_section(evidence, LabelledSection::MemoryClerks), Some(read));
+    let evidence = report.evidence.as_ref().unwrap().collected.as_deref().unwrap();
+    assert_eq!(culprit_mssql::facts::scan::saved_section(evidence, LabelledSection::MemoryClerks), Some(read));
     assert!(
         report.snapshot.pressure.as_ref().is_none_or(|pressure| {
             pressure.native.resource_counters.as_deref().is_none_or(|sets| !sets.iter().any(memory_clerk_candidate))
@@ -97,10 +92,12 @@ async fn shared_clerk_originals_attach_after_shutdown_save_and_reanalyze_without
     .await
     .unwrap();
     assert_original(&reports.requested, &source);
+    let clerks = reports.requested.sections.section("memory_clerks").unwrap();
+    assert_eq!(clerks.header.status, SectionStatus::Collected);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
     assert!(reports.populations.iter().all(|report| {
-        culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::MemoryClerks).is_none()
+        culprit_mssql::facts::scan::saved_section(&report.snapshot, LabelledSection::MemoryClerks).is_none()
             && report.sections.section("memory_clerks").is_none()
     }));
     let id = reports.requested.snapshot.id.clone();
@@ -119,9 +116,8 @@ async fn opaque_local_result_preserves_historical_shared_scope_when_current_data
     batch.populations.clear();
     batch.catalog = None;
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-    let original = captured.read(ScanAttachment::section(LabelledSection::MemoryClerks)).await;
-    let report =
-        attach(&workspace, "shop", ScanAttachment::section(LabelledSection::MemoryClerks), original).await.unwrap();
+    let original = captured.read(ScanAttachment::MEMORY_CLERKS).await;
+    let report = attach(&workspace, "shop", ScanAttachment::MEMORY_CLERKS, original).await.unwrap();
     assert_original(&report, captured.source());
     assert_eq!(report.sections.section("memory_clerks").unwrap().header.status, SectionStatus::Partial);
     assert!(report.snapshot.identity.is_none());
@@ -146,7 +142,7 @@ async fn original_journal_connection_is_checked_before_a_scan_provider_is_constr
         .is_err()
     );
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }
 
 async fn assert_retired_original_refused(
@@ -156,7 +152,7 @@ async fn assert_retired_original_refused(
     held: LocalCaptureById,
 ) {
     // Admission must reject all three entry points before constructing the native provider.
-    let attachment = ScanAttachment::section(LabelledSection::MemoryClerks);
+    let attachment = ScanAttachment::MEMORY_CLERKS;
     let error = attach(workspace, "shop", attachment, held).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
 
@@ -180,19 +176,19 @@ async fn assert_retired_original_refused(
     assert!(scan.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }
 
 #[tokio::test]
 async fn a_same_name_same_engine_replacement_cannot_attach_the_previous_rows_original() {
     let captured = capture(false).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-    let held = captured.read(ScanAttachment::section(LabelledSection::MemoryClerks)).await;
+    let held = captured.read(ScanAttachment::MEMORY_CLERKS).await;
     let removed = workspace.connections().remove("shop").unwrap();
     assert!(removed.warning.is_none());
     removed.report_retirement.unwrap();
     workspace.connections().add(crate::observed::fixture_reader("shop", &engine_ids::MSSQL)).unwrap();
-    let route = workspace.capture_local_scan("shop", ScanAttachment::section(LabelledSection::MemoryClerks)).unwrap();
+    let route = workspace.capture_local_scan("shop", ScanAttachment::MEMORY_CLERKS).unwrap();
     assert_ne!(route.saved_id(), held.saved_id());
     assert_retired_original_refused(&workspace, &state, &captured, held).await;
 }
@@ -201,7 +197,7 @@ async fn a_same_name_same_engine_replacement_cannot_attach_the_previous_rows_ori
 async fn editing_the_saved_generation_rejects_both_held_and_new_lookups_before_a_scan() {
     let captured = capture(false).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-    let held = captured.read(ScanAttachment::section(LabelledSection::MemoryClerks)).await;
+    let held = captured.read(ScanAttachment::MEMORY_CLERKS).await;
     workspace.connections().set_environment("shop", culprit_model::Environment::Production).unwrap();
     let current = culprit_workspace::store::Store::new(workspace.paths()).get("shop").unwrap();
     assert_eq!(current.id, held.saved_id());
@@ -211,9 +207,8 @@ async fn editing_the_saved_generation_rejects_both_held_and_new_lookups_before_a
     // A fresh capture on the edited row is valid and retains the native original.
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     let fresh = captured.next(source, rows).await;
-    let original = fresh.read(ScanAttachment::section(LabelledSection::MemoryClerks)).await;
-    let report =
-        attach(&workspace, "shop", ScanAttachment::section(LabelledSection::MemoryClerks), original).await.unwrap();
+    let original = fresh.read(ScanAttachment::MEMORY_CLERKS).await;
+    let report = attach(&workspace, "shop", ScanAttachment::MEMORY_CLERKS, original).await.unwrap();
     assert_original(&report, fresh.source());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
@@ -222,9 +217,8 @@ async fn editing_the_saved_generation_rejects_both_held_and_new_lookups_before_a
 async fn an_opaque_result_cannot_be_reassigned_to_a_different_saved_connection() {
     let captured = capture(false).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-    let original = captured.read(ScanAttachment::section(LabelledSection::MemoryClerks)).await;
-    assert_mssql_capture_cannot_move(&workspace, ScanAttachment::section(LabelledSection::MemoryClerks), original)
-        .await;
+    let original = captured.read(ScanAttachment::MEMORY_CLERKS).await;
+    assert_mssql_capture_cannot_move(&workspace, ScanAttachment::MEMORY_CLERKS, original).await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
 
@@ -248,7 +242,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
                 .into_operational_read()
                 .unwrap()
                 .into_read();
-            culprit_core::facts::mssql::set_saved_section(
+            culprit_mssql::facts::scan::set_saved_section(
                 &mut batch.requested,
                 LabelledSection::MemoryClerks,
                 Some(Box::new(read)),
@@ -286,7 +280,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
         );
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 
@@ -302,7 +296,7 @@ async fn corrupt_cancelled_or_oversized_clerk_reads_refuse_before_native_work() 
         match refusal {
             "body" => std::fs::write(captured.body(), b"{}\n").unwrap(),
             "manifest" => {
-                attempt.manifest_sha256 = Some(digest(b"foreign manifest"));
+                attempt.manifest_sha256 = Some(digest(b"foreign manifest").into());
                 request.attempt = &attempt;
             }
             "cancelled" => cancellation.cancel(),
@@ -318,7 +312,7 @@ async fn corrupt_cancelled_or_oversized_clerk_reads_refuse_before_native_work() 
             "{refusal}"
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{refusal}");
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 
@@ -341,7 +335,7 @@ async fn unconfirmed_native_shutdown_cannot_publish_independent_clerk_input() {
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }
 
 struct WrongAnalysis(Mutex<Option<LocalCapturedAnalysis>>);

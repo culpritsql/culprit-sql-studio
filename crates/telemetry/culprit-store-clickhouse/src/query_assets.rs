@@ -1,11 +1,24 @@
 //! Parameterized read helpers above the shared eligibility templates. No native detector is implemented in SQL.
-use crate::{catalog::SchemaCatalog, eligibility};
+use crate::{
+    catalog::SchemaCatalog,
+    eligibility::{self, Published},
+};
 use culprit_evidence::analytical::{
-    query_helpers::{QueryExample, QueryHelperAssets, QueryHelperBinding, render_friendly_query},
-    semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
+    arrivals,
+    query_helpers::{
+        QueryExample, QueryHelperAssets, QueryHelperBinding, ended_lifecycles, lifecycles, listed,
+        momentary_lifecycles, render_friendly_query,
+    },
+    ranked_answers::{JUDGED_LAST_FIRST, MOST_NEW_CASES, NEWEST_FIRST, SHOWN_FIRST, WORST_FIRST},
+    schema::control::PUBLICATIONS,
+    semantics::EligibilityScope,
+    source_rhythm::{self, LOCAL_SOURCES},
 };
 use culprit_model::{Result, error_detail::DeliveryProblem};
-fn literal(value: &str) -> String {
+use culprit_protocol::{TelemetryStream, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE};
+/// A finding that an alert may tell, in the rows as they were published and as the views read them.
+const IS_SERIOUS: &str = "Actionability IN ('needs-attention','optional-improvement') AND NOT Inactive AND InputReadComplete AND JSONExtractString(OutputCoverage,'findings','state')='evaluated'";
+pub(crate) fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 fn split(text: &str) -> impl Iterator<Item = String> {
@@ -18,41 +31,79 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let mut commands = vec![eligibility::published(&catalog, EligibilityScope::Namespace)];
-    for stream in NAMESPACE_QUERY_STREAMS {
-        let schema = catalog.get(stream)?;
-        commands.push(eligibility::eligible(schema, EligibilityScope::Namespace));
-        commands.push(eligibility::rows(schema, EligibilityScope::Namespace, false));
-    }
-    let deadlocks = catalog.get(culprit_protocol::TelemetryStream::DeadlockEvents)?;
+    let deadlocks = catalog.get(TelemetryStream::DeadlockEvents)?;
     commands.push(eligibility::eligible(deadlocks, EligibilityScope::Namespace));
     commands.push(eligibility::rows(deadlocks, EligibilityScope::Namespace, true));
-    let analyzer = |field: &str| {
-        format!(
-            "JSONExtractString({field},'component')={} AND JSONExtractString({field},'version')={} AND JSONExtractString({field},'revision')={}",
-            literal(&binding.policy.analyzer.component),
-            literal(binding.policy.analyzer.version.as_deref().unwrap_or_default()),
-            literal(binding.policy.analyzer.revision.as_deref().unwrap_or_default())
-        )
-    };
+    let is_configured = is_made_by(&binding.policy.rules());
     let history = culprit_model::parse_utc_instant(&binding.policy.history_from)
         .ok()
         .and_then(|at| at.timestamp_nanos_opt())
         .ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
     let history = format!("fromUnixTimestamp64Nano({history})");
-    let text = render_friendly_query(
-        include_str!("sql/friendly.sql"),
-        &[
-            ("$N", binding.policy.name.clone()),
-            ("$CONTRACT", literal(&binding.contract_id)),
-            ("$STORE", literal(&binding.recovery_store_id)),
-            ("$FROM", history.clone()),
-            ("$HEADER_ANALYZER_MATCH", analyzer("JSONExtractRaw(Header,'analyzer')")),
-            ("$ANALYZER_MATCH", analyzer("Analyzer")),
-            ("$RULES", literal(&binding.policy.rules_version)),
-        ],
-    )?;
+    let n = &binding.policy.name;
+    let (contract, store) = (literal(&binding.contract_id), literal(&binding.recovery_store_id));
+    let asof = "asof={asof:DateTime64(9, 'UTC')}";
+    let analyses = format!("{n}AnalysisReads({asof})");
+    let local = LOCAL_SOURCES.map(literal).join(",");
+    let derived = literal(DERIVED_DIAGNOSIS_SOURCE);
+    let archive = format!("ContractId={contract} AND RecoveryStoreId={store}");
+    let copies = |view: &str, chosen: &str| {
+        eligibility::published_copies(&catalog, &format!("{n}{view}"), &archive, chosen, &history)
+    };
+    let newest_reads =
+        |chosen: &str| eligibility::published_where(&catalog, &format!("{n}NewestReads"), &archive, chosen, &history);
+    let every_analysis = Published {
+        view: analyses.clone(),
+        ranges: format!("(SELECT RangeId FROM {PUBLICATIONS} WHERE SourceName={derived})"),
+    };
+    let rows = |stream, view: &str| -> Result<String> {
+        Ok(eligibility::eligible_among(catalog.get(stream)?, &format!("{n}{view}"), &every_analysis, "1"))
+    };
+    let newest = format!(
+        "SourceName NOT IN ({local}) AND (ResourceId,LogicalSourceId,CollectedUntil) IN (SELECT ResourceId,LogicalSourceId,LastReadAt FROM {n}Sources({asof}))"
+    );
+    let overruled = Analyses {
+        published: &analyses,
+        is_configured: &is_configured,
+        stored: &format!("ContractId={contract} AND CollectedUntil<={{asof:DateTime64(9, 'UTC')}}"),
+    };
+    let mut values = vec![
+        ("$SOURCE_READS", copies("SourceReads", "1")),
+        ("$ANALYSIS_READS", copies("AnalysisReads", &format!("SourceName={derived}"))),
+        ("$NEWEST_READS", newest_reads(&newest)),
+        ("$FINDING_ROWS", rows(TelemetryStream::DerivedFindings, "FindingRows")?),
+        ("$CHANGE_ROWS", rows(TelemetryStream::DerivedChanges, "ChangeRows")?),
+        ("$LOCAL_SOURCES", local.clone()),
+        ("$ANALYSES", derived.clone()),
+        ("$SCHEMA", literal(catalog.digest())),
+        ("$N", n.clone()),
+        ("$CONTRACT", contract.clone()),
+        ("$STORE", store.clone()),
+        ("$FROM", history.clone()),
+        ("$HEADER_ANALYZER_MATCH", is_analyzer("JSONExtractRaw(Header,'analyzer')", &binding.policy.analyzer)),
+        ("$IS_CONFIGURED", is_configured.clone()),
+        ("$RULES", literal(&binding.policy.rules_version)),
+        ("$SHOWN_FIRST", SHOWN_FIRST.into()),
+        ("$WORST_FIRST", WORST_FIRST.into()),
+        ("$NEWEST_FIRST", NEWEST_FIRST.into()),
+        ("$JUDGED_LAST_FIRST", JUDGED_LAST_FIRST.into()),
+        ("$MOST_NEW", MOST_NEW_CASES.to_string()),
+        ("$PUBLICATIONS", PUBLICATIONS.into()),
+        ("$IS_SERIOUS", IS_SERIOUS.into()),
+        ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, |check| Ok(literal(check)))?),
+        ("$LIFECYCLES", lifecycles(|name| Ok(literal(name)))?),
+        ("$ENDED", ended_lifecycles(|name| Ok(literal(name)))?),
+        ("$MOMENTARY", momentary_lifecycles(|name| Ok(literal(name)))?),
+        ("$OVERRULED_FINDINGS", overruled.overruled_findings()?),
+    ];
+    let chosen = ChosenAnalyses { catalog: &catalog, binding: &binding, archive: &archive, history: &history };
+    values.extend(chosen.values()?);
+    values.extend(source_rhythm::numbers());
+    values.extend(arrivals::numbers(|name| Ok(literal(name)))?);
+    let text = render_friendly_query(include_str!("sql/friendly.sql"), &values)?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding, &history)?);
+    commands.extend(answers::commands(&catalog, &binding, &history, &is_configured)?);
     let n = &binding.policy.name;
     let args = "resource='orders',from=now64(9)-INTERVAL 1 HOUR,until=now64(9),asof=now64(9)";
     let mut examples = vec![
@@ -61,9 +112,16 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             name: "status",
             query: format!("SELECT * FROM {n}Status(resource='orders',asof=now64(9),max_age_seconds=1800)"),
         },
+        QueryExample {
+            name: "answers",
+            query: format!(
+                "SELECT * FROM {n}Answers(resource='orders',window_from=now64(9)-INTERVAL 1 DAY,window_until=now64(9))"
+            ),
+        },
         QueryExample { name: "incidents", query: format!("SELECT * FROM {n}Incidents({args})") },
         QueryExample { name: "history", query: format!("SELECT * FROM {n}IncidentHistory({args})") },
         QueryExample { name: "findings", query: format!("SELECT * FROM {n}Findings({args})") },
+        QueryExample { name: "finding-history", query: format!("SELECT * FROM {n}FindingHistory({args})") },
         QueryExample { name: "changes", query: format!("SELECT * FROM {n}Changes({args})") },
         QueryExample {
             name: "new-recorded-incident-alert",
@@ -74,14 +132,17 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         QueryExample {
             name: "stale-or-unknown-evidence-alert",
             query: format!(
-                "SELECT * FROM {n}Status(resource='orders',asof=now64(9),max_age_seconds=1800) WHERE State!='observed' OR NOT InputReadComplete OR length(JSONExtractArrayRaw(ContextIssues))>0"
+                "SELECT * FROM {n}Status(resource='orders',asof=now64(9),max_age_seconds=1800) WHERE {}",
+                operators::missing_data()
             ),
         },
     ];
     let window = "resource={resource:String},window_from={window_from:DateTime64(9, 'UTC')},window_until={window_until:DateTime64(9, 'UTC')}";
     for (label, function) in [
+        ("answer-window", "Answers"),
         ("incident-window", "IncidentsDuring"),
         ("finding-window", "FindingsDuring"),
+        ("warning-window", "WarningsDuring"),
         ("change-window", "ChangesDuring"),
         ("recorded-incident-alert-window", "RecordedIncidentAlertsDuring"),
         ("new-high-findings-alert-window", "NewHighFindingsDuring"),
@@ -94,7 +155,11 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     }
     examples.push(QueryExample {
         name: "evidence-availability-alert",
-        query: format!("SELECT * FROM {n}StatusNow(resource={{resource:String}},max_age_seconds={{max_age_seconds:UInt32}}) WHERE State!='observed' OR NOT InputReadComplete OR length(JSONExtractArrayRaw(ContextIssues))>0"),
+        query: format!("SELECT * FROM {n}StatusNow(resource={{resource:String}},max_age_seconds={{max_age_seconds:UInt32}}) WHERE {}", operators::missing_data()),
+    });
+    examples.push(QueryExample {
+        name: "held-back-incidents",
+        query: format!("SELECT * FROM {n}HeldBackIncidents(from=now64(9,'UTC')-INTERVAL {} HOUR,asof=now64(9,'UTC')) WHERE ConnectionAlias={{resource:String}}", arrivals::NEWS_HOURS),
     });
     examples.push(QueryExample {
         name: "native-deadlock-window",
@@ -116,7 +181,12 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let operator = operators::assets(&binding)?;
     Ok(QueryHelperAssets { binding, commands, script, examples, operator })
 }
+mod answers;
+mod chosen_analyses;
 mod operators;
 mod query_store;
+pub(crate) mod ranked_cases;
+use chosen_analyses::ChosenAnalyses;
+use ranked_cases::{Analyses, is_analyzer, is_made_by};
 #[cfg(test)]
 mod tests;

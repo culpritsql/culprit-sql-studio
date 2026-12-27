@@ -5,8 +5,7 @@ use culprit_protocol::TelemetryStream;
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 
 use culprit_core::collected_analysis::CollectedAnalysisRecord;
-use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
-use culprit_mssql_portable::capture::LabelledSection;
+use culprit_core::{facts::mssql::resources::pool, local_capture_analysis::MssqlCaptureAnalysis as Analysis};
 pub(super) fn snapshot(
     capture: CompletedSnapshot,
     kind: Analysis,
@@ -14,10 +13,8 @@ pub(super) fn snapshot(
     roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
-        Analysis::Section(LabelledSection::PoolSettings) => explain_pool_settings(capture)
+        Analysis::PoolSettings => explain_pool_settings(capture)
             .map(|read| LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::PoolSettings(Box::new(read)))),
-        Analysis::WaitCounters => explain_wait_counters(capture)
-            .map(|read| LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::WaitCounters(Box::new(read)))),
         _ => snapshot_report(LocalCaptureAnalysisKind::Mssql(kind), operational_original(capture)?, owner, roster),
     }
 }
@@ -56,7 +53,7 @@ fn explain_page_server_reads(
             Ok(CollectedAnalysisRecord {
                 batch_id: row.batch_id.clone(),
                 row_ordinal: ordinal.checked_add(1).ok_or_else(invalid)?,
-                native_payload_sha256: row.payload_sha256()?,
+                native_payload_sha256: row.payload_sha256()?.into(),
                 row,
             })
         })
@@ -93,7 +90,7 @@ fn explain_page_server_reads(
             Ok(ReferencedQueryDefinition { reference: *reference, definition })
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = PageServerReadEvidence {
+    let report = culprit_core::facts::mssql::query_store::page_server_reads::report::ArchiveRead {
         source: &source,
         read: &read,
         reference_coverage: &reference_coverage,
@@ -127,63 +124,6 @@ fn explain_pool_settings(capture: CompletedSnapshot) -> Result<LocalPoolSettings
     let collected_until = capture.collected_until().into();
     let bytes_read = capture.bytes_read();
     let read = Box::new(capture.into_pool_settings_read()?);
-    let report = Box::new(culprit_core::analysis::labelled::explain_captured(LabelledSection::PoolSettings, &read)?);
+    let report = Box::new(pool::settings::report::explain_capture(&read)?);
     Ok(LocalPoolSettings { connection, read, report, collected_from, collected_until, bytes_read })
-}
-
-fn explain_wait_counters(capture: CompletedSnapshot) -> Result<LocalWaitCounters> {
-    let rows = capture
-        .records()
-        .iter()
-        .enumerate()
-        .map(|(index, record)| {
-            let TelemetryRecord::WaitCounter(row) = &record.record else { return Err(invalid()) };
-            Ok((row.clone(), capture.reference(index)?))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let (rows, references) = rows.into_iter().unzip();
-    let engine = capture.source().target.engine();
-    let read = Box::new(capture.source().wait_counter_snapshot(rows, capture.is_read_complete())?);
-    let report = Box::new(culprit_core::analysis::wait_counters::explain(&read, engine.clone())?);
-    Ok(LocalWaitCounters {
-        engine,
-        read,
-        report,
-        references,
-        collected_from: capture.collected_from().into(),
-        collected_until: capture.collected_until().into(),
-        bytes_read: capture.bytes_read(),
-    })
-}
-
-fn explain_managed_instance_resources(
-    captured: culprit_native_collector::collector::outbox::CompletedResourceSamples,
-    roster: &culprit_model::Roster,
-    route_engine: Option<&culprit_model::EngineId>,
-) -> Result<crate::LocalManagedInstanceResources> {
-    let connection = captured.connection().to_owned();
-    let collected_from = captured.collected_from().to_owned();
-    let collected_until = captured.collected_until().to_owned();
-    let bytes_read = captured.bytes_read();
-    let read = Box::new(captured.into_managed_instance_read()?);
-    crate::local_captures::require_owner(&read.description.target.engine(), roster, route_engine)?;
-    roster.admit_value(&read)?;
-    let report = Box::new(read.verified_rows()?.explain());
-    Ok(crate::LocalManagedInstanceResources { connection, read, report, collected_from, collected_until, bytes_read })
-}
-
-pub(super) fn resource_samples(
-    analysis: LocalCaptureAnalysisKind,
-    capture: culprit_native_collector::collector::outbox::CompletedResourceSamples,
-    roster: &culprit_model::Roster,
-    route_engine: Option<&culprit_model::EngineId>,
-) -> Result<LocalCapturedAnalysis> {
-    match analysis {
-        LocalCaptureAnalysisKind::Mssql(Analysis::ManagedInstanceResources) => {
-            Ok(LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::ManagedInstanceResources(Box::new(
-                explain_managed_instance_resources(capture, roster, route_engine)?,
-            ))))
-        }
-        _ => Err(DeliveryProblem::UnsupportedSchema.error()),
-    }
 }

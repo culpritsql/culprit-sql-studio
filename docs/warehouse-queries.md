@@ -12,8 +12,10 @@ culprit collect queries --config archive.json --name Pilot \
 ```
 
 Use the actual collector rules/package/build identity; `--analyzer-revision` selects a recorded build revision when
-present. There is no lexical “latest rules” policy. A mismatching interpretation is unavailable, rather than an
-older active incident. `--history-from` is a retained-publication lower bound, not a complete-history assertion.
+present. There is no lexical “latest rules” policy. An incident that these rules have not analyzed yet is shown with
+the newest analysis by other rules, so an open incident stays visible after an upgrade. So does a finding, as long as
+these rules couldn't judge its check for the same read. Changes come from the configured rules only. `--history-from`
+is a retained-publication lower bound, not a complete-history assertion.
 
 Generation opens the configured original-evidence root through the existing bounded evidence session and validates
 the actual namespace. Contract, schema and store IDs are embedded in the functions/views; operators do not enter
@@ -26,6 +28,56 @@ Its publication, batch membership, exact row-count, conflict, owner and referenc
 the existing resource-scoped views. Existing scalar-resource queries keep their policy. These server-side views
 preserve logical eligibility; the EvidenceService remains the owner of cryptographic original/EOF authentication
 when a person or agent opens an incident.
+
+A range that was delivered twice counts once. If its copies differ in any column, nobody knows which of them is right,
+so no view shows the range. Only copies in the same archive are compared: a row with another contract, recovery store or
+schema belongs to somebody else's, so it hides nothing here.
+
+## What is wrong here, and who is responsible
+
+One query answers this for a database and a window. It returns incidents and findings alike, the worst first:
+
+```kusto
+PilotAnswers("Orders production", ago(1d), now())
+| project Rank, Kind, Title, Headline, Sql, QueryIds, PlanIds, Confidence, Shares, SharesOverDay, Waiting, Action
+```
+
+```sql
+SELECT Rank,Kind,Title,Headline,Sql,QueryIds,PlanIds,Confidence,Shares,SharesOverDay,Waiting,Action
+FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTERVAL 1 DAY, window_until=now64(9,'UTC'));
+```
+
+`Kind` says whether the row is an incident or a finding. All other columns mean the same in both:
+
+| Columns | What they say |
+|---|---|
+| `Title`, `Summary` | What happened, and to whom |
+| `Headline`, `ResponsibleParts`, `AttributionStatus` | Who or what is responsible, and how far that is known |
+| `Sql`, `SqlKind`, `QueryIds`, `PlanIds` | The statement to look at first, without its values, and what it is in this case: `responsible`, `supported`, `supported-batch` (the text is a whole batch, and nobody knows which of its statements it was), `possible`, `in-ring` or `in-ring-batch` (it waited for others that waited for it, as in a deadlock, and nobody alone is responsible), `in-line` (it waited itself, and the others stood in line behind it, so it isn't responsible), `suffered`, `current` or `previous` |
+| `Confidence`, `ConfidenceReasons`, `Caveats` | How sure the answer is, why, and what isn't known |
+| `Shares`, `SharesOverDay`, `Waiting`, `Score` | What it cost, in the newest hour that was measured and over the last day. A share has both numbers that it comes from |
+| `Claims` | The sentences about the cause. Each says whether it was observed, is supported or is only a hypothesis |
+| `Action`, `Fix`, `Verification` | What to do, and how to see that it helped |
+| `Participants`, `WaitEdges`, `SharedWaits` | Everybody who took part, with and without SQL, and who waited for whom |
+| `SeenFrom`, `SeenUntil`, `Readings`, `IsOpen` | When it was seen, in how many readings, and whether it goes on |
+| `ConfiguredRules` | Whether the rules of this installation gave the answer |
+| `Rank`, `Cases` | The place of the case, and how many there are in all |
+
+A case is returned once, with its last revision. The function returns the worst 50 cases, so `Cases` can be larger than
+the number of rows. An incident that began before the window belongs to it as long as it goes on. If nothing new was
+saved about it for 7 days, it is no longer found.
+
+After an update, an incident keeps the answer of the earlier rules until the new ones have read it, and
+`ConfiguredRules` is false for it. A finding keeps its earlier answer until an analysis of the same read by the new rules
+could judge its check. If that one finds nothing, the finding is gone. If it lacked something that the check needs, the
+earlier answer stays. An analysis of another read changes nothing about it.
+
+A text that isn't known, such as `Sql`, is empty in ADX and `NULL` in ClickHouse.
+
+`State` is `rows-missing` if a case is known and its row isn't complete. No rows at all mean that nothing was found only
+if `PilotStatusNow` says `observed` for this database.
+
+`PilotAnswersAt` takes the clock as a fourth argument, `asof`, for a read that can be repeated.
 
 ## Routine resource-and-window queries
 
@@ -138,14 +190,16 @@ SELECT * FROM PilotIncidentsDuring(resource={resource:String},
     window_from={window_from:DateTime64(9, 'UTC')}, window_until={window_until:DateTime64(9, 'UTC')});
 ```
 
-Bind these three product inputs through the warehouse client's parameter API. All five normal wrappers return
-`PublicationTimeKnown=false`: the existing publication contract establishes completed publication/membership, but
-retains no publication wall-clock timestamp. It cannot supply a publication-latency SLO. Original observation bounds,
+Bind these three product inputs through the warehouse client's parameter API. The wrappers for a time window select by
+the time that a row is about, and return `PublicationTimeKnown=false`. Only the wrappers for alerts select by the time at
+which something arrived in the warehouse. They return `PublicationTimeKnown=true`, with that time in `ArrivedAt`. Original observation bounds,
 `InterpretationRecordedAt` and the incident's original recorded clock remain distinct. Status now also retains the
 interpretation clock separately from the original-input clock used for staleness; a fresh reanalysis never refreshes
-that original clock. No arrival/ingestion timestamp is substituted for a missing native or publication clock.
+that original clock. The time of arrival is never shown as the time of an incident or a finding.
 
-The normal alert pack reads recorded answers through the same current-head/first-observation guards. It keeps native lifecycle and enrichment separate, and retains an available original Query Store interval alongside the acquisition and recorded clocks:
+The normal alert pack reads recorded answers through the same current-head/first-observation guards. The window means
+"arrived within" and not "happened within", so an incident that a delivery held back for hours is told when it arrives.
+The pack keeps native lifecycle and enrichment separate, and retains an available original Query Store interval alongside the acquisition and recorded clocks:
 
 ```kusto
 PilotRecordedIncidentAlertsDuring("Orders production", ago(5m), now())
@@ -156,11 +210,14 @@ SELECT * FROM PilotRecordedIncidentAlertsDuring(resource='Orders production',
     window_from=now64(9,'UTC')-INTERVAL 5 MINUTE, window_until=now64(9,'UTC'));
 ```
 
+Each row says which statement to look at first. `SqlKind` says what that statement is in its case, so print it with the
+statement: one that only waited has `suffered` and isn't the cause. Of a deadlock the row has the statement of one of
+those who waited for each other, with `in-ring`. `Participants` and `WaitEdges` have all of them.
+
 In an existing alert system, use a positive row count as a recorded-incident notification and retain deduplication
 state using `TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. Do not reset this key for a
-new interpretation, rule version or revision. This is not proof of a new outage or its onset, and missing publication
-time does not become freshness. Replayed/backfilled old first observations stay old, and resolved/uncertain heads
-remain suppressed. The separate evidence-availability pack calls `StatusNow` and preserves stale, partial,
+new interpretation, rule version or revision. This is not proof of a new outage or its onset. An incident that was over
+before it arrived is reported once, with `IsOpen` set to false. The separate evidence-availability pack calls `StatusNow` and raises an alarm for late reads and for stale,
 ambiguous, missing-rule and missing-publication states. A query failure also requires availability handling; no rows
 alone means neither health nor recovery. No alert runtime, acknowledgement store or automatic remediation is added.
 
@@ -173,6 +230,8 @@ PilotResources(now())
 PilotStatus("Orders production", now(), 30m)
 PilotIncidents("Orders production", ago(1h), now(), now())
 PilotFindings("Orders production", ago(1h), now(), now())
+PilotFindingHistory("Orders production", ago(1d), now(), now())
+PilotWarnings("Orders production", ago(7d), now(), now())
 PilotChanges("Orders production", ago(1h), now(), now())
 PilotIncidentHistory("Orders production", ago(1d), now(), now())
 ```
@@ -186,6 +245,10 @@ SELECT * FROM PilotIncidents(resource='Orders production', from=now64(9)-INTERVA
                             until=now64(9), asof=now64(9));
 SELECT * FROM PilotFindings(resource='Orders production', from=now64(9)-INTERVAL 1 HOUR,
                            until=now64(9), asof=now64(9));
+SELECT * FROM PilotFindingHistory(resource='Orders production', from=now64(9)-INTERVAL 1 DAY,
+                                 until=now64(9), asof=now64(9));
+SELECT * FROM PilotWarnings(resource='Orders production', from=now64(9)-INTERVAL 7 DAY,
+                           until=now64(9), asof=now64(9));
 SELECT * FROM PilotChanges(resource='Orders production', from=now64(9)-INTERVAL 1 HOUR,
                           until=now64(9), asof=now64(9));
 SELECT * FROM PilotIncidentHistory(resource='Orders production', from=now64(9)-INTERVAL 1 DAY,
@@ -198,26 +261,103 @@ It must select exactly one native resource in this namespace/history. Reused or 
 approved alias/environment/optional database name and output coverage. An absent name remains unknown; it is never
 filled from a target, endpoint or current connection. Resource IDs are internal selection keys; source/member/epoch
 scope remains independent in returned rows. Caller labels are database-supplied claims, not service/team ownership.
+`Resources` has one row for each database, with what its newest analysis says about it.
 
 Incidents first select the greatest exact controller revision within each original target/source/scope/episode and
-controller version, across all interpretation versions. The configured analyzer/rules then select its interpretation
-of that exact revision. Only an unambiguous latest interpretation body is selected; synthesis time chooses wording
-of the same original revision, never an execution or causal edge. Missing newer interpretation does not revive an
-older active row. Missing incident rows in an already published capture also withhold heads rather than reviving an
-older active row. Resolved heads remain readable, and IncidentHistory retains original revisions.
+controller version, across all interpretation versions. Each revision then appears once, however many versions of the
+rules analyzed it. It shows the analysis by the configured rules. If there is none, it shows the newest one by other
+rules. `ConfiguredRules` says which of the two it is. `OtherAnalyses` counts the analyses that are not shown and
+`OtherRulesVersions` names their rules. The views only choose a row and don't compare results. When Culprit opens an
+incident, it says whether the other analyses agree. The functions and views whose names end in `Rows` keep a row for
+every analysis. An analysis that was stored twice with different content shows nothing: Status then counts the
+incident in `UnselectedIncidentHeads` and reports `head-interpretation-unavailable`. A newer revision is never given
+up for an older one with an analysis by the configured rules. Resolved heads remain readable, and IncidentHistory
+retains original revisions.
+
+If an analysis is published and some of its incident rows are missing, the missing ones may say that an incident ended.
+So nothing is shown of the incidents of that database whose newest state isn't newer than that analysis. A state that a
+later analysis confirms is shown again.
+
+Findings lists each cause once, with what the newest analysis in the window says about it. A cause that an hourly
+analysis finds again is therefore one row a day and not 24. FindingHistory has every row, so filter it by `CaseId` to
+see how a cause developed. If several analyses judged the same read, only one of them counts in both. An answer about a
+window shows the worst reading of a cause instead, and so do NewHighFindings and NewRegressions, which go by
+[arrival](#alerts-over-recorded-answers). They first apply their conditions, so a finding that was high for an hour
+doesn't disappear when the next analysis grades it lower. FleetSummary counts causes.
+
+Warnings lists the findings about something that isn't an incident and may become one, such as a file that will be full
+in three weeks. Each has one row for the whole window. `Outlook` says why it's a warning, with its numbers. `FoundSince`
+and `FoundOnDays` say how long it has been so, and `StillFound` is false when a newer analysis ran the same check with
+everything it needs and no longer found it. A warning never starts an incident and sends no notification. An alert can
+use `WarningsDuring`.
+
+An answer about an hour belongs to the windows that have a part of that hour, however late the collector read it. An
+hour that ended when the window begins belongs to the one before.
 
 Window filters use explicit original UTC capture/interval/controller-recorded bounds, not native offset-free
 first/last labels or synthesis arrival. Time selects candidates; it never establishes a cause. Findings and changes
 retain independent original populations, scopes, windows and interpretations; they are not pooled into database
 rates or a single cross-capture finding lifetime. Full typed Details accompanies the convenient developer fields.
-Victims, candidates and queries with a proven native causal role remain separate. Missing mechanism, caller, query
-text or fix remains unavailable; string presence columns preserve native-null semantics in ADX.
+A missing headline, client, query text or fix remains unavailable; string presence columns preserve native-null
+semantics in ADX.
+
+Incidents and findings say who or what is responsible in the same columns. `AttributionStatus` says how far that is
+known: `unestablished`, `actor-only`, `candidates-only`, `narrowed`, `part-confirmed` or `statement-confirmed`. A
+deadlock has `ring`: everyone in it waited for the next one, so nobody alone is responsible.
+
+| Column | What it holds |
+|---|---|
+| `Headline` | One sentence that names who is responsible, or says that nobody knows it. Only an incident has it, because the title of a finding says it |
+| `Confidence`, `ConfidenceReasons` | How sure the answer is, and why |
+| `Claims` | Each sentence about the cause with its kind: `observed` was seen in the originals, `supports` speaks for a cause, and `hypothesis` is only possible. A hypothesis changes neither the status nor the score |
+| `Score` | Orders cases by how much they matter, from 0 to 100 |
+| `Waiting` | How many requests of an incident waited at once, and how long the longest had waited |
+| `Shares` | Which part of the recorded work a statement did. Each share has both amounts, its time and the number of runs. If `also_in_callers` is true, the same work also counts for the statements that call it, and shares can add up to more than all |
+| `SharesOverDay` | The same over the hours of the last day that were read as a whole. `periods` says how many of the `expected_periods` they are. It is empty if only one hour was read |
+| `Participants` | Each session, transaction or measured statement, the most important first: its roles, its client, what each reading saw of it, and its statements. A statement of the kind `responsible` has a proof. One of the kind `supported` has a reason and may be responsible. `suffered`, `current` and `previous` only say what ran |
+| `WaitEdges` | In an incident, who waited for whom, how long, for which kind of lock and on which object |
+| `SharedWaits` | In an incident, how many requests waited for one page or lock at one moment, by wait type |
+| `ResponsibleParts` | What is responsible without being a statement: a job, a setting, a schema change, maintenance or a limit |
+
+Every proof and every reason names its `evidence`, the rows that show it. A poll shows who waited for whom. Which
+statement took the lock is asked right after it, and that answer is in no row. The proof then has `said_in`, the read in
+which the server said so. This query opens it with the value of `said_in.capture.observation_id`:
+
+```kusto
+CulpritPublishedRangesV1
+| where ObservationId == "the value of observation_id"
+| project CollectedFrom, CollectedUntil, Locks = SourceDescription.observation.data.locks
+```
 
 ## Alerts over recorded answers
 
-A new-recorded-incident query joins original revision1's collector record time to the latest canonical head. It
-suppresses resolved/uncertain heads, incomplete selected inputs, unavailable incident evaluation and incomplete
-published output membership. The returned cause/action may therefore be enriched without creating a new alert:
+The window of an alert means "arrived within" and not "happened within". What an outage of the archive, the warehouse or
+the collector held back is therefore told when it arrives, however late that is, and `SeenFrom`, `SeenUntil`,
+`OriginalObservedFrom` and `OriginalObservedUntil` say which time it is about.
+
+What counts is the first arrival of the incident or the finding itself, in an analysis by any rules. After an
+update, Culprit analyzes the stored reads again, and the same read can be delivered twice. Both stay silent if the case
+was already there. If the first analysis of a read couldn't see it, the later analysis that can is news.
+Only what the views show counts as arrived. A copy that contradicts another one and an analysis with rows missing are
+shown nowhere, so the case is told with the first analysis that is shown. If a contradicting copy arrives only after the
+case was told, the next analysis can tell it a second time.
+Rows whose time of arrival isn't known, such as those from before the upgrade to 0.7.4, count as having arrived long ago.
+
+- **An incident** is told once, however late it arrives.
+- **An incident that was over in a moment**, such as a deadlock or a failed job, is told once too, unless it happened more
+  than 24 hours before it arrived. If it was too old and happens again, it's told then. `SeenFrom` and `SeenUntil` say when
+  it happened for the first and for the last time. If the server gives no time in UTC, they say when Culprit read it.
+- **A serious finding** is told again only if its severity rises, or if nobody found it for 24 hours. The analysis has to
+  have all inputs that it chose. A read that is older than 24 hours when its analysis arrives raises nothing.
+
+`NewDeadlocks` lists the single deadlocks that arrived, by the same 24 hours. It is a table and no alert: each deadlock is
+an incident too, and a second alert would tell it twice.
+
+The answers and the views for a time window have what is too old for an alert.
+
+`NewIncidents` finds the first record of an incident and shows the latest one. If the analysis had only a part of its
+inputs, it's told all the same, and `InputReadComplete` and `ContextIssues` say so. The returned cause and action may
+change later without creating a new alert:
 
 ```kusto
 PilotNewIncidents("Orders production", ago(5m), now(), now())
@@ -228,12 +368,22 @@ SELECT * FROM PilotNewIncidents(resource='Orders production', from=now64(9)-INTE
                                until=now64(9), asof=now64(9));
 ```
 
-Configure the existing alert system to retain state/deduplicate by
-`TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. Use `FirstRecordedObservation` as the
-original observation timestamp. Do not dimension by AnalysisId, synthesis RecordedAt, rule version or each new
-Revision. A stateless webhook over overlapping windows can repeat any query result; the query is not an alert
-acknowledgement store. First collector observation is not proven outage onset. Replay/backfill of an old original
-revision keeps its old timestamp and cannot become a fresh outage just because synthesis/ingestion happened now.
+If the first record of an incident is missing, or its copies contradict each other, the incident can't be told.
+`HeldBackIncidents` lists those since a time that you choose, with their database, the title of the earliest record and
+the reason. The pack has the query `held-back-incidents` for it, for the last 24 hours.
+
+`NewIncidents`, `NewHighFindings` and `NewRegressions` return at most ten rows, the worst first by `Rank`. `Cases` says
+how many there are in all, so a message can say "and 37 more". `IsOpen` is false if an incident is over: then print
+`SeenFrom` and `SeenUntil`, and otherwise "since" with `SeenFrom`.
+
+Each evaluation should look back further than the time since the last one, because a row can become visible some seconds
+after its time of arrival. Configure the existing alert system to retain state/deduplicate by
+`TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. `FirstRecordedObservation` says when Culprit
+found the incident, and `SeenFrom` since when it goes on. They are far apart if the collector couldn't diagnose for a
+while. A restored warehouse can give its rows a new time of arrival, so pause the alerts until a restore is through.
+Do not dimension by AnalysisId, synthesis RecordedAt, rule version or each new Revision. A stateless webhook over overlapping windows can repeat any query result; the query is not an alert
+acknowledgement store. First collector observation is not proven outage onset. A replayed or backfilled read that was
+analyzed before is no news, and one that never was is told once with its own time.
 Before applying time or interpretation filters, the same original-consistency helper checks each retained revision's
 identity, reference, lifecycle and collector-recorded timestamp. Conflicting revision1 interpretations withhold novelty;
 a later unique active head cannot choose a convenient first clock or receipt. `first-observation-unavailable` and
@@ -245,18 +395,43 @@ Run a separate evidence-availability alert:
 
 ```kusto
 PilotStatus("Orders production", now(), 30m)
-| where State != "observed" or not(InputReadComplete) or array_length(ContextIssues) > 0
+| where State !in ("observed","partial","no-longer-read") or array_length(LateSources) > 0
 ```
 
 ```sql
 SELECT * FROM PilotStatus(resource='Orders production', asof=now64(9), max_age_seconds=1800)
-WHERE State!='observed' OR NOT InputReadComplete OR length(JSONExtractArrayRaw(ContextIssues))>0;
+WHERE State NOT IN ('observed','partial','no-longer-read') OR notEmpty(LateSources);
 ```
 
-Status distinguishes unknown/ambiguous labels, no published analysis, stale original input acquisition bounds, missing configured rules,
-incomplete output membership, partial inputs/context/evaluation, and an unavailable current interpretation.
-Freshness uses the original header’s selected-input UTC bound, never output ingestion or reanalysis time. It does not establish native workload freshness across independently clocked inputs. `observed` means the selected published interpretation was observed; it is not native health or complete fleet
-coverage. OutputCoverage, per-family Counts, ContextIssues and independent acquisition bounds remain visible even
+It raises an alarm if something that Culprit should have is missing. [The operator pack](operator-pack.md) says when a
+read is late, and has the same alarm for all databases.
+
+`Status` gives one row for each database, and `State` is one of these:
+
+| `State` | What it means |
+|---|---|
+| `observed` | Every read that this database regularly has was judged in time, and none was cut short |
+| `partial` | Something is missing: `LateSources` names the reads that are late, `UnjudgedSources` those that no analysis has judged in time or as a whole |
+| `stale` | No read of this database was judged in time |
+| `no-longer-read` | Nobody has read this database for more than 7 days |
+| `no-published-analysis` | The database has no analysis |
+| `rules-unavailable` | The newest analysis is from other rules than those of this installation |
+| `incomplete-output` | Rows of the newest analysis are missing |
+| `head-interpretation-unavailable`, `first-observation-unavailable` | An open incident can't be shown, or its first record is missing |
+| `unknown-label`, `ambiguous-label` | The name fits no database, or more than one |
+| `unknown-clock`, `clock-boundary`, `invalid-max-age` | A time is missing or lies after `asof`, or the age that you passed isn't above zero |
+
+`ChangesJudgedAt` says when changes were last judged. A list without changes says something only up to then.
+
+`ActiveIncidents` and `UncertainIncidents` count the open incidents that can be shown, and `UnselectedIncidentHeads` those
+that can't. An incident of which nobody has read anything for 7 days no longer counts as open, because nobody would ever
+say that it ended. `IncidentsWithoutNews` says how many of those there are, and `OldestNewsAt` when the oldest one was last
+seen. Its newest state stays in the views for incidents. `FleetSummary` has the same numbers, except
+`UnselectedIncidentHeads`.
+
+Each read counts by the time at which the database was read, not by the time of the analysis or of its arrival, so an old
+read that is analyzed again never looks new. `observed` doesn't mean that the database is healthy, or that the whole
+fleet is covered. `OutputCoverage`, `Counts`, `ContextIssues` and the bounds of the reads stay visible even
 when all output counts are zero. No rows from a finding/incident query is never a healthy verdict. Pipeline outages,
 permission failures and retention gaps require their own availability handling. Ingestion/batching latency and
 warehouse read/alert cost need deployment-specific validation; these examples assert no production SLO.

@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::capture_fixtures::database_properties::DatabasePropertiesCase;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{SourcePartition, TelemetryStream};
 use std::sync::atomic::Ordering;
 async fn collected<H: StoreEvidenceHarness>(
@@ -192,19 +191,6 @@ pub async fn native_code_clock_database_flag_and_null_projection_tampering_never
         let mut detail: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *detail.pointer_mut(pointer).unwrap() = replacement;
         rows[0][column] = json!(serde_json::to_string(&detail).unwrap());
-        fixture.replies(vec![rows]);
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[EvidenceFamily::OperationalSamples],
-                EvidenceReadBudget::default(),
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }

@@ -97,6 +97,8 @@ async fn permission_layout_unknown_and_empty_keep_distinct_availability_without_
         let mut reader = FakeRead::new(vec![Ok(vec![native])]);
         let result = read(&mut reader, &selection(), 4, StatePermission::ServerPerformanceState).await.unwrap();
         assert_eq!(result.coverage.error_code, expected);
+        let named = |right: &culprit_model::MissingRight| *right != culprit_model::MissingRight::NotKnown;
+        assert_eq!(result.coverage.missing_right.as_ref().is_some_and(named), permission == Some(0));
         assert!(result.observations(&context(), &selection()).unwrap().is_empty());
         assert_eq!(reader.calls.len(), 1);
     }

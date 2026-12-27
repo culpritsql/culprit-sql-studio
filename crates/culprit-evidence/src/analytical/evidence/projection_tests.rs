@@ -1,6 +1,7 @@
 //! A portable archive point exercises replay without a native provider, store or credential.
 use super::{
     CollectedEvidenceMetrics, EvidenceCapture, EvidenceFamily, EvidenceGap, EvidenceGapReason, VerifiedEvidenceRecord,
+    copies::ArchivedCopies,
 };
 use crate::analytical::{
     catalog::PhysicalCatalog,
@@ -21,13 +22,13 @@ fn captured_point() -> EvidenceCapture<FixtureDomain> {
     let record = VerifiedEvidenceRecord {
         batch_id: row.batch_id.clone(),
         row_ordinal: 1,
-        native_payload_sha256: row.payload_sha256().unwrap(),
+        native_payload_sha256: row.payload_sha256().unwrap().into(),
         row,
     };
     EvidenceCapture {
         range_id: manifest.range_id,
-        capture_manifest_sha256: manifest.capture_manifest_sha256,
-        recovery_manifest_sha256: digest(b"recovery"),
+        capture_manifest_sha256: manifest.capture_manifest_sha256.into(),
+        recovery_manifest_sha256: digest(b"recovery").into(),
         source: manifest.source,
         capture: manifest.capture,
         reference_coverage: manifest.reference_coverage,
@@ -36,6 +37,7 @@ fn captured_point() -> EvidenceCapture<FixtureDomain> {
         collected_until: manifest.collected_until,
         families: vec![EvidenceFamily::ResourceSamples],
         records: vec![record],
+        copies: ArchivedCopies::default(),
         gaps: vec![],
         metrics: CollectedEvidenceMetrics {
             selected_rows: 1,
@@ -47,6 +49,7 @@ fn captured_point() -> EvidenceCapture<FixtureDomain> {
             proof_bytes: 297,
             recovery_objects: 1,
             recovery_bytes: 647,
+            root: None,
         },
     }
 }
@@ -112,7 +115,7 @@ fn a_replaced_scope_manifest_or_row_cannot_answer_a_retained_reference() {
     let mut capture = captured_point();
     let reference = from_record(&capture, &capture.records[0]).unwrap();
     let mut other = reference.clone();
-    other.manifest_sha256 = digest(b"another manifest");
+    other.manifest_sha256 = digest(b"another manifest").into();
     assert!(selected_record(&capture, &other).is_err());
     let mut other = reference.clone();
     other.source_scope_id = digest(b"another scope");
@@ -122,7 +125,7 @@ fn a_replaced_scope_manifest_or_row_cannot_answer_a_retained_reference() {
     assert!(selected_record(&capture, &other).is_err());
     let roster = Roster::new([], &[]).unwrap();
     assert!(verified_in(&capture, &roster).is_err());
-    capture.records[0].native_payload_sha256 = digest(b"another row");
+    capture.records[0].native_payload_sha256 = digest(b"another row").into();
     assert!(selected_record(&capture, &reference).is_err());
 }
 
@@ -164,7 +167,7 @@ fn replay_rejects_replaced_receipts_before_materializing_rows() {
     let mut capture = captured_point();
     let stream = TelemetryStream::ResourceSamples;
     let receipt = capture.records[0].clone();
-    capture.records[0].native_payload_sha256 = digest(b"unrelated payload");
+    capture.records[0].native_payload_sha256 = digest(b"unrelated payload").into();
     let original = capture.verified_original().unwrap();
     assert!(ordered_stream(&original, stream).is_err());
     assert!(original.reference(0).is_err());

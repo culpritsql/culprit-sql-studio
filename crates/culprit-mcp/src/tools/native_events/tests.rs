@@ -1,6 +1,7 @@
 use super::super::incidents::tests::{Host, body};
 use super::*;
-use culprit_model::plan::NativeLogLimits;
+use culprit_model::{AdviceDisclosure, plan::NativeLogLimits};
+use culprit_workspace::native_logs::{NativeLogAnalysis, prepare_presentation};
 use rmcp::ServerHandler;
 
 fn xml(at: &str) -> String {
@@ -10,6 +11,22 @@ fn xml(at: &str) -> String {
 }
 fn input(xml: String) -> serde_json::Map<String, Value> {
     json!({"xml":xml}).as_object().unwrap().clone()
+}
+/// Whoever may see the originals gets the digest of the file. This tool has no connection that says so, and withholds it
+/// also from somebody who sent the file.
+fn assert_told_without_the_digest(value: &Value, analysis: &NativeLogAnalysis, file: &[u8]) {
+    let roster = culprit_portable_roster::builtin_roster();
+    let for_reader = |disclosure| {
+        let (analysis, reader) = prepare_presentation(analysis.clone(), &roster, disclosure).unwrap();
+        culprit_model::with_presentation(reader, || json!(analysis))
+    };
+    let whole = for_reader(AdviceDisclosure::Granted);
+    assert_eq!(whole["input"]["sha256"], json!(culprit_model::plan::digest(file)));
+    let shared = for_reader(AdviceDisclosure::Redacted);
+    assert_eq!(shared["input"]["sha256"], "withheld");
+    for part in ["input", "report", "native_events"] {
+        assert_eq!(value[part], shared[part], "{part}");
+    }
 }
 
 #[test]
@@ -31,17 +48,15 @@ async fn evidence_only_intake_uses_the_engine_report_artifact_clocks_and_single_
     let text = format!("<events>{}{}</events>", xml("2020-01-01T12:00:00Z"), xml("2020-01-01T13:00:00"));
     let expected = culprit_workspace::native_logs::analyze_bytes(
         text.as_bytes(),
-        NativeLogFormat::MssqlExtendedEventsXml,
+        NativeLogFormat::named("mssql-extended-events-xml").unwrap(),
         Default::default(),
     )
     .unwrap();
-    let result = host.server.handle("xml-test", NATIVE_EVENTS_TOOL, input(text)).await;
+    let result = host.server.handle("xml-test", NATIVE_EVENTS_TOOL, input(text.clone())).await;
     assert_ne!(result.is_error, Some(true));
     assert!(serde_json::to_vec(&result).unwrap().len() <= super::super::response::MAX_OUTPUT_BYTES);
     let value = body(&result);
-    assert_eq!(value["input"], json!(expected.input));
-    assert_eq!(value["report"], json!(expected.report));
-    assert_eq!(value["native_events"], json!(expected.native_events));
+    assert_told_without_the_digest(&value, &expected, text.as_bytes());
     assert!(value["evidence"]["fact"]["data"]["resource"].is_null());
     assert!(!value.to_string().contains("private-event-literal"));
     let audit = host.server.ws.audit_log(2).unwrap();
@@ -133,7 +148,7 @@ async fn binary_xel_mcp_tool_decodes_base64_payload_in_evidence_only_mode_withou
 
     let expected = culprit_workspace::native_logs::analyze_bytes(
         SAMPLE_XEL,
-        NativeLogFormat::MssqlExtendedEventsXel,
+        NativeLogFormat::named("mssql-extended-events-xel").unwrap(),
         Default::default(),
     )
     .unwrap();
@@ -141,9 +156,7 @@ async fn binary_xel_mcp_tool_decodes_base64_payload_in_evidence_only_mode_withou
     let result = host.server.handle("xel-test", NATIVE_EVENTS_XEL_TOOL, args).await;
     assert_ne!(result.is_error, Some(true));
     let value = body(&result);
-    assert_eq!(value["input"], json!(expected.input));
-    assert_eq!(value["report"], json!(expected.report));
-    assert_eq!(value["native_events"], json!(expected.native_events));
+    assert_told_without_the_digest(&value, &expected, SAMPLE_XEL);
     assert!(value["evidence"]["fact"]["data"]["resource"].is_null());
     assert!(!value.to_string().contains("private-xel-error-canary"));
 

@@ -63,7 +63,7 @@ impl SampleHistoryDescription {
 #[engine_owners(api = culprit_model)]
 pub enum SampleHistoryHeader {
     Retained(SampleHistoryDescription),
-    BoundedSource { from: String, until: String, observed_at: String, coverage: StateSourceCoverage },
+    BoundedSource { from: String, until: String, observed_at: String, coverage: Box<StateSourceCoverage> },
 }
 
 impl SampleHistoryHeader {
@@ -147,7 +147,7 @@ mod tests {
             from: "2020-01-01T00:00:00Z".into(),
             until: "2020-01-01T00:00:01Z".into(),
             observed_at: "2020-01-01T01:00:01+01:00".into(),
-            coverage: StateSourceCoverage::collected("native".into(), 1),
+            coverage: Box::new(StateSourceCoverage::collected("native".into(), 1)),
         };
         let wire = serde_json::to_value(&header).unwrap();
         assert_eq!(wire["kind"], "bounded-source");
@@ -160,7 +160,7 @@ mod tests {
         assert!(header.can_advance_history_window());
         let mut partial = header;
         let SampleHistoryHeader::BoundedSource { coverage, .. } = &mut partial else { unreachable!() };
-        *coverage = StateSourceCoverage::observed("native".into(), 1, false);
+        **coverage = StateSourceCoverage::observed("native".into(), 1, false);
         assert!(partial.is_valid());
         assert!(!partial.can_advance_history_window());
     }

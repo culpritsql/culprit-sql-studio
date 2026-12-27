@@ -216,7 +216,7 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, cu
     if let Some(committed) = committed {
         assert_eq!(store.load(first).await.unwrap(), *committed.manifest(), "the archive keeps what it has");
     }
-    (result, errors.into_inner().unwrap(), outbox.status(50, None).await.unwrap())
+    (result.map_err(Error::from), errors.into_inner().unwrap(), outbox.status(50, None).await.unwrap())
 }
 
 #[tokio::test]
@@ -235,16 +235,12 @@ async fn an_early_analytical_journal_error_is_clean_at_the_range_reporter_and_wo
     assert_eq!(range_error.diagnostic(), error.diagnostic());
 }
 
+/// The queue names the capture itself, with its connection and the broken rule.
 #[tokio::test]
-async fn a_removed_archive_artifact_is_reported_with_its_os_code_and_the_next_capture_is_archived() {
+async fn a_capture_whose_files_were_removed_is_set_aside_without_a_second_report_and_the_next_one_is_archived() {
     let (result, reports, status) = run_worker_with_fault(WorkerFault::MissingArchiveCapture).await;
     result.unwrap();
-    let [(false, error)] = reports.as_slice() else { panic!("expected one report without a range: {reports:?}") };
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
-    assert!(matches!(
-        error.diagnostic().unwrap().class,
-        Some(FailureClass::Io { kind: IoFailure::NotFound, code: Some(StorageCode::Os(code)) }) if code > 0
-    ));
+    assert!(reports.is_empty(), "{reports:?}");
     assert_eq!((status.held().quarantined, status.ready), (1, 0));
 }
 
@@ -254,8 +250,8 @@ async fn reported_once_and_set_aside(fault: WorkerFault) -> culprit_model::Error
     result.unwrap();
     let [(true, error)] = reports.as_slice() else { panic!("{fault:?}: expected one report: {reports:?}") };
     assert_eq!((status.held().quarantined, status.ready), (1, 0), "{fault:?}");
-    let rules: Vec<_> = status.quarantine_rules.by_rule.keys().map(|rule| rule.as_str()).collect();
-    assert_eq!(rules, [error.diagnostic().unwrap().locator().unwrap()], "{fault:?}");
+    let rules: Vec<_> = status.quarantine_rules.by_rule.keys().map(ToString::to_string).collect();
+    assert_eq!(rules, [error.diagnostic().unwrap().locator_in_test().unwrap()], "{fault:?}");
     error.clone()
 }
 
@@ -264,7 +260,7 @@ async fn a_payload_that_vanished_before_its_upload_is_reported_once_and_the_next
     let error = reported_once_and_set_aside(WorkerFault::MissingPayload).await;
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     let diagnostic = error.diagnostic().unwrap();
-    assert_eq!(diagnostic.locator(), Some("delivery.object_store.stage.payload_exists"));
+    assert_eq!(diagnostic.locator_in_test(), Some("delivery.object_store.stage.payload_exists"));
     assert!(matches!(
         diagnostic.class,
         Some(FailureClass::Io { kind: IoFailure::NotFound, code: Some(StorageCode::Os(code)) }) if code > 0
@@ -283,14 +279,14 @@ async fn a_capture_that_the_archive_has_as_another_range_is_set_aside_without_a_
         let error = reported_once_and_set_aside(fault).await;
         let detail = culprit_model::ErrorDetail::Outbox(OutboxProblem::OnlyArchiveIntact);
         assert_eq!(error.detail, Some(detail), "{fault:?}");
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.archive.manifest_matches"), "{fault:?}");
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("outbox.archive.manifest_matches"), "{fault:?}");
     }
     // The archive no longer has the range that it confirmed, so the files here are the only copy.
     let (result, _, status) = run_worker_with_fault(WorkerFault::ReplacedInArchive).await;
     result.unwrap();
     assert_eq!((status.held().quarantined, status.ready), (1, 0));
-    let rules: Vec<_> = status.quarantine_rules.by_rule.keys().map(|rule| rule.as_str()).collect();
-    assert_eq!(rules, [culprit_collector::delivery::recovery::ONLY_COPY]);
+    let rules: Vec<_> = status.quarantine_rules.by_rule.into_keys().collect();
+    assert_eq!(rules, [culprit_collector::quarantine::only_copy().unwrap()]);
 }
 
 #[tokio::test]

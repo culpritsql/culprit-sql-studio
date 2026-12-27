@@ -50,6 +50,12 @@ impl<'a> DiagnosticInputs<'a> {
             })
     }
 
+    /// Any other row belongs to the participants. The texts can come from another capture or with the measurement.
+    pub fn context_is_of_texts(self) -> bool {
+        DiagnosticEvidenceRef::are_distinct(self.context)
+            && self.context.iter().all(|row| row.native_key.defines_counted_statements())
+    }
+
     pub fn valid_blocking_population(self) -> bool {
         self.observation.stream == TelemetryStream::ActivityObservations
             && self.participants.len() < MAX_BLOCKING_PARTICIPANTS as usize

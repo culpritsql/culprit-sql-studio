@@ -4,6 +4,7 @@ pub mod fixture;
 pub mod plan;
 pub mod sql;
 
+use super::focus::Otherwise;
 use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::activity::reads::held::participants::{self as requests, Check, RequestState};
@@ -14,7 +15,6 @@ use crate::request_work::page_waits::writers::{
     MAX_PAGE_WAIT_WRITER_CANDIDATES, NativeWriterObservation, PageWaitWriterCandidate as WriterCandidate,
     PageWaitWriterRequest, WriterLookup, WriterRead, WriterWireSize,
 };
-use crate::row::integer;
 use culprit_model::plan::digest;
 
 use crate::request_work::page_waits::budget::{record_limit, writer_record_limit};
@@ -44,7 +44,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         wire_size: WriterWireSize,
     ) -> Result<PageWaitWriterCapture> {
         validate_native_selectors(focus)?;
-        let (captured, _) = self.read_page_wait_focus(&focus.waiter, None).await?;
+        let (captured, _) = self.follow_page_wait(&focus.waiter, None, Otherwise::Stop).await?;
         let context = NativeReadContext {
             target: captured.collection_target(),
             partition: captured.source_partition()?,
@@ -52,6 +52,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             observed_until: captured.snapshot.observed_until.clone(),
             database_writable: captured.context.writable,
         };
+        let mut unread: Vec<_> = captured.unread_counts.into_iter().map(|count| count.column).collect();
         let mut observation = NativeWriterObservation {
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),
@@ -61,11 +62,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
             candidates: focus.candidates.iter().map(unverified).collect(),
         };
         if observation.target_state != PageWriterTargetState::CurrentMapped {
-            return finish(context, observation, captured.guard);
+            return finish(context, observation, unread, captured.guard);
         }
 
         let before = self.writer_requests(focus, true).await?;
         populate_requests(focus, &before, &mut observation)?;
+        unread.extend(before.values().filter_map(|point| point.record.as_ref()).flat_map(|row| row.unread.clone()));
         let waiter = before.get(&focus.candidates.len()).ok_or_else(invalid_data)?;
         let checked = waiter.check.recheck_wait_lookup(&focus.waiter);
         if checked.request != PageWaitRequestState::SameStatement || checked.wait != PageWaitRelation::OriginalObserved
@@ -81,7 +83,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 return Err(CollectionStop::SourceChanged.error());
             }
             observation.observed_until = context.observed_until.clone();
-            return finish(context, observation, captured.guard);
+            return finish(context, observation, unread, captured.guard);
         }
         // Size metadata once, then share the remaining SQL/XML allowance across the complete roster.
         // A native plan which does not fit is unavailable, never truncated into a binding verdict.
@@ -156,7 +158,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 candidate.binding = None;
             }
         }
-        finish(context, observation, captured.guard)
+        finish(context, observation, unread, captured.guard)
     }
 
     async fn writer_requests(
@@ -189,7 +191,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     &focus.candidates[check.ordinal].statement_identity,
                 ) == RequestState::SameStatement
             {
-                crate::activity::reads::held::rows::record_in(row, self.io.engine())?
+                crate::activity::reads::held::rows::request(row, self.io.engine())?
             } else {
                 None
             };
@@ -238,7 +240,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let mut payloads = BTreeMap::new();
         for row in &rows {
-            let ordinal = crate::row::narrow::<usize>(integer(row, "ordinal")?)?;
+            let ordinal = crate::row::code::<usize>(row, "ordinal")?;
             let expected = before.get(&ordinal).filter(|point| point.record.is_some()).ok_or_else(invalid_data)?;
             if ordinal >= focus.candidates.len()
                 || expected.check.identities(&expected.check).and_then(|(_, plan)| plan).is_none()
@@ -284,7 +286,7 @@ fn initial_target_state(focus: &WriterLookup, page: Option<&NativePageWait>) -> 
     if page.resolution != PageWaitResolution::ObservedAtBothBounds {
         return PageWriterTargetState::Unavailable;
     }
-    if !page.matches_statement(focus.waiter.origin.as_origin().statement_identity) {
+    if !page.continues(focus.waiter.origin.as_origin().work()) {
         return PageWriterTargetState::Unavailable;
     }
     if [&page.before_check, &page.after_check].into_iter().any(|check| {
@@ -423,12 +425,14 @@ fn qualify_candidates(
 fn finish(
     context: NativeReadContext,
     observation: NativeWriterObservation,
+    unread: Vec<String>,
     guard: PageWaitGuard,
 ) -> Result<PageWaitWriterCapture> {
     if !observation.is_valid() {
         return Err(invalid_data());
     }
-    Ok(PageWaitWriterCapture { read: WriterRead { context, observation }, guard })
+    let unread_counts = crate::row::unread_counts([&unread]);
+    Ok(PageWaitWriterCapture { read: WriterRead { context, observation, unread_counts }, guard })
 }
 
 #[cfg(test)]

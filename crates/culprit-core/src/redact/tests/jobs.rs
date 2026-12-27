@@ -5,7 +5,8 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobProcedure, TimescaleJobProcedureOrigin,
     TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics,
     TimescaleJobTimestamp, TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState,
-    TimescaleJobsMetadata, TimescaleRelationLabel, TimescaleReportedJobProcedure, TimescaleReportedJobState,
+    TimescaleJobsMetadata, TimescaleJobsSnapshot, TimescaleRelationLabel, TimescaleReportedJobProcedure,
+    TimescaleReportedJobState,
 };
 
 use crate::SnapshotDraft;
@@ -18,7 +19,9 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_protocol::SourcePartition;
-fn redact_jobs(mut read: Box<TimescaleJobsSnapshot>) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot>> {
+fn redact_jobs(
+    mut read: Box<TimescaleJobsSnapshot<crate::Observation>>,
+) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot<crate::Observation>>> {
     culprit_postgres_knowledge::redact::redact_scheduler_snapshot(&mut read, false)?;
     Ok(read)
 }
@@ -54,7 +57,7 @@ fn a_shared_continuous_aggregate_names_its_view_and_its_owner() {
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
         point.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
         )),
     ));
     native.sources[2] = StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 1);
@@ -96,7 +99,7 @@ fn metadata() -> TimescaleJobsMetadata {
         run_window: TimescaleJobRunWindow { from: "2026-11-15T10:00:00.123456Z".into(), until: FROM.into() },
     }
 }
-fn read() -> Box<TimescaleJobsSnapshot> {
+fn read() -> Box<TimescaleJobsSnapshot<crate::Observation>> {
     let state = TimescaleJobState {
         position: 1,
         observed_at: FROM.into(),
@@ -145,14 +148,14 @@ fn read() -> Box<TimescaleJobsSnapshot> {
             TIMESCALE_JOBS_SOURCE,
             state.key().unwrap(),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleJobState(Box::new(state)),
+                culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(Box::new(state)),
             )),
         ),
         crate::Observation::sample(
             TIMESCALE_JOB_RUNS_SOURCE,
             run.key().unwrap(),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
+                culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
             )),
         ),
     ];
@@ -180,12 +183,13 @@ fn read() -> Box<TimescaleJobsSnapshot> {
                     StateSourceCoverage::observed(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 0, true),
                 ],
             },
-            crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
+            crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope {
                 metadata: Box::new(metadata()),
             }),
         ),
     };
-    use crate::facts::{EngineFact, PostgresFact};
+    use crate::facts::EngineFact;
+    use culprit_postgres_knowledge::facts::PostgresFact;
     let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete: true }) =
         EngineFact::jobs_from_source(&source, rows, true).unwrap()
     else {
@@ -194,11 +198,11 @@ fn read() -> Box<TimescaleJobsSnapshot> {
     assert!(snapshot.is_valid(), "fixture must be authentic typed state and run evidence");
     snapshot
 }
-fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
+fn snapshot(read: Box<TimescaleJobsSnapshot<crate::Observation>>) -> SnapshotDraft {
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
-    crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((read, false))).unwrap();
+    culprit_postgres_knowledge::facts::scan::set_timescale_jobs(&mut snapshot, Some((read, false))).unwrap();
     snapshot
         .sources
         .retain(|source| source.source != TIMESCALE_JOBS_SOURCE && source.source != TIMESCALE_JOB_RUNS_SOURCE);
@@ -211,7 +215,7 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
 }
 fn assert_unavailable(snapshot: &SnapshotDraft) -> SourceOutcome {
     assert!(
-        crate::facts::postgres::timescale_jobs(snapshot).is_none(),
+        culprit_postgres_knowledge::facts::scan::timescale_jobs(snapshot).is_none(),
         "invalid original rows must be withheld, not repaired or partially published"
     );
     let markers = snapshot.sources.iter().filter(|source| source.source == TIMESCALE_JOBS_SOURCE).collect::<Vec<_>>();
@@ -234,7 +238,7 @@ fn assert_unavailable(snapshot: &SnapshotDraft) -> SourceOutcome {
     assert!(!serde_json::to_string(snapshot).unwrap().contains(PRIVATE));
     marker.clone()
 }
-fn assert_rejected_before_masking(original: Box<TimescaleJobsSnapshot>) {
+fn assert_rejected_before_masking(original: Box<TimescaleJobsSnapshot<crate::Observation>>) {
     let roster = culprit_portable_roster::builtin_roster();
     assert!(!original.is_valid_read(false));
     assert_eq!(
@@ -262,7 +266,7 @@ fn a_shared_job_keeps_its_names_its_state_and_its_runs() {
 fn malformed_original_owner_or_contradictory_native_key_cannot_be_repaired_by_masking() {
     let mut missing_owner = read();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleJobState(state),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(state),
     )) = &mut missing_owner.observations[0].body
     else {
         panic!()
@@ -325,7 +329,7 @@ fn a_shared_job_shows_an_unknown_state_and_hides_a_password_in_it() {
     let path = "/srv/tenants/JOBS-REDACTION-PRIVATE/job-status";
     let mut original = read();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleJobState(point),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(point),
     )) = &mut original.observations[0].body
     else {
         panic!()
@@ -338,7 +342,7 @@ fn a_shared_job_shows_an_unknown_state_and_hides_a_password_in_it() {
     let before = serde_json::to_value(&original).unwrap();
     let shared = redact_jobs(original.clone()).unwrap();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleJobState(point),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(point),
     )) = &shared.observations[0].body
     else {
         panic!()
@@ -384,7 +388,7 @@ fn invalid_unknown_status_text_is_rejected_before_masking_could_make_it_valid() 
         for native in [String::new(), "x".repeat(129)] {
             let mut original = read();
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleJobState(point),
+                culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(point),
             )) = &mut original.observations[0].body
             else {
                 panic!()

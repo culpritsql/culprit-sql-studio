@@ -1,15 +1,17 @@
 //! Recompute the browser's plan projections with Rust, including recorded actual/progress plans.
 #[path = "../tests/support/plan_view_cases.rs"]
 mod cases;
+#[path = "support/recordings.rs"]
+mod recordings;
 
 fn main() {
     use serde::Serialize;
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let folder = recordings::folder();
     let roster = culprit_portable_roster::builtin_roster();
     let plans = culprit_workspace::plan_io::scope(&roster);
-    let path = root.join("fixtures/plan-view.sample.json");
+    let path = folder.join("plan-view.sample.json");
     std::fs::write(&path, serde_json::to_vec(&cases::cases()).unwrap()).unwrap();
-    let path = root.join("fixtures/actual.sample.json");
+    let path = folder.join("actual.sample.json");
     let mut actual: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     for queries in actual["last_actual"].as_object_mut().unwrap().values_mut() {
         for value in queries.as_object_mut().unwrap().values_mut() {

@@ -83,7 +83,8 @@ async fn a_statement_behind_a_cut_connection_holds_its_server_until_sql_server_c
         SourceAdmission::acquire(workspace.collection_admission_path(), SourceAdmissionScope::saved(&route.stored.id))
             .await
             .unwrap();
-    let journal = owner.started_on(id.clone(), OperationRoute::saved(&route).start(), vec![]).await.unwrap();
+    let journal =
+        owner.started_on(id.clone(), OperationRoute::saved(&route).start(), vec![], Default::default()).await.unwrap();
     let input = format!("Server=127.0.0.1,{port};Database=master;User Id=sa;TrustServerCertificate=True");
     let mut spec = crate::connstr::parse_with_roster(&input, &roster).unwrap();
     spec.password = Some(std::env::var(PASSWORD).unwrap().into());
@@ -106,7 +107,7 @@ async fn a_statement_behind_a_cut_connection_holds_its_server_until_sql_server_c
     let others = Cell::new(0);
     let on_hold = |notice: &SourceNotice| {
         let SourceNotice::Wait(wait) = notice else { panic!("every record can be read") };
-        let WaitReason::MayStillRun { observation_id, .. } = &wait.reason;
+        let WaitReason::MayStillRun { observation_id, .. } = &wait.reason else { panic!("nothing was tried") };
         assert_eq!((wait.group.as_str(), observation_id), ("lost", &id));
         if wait.next.is_some() {
             held.set(true)

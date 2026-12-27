@@ -17,7 +17,7 @@ pub fn page_wait_writers(report: &PageWaitWriterReport) -> String {
             limitations: &[] as &[String],
         },
         |text| {
-            line(text, &t!("evidence.cli.page_holders.original_page", record = &report.original_page.record_id));
+            line(text, &t!("evidence.cli.page_holders.original_page", record = report.original_page.place()));
             original_target(text, &report.original_target);
             line(
                 text,

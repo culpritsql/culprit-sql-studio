@@ -27,10 +27,9 @@ impl NativeDeployment {
     pub fn conventional(&self) -> bool {
         match self.engine_edition {
             Some(edition) if INSTANCE_RESOURCE_EDITIONS.contains(&edition) => true,
-            Some(ENGINE_EDITION_AZURE_SQL_DATABASE) if !self.hyperscale() => matches!(
-                self.database_edition.as_deref(),
-                Some("Basic" | "Standard" | "Premium" | "General Purpose" | "Business Critical")
-            ),
+            Some(ENGINE_EDITION_AZURE_SQL_DATABASE) if !self.hyperscale() => {
+                self.database_edition.as_deref().is_some_and(tier_without_replica_id)
+            }
             _ => false,
         }
     }
@@ -48,6 +47,21 @@ impl NativeDeployment {
     pub fn replica_id(&self) -> Option<&str> {
         self.replica_id.as_deref()
     }
+}
+
+/// The service tiers of Azure SQL Database for which Microsoft documents that ReplicaID is NULL. The documentation
+/// writes two of them with a space, and the service without.
+pub fn tier_without_replica_id(edition: &str) -> bool {
+    matches!(
+        edition,
+        "Basic"
+            | "Standard"
+            | "Premium"
+            | "General Purpose"
+            | "GeneralPurpose"
+            | "Business Critical"
+            | "BusinessCritical"
+    )
 }
 
 use crate::SqlServerVersion;
@@ -183,6 +197,32 @@ impl SqlServerVersion {
         self.is_azure_database() && self.major.get() >= 11 || self.is_boxed_since(16)
     }
 
+    /// The census shows who waits for whom. This read adds the text and the output of those sessions.
+    pub const fn supports_blocking(self) -> bool {
+        self.supports_builtin_census() || self.is_boxed_since(16)
+    }
+
+    /// The product and its release, as a person knows them.
+    pub fn product(self) -> String {
+        let major = self.major.get();
+        let release = match (self.engine_edition(), major) {
+            (edition, 12..=17) if edition.is_azure_database() => return "Azure SQL Database".into(),
+            (edition, 12..=17) if edition.is_managed_instance() => return "Azure SQL Managed Instance".into(),
+            (edition, _) if edition.is_azure_database() => return format!("Azure SQL Database {major}"),
+            (edition, _) if edition.is_managed_instance() => return format!("Azure SQL Managed Instance {major}"),
+            (edition, _) if !edition.is_boxed() => return format!("SQL Server edition {}", edition.code()),
+            (_, 11) => 2012,
+            (_, 12) => 2014,
+            (_, 13) => 2016,
+            (_, 14) => 2017,
+            (_, 15) => 2019,
+            (_, 16) => 2022,
+            (_, 17) => 2025,
+            (_, other) => other,
+        };
+        format!("SQL Server {release}")
+    }
+
     /// The built-in profile reflects versions qualified against a live server.
     pub const fn supports_builtin_census(self) -> bool {
         self.engine_edition().is_boxed() && self.major.get() == 16
@@ -190,7 +230,14 @@ impl SqlServerVersion {
     }
 }
 
-/// Blocking authority and local recovery share this qualification, while their database roles differ.
+/// What [`SqlServerVersion::supports_builtin_census`] accepts, for whoever reads why another release was refused.
+pub const APPROVED_RELEASES: &[&str] = &["SQL Server 2022", "Azure SQL Database", "Azure SQL Managed Instance"];
+
+/// What [`SqlServerVersion::supports_blocking`] accepts, for whoever reads why another release was refused.
+pub const BLOCKING_RELEASES: &[&str] =
+    &["SQL Server 2022", "SQL Server 2025", "Azure SQL Database", "Azure SQL Managed Instance"];
+
+/// The list of schema locks and local recovery were read on this server only.
 pub const fn qualified_enterprise_2022(edition: i64, major: u32) -> bool {
     edition == ENGINE_EDITION_ENTERPRISE && major == 16
 }
@@ -257,6 +304,33 @@ pub struct PlatformCapabilities {
     pub edition: EngineEdition,
     pub major: Option<u32>,
     pub database_writable: Option<bool>,
+    /// Only a database of Azure SQL Database has one. `None` there means that the server didn't say.
+    pub objective: Option<ServiceObjective>,
+}
+
+/// What a database of Azure SQL Database runs on, as far as it decides who may see the state of its server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceObjective {
+    ElasticPool,
+    Basic,
+    S0,
+    S1,
+    /// Every other one. There the database has its server's resources for itself.
+    Single,
+}
+
+impl ServiceObjective {
+    fn from_native(name: &str) -> Option<Self> {
+        match name {
+            // `master` belongs to no objective that a person chose.
+            "" | "System" => None,
+            "ElasticPool" => Some(Self::ElasticPool),
+            "Basic" => Some(Self::Basic),
+            "S0" => Some(Self::S0),
+            "S1" => Some(Self::S1),
+            _ => Some(Self::Single),
+        }
+    }
 }
 
 impl PlatformCapabilities {
@@ -281,6 +355,8 @@ impl PlatformCapabilities {
             edition,
             major,
             database_writable,
+            objective: optional_probe_text(row, "service_objective")
+                .and_then(|name| ServiceObjective::from_native(&name)),
         })
     }
 
@@ -471,5 +547,37 @@ mod tests {
             PlatformCapabilities { database_writable: Some(true), ..caps }.database_role(Some(false)),
             ObservedDatabaseRole::WritablePrimary
         );
+    }
+    #[test]
+    fn a_release_is_named_as_a_person_knows_it() {
+        for (edition, major, name) in [
+            (2, 11, "SQL Server 2012"),
+            (2, 12, "SQL Server 2014"),
+            (3, 13, "SQL Server 2016"),
+            (3, 14, "SQL Server 2017"),
+            (4, 15, "SQL Server 2019"),
+            (3, 16, "SQL Server 2022"),
+            (3, 17, "SQL Server 2025"),
+            (3, 18, "SQL Server 18"),
+            (5, 12, "Azure SQL Database"),
+            (5, 18, "Azure SQL Database 18"),
+            (8, 16, "Azure SQL Managed Instance"),
+            (8, 18, "Azure SQL Managed Instance 18"),
+            (73, 16, "SQL Server edition 73"),
+        ] {
+            assert_eq!(SqlServerVersion::from_native(edition, major).unwrap().product(), name);
+        }
+    }
+
+    #[test]
+    fn the_approved_releases_are_the_ones_that_the_refusal_names() {
+        let versions =
+            [2, 3, 4, 5, 6, 8, 11].into_iter().flat_map(|edition| (10..=19).map(move |major| (edition, major)));
+        let approved: std::collections::BTreeSet<_> = versions
+            .map(|(edition, major)| SqlServerVersion::from_native(edition, major).unwrap())
+            .filter(|version| version.supports_builtin_census())
+            .map(SqlServerVersion::product)
+            .collect();
+        assert_eq!(approved, APPROVED_RELEASES.iter().map(|name| (*name).to_owned()).collect());
     }
 }

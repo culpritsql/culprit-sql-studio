@@ -30,6 +30,7 @@ async fn suspect_pages<R: SqlServerSession>(
     owner: &crate::local_source::Context,
 ) -> Result<SuspectPageSample> {
     let generation = reader.connection_generation();
+    owner.require_server()?;
     if !owner.is_qualified()
         || owner.activity.writable != Some(true)
         || generation.is_none_or(|generation| generation == 0)
@@ -55,6 +56,16 @@ impl FrozenRequest for LocalPoint {
     type Capture = PointCapture<Self>;
     fn capture(self, Opening { host, port, .. }: Opening) -> Result<Self::Capture> {
         Ok(PointCapture::new(self, host, port))
+    }
+}
+
+impl LocalPoint {
+    /// What a login needs for this one source.
+    fn rights(self) -> &'static [culprit_model::error::DeclaredRight] {
+        match self {
+            Self::SuspectPages => crate::rights::SUSPECT_PAGES,
+            Self::DatabasePerformanceCounters => crate::rights::BOXED_STATE,
+        }
     }
 }
 
@@ -86,7 +97,7 @@ impl DatabasePoint for LocalPoint {
         let source = self.source().into();
         let (coverage, sample) = match sample {
             Ok((sample, complete)) => (StateSourceCoverage::observed(source, 1, complete), Some(sample)),
-            Err(error) => (source_failure(source, error)?, None),
+            Err(error) => (source_failure(source, error, self.rights())?, None),
         };
         let native_database = local.native_identity()?;
         Ok((native_database, coverage, sample))

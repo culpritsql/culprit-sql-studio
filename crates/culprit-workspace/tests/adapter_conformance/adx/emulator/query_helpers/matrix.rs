@@ -62,10 +62,12 @@ async fn collect(emulator: &Emulator, cases: Vec<Case>) -> Vec<(&'static str, Re
 fn ladder(window: &Window<'_>) -> Vec<Case> {
     [
         ("stage-published", "FriendlySmokePublished(now())".into()),
-        ("stage-incident-rows", "FriendlySmokeIncidentRows(now())".into()),
-        ("stage-incident-completeness", "FriendlySmokeIncidentCompleteness(now())".into()),
-        ("stage-head-basis", "FriendlySmokeHeadBasis(now())".into()),
-        ("stage-heads", "FriendlySmokeHeads(now())".into()),
+        ("stage-newest-analyses", "FriendlySmokeNewestAnalyses(now())".into()),
+        ("stage-episode-rows", format!("FriendlySmokeEpisodeRows({EVERY_EPISODE},now())")),
+        ("stage-head-basis", format!("FriendlySmokeHeadBasis({EVERY_EPISODE},now())")),
+        ("stage-heads", format!("FriendlySmokeHeads({EVERY_EPISODE},now())")),
+        ("stage-possibly-open", "FriendlySmokePossiblyOpen(now())".into()),
+        ("stage-incident-counts", "FriendlySmokeIncidentCounts(now())".into()),
         ("stage-resource-selection", format!("FriendlySmokeResourceSelection({},now())", window.resource)),
         (
             "stage-incident-window",

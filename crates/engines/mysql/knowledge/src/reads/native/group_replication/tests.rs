@@ -19,6 +19,15 @@ pub fn layout() -> Vec<Rec> {
         })
         .collect()
 }
+/// What a server says that doesn't have the plugin.
+pub fn no_group(at: &str) -> Rec {
+    Rec::from_values(vec![
+        ("server_uuid", Value::from(instance_rows::UUID)),
+        ("plugin_status", Value::Null),
+        ("group_id", Value::Null),
+        ("observed_at", Value::from(at)),
+    ])
+}
 pub fn context_rows(at: &str) -> Vec<Result<Vec<Rec>>> {
     vec![
         Ok(vec![instance_rows::platform_at("8.4.7", true, at)]),
@@ -39,6 +48,7 @@ pub fn member() -> Rec {
         ("member_id", Value::from(instance_rows::UUID)),
         ("channel", Value::from("group_replication_applier")),
         ("observed_at", Value::from("2026-11-13T10:00:00.123457Z")),
+        ("member_address", Value::from("db1:3306")),
         ("member_state", Value::from("ONLINE")),
         ("member_role", Value::from("PRIMARY")),
         ("member_version", Value::from("8.4.7")),
@@ -77,6 +87,7 @@ fn native_member_identity_role_and_exact_gauges_totals_keep_null_zero_and_wide_u
         let MysqlGroupReplicationPoint::Member(member) = point else { panic!() };
         assert_eq!(member.role.as_deref(), Some("PRIMARY"));
         assert_eq!(member.state, "ONLINE");
+        assert_eq!(member.address.as_deref(), Some("db1:3306"));
         let MysqlGroupReplicationPoint::Statistics(stats) =
             decode(GroupKind::Statistics, &statistics(), &context).unwrap()
         else {
@@ -89,13 +100,73 @@ fn native_member_identity_role_and_exact_gauges_totals_keep_null_zero_and_wide_u
     });
 }
 #[test]
-fn product_version_and_instrumentation_are_observed_before_mysql_plugin_or_layout_sql() {
+fn product_and_version_are_observed_before_mysql_plugin_or_layout_sql() {
     crate::reads::testing::complete(async {
-        for (version, instrumented) in [("11.8.0-MariaDB", true), ("5.7.16", true), ("8.4.7", false)] {
-            let mut reader = Read::with(vec![Ok(vec![instance_rows::platform(version, instrumented)])]);
+        for version in ["11.8.0-MariaDB", "5.7.16"] {
+            let mut reader = Read::with(vec![Ok(vec![instance_rows::platform(version, true)])]);
             assert_eq!(super::context(&mut reader).await.err().unwrap().code, ErrorCode::Unsupported);
             assert_eq!(reader.queries.len(), 1);
         }
+    });
+}
+#[test]
+fn a_server_without_a_group_is_asked_nothing_about_its_members() {
+    const AT: &str = "2026-11-13T10:00:00.123456Z";
+    let says =
+        |plugin: Value, group: Value| no_group(AT).with_fields(&[("plugin_status", plugin), ("group_id", group)]);
+    crate::reads::testing::complete(async {
+        for (instrumented, configuration) in [
+            (true, no_group(AT)),
+            // Without its instruments a server shows no name of a group. The plugin alone would be enough to have one.
+            (false, no_group(AT)),
+            (true, says(Value::from("DISABLED"), Value::from(GROUP))),
+            (true, says(Value::from("ACTIVE"), Value::from(""))),
+        ] {
+            let mut rows = context_rows(AT);
+            rows[0] = Ok(vec![instance_rows::platform_at("8.4.7", instrumented, AT)]);
+            rows[1] = Ok(vec![configuration]);
+            let mut reader = Read::with(rows);
+            let (context, _) = super::context(&mut reader).await.unwrap();
+            let observed = super::read(&mut reader, &context, 128).await.unwrap();
+            assert_eq!(reader.queries.len(), 3);
+            assert!(observed.rows.is_empty());
+            let states: Vec<_> = observed.coverage.iter().map(|source| source.state).collect();
+            assert_eq!(states, [culprit_model::SourceState::NotApplicable; 2]);
+        }
+    });
+}
+#[test]
+fn a_server_that_keeps_no_list_of_its_group_names_the_setting() {
+    crate::reads::testing::complete(async {
+        let mut rows = context_rows("2026-11-13T10:00:00.123456Z");
+        rows[0] = Ok(vec![instance_rows::platform("8.4.7", false)]);
+        let mut reader = Read::with(rows);
+        let error = super::context(&mut reader).await.err().unwrap();
+        let refusal = error.diagnostic().and_then(|found| found.refusal.clone());
+        assert_eq!(refusal, Some(SourceRefusal::switched_off("performance_schema")));
+        assert_eq!(reader.queries.len(), 2);
+    });
+}
+/// As MySQL 8.0.46 answers after a start, until somebody runs START GROUP_REPLICATION.
+#[test]
+fn a_server_that_has_not_joined_since_its_start_is_the_member_without_an_id() {
+    crate::reads::testing::complete(async {
+        let (context, _) = super::context(&mut Read::with(context_rows("2026-11-13T10:00:00.123456Z"))).await.unwrap();
+        let row = member().with_fields(&[
+            ("member_id", Value::from("")),
+            ("member_address", Value::Null),
+            ("member_state", Value::from("OFFLINE")),
+            ("member_role", Value::from("")),
+            ("member_version", Value::from("")),
+        ]);
+        let MysqlGroupReplicationPoint::Member(member) = decode(GroupKind::Members, &row, &context).unwrap() else {
+            panic!()
+        };
+        assert_eq!((member.member_id.as_str(), member.state.as_str()), (instance_rows::UUID, "OFFLINE"));
+        assert_eq!((member.address, member.role, member.version), (None, None, None));
+        let row = statistics().with_fields(&[("member_id", Value::from("")), ("view_id", Value::from(""))]);
+        let point = decode(GroupKind::Statistics, &row, &context).unwrap();
+        assert_eq!(point.member_id(), instance_rows::UUID);
     });
 }
 #[test]

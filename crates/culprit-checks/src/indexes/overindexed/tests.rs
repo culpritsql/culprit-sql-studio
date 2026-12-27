@@ -43,7 +43,6 @@ fn storage(hot_updates: f64) -> TableStorage {
         new_page_updates: None,
         fillfactor: None,
         bloat_bytes: None,
-        counter_hours: None,
         planner_rows: None,
         options: Vec::new(),
         partition_expiry: None,
@@ -110,9 +109,7 @@ fn only_this_tables_maintained_indexes_count() {
 #[test]
 fn writes_are_said_as_counted_until_a_day_was_watched() {
     let hours = |hours: f64, profile| {
-        let scan = busy(profile)
-            .with(|fields| fields.tables[0].inserts = Some(100_000.0))
-            .pressure(|pressure| pressure.uptime_hours = Some(hours));
+        let scan = busy(profile).with(|fields| fields.tables[0].inserts = Some(100_000.0)).counted_for(hours);
         let finding = found(scan).remove(0);
         let keys = ["rows_per_day", "rows", "statements_per_day", "statements"];
         keys.map(|key| metric(&finding, key).is_some())
@@ -155,6 +152,10 @@ fn a_disabled_index_that_writes_maintain_is_one_to_drop() {
     assert_eq!(disabled(&PROFILE, |index| index.reads = Some(1.0)), ALL_READ, "it was read while it could be");
     assert_eq!(disabled(&KEEPS_INVALID, |index| index.reads = Some(1.0)), ONE_TO_DROP, "its build failed");
     assert_eq!(disabled(&KEEPS_INVALID, |index| index.is_unique = true), ALL_READ);
+    let unseen = |index: &mut culprit_model::catalog::IndexStat| {
+        (index.state, index.reads) = (Some(IndexState::MaybeBuilding), None);
+    };
+    assert_eq!(disabled(&KEEPS_INVALID, unseen), ALL_READ, "nobody could see its build");
     let new =
         |index: &mut culprit_model::catalog::IndexStat| index.created_at_latest = Some("2026-10-10T12:00:00Z".into());
     assert_eq!(disabled(&PROFILE, new), ALL_READ, "someone may still be building it");

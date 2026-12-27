@@ -22,9 +22,8 @@ pub fn selected(
     profiles: &[MssqlOperatorThreadProfile],
     grammar: &GrammarProfile,
 ) -> MssqlExecutionOperators {
-    let MssqlCurrentRequestPlan::Observed { context, plan: DefinitionPayload::Available { text, sha256, .. }, .. } =
-        plan
-    else {
+    let context = plan.context();
+    let Some(DefinitionPayload::Available { text, sha256, .. }) = plan.shown().map(|shown| shown.plan) else {
         return unavailable(MssqlExecutionOperatorsUnavailable::PlanUnavailable);
     };
     let Some(request_hash) =
@@ -32,20 +31,23 @@ pub fn selected(
     else {
         return unavailable(MssqlExecutionOperatorsUnavailable::QueryIdentityUnavailable);
     };
-    let Some(cached_hash) = context.query_hash.as_deref().filter(|hash| same_hash(hash, request_hash)) else {
+    if context.is_some_and(|context| {
+        context.query_hash.as_deref().is_none_or(|cached_hash| !same_hash(cached_hash, request_hash))
+    }) {
         return unavailable(MssqlExecutionOperatorsUnavailable::QueryIdentityUnavailable);
-    };
-    let Ok(plan) = mssql::parse_native_statement(text, Some(cached_hash)) else {
+    }
+    let selected_hash = format!("0x{}", request_hash.trim_start_matches("0x"));
+    let Ok(plan) = mssql::parse_native_statement(text, Some(&selected_hash)) else {
         return unavailable(MssqlExecutionOperatorsUnavailable::SelectedPlanUnavailable);
     };
-    if plan.facts().query_hash.as_deref().is_none_or(|hash| !same_hash(hash, cached_hash)) {
+    if plan.facts().query_hash.as_deref().is_none_or(|hash| !same_hash(hash, request_hash)) {
         return unavailable(MssqlExecutionOperatorsUnavailable::QueryIdentityUnavailable);
     }
     project(&plan, context, sha256, profiles, grammar)
 }
 fn project(
     plan: &culprit_model::plan::PortablePlan,
-    context: &CachedStatementContext,
+    context: Option<&CachedStatementContext>,
     sha256: &str,
     profiles: &[MssqlOperatorThreadProfile],
     grammar: &GrammarProfile,
@@ -59,7 +61,11 @@ fn project(
     if nodes.iter().any(|node| !node.is_valid()) {
         return unavailable(MssqlExecutionOperatorsUnavailable::SelectedPlanUnavailable);
     }
-    MssqlExecutionOperators::Observed { context: Box::new(context.clone()), plan_sha256: sha256.to_owned(), nodes }
+    MssqlExecutionOperators::Observed {
+        context: context.map(|context| Box::new(context.clone())),
+        plan_sha256: sha256.to_owned(),
+        nodes,
+    }
 }
 fn collect(
     node: &PlanNode,

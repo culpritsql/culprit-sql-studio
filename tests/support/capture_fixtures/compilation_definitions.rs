@@ -168,6 +168,8 @@ fn definitions(
     let mut source = current.0.clone();
     source.source = "original-query-store-definitions".into();
     source.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
+        recording: culprit_protocol::IntervalRecording::Throughout,
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         interval: TelemetryInterval {
             native_id: "independent-runtime-history".into(),

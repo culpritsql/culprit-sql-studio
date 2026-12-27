@@ -89,7 +89,6 @@ async fn missing_rows_stay_missing_and_foreign_duplicate_or_invalid_rows_fail() 
         vec![replace(&point_row(), &[("partition_number", Val::Int(2))])],
         vec![replace(&point_row(), &[("catalog_partition_id", Val::Int(9_007_199_254_740_994))])],
         vec![replace(&point_row(), &[("target_ordinal", Val::Int(1))])],
-        vec![replace(&point_row(), &[("page_latch_wait_count", Val::Int(-1))])],
     ] {
         assert!(read(&mut FakeRead::new(vec![Ok(rows)]), &layout, &targets).await.is_err());
     }

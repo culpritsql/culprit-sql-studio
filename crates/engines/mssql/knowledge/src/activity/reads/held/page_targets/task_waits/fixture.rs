@@ -31,6 +31,7 @@ pub fn buffer_resource(page: u32, task: &str) -> String {
 pub fn checked(ordinal: usize, row: &NativeRow) -> NativeRow {
     let participant = crate::activity::reads::held::page_targets::fixture::participant(ordinal, row);
     let mut fields = participant.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
+    fields.push(("waits_listed", Val::Bool(true)));
     for (output, input) in [
         ("checked_task_address", "task_address"),
         ("checked_task_session_id", "task_session_id"),
@@ -50,7 +51,7 @@ pub fn replies(rows: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
     replies[2] = Ok(checks.clone());
     replies[HEADER_BEFORE] = Ok(vec![crate::activity::reads::held::page_targets::fixture::header(0, 4144)]);
     replies[HEADER_AFTER] = Ok(vec![crate::activity::reads::held::page_targets::fixture::header(0, 4144)]);
-    replies[SQL_TEXT] = Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")]);
+    replies[SQL_TEXT] = Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")]);
     replies[CHECK_AFTER] = Ok(checks);
     replies
 }

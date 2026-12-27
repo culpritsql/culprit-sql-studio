@@ -18,7 +18,7 @@ pub(crate) fn for_capture(capture: &Capture) -> Option<SavedBindingSeal> {
 
 pub(super) fn require_matches(binding: Option<&SavedBindingSeal>, capture: &Capture) -> Result<()> {
     if binding != for_capture(capture).as_ref() {
-        return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.receipt.saved_binding_matches"));
+        return Err(locate_error!(problem(OutboxProblem::OtherBinding), "outbox.receipt.saved_binding_matches"));
     }
     Ok(())
 }
@@ -46,8 +46,22 @@ impl super::CaptureStore {
         Ok(inherited)
     }
 
-    pub(crate) fn require_parent_owner(&self, observation: &str, saved_id: &str) -> Result<()> {
-        if !self.authenticated_binding(observation)?.is_some_and(|binding| binding.id == saved_id) {
+    /// Whether this saved connection recorded every original that the request is about. Only the collector's own disk
+    /// proves that. An original that came back from the archive after a lost disk has no proof.
+    pub(crate) fn recorded_by(&self, request: &CollectionRequest, saved_id: &str) -> Result<bool> {
+        if !request.selection.requires_authenticated_parent() {
+            return Ok(true);
+        }
+        for original in prerequisites(request) {
+            if self.authenticated_binding(&original)?.is_none_or(|binding| binding.id != saved_id) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn require_recorded_by(&self, request: &CollectionRequest, saved_id: &str) -> Result<()> {
+        if !self.recorded_by(request, saved_id)? {
             return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
         }
         Ok(())

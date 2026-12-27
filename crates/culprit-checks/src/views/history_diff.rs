@@ -10,11 +10,11 @@ use crate::indexes::catalog::SearchIndex;
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
 use culprit_model::{
-    Profile, UtcInstant,
+    CountedFrom, CounterStart, Profile, UtcInstant,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo},
     dialect::GrammarProfile,
     events::{ChangeEvent, EventAction, EventKind, EventSource, EventTable, qualified_subject, reconcile_records},
-    i18n::{Message, MessageValue},
+    i18n::{LocalizedText, Message, MessageValue},
     message,
     period::epoch,
     reports::jobs::NativeJobIdentity,
@@ -38,7 +38,8 @@ pub struct HistorySnapshot<'a> {
     pub version: &'a str,
     pub started_at: Option<&'a str>,
     pub has_index_usage: bool,
-    pub uptime_hours: Option<f64>,
+    /// The start that the usage counters of all tables share.
+    pub counted_from: Option<&'a CountedFrom>,
     pub catalog: Catalog<'a>,
     pub statistics: &'a [StatisticsInfo],
     pub workload_start: Option<&'a str>,
@@ -124,10 +125,29 @@ pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
             retained.push(event);
         }
     }
+    retained.retain(|event| !explains_undated_settings(event, &mut out));
     out.extend(retained);
     let mut events = reconcile_records(out);
     events.sort_by_cached_key(ChangeEvent::start_instant);
     events
+}
+
+/// The scans see for themselves which settings changed. Why the server doesn't date them is told with each change that has
+/// no date, and it isn't news without one. Changes told in one sentence have no room for it.
+fn explains_undated_settings<Identity>(gap: &ChangeEvent<Identity>, inferred: &mut [ChangeEvent<Identity>]) -> bool {
+    if gap.kind != EventKind::NotCompared || gap.object.as_deref() != Some(List::Settings.id()) {
+        return false;
+    }
+    let reason = gap.detail.as_ref().unwrap_or(&gap.title).message();
+    let mut told_as_one = false;
+    for event in inferred.iter_mut().filter(|e| e.kind == EventKind::Setting && e.source == EventSource::Scans) {
+        if event.object.is_none() {
+            told_as_one = true;
+        } else {
+            event.detail = Some(LocalizedText::new(message!("engine.history.setting_undated", reason = &reason)));
+        }
+    }
+    !told_as_one
 }
 
 fn not_compared<Identity>(list: List, side: Side, (after, at): (&str, &str)) -> ChangeEvent<Identity> {
@@ -157,6 +177,9 @@ fn date_scan_events<Identity>(
     for event in std::iter::once(first).chain(matches) {
         event.redate(None, &recorded.at);
         event.source = EventSource::Database;
+        if recorded.kind == EventKind::Setting && recorded.object.is_some() {
+            event.detail = Some(LocalizedText::new(message!("engine.history.setting_dated")));
+        }
     }
     true
 }
@@ -828,10 +851,16 @@ fn usage_reset<Identity>(
     {
         return;
     }
-    // Counters the server says started after the scan before (a database-wide statistics reset): already the window.
-    if let (Some(hours), Some(now), Some(then)) = (c.uptime_hours, epoch(c.taken_at), epoch(p.taken_at))
-        && now - hours * 3600.0 > then + SAME_TIME
+    let gone = message!("engine.history.usage.gone");
+    // The server says itself that all counters started after the scan before.
+    if let (Some(from), Some(then)) = (c.counted_from, epoch(p.taken_at))
+        && from.at.epoch_seconds() > then + SAME_TIME
     {
+        if from.proof == CounterStart::StatisticsReset {
+            let title = message!("engine.history.usage.database");
+            let event = ChangeEvent::new(EventKind::StatsReset, EventSource::Database, USAGE, from.at.as_str(), title);
+            out.push(event.object(USAGE).detail(gone));
+        }
         return;
     }
     let every_counter_read = c.catalog.indexes.is_full();
@@ -888,7 +917,6 @@ fn usage_reset<Identity>(
     if tables.is_empty() {
         return;
     }
-    let gone = message!("engine.history.usage.gone");
     if counted >= 4 && started_over * 2 > counted {
         out.push(
             ChangeEvent::new(

@@ -8,7 +8,7 @@ use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::{
     Severity,
-    derived_diagnosis::{DerivedContextIssue, DerivedGuidance, DerivedOutputCoverage},
+    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedGuidance, DerivedOutputCoverage},
 };
 use culprit_mysql_knowledge::reads::Flavor;
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
@@ -32,7 +32,10 @@ async fn both_native_global_formats_reach_existing_config_check_and_common_gold_
         let finding = setting(&output, "performance_schema").unwrap();
         assert_eq!(finding.finding.severity, Severity::High);
         assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
-        assert!(finding.query.is_none() && finding.cause.is_none());
+        assert_eq!(finding.case.status, DerivedAttributionStatus::PartConfirmed);
+        let [part] = finding.case.participants.parts.as_slice() else { panic!("the setting") };
+        assert_eq!(part.name(), finding.finding.subject.name);
+        assert!(finding.case.participants.entries.is_empty());
         assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
         assert_eq!(finding.inputs, vec![original.reference(0).unwrap()]);
         assert_eq!(output.description.finding_evaluations.assessment_count, 1);
@@ -95,7 +98,7 @@ async fn actual_native_product_controls_existing_advice_without_claiming_a_curre
         assert!(finding.fix.as_ref().unwrap().sql.is_none());
         assert_eq!(finding.fix.as_ref().unwrap().cost.is_some(), flavor == Flavor::Mariadb);
         let derived = setting(&output, "slow_query_log").unwrap();
-        assert!(derived.query.is_none() && derived.cause.is_none());
+        assert!(derived.case.claims.is_empty() && derived.case.participants.entries.is_empty());
     }
 }
 #[tokio::test]
@@ -128,7 +131,7 @@ impl culprit_core::analysis::pipeline::Prepare for GlobalWitness {
         snapshot: &mut SnapshotDraft,
         context: culprit_core::analysis::PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
-        assert!(snapshot.workload.is_none() && culprit_core::facts::postgres::settings_read(snapshot).is_none());
+        assert!(snapshot.workload.is_none() && culprit_postgres_knowledge::facts::scan::settings(snapshot).is_none());
         assert!(snapshot.server.capabilities.is_empty());
         assert!(snapshot.server.cloud.is_none() && snapshot.server.platform.is_none());
         assert_eq!(snapshot.setting("performance_schema").unwrap().value, "OFF");
@@ -148,7 +151,7 @@ async fn shared_prepare_pipeline_and_plugin_remain_the_only_settings_analysis_ow
         let pipeline = culprit_core::analysis::Pipeline::builtin()
             .with_prepare(Arc::new(GlobalWitness { flavor, entered: entered.clone() }))
             .with_check_in(
-                Arc::new(super::super::test_support::CaptureFinding { many: false }),
+                Arc::new(super::super::test_support::CaptureFinding { too_large: false }),
                 culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
             );
         let output = ChecksSynthesizer::new_in(

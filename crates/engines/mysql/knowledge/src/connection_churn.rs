@@ -2,7 +2,7 @@
 
 use culprit_check_kit::{
     Wording,
-    connection_churn::{ConnectionChurnRule, ConnectionEvidence},
+    connection_churn::{AcceptedConnections, ConnectionChurnRule, ConnectionEvidence},
 };
 use culprit_model::{Fix, SettingValue, SuggestedSql, format, resources::signal_id, t};
 
@@ -10,7 +10,12 @@ use culprit_model::{Fix, SettingValue, SuggestedSql, format, resources::signal_i
 const THREAD_CACHE: f64 = 64.0;
 
 pub static RULE: ConnectionChurnRule =
-    ConnectionChurnRule { reported_from: |_| Some(10.0), kept_open: |_| false, explain, fix };
+    ConnectionChurnRule { reported_from: |_| Some(10.0), kept_open: |_| false, accepted, explain, fix };
+
+fn accepted(connections: &AcceptedConnections<'_>) -> String {
+    let AcceptedConnections { period, rate } = *connections;
+    t!("check.connection_churn.accepted.mysql", period = period, rate = rate)
+}
 
 fn explain(evidence: &ConnectionEvidence<'_>) -> String {
     match evidence.signal(signal_id::THREAD_CACHE_MISSES) {

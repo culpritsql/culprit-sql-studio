@@ -20,7 +20,8 @@ pub const MAX_RESULT_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct OperationHandle {
-    deadline: Instant,
+    /// `None` if the work has a limit of its own.
+    deadline: Option<Instant>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -30,11 +31,11 @@ impl OperationHandle {
     }
 
     pub fn stopped(&self) -> bool {
-        self.is_cancelled() || Instant::now() >= self.deadline
+        self.is_cancelled() || self.remaining().is_zero()
     }
 
     pub fn remaining(&self) -> Duration {
-        self.deadline.saturating_duration_since(Instant::now())
+        self.deadline.map_or(Duration::MAX, |deadline| deadline.saturating_duration_since(Instant::now()))
     }
 
     pub fn check(&self) -> Result<()> {
@@ -50,7 +51,16 @@ impl OperationGuard {
         let deadline = Instant::now()
             .checked_add(timeout)
             .ok_or_else(|| Error::invalid(crate::message!("model.limits.timeout_too_large")))?;
-        Ok(Self(OperationHandle { deadline, cancelled: Arc::new(AtomicBool::new(false)) }))
+        Ok(Self::with(Some(deadline)))
+    }
+
+    /// Only the caller ends it. How long the work may take, the work's own limit says.
+    pub fn until_dropped() -> Self {
+        Self::with(None)
+    }
+
+    fn with(deadline: Option<Instant>) -> Self {
+        Self(OperationHandle { deadline, cancelled: Arc::new(AtomicBool::new(false)) })
     }
 
     pub fn handle(&self) -> OperationHandle {
@@ -145,6 +155,17 @@ pub fn text_bytes(bytes: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_with_a_limit_of_its_own_ends_only_with_its_caller() {
+        let guard = OperationGuard::until_dropped();
+        let work = guard.handle();
+        assert_eq!(work.remaining(), Duration::MAX);
+        assert!(!work.stopped() && work.check().is_ok());
+        drop(guard);
+        assert!(work.is_cancelled() && work.stopped() && work.check().is_err());
+        assert!(OperationGuard::new(Duration::ZERO).unwrap().handle().stopped());
+    }
 
     #[test]
     fn limits_messages_come_from_catalog_and_preserve_english_wording() {

@@ -1,0 +1,58 @@
+use super::*;
+use crate::capture_fixtures::cdc::CdcCase;
+use crate::capture_fixtures::cdc::cdc_evidence;
+use culprit_mssql::operations::cdc::CdcReport;
+fn report(case: CdcCase) -> CdcReport {
+    let (source, records) = cdc_evidence(case);
+    own_reports::cdc::explained(&source, &records)
+}
+fn words(report: &CdcReport) -> String {
+    text(own_reports::cdc::finished(report.clone()))
+}
+#[test]
+fn cdc_human_output_preserves_original_actions_qualifications_and_unavailable_states() {
+    for case in CdcCase::ALL {
+        let report = report(case);
+        let text = words(&report);
+        assert!(text.contains(&report.summary));
+        for limitation in &report.limitations {
+            assert!(text.contains(limitation));
+        }
+        for entry in report.entries.iter().take(3) {
+            assert!(text.contains(entry.title.as_str()));
+            assert!(text.contains(entry.investigation.as_str()));
+            assert!(text.contains(entry.verify.as_str()));
+        }
+        for private in
+            ["00000016:00000058:0001", "original-instance", "original.invalid", "observation_key", "source_sha256"]
+        {
+            assert!(!text.contains(private), "{private}");
+        }
+    }
+}
+#[test]
+fn cdc_human_native_values_are_escaped_and_entry_display_remains_bounded() {
+    let mut report = report(CdcCase::ErrorAndProgress);
+    let mut entry = report.entries[0].clone();
+    while report.entries.len() < crate::presentation::text::BRIEF_FINDING_LIMIT {
+        report.entries.push(entry.clone());
+    }
+    entry.title = culprit_model::i18n::ReportText::display_only("omitted-native-entry");
+    report.entries.push(entry);
+    report.entries[1].fields[0].value = Some(format!("native\n\u{1b}[31m{}", "界".repeat(200)));
+    let text = words(&report);
+    assert!(!text.contains("omitted-native-entry"));
+    assert!(!text.contains('\u{1b}'));
+    assert!(text.contains("\\n") && text.contains("\\u{1b}"));
+}
+
+#[test]
+fn withdrawn_cdc_has_no_fabricated_read_window_or_healthy_empty() {
+    let r =
+        culprit_mssql::operations::cdc::unavailable(&culprit_model::message!("view.change_capture.history.invalid"));
+    assert!(r.context.is_none());
+    let text = words(&r);
+    assert!(text.contains(&r.summary));
+    assert!(!text.contains("2020-01-01"));
+    assert!(r.entries.is_empty() && !r.read_complete);
+}

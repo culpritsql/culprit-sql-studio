@@ -4,4 +4,4 @@ import type { SharedResourceIdentity } from "./SharedResourceIdentity";
 import type { SourcePartition } from "./SourcePartition";
 import type { SourceReadExecutionScope } from "./SourceReadExecutionScope";
 
-export type RecipeCostScope<Source, Shared> = { "kind": "activity", "data": DiagnosticScope<Source> } | { "kind": "recorded-execution", "data": DiagnosticScope<Source> } | { "kind": "native-read", "data": SourceReadExecutionScope<Shared> } | { "kind": "shared-resource", "data": { target: SharedResourceIdentity, partition: SourcePartition, source: string, } };
+export type RecipeCostScope<Source> = { "kind": "activity", "data": DiagnosticScope<Source> } | { "kind": "recorded-execution", "data": DiagnosticScope<Source> } | { "kind": "native-read", "data": SourceReadExecutionScope } | { "kind": "shared-resource", "data": { target: SharedResourceIdentity, partition: SourcePartition, source: string, } };

@@ -1,8 +1,12 @@
-//! An engine whose dialect writes the statement that creates an index and the one that drops it.
+//! An engine whose dialect writes statements: one that creates an index, one that drops it, and one that ends a session.
 use culprit_check_kit::test_support::profile::{PROFILE, base_grammar};
 use culprit_model::{
     AdviceIdentifierQuote, AdviceSql, AdviceSyntax, Dialect, GrammarProfile, NewIndexSpec, OnlineIndexDdlKind, Profile,
-    declare_advice_fragments, dialect::EmptyIdentifier, profile::PlanProfile,
+    declare_advice_fragments,
+    dialect::EmptyIdentifier,
+    i18n::CatalogKey,
+    profile::{CatalogProfile, PlanProfile},
+    t,
 };
 
 declare_advice_fragments! {
@@ -20,6 +24,7 @@ declare_advice_fragments! {
         CREATE_INDEX => "CREATE INDEX ",
         ON => " ON ",
         DROP_INDEX => "DROP INDEX ",
+        END_SESSION => "END\nSESSION ",
     };
 }
 
@@ -46,7 +51,7 @@ static SYNTAX: AdviceSyntax = AdviceSyntax {
 static GRAMMAR: GrammarProfile = base_grammar();
 const QUOTE: AdviceIdentifierQuote = AdviceIdentifierQuote::Strict;
 
-/// Writes both statements, and builds an index in this way beside other work.
+/// Writes all three, and builds an index in this way beside other work.
 struct Writing(OnlineIndexDdlKind);
 
 impl Dialect for Writing {
@@ -69,6 +74,11 @@ impl Dialect for Writing {
         sql.identifier(index, QUOTE).fragment(SEMICOLON);
         Some(sql.build())
     }
+    fn end_session_advice(&self, session: &str) -> Option<AdviceSql> {
+        let mut sql = AdviceSql::builder();
+        sql.fragment(END_SESSION).identifier(session, AdviceIdentifierQuote::UnquotedDigits).fragment(SEMICOLON);
+        Some(sql.build())
+    }
     fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
         const { culprit_model::AdviceFragmentSet::new(&[FRAGMENTS]) }
     }
@@ -77,8 +87,38 @@ impl Dialect for Writing {
     }
 }
 
-pub(crate) static WRITES_INDEXES: Profile =
-    Profile { plan: &PlanProfile { dialect: &Writing(OnlineIndexDdlKind::None), ..*PROFILE.plan }, ..PROFILE };
+/// A table of this kind can't lose an index while others work with it.
+pub(crate) const LOCKED_BY_A_DROP: &str = "locked-by-a-drop";
+pub(crate) const WARNING: CatalogKey<'static> = culprit_model::catalog_key!("common.impact.setting");
+
+struct Locking;
+
+impl Dialect for Locking {
+    fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier> {
+        ORDINARY.quote(ident)
+    }
+    fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<AdviceSql> {
+        ORDINARY.drop_index_advice(schema, table, index)
+    }
+    fn drop_index_warning(&self) -> Option<CatalogKey<'static>> {
+        Some(WARNING)
+    }
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        ORDINARY.advice_fragments()
+    }
+    fn advice_syntax(&self) -> Option<&'static AdviceSyntax> {
+        ORDINARY.advice_syntax()
+    }
+}
+
+const ORDINARY: Writing = Writing(OnlineIndexDdlKind::None);
+
+pub(crate) static WRITES_INDEXES: Profile = Profile {
+    plan: &PlanProfile { dialect: &ORDINARY, table_dialects: &[(LOCKED_BY_A_DROP, &Locking)], ..*PROFILE.plan },
+    // Every engine says what to do before an unread index goes.
+    catalog: &CatalogProfile { unused_index_advice: |_, _| t!("check.unused_index.verify.unread"), ..*PROFILE.catalog },
+    ..PROFILE
+};
 
 /// The same engine, which builds an index beside other work when it is told to.
 pub(crate) static BUILDS_CONCURRENTLY: Profile =

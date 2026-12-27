@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const SOURCE_NAME: &str = crate::scan::SHARED_MEMORY_ALLOCATIONS;
 pub(crate) const NATIVE_OBJECT: &str = "pg_catalog.pg_shmem_allocations";
-const MIN_VERSION: u32 = 130_000;
+pub(crate) const MIN_VERSION: u32 = 130_000;
 pub const MAX_ALLOCATIONS: usize = 4096;
 const NAME_COLUMN: &str = "name";
 const OFFSET_COLUMN: &str = "off";

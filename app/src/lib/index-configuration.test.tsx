@@ -1,4 +1,4 @@
-import { sectionBody } from "./report-sections";
+import { ownReport } from "./report-sections";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { IndexConfigurations } from "../views/mssql/IndexConfigurations";
@@ -19,7 +19,7 @@ test("folded configuration keeps exact large IDs and each partition encoding wit
 });
 test("schema disclosure refuses stale generation, ambiguous entries and original-only matches", () => {
   const { report, index } = selectedIndexConfiguration();
-  const configuration = sectionBody(report, "native", "index_configuration")![0]!;
+  const configuration = ownReport(report, "mssql", "index_configuration")![0]!;
   const shown = renderToStaticMarkup(<IndexConfiguration report={report} index={index} />);
   expect(shown).toContain("80");
   expect(shown).toContain(configuration.qualification);

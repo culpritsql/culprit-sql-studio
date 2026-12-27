@@ -1,11 +1,12 @@
 import { useMemo, useSyncExternalStore } from "react";
+import type { CountedFrom } from "../gen/CountedFrom";
 import type { Report } from "../gen/Report";
 import type { Signal } from "../gen/Signal";
 import type { WaitsReport } from "../gen/WaitsReport";
 import type { WaitSample } from "./api/activity";
 import { api, operationError, type ApiError } from "./api";
 import { bytes, count, duration, percentValue } from "./format";
-import { t, useLanguage } from "./i18n";
+import { key, t, useLanguage } from "./i18n";
 import { displayedConnection } from "./report-requests";
 import { connectionDraftKey } from "./saved-target";
 import { shownConnection, useStore } from "./store";
@@ -44,13 +45,13 @@ export function signalValue(s: Signal): string {
   }
 }
 
-/** What a signal's value covers, read in the app's language each time it is shown. */
-export const SIGNAL_SCOPE: Record<Signal["scope"], string> = {
+/** What a value covers if its source names no start, read in the app's language each time it is shown. */
+const SIGNAL_SCOPE: Record<Signal["scope"], string> = {
   get now() {
     return t("ui.waits.scope.now");
   },
   get "since-startup"() {
-    return t("ui.waits.scope.since_startup");
+    return t("common.signal_scope.cumulative");
   },
   get cumulative() {
     return t("common.signal_scope.cumulative");
@@ -68,6 +69,20 @@ export const SIGNAL_SCOPE: Record<Signal["scope"], string> = {
     return t("ui.waits.scope.window");
   },
 };
+
+const COUNTED_SINCE: Record<CountedFrom["proof"], string> = {
+  "server-start": key("support.since.restart"),
+  "statistics-reset": key("support.since.reset"),
+  "server-set-up": key("support.since.set_up"),
+};
+
+/** What a signal's value covers. A total says what it began with and how long ago that was, if its source knows it. */
+export function signalCovers({ scope, counted_from }: Signal, takenAt: string): string {
+  const span = counted_from ? Date.parse(takenAt) - Date.parse(counted_from.at) : NaN;
+  return counted_from && span >= 0
+    ? t("support.since.span", { since: t(COUNTED_SINCE[counted_from.proof]), span: duration(span) })
+    : SIGNAL_SCOPE[scope];
+}
 
 /** Historical facts stay separate from observations of the scan's current state. */
 export function isHistoricalSignalScope(scope: Signal["scope"]): boolean {

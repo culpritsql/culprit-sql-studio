@@ -6,11 +6,13 @@ pub mod checks_synthesis;
 pub mod collected_evidence;
 pub mod collected_resources;
 pub mod incident_history;
+mod later_history;
 pub mod operational_reports;
 pub mod report_parts;
 mod retained_access;
 
-pub use checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
+pub use checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer, EarlierAnalyses, EarlierAnswers};
+pub use later_history::LaterHistory;
 pub use retained_access::RetainedAccess;
 
 impl crate::telemetry::CollectionDescription {
@@ -38,7 +40,7 @@ mod tests {
     fn an_unlocated_cause_gets_the_remapping_sites_locator() {
         let cause = DeliveryProblem::UnsupportedSchema.error();
         let error = remap_integrity(&cause, |error| locate_error!(error));
-        let locator = error.diagnostic().unwrap().locator().unwrap();
+        let locator = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert!(locator.starts_with("culprit_core::retained_synthesis::tests:"));
         assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
     }

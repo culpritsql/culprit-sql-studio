@@ -1,4 +1,4 @@
-use super::{CompletedSpillEvidence, CompletedSpillRecord};
+use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::*;
 use culprit_model::Counter;
 use culprit_model::coverage::SourceState;
@@ -14,16 +14,24 @@ use culprit_model::{
 use culprit_mssql::plan_cache::runtime::read::{
     CachedRuntimeReadOrigin, cached_statement_read_id, cached_statement_read_key,
 };
-use culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReference;
-use culprit_mssql::plan_cache::runtime::spills_report::explain_read;
+use culprit_mssql::plan_cache::runtime::spills_report::binding::{SpillEvidence, SpillRecord};
+use culprit_mssql::plan_cache::runtime::spills_report::{CompletedSpillReference, CompletedSpillReport, explain_read};
 use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload},
     runtime::CachedRuntimeMetric,
 };
+use culprit_mssql_portable::Handle;
 use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub(crate) mod fixture;
 use fixture::{Evidence, report};
+
+type CompletedSpillRecord<'a> = SpillRecord<'a, CollectionDescription>;
+type CompletedSpillEvidence<'a> = SpillEvidence<'a, CollectionDescription>;
+
+pub(crate) fn explain_snapshot(snapshot: &Snapshot) -> culprit_model::Result<Option<CompletedSpillReport>> {
+    culprit_mssql::own_reports::completed_spills::explain(snapshot, &snapshot.server, snapshot.identity.as_ref())
+}
 
 #[test]
 fn native_spills_zero_and_missing_keep_distinct_meanings_and_exact_counts() {
@@ -74,10 +82,11 @@ fn canonical_native_keys_and_known_database_incarnation_allow_an_endpoint_alias(
     database.location =
         culprit_model::identity::DatabaseLocation::Server { host: "alias.invalid".into(), port: 1433, instance: None };
     definition.change_definition(|row| {
-        row.context.identity.plan_handle.make_ascii_uppercase();
-        row.context.identity.plan_handle.replace_range(..2, "0x");
-        row.context.identity.sql_handle.make_ascii_uppercase();
-        row.context.identity.sql_handle.replace_range(..2, "0x");
+        let in_capitals =
+            |handle: &Handle| handle.for_the_server().unwrap().to_ascii_uppercase().replace("0X", "0x").into();
+        let identity = &mut row.context.identity;
+        (identity.plan_handle, identity.sql_handle) =
+            (in_capitals(&identity.plan_handle), in_capitals(&identity.sql_handle));
         row.context.identity.created_without_offset = "2020-01-01T11:00:00.003000".into();
     });
     assert_eq!(
@@ -162,7 +171,7 @@ fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_o
     definition.change_definition(|row| {
         row.statement = MssqlCachedPayload {
             source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-            native_sha256: Some(digest(raw.as_bytes())),
+            native_sha256: Some(digest(raw.as_bytes()).into()),
             payload: {
                 let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
@@ -352,7 +361,7 @@ fn two_distinct_runtime_rows() -> Evidence {
         panic!()
     };
     runtime.context.identity.plan_generation = "3".into();
-    *key = runtime.context.identity.key().unwrap();
+    *key = runtime.context.identity.row_name().unwrap().into_text();
     input.records.push(next);
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut input.source.observation
     else {

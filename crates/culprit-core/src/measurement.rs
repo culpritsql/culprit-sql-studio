@@ -9,17 +9,12 @@ mod telemetry_measurement {
     use culprit_model::reports::digest::Digest;
     use culprit_model::{
         MeasurementScope,
-        identity::{DatabaseIdentity, DatabaseLocation},
+        identity::DatabaseIdentity,
         time::{Comparison, ComparisonReason, MeasurementContext},
     };
     impl Snapshot {
         pub fn database_identity(&self) -> DatabaseIdentity {
-            self.identity.clone().unwrap_or_else(|| DatabaseIdentity {
-                engine: self.server.engine.clone(),
-                database: self.server.database.clone(),
-                location: DatabaseLocation::Unknown,
-                incarnation: None,
-            })
+            self.server.database_read(self.identity.as_ref())
         }
         /// Whether the identity a provider bound names this scan's own engine and database. One that names another is a
         /// collector's mistake; one that can't say where the database is still names it (it only compares with nothing).

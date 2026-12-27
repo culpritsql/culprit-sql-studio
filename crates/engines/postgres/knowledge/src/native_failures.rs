@@ -1,12 +1,79 @@
 //! Retained native server conditions and their diagnostic wording.
 
-use culprit_check_kit::sections::failures::{FailureView, entry};
-use culprit_model::{i18n::ReportText, message};
+use culprit_check_kit::incident_limit::{FailureWeight, LoggedFailure, RepeatedFailure};
+use culprit_check_kit::sections::failures::{FailureView, LockFailure, RecordedFailure, entry};
+use culprit_model::{UtcInstant, i18n::ReportText, message};
+use culprit_protocol::diagnostic_revision::Moment;
 pub mod log;
 pub mod structured_logs;
 
 use culprit_model::plan::deadlock::DeadlockPattern;
 pub use culprit_postgres_portable::failure_kind::PostgresFailureKind;
+
+/// Whether this failure is a trouble, and whether one of its kind is enough for an incident.
+///
+/// The log has every error, also a duplicate key that the application expects. It doesn't say how often the statement
+/// ran, so nothing here can tell whether that is many. Such an error is recorded and opens nothing by itself.
+#[deny(clippy::wildcard_enum_match_arm)]
+pub fn incident_weight(row: &log::PostgresLogFailureObservation) -> Option<FailureWeight> {
+    use PostgresFailureKind::*;
+    Some(match PostgresFailureKind::from_sql_state(&row.sql_state) {
+        DataCorrupted | IndexCorrupted => once(row, "the data may be damaged"),
+        CrashShutdown => once(row, "the server crashed"),
+        AllocationFailure => once(row, "the server ran out of memory"),
+        DiskFull => once(row, "the disk has no space left"),
+        SequenceLimit => once(row, "no further row can be inserted"),
+        Deadlock => FailureWeight::Once(LoggedFailure {
+            why: "the server ended the work of one of them",
+            error: row.sql_state.clone(),
+            only_at: Some(moment(row).mark),
+        }),
+        TooManyConnections => {
+            FailureWeight::Repeated(RepeatedFailure { error: row.sql_state.clone(), statement: None })
+        }
+        SerializationFailure
+        | QueryCanceled
+        | InsufficientResources
+        | ConfigurationLimit
+        | ProgramLimit
+        | LockNotAvailable
+        | AdminShutdown
+        | CannotConnectNow
+        | DatabaseDropped
+        | IdleSessionTimeout
+        | IdleTransactionTimeout
+        | TransactionTimeout
+        | Unclassified => return None,
+    })
+}
+
+fn once(row: &log::PostgresLogFailureObservation, why: &'static str) -> FailureWeight {
+    FailureWeight::Once(LoggedFailure { why, error: row.sql_state.clone(), only_at: None })
+}
+
+/// When the server wrote the entry. Its place in a read is another one each time.
+pub fn moment(row: &log::PostgresLogFailureObservation) -> Moment {
+    let utc = row.timestamp_utc.as_deref().and_then(|at| UtcInstant::parse(at).ok());
+    utc.as_ref().map_or_else(|| Moment::on_the_servers_clock(Some(&row.timestamp)), Moment::at)
+}
+
+pub fn recorded_failure(row: &log::PostgresLogFailureObservation) -> RecordedFailure<'_> {
+    let lock = match row.kind() {
+        PostgresFailureKind::LockNotAvailable => Some(LockFailure::NotInTime),
+        PostgresFailureKind::Deadlock => Some(LockFailure::Deadlock),
+        _ => None,
+    };
+    RecordedFailure {
+        position: row.position,
+        at: row.timestamp_utc.as_deref(),
+        database: row.database.as_deref(),
+        session: row.process_id.as_deref(),
+        lock,
+        statement: Some(&row.statement),
+        client: None,
+        deadlock: row.deadlock_graph(),
+    }
+}
 
 pub fn limitations(has_rows: bool, missing_qualified_time: bool) -> Vec<ReportText> {
     let mut limitations = Vec::new();
@@ -132,11 +199,6 @@ pub fn explanation(
         ),
         PostgresFailureKind::Unclassified => culprit_check_kit::sections::unclassified_failure_texts(),
     }
-}
-
-/// This owner recognizes its native file and retained failure populations under the same engine ID.
-pub fn owns_failure_history(engine: &culprit_model::EngineId) -> bool {
-    engine == &crate::ID
 }
 
 pub(crate) fn view(batch: &log::PostgresLogFailuresSnapshot) -> FailureView<'_, log::PostgresLogFailureObservation> {

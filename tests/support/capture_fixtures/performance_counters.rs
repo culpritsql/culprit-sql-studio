@@ -26,8 +26,11 @@ pub fn performance_counter_evidence(case: PerformanceCounterCase) -> (Collection
     let mut records = Vec::new();
     if case != PerformanceCounterCase::Denied {
         records.push(TelemetryRecord::Operational(
-            culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, sample(case))
-                .unwrap(),
+            culprit_core::Observation::from_counters(
+                culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+                sample(case),
+            )
+            .unwrap(),
         ));
     }
     let count = records.len() as u32;
@@ -71,13 +74,13 @@ pub fn performance_counter_evidence(case: PerformanceCounterCase) -> (Collection
             sources: vec![
                 if case == PerformanceCounterCase::Denied {
                     StateSourceCoverage::unavailable(
-                        culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
+                        culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
                         culprit_model::ErrorCode::PermissionDenied,
                         None,
                     )
                 } else {
                     StateSourceCoverage::observed(
-                        culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
+                        culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
                         count,
                         case != PerformanceCounterCase::NativePartial,
                     )

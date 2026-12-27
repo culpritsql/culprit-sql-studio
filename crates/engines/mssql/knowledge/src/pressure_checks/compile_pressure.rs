@@ -14,6 +14,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = super::declaration(
         MssqlCheck::CompilePressure,
         Category::Configuration,
+        crate::who::COMPILING,
         &[Requirement::Pressure {
             signal: Some(culprit_model::resources::signal_id::COMPILES_PER_BATCH),
             timed_files: false,
@@ -70,12 +71,13 @@ pub struct CompileContext {
 fn compile_context(scan: &Scan<'_>) -> Option<CompileContext> {
     let fields = scan.base().fields();
     let pressure = fields.pressure.as_ref()?;
-    let ratio = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILES_PER_BATCH))?.value;
+    let compiled = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILES_PER_BATCH))?;
+    let ratio = compiled.value;
     // The instance-wide ratio is context only when this database has its own literal families.
     if scan.server().on(Platform::AzureSqlDatabase) || fields.query_families.is_empty() {
         return None;
     }
-    let hours = pressure.uptime_hours.filter(|hours| *hours >= RATE_MIN_HOURS)?;
+    let hours = compiled.hours_at_most(fields.taken_at.as_str()).filter(|hours| *hours >= RATE_MIN_HOURS)?;
     let batches = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::BATCH_REQUESTS))?.value;
     if ratio < 15.0 || batches < 5.0 {
         return None;

@@ -24,7 +24,7 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
             ]),
             Ok(culprit_mssql_knowledge::scan::signals::fixture::native_counters("SQLServer")),
         ]);
-        let history = history_from(&mut reader, azure).await;
+        let history = history_from(&mut reader, azure, false).await;
         let context = history.wait_context.clone().unwrap();
         let mut probe = lifetimes::probe(Some("2000-01-01T00:00:00Z"));
         probe.capabilities = crate::probe::observed(if azure { 5 } else { 3 }, Some(16), false);
@@ -78,7 +78,7 @@ async fn permissions_empty_and_unconfirmed_shutdown_keep_independent_truthful_so
             Ok(culprit_mssql_knowledge::scan::signals::fixture::native_counters("SQLServer")),
         ]);
         reader.shutdown = shutdown;
-        let history = history_from(&mut reader, false).await;
+        let history = history_from(&mut reader, false, false).await;
         let captured = project_history(&lifetimes::probe(None), history);
         let read = captured.pressure.wait_counters.unwrap();
         assert_eq!(read.sources.len(), 1);
@@ -103,7 +103,7 @@ async fn terminal_wait_stops_do_not_send_followup_counter_queries_or_publish_par
         CollectionStop::ByteLimit,
     ] {
         let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(reason))]);
-        let history = history_from(&mut reader, false).await;
+        let history = history_from(&mut reader, false, false).await;
         let captured = project_history(&lifetimes::probe(None), history);
         let read = captured.pressure.wait_counters.unwrap();
         assert_eq!(read.sources.len(), 1);
@@ -121,7 +121,7 @@ async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guard
         Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 1)]),
         Err(refusal(ErrorCode::PermissionDenied, 300)),
     ]);
-    let history = history_from(&mut reader, false).await;
+    let history = history_from(&mut reader, false, false).await;
     let native_waits = history.waits.as_ref().unwrap();
     let mut restarted = native_waits.clone();
     restarted[0].wait_time_ms = culprit_model::Counter::new(0);

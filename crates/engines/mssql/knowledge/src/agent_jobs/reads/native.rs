@@ -2,13 +2,14 @@
 use super::*;
 use crate::agent_jobs::capture::AgentInventory;
 use crate::agent_jobs::{
-    AgentAuthority, AgentRow, MAX_SERVICES as MAX_MSSQL_AGENT_SERVICES, MssqlAgentAccess, MssqlAgentContext,
-    MssqlAgentContextBound, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
+    AgentAuthority, AgentRow, MAX_SERVICES as MAX_MSSQL_AGENT_SERVICES, MssqlAgentAccess, MssqlAgentCapability,
+    MssqlAgentContext, MssqlAgentContextBound, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject,
+    MssqlAgentVisibility,
 };
 use crate::declared_read::ReadRoute;
 use crate::read_contract;
-use crate::{AzureDatabaseAuthority, SqlServerVersion, agent_jobs};
-use culprit_model::{Digest, StateSourceCoverage, UtcInstant};
+use crate::{AzureDatabaseAuthority, SqlServerVersion, agent_jobs, rights};
+use culprit_model::{Digest, SourceFailure, StateSourceCoverage, UtcInstant};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, Sample, SourcePartition,
 };
@@ -242,7 +243,7 @@ async fn read_family<R: SqlServerSession>(
     remaining: u32,
 ) -> Result<(StateSourceCoverage, Vec<Sample<AgentRow>>)> {
     if !metadata.available(family.object()) {
-        return Ok((unavailable_source(family.source(), metadata.capability(family.object()).unwrap().access), vec![]));
+        return Ok((unavailable_source(family.source(), metadata.capability(family.object()).unwrap()), vec![]));
     }
     if remaining == 0 {
         return Err(CollectionStop::RowLimit.error());
@@ -292,7 +293,7 @@ async fn read_family<R: SqlServerSession>(
         Err(error) => Ok((
             StateSourceCoverage::unavailable(
                 family.source().into(),
-                error.code,
+                SourceFailure::of(&error, &needed(family.object())),
                 Some(CollectionStop::from_error(&error)),
             ),
             vec![],
@@ -301,15 +302,15 @@ async fn read_family<R: SqlServerSession>(
 }
 enum ContextRead {
     NotRead,
-    Failed(ErrorCode),
+    Failed(SourceFailure),
     Observed(Box<MssqlAgentContext>),
 }
 impl ContextRead {
     fn point(&self) -> Option<&MssqlAgentContext> {
         if let Self::Observed(point) = self { Some(point) } else { None }
     }
-    fn error_code(&self) -> Option<ErrorCode> {
-        if let Self::Failed(code) = self { Some(*code) } else { None }
+    fn failure(&self) -> Option<SourceFailure> {
+        if let Self::Failed(failure) = self { Some(failure.clone()) } else { None }
     }
 }
 async fn read_context<R: SqlServerSession>(
@@ -330,7 +331,7 @@ async fn read_context<R: SqlServerSession>(
     let point = match native.and_then(|rows| decode::context(&rows, bound)) {
         Ok(point) => point,
         Err(error) if terminal(&error) => return Err(error),
-        Err(error) => return Ok(ContextRead::Failed(error.code)),
+        Err(error) => return Ok(ContextRead::Failed(SourceFailure::of(&error, rights::AGENT_JOBS))),
     };
     rows.push(AgentRow::Context(point.clone()).into_sample()?);
     Ok(ContextRead::Observed(Box::new(point)))
@@ -341,18 +342,18 @@ fn context_coverage(
     after: &ContextRead,
 ) -> StateSourceCoverage {
     let count = u32::from(before.point().is_some()) + u32::from(after.point().is_some());
-    let error = before.error_code().or_else(|| after.error_code());
+    let failure = before.failure().or_else(|| after.failure());
     if count == 0 {
         let denied = metadata
             .capability(MssqlAgentObject::Sessions)
             .into_iter()
             .chain(metadata.capability(MssqlAgentObject::Services))
-            .any(|capability| capability.access == MssqlAgentAccess::PermissionDenied);
-        return StateSourceCoverage::unavailable(
-            agent_jobs::CONTEXT.into(),
-            error.unwrap_or(if denied { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported }),
-            None,
-        );
+            .find(|capability| capability.access == MssqlAgentAccess::PermissionDenied);
+        let failure = failure.unwrap_or_else(|| {
+            denied
+                .map_or(ErrorCode::Unsupported.into(), |capability| SourceFailure::missing(&needed(capability.object)))
+        });
+        return StateSourceCoverage::unavailable(agent_jobs::CONTEXT.into(), failure, None);
     }
     let complete = metadata.visibility == MssqlAgentVisibility::Sysadmin
         && metadata.available(MssqlAgentObject::Sessions)
@@ -366,16 +367,22 @@ fn context_coverage(
                 && before.session == after.session
         })
         && metadata.recheck == MssqlAgentMetadataRecheck::Unchanged;
-    let mut outcome = StateSourceCoverage::observed(agent_jobs::CONTEXT.into(), count, complete);
-    outcome.error_code = error;
-    outcome
+    StateSourceCoverage::observed(agent_jobs::CONTEXT.into(), count, complete).with_failure(failure)
 }
-fn unavailable_source(source: &str, access: MssqlAgentAccess) -> StateSourceCoverage {
-    StateSourceCoverage::unavailable(
-        source.into(),
-        if access == MssqlAgentAccess::PermissionDenied { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported },
-        None,
-    )
+/// What a login needs for this one object.
+fn needed(object: MssqlAgentObject) -> Vec<String> {
+    match object {
+        MssqlAgentObject::Services => rights::INSTANCE_STATE.iter().map(ToString::to_string).collect(),
+        table => vec![format!("SELECT ON {}", table.native_name())],
+    }
+}
+fn unavailable_source(source: &str, capability: &MssqlAgentCapability) -> StateSourceCoverage {
+    let failure = if capability.access == MssqlAgentAccess::PermissionDenied {
+        SourceFailure::missing(&needed(capability.object))
+    } else {
+        ErrorCode::Unsupported.into()
+    };
+    StateSourceCoverage::unavailable(source.into(), failure, None)
 }
 fn terminal(error: &Error) -> bool {
     stops_remaining_reads(error) || CollectionStop::from_error(error) == CollectionStop::RowLimit

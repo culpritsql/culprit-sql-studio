@@ -1,6 +1,13 @@
 //! A native scalar counter carries its meaning separately from its name and current value.
 
-mod mssql;
+#[cfg(test)]
+mod mssql {
+    mod process_cpu {
+        mod native {
+            mod tests;
+        }
+        mod tests;
+    }
+}
 #[cfg(test)]
 mod ratios;
-pub use mssql::{cpu_profile_header_is_valid, numa_node_header_is_valid};

@@ -1,29 +1,22 @@
 use crate::reports::mssql::CompilationReport;
 use culprit_core::{
-    CachedPlanEntry, CachedPlanReport, RetainedFailureReport, StatementWorkReport,
+    CachedPlanEntry, CachedPlanReport, StatementWorkReport,
     collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult},
 };
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
-use culprit_model::{
-    coverage::{SourceOutcome, SourceState},
-    derived_diagnosis::CollectedQueryPopulation,
-    format, t,
-};
-use culprit_mysql_portable::reports::RuntimeDistributionReport;
+use culprit_model::{derived_diagnosis::CollectedQueryPopulation, format, t};
 
-const OBSERVATION_DETAIL_CHARS: usize = 1024;
 #[cfg(test)]
 mod compilation_tests;
 mod completed_spills;
 #[cfg(test)]
 mod maintenance_tests;
 #[cfg(test)]
+mod own_reports_tests;
+#[cfg(test)]
 mod participants_tests;
-mod task_space;
 #[cfg(test)]
 mod task_space_tests;
 pub use completed_spills::completed_spills;
-pub use task_space::task_space;
 mod page_server_reads;
 mod query_wait_fragments;
 mod runtime_fragments;
@@ -56,56 +49,23 @@ pub use cache_entry_memory::cache_entry_memory;
 mod blocking;
 pub use blocking::blocking;
 mod connection_outcomes;
-mod instance_resources;
-pub use instance_resources::instance_resources;
-mod table_full_text;
-mod table_temporal;
-pub use table_full_text::table_full_text;
-pub use table_temporal::table_temporal;
-mod backup_history;
-mod columnstore_rowgroups;
-mod full_text_populations;
-pub use full_text_populations::full_text_populations;
-mod table_memory;
-pub use backup_history::backup_history;
-pub use columnstore_rowgroups::columnstore_rowgroups;
-pub use table_memory::table_memory;
-mod cdc;
-mod change_capture;
-mod change_feed;
-pub use change_feed::change_feed;
-mod database_properties;
-pub use cdc::cdc;
-pub use database_properties::database_properties;
-mod counter_ratios;
-mod performance_counters;
-pub use performance_counters::{performance_counters, populations as performance_counter_populations};
 mod wait_counters;
 pub use connection_outcomes::connection_outcomes;
-pub use counter_ratios::counter_ratios;
 pub use wait_counters::wait_counters;
 mod maintenance_blocking;
 pub use maintenance_blocking::maintenance_blocking;
 mod page_waits;
 mod page_writers;
-mod request_labels;
 use crate::presentation::statement;
+use culprit_check_kit::presentation::work_summary::{
+    OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, append_native_sources, append_remaining_limitations,
+    metric_lines, native_work_summary, render_summary,
+};
+use culprit_check_kit::presentation::{request_labels, retained_failures::retained_failures};
 pub use page_waits::page_waits;
 pub use page_writers::page_wait_writers;
 mod page_task_holders;
 pub use page_task_holders::page_task_holders;
-
-struct Summary<'a, Text> {
-    title: &'a str,
-    summary: &'a str,
-    source: SourceQualification<'a>,
-    limitations: &'a [Text],
-}
-
-enum SourceQualification<'a> {
-    Single { state: Option<SourceState>, reason: Option<&'a str> },
-    Multiple(&'a [SourceOutcome]),
-}
 
 pub fn queries(analysis: &CollectedQueryAnalysis) -> String {
     let mut text = t!(
@@ -268,27 +228,6 @@ fn append_replication_fields(text: &mut String, fields: &[culprit_model::replica
     }
 }
 
-pub fn tuning(report: &culprit_mssql_portable::reports::tuning::TuningReport) -> String {
-    let title = report.title.render();
-    let summary = report.summary.render();
-    let limitations = report.limitations.iter().map(|message| message.render()).collect::<Vec<_>>();
-    let titles = report
-        .entries
-        .iter()
-        .take(crate::presentation::text::BRIEF_FINDING_LIMIT)
-        .map(|entry| entry.title.render())
-        .collect::<Vec<_>>();
-    render(
-        Summary {
-            title: &title,
-            summary: &summary,
-            source: SourceQualification::Multiple(&report.sources),
-            limitations: &limitations,
-        },
-        titles.iter().map(String::as_str),
-    )
-}
-
 pub fn statement_grants(report: &culprit_mssql_portable::reports::statements::StatementGrantReport) -> String {
     let title = report.title.render();
     let summary = report.summary.render();
@@ -332,7 +271,7 @@ pub fn compilation(report: &CompilationReport) -> String {
         },
         report.entries.iter().map(|entry| {
             let mut details = vec![entry.explanation.to_string()];
-            details.extend(native_metrics(&entry.metrics));
+            details.extend(metric_lines(&entry.metrics));
             if let Some(statement) = &entry.statement {
                 details.push(statement.explanation.to_string());
                 if let Some(sql) = &statement.preview {
@@ -411,33 +350,6 @@ pub fn collected_compilation(
     text
 }
 
-fn append_remaining_limitations(text: &mut String, limitations: &[impl AsRef<str>]) {
-    // Native report qualifications are finite and apply to every row. A finding-count limit must not hide a gap.
-    for limitation in limitations.iter().skip(1) {
-        crate::presentation::text::append_brief_details(
-            text,
-            std::iter::once(limitation.as_ref()),
-            OBSERVATION_DETAIL_CHARS,
-        );
-    }
-}
-
-pub fn compiler_admission(report: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport) -> String {
-    render_explanations(
-        Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Single { state: report.source_state, reason: report.source_reason.as_deref() },
-            limitations: &report.limitations,
-        },
-        report
-            .waiters
-            .iter()
-            .map(|entry| (entry.title.as_str(), entry.explanation.as_str()))
-            .chain(report.gateways.iter().map(|entry| (entry.title.as_str(), entry.explanation.as_str()))),
-    )
-}
-
 pub fn maintenance(report: &culprit_protocol::maintenance::MaintenanceReport) -> String {
     native_work_summary(
         Summary {
@@ -495,7 +407,7 @@ pub fn maintenance_progress(report: &culprit_core::MaintenanceProgressReport) ->
         },
         report.entries.iter().map(|entry| {
             let mut details = vec![entry.phase.clone()];
-            details.extend(native_metrics(&entry.metrics));
+            details.extend(metric_lines(&entry.metrics));
             (entry.title.as_str(), details)
         }),
     )
@@ -516,46 +428,10 @@ pub fn current_request_work(
         },
         report.entries.iter().map(|entry| {
             let mut details = vec![entry.explanation.to_string()];
-            details.extend(native_metrics(&entry.metrics));
+            details.extend(metric_lines(&entry.metrics));
             (entry.title.as_str(), details)
         }),
     )
-}
-
-fn native_metrics(metrics: &[culprit_model::Metric]) -> impl Iterator<Item = String> + '_ {
-    metrics.iter().filter_map(|metric| {
-        metric.text.as_ref().map(|value| {
-            format!(
-                "{}: {}",
-                metric.label,
-                culprit_model::format::escaped_preview(value, OBSERVATION_DETAIL_CHARS).text
-            )
-        })
-    })
-}
-
-fn native_work_summary<'a>(
-    summary: Summary<'a, impl AsRef<str>>,
-    entries: impl Iterator<Item = (&'a str, Vec<String>)>,
-) -> String {
-    render_summary(summary, |text| append_native_work_entries(text, entries))
-}
-
-fn append_native_work_entries<'a>(text: &mut String, entries: impl Iterator<Item = (&'a str, Vec<String>)>) {
-    // Bound observations and each field independently; an earlier timing field must not hide later memory,
-    // statement-binding or verification evidence in the same structured observation.
-    let details = entries.map(|(title, fields)| {
-        let fields = fields
-            .iter()
-            .map(|field| crate::presentation::text::brief_detail(field, OBSERVATION_DETAIL_CHARS))
-            .collect::<Vec<_>>();
-        t!(
-            "evidence.cli.observation_entry",
-            title = crate::presentation::text::brief_detail(title, OBSERVATION_DETAIL_CHARS),
-            explanation = fields.join("\n")
-        )
-    });
-    crate::presentation::text::append_brief_items(text, details)
 }
 
 pub fn cached_plans(report: &CachedPlanReport) -> String {
@@ -601,44 +477,10 @@ fn cached_plan_observations(entry: &CachedPlanEntry) -> String {
 /// Render the report's qualifications and the events placed on the artifact's own timeline.
 pub fn log_lines(analysis: &crate::NativeLogAnalysis) -> impl Iterator<Item = String> + '_ {
     let report = &analysis.report;
-    let mut text = retained(report);
+    let mut text = retained_failures(report);
     append_remaining_limitations(&mut text, &report.limitations);
     let events = analysis.native_events.iter().flat_map(|events| &events.timeline);
     std::iter::once(text).chain(events.map(|event| format!("{}: {}", event.when(), event.title.text())))
-}
-
-pub fn retained(report: &RetainedFailureReport) -> String {
-    let mut text = render(
-        Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Single { state: report.source_state, reason: report.source_reason.as_deref() },
-            limitations: &report.limitations,
-        },
-        report.entries.iter().map(|entry| entry.title.as_str()),
-    );
-    text.push('\n');
-    text.push_str(&report.incident_input_explanation);
-    text
-}
-
-pub fn participants(report: &MemoryParticipantsReport) -> String {
-    let mut text = native_work_summary(
-        Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Single { state: report.source_state, reason: report.source_reason.as_deref() },
-            limitations: &report.limitations,
-        },
-        report.entries.iter().map(|entry| {
-            (
-                entry.title.as_str(),
-                vec![entry.explanation.to_string(), entry.investigation.to_string(), entry.verify.to_string()],
-            )
-        }),
-    );
-    append_remaining_limitations(&mut text, &report.limitations);
-    text
 }
 
 pub fn statement_work(report: &StatementWorkReport) -> String {
@@ -713,86 +555,9 @@ fn render<'a>(report: Summary<'_, impl AsRef<str>>, titles: impl Iterator<Item =
     render_summary(report, |text| crate::presentation::text::append_brief_titles(text, titles))
 }
 
-fn render_explanations<'a>(
-    report: Summary<'_, impl AsRef<str>>,
-    entries: impl Iterator<Item = (&'a str, &'a str)>,
-) -> String {
-    let entries = entries
-        .take(crate::presentation::text::BRIEF_FINDING_LIMIT)
-        .map(|(title, explanation)| t!("evidence.cli.observation_entry", title = title, explanation = explanation))
-        .collect::<Vec<_>>();
-    render_summary(report, |text| {
-        crate::presentation::text::append_brief_details(
-            text,
-            entries.iter().map(String::as_str),
-            OBSERVATION_DETAIL_CHARS,
-        );
-    })
-}
-
-fn render_summary(report: Summary<'_, impl AsRef<str>>, append_entries: impl FnOnce(&mut String)) -> String {
-    let mut text = format!("{}\n{}", report.title, report.summary);
-    match report.source {
-        SourceQualification::Single { state, reason } => append_single_source(&mut text, state, reason),
-        SourceQualification::Multiple(sources) => append_native_sources(&mut text, sources),
-    }
-    append_entries(&mut text);
-    // Pure views put their general observation qualification first; words never drive a decision here.
-    if let Some(limitation) = report.limitations.first() {
-        text.push('\n');
-        text.push_str(limitation.as_ref());
-    }
-    text
-}
-
-pub fn runtime_distributions(report: &RuntimeDistributionReport) -> String {
-    render(
-        Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Multiple(&report.sources),
-            limitations: &report.limitations,
-        },
-        report.entries.iter().map(|entry| entry.title.as_str()),
-    )
-}
-
-fn append_single_source(text: &mut String, state: Option<SourceState>, reason: Option<&str>) {
-    let qualification = match state {
-        Some(SourceState::Collected | SourceState::Empty) => None,
-        Some(SourceState::Partial) => Some(t!("evidence.cli.source_partial")),
-        Some(SourceState::Unavailable | SourceState::NotApplicable) => Some(t!("evidence.cli.source_unavailable")),
-        None => Some(t!("evidence.cli.source_unknown")),
-    };
-    for line in qualification.iter().map(String::as_str).chain(reason) {
-        text.push('\n');
-        text.push_str(line);
-    }
-}
-
-fn append_native_sources(text: &mut String, sources: &[SourceOutcome]) {
-    if sources.is_empty() {
-        append_single_source(text, None, None);
-    }
-    for source in sources {
-        let message = match source.state {
-            SourceState::Collected => culprit_model::key!("evidence.cli.native_source.collected"),
-            SourceState::Empty => culprit_model::key!("evidence.cli.native_source.empty"),
-            SourceState::Partial => culprit_model::key!("evidence.cli.native_source.partial"),
-            SourceState::Unavailable => culprit_model::key!("evidence.cli.native_source.unavailable"),
-            SourceState::NotApplicable => culprit_model::key!("evidence.cli.native_source.not_applicable"),
-        };
-        text.push('\n');
-        text.push_str(&culprit_model::i18n::t(message, &[("source", source.source.as_str().into())]));
-        if let Some(reason) = &source.reason {
-            text.push('\n');
-            text.push_str(reason.text());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use culprit_check_kit::own_reports::OwnReport;
     use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 
     use crate::reports::mssql::CompilationReport;
@@ -802,7 +567,6 @@ mod tests {
         derived_diagnosis::CollectedQueryPopulation,
         format, t,
     };
-    use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
     use super::*;
     use crate::reports::mssql::PageWaitReport;
@@ -1030,7 +794,7 @@ mod tests {
             assessments: vec![],
             locked: vec![],
             limitations: vec![culprit_model::derived_diagnosis::CollectedAnalysisLimitation {
-                record_id: None,
+                about: None,
                 reason: culprit_model::derived_diagnosis::CollectedAnalysisLimit::RuntimeDenominatorUnavailable,
             }],
             provenance: AnalysisProvenance {
@@ -1153,125 +917,6 @@ mod tests {
     }
 
     #[test]
-    fn distribution_output_keeps_independent_source_coverage_and_bounds_details() {
-        let mut report = RuntimeDistributionReport {
-            sources: vec![
-                SourceOutcome {
-                    source: culprit_model::SourceId::parse("native-summary").expect("a valid source identifier"),
-                    state: SourceState::Collected,
-                    reason: None,
-                },
-                SourceOutcome {
-                    source: culprit_model::SourceId::parse("native-histogram").expect("a valid source identifier"),
-                    state: SourceState::Unavailable,
-                    reason: Some(culprit_model::LocalizedText::engine("Histogram visibility was not established.")),
-                },
-            ],
-            title: "Recorded distributions".into(),
-            summary: "The summary and histogram have separate populations.".into(),
-            limitations: vec!["These points establish neither a complete history nor a cause.".into()],
-            entries: (0..8)
-                .map(|index| culprit_mysql_portable::reports::RuntimeDistributionExplanation {
-                    observation_key: format!("private-record-{index}"),
-                    identity: culprit_model::identity::NativeIdentity::new("private-native-identity"),
-                    observed_at: "2026-11-14T00:00:00Z".into(),
-                    reset: culprit_model::time::ResetMarker::Unknown,
-                    title: "x".repeat(1000),
-                    explanation: "private detailed evidence".into(),
-                    metrics: vec![],
-                    investigation: "private investigation details".into(),
-                    verify: "private verification details".into(),
-                })
-                .collect(),
-        };
-        let text = runtime_distributions(&report);
-        assert!(text.contains(&culprit_model::i18n::t(
-            "evidence.cli.native_source.collected",
-            &[("source", "native-summary".into())]
-        )));
-        assert!(text.contains(&culprit_model::i18n::t(
-            "evidence.cli.native_source.unavailable",
-            &[("source", "native-histogram".into())]
-        )));
-        assert!(text.contains(report.sources[1].reason_text().unwrap()));
-        assert!(text.contains(&report.limitations[0]));
-        assert_eq!(text.matches('•').count(), crate::presentation::text::BRIEF_FINDING_LIMIT);
-        assert!(!text.contains("private-"));
-        assert!(!text.contains("private detailed"));
-
-        report.sources.clear();
-        assert!(runtime_distributions(&report).contains(&t!("evidence.cli.source_unknown")));
-    }
-
-    #[test]
-    fn concise_retained_output_preserves_native_source_qualification_and_reason() {
-        let incident_input = culprit_core::telemetry::DiagnosticInputQualification::Ineligible {
-            reason: culprit_protocol::DiagnosticInputIneligibility::SharedOwnershipUnavailable,
-        };
-        let mut report = RetainedFailureReport {
-            incident_input,
-            incident_input_explanation: incident_input.explanation(),
-            source_state: None,
-            source_reason: Some(culprit_model::i18n::ReportText::display_only("native source reason")),
-            title: culprit_model::i18n::ReportText::display_only("retained diagnostics"),
-            summary: "observations are not incident counts".into(),
-            limitations: vec![ReportText::display_only("native retained-buffer limitation")],
-            entries: vec![],
-        };
-        for (state, key) in [
-            (None, "evidence.cli.source_unknown"),
-            (Some(SourceState::Partial), "evidence.cli.source_partial"),
-            (Some(SourceState::Unavailable), "evidence.cli.source_unavailable"),
-            (Some(SourceState::NotApplicable), "evidence.cli.source_unavailable"),
-        ] {
-            report.source_state = state;
-            let text = retained(&report);
-            assert!(text.contains(&culprit_model::i18n::t(key, &[])));
-            assert!(text.contains("native source reason"));
-            assert!(text.contains("native retained-buffer limitation"));
-            assert!(text.contains(&report.incident_input_explanation));
-        }
-    }
-
-    #[test]
-    fn participant_summaries_keep_partial_source_qualification_and_bound_native_entry_titles() {
-        let report = MemoryParticipantsReport {
-            source_state: Some(SourceState::Partial),
-            source_reason: Some(culprit_model::i18n::ReportText::display_only("native ownership remains unresolved")),
-            title: culprit_model::i18n::ReportText::display_only("observed request-memory participants"),
-            summary: "one waiter and one reservation".into(),
-            limitations: vec![ReportText::display_only("only the recorded observation is covered")],
-            admission_resources: vec![],
-            entries: (0..8)
-                .map(|index| culprit_model::reports::memory_participants::MemoryParticipantExplanation {
-                    observation_key: format!("native-{index}"),
-                    observation_identity: culprit_model::identity::NativeIdentity::new(format!("native-{index}")),
-                    mechanism: None,
-                    qualified_request: None,
-                    title: ReportText::display_only("界".repeat(OBSERVATION_DETAIL_CHARS + 1)),
-                    explanation: ReportText::display_only("canonical native memory explanation"),
-                    investigation: ReportText::display_only("resource-first investigation"),
-                    verify: ReportText::display_only("equivalent work"),
-                    grant_admission: None,
-                })
-                .collect(),
-        };
-        let text = participants(&report);
-        assert!(text.contains(&t!("evidence.cli.source_partial")));
-        assert!(text.contains(report.source_reason.as_deref().unwrap()));
-        assert!(text.contains(report.limitations[0].as_str()));
-        assert_eq!(text.matches('•').count(), crate::presentation::text::BRIEF_FINDING_LIMIT);
-        assert_eq!(
-            text.chars().filter(|character| *character == '界').count(),
-            crate::presentation::text::BRIEF_FINDING_LIMIT * OBSERVATION_DETAIL_CHARS
-        );
-        assert!(!text.contains("native-"));
-        assert!(text.contains("canonical native memory explanation"));
-        assert!(text.contains("resource-first investigation"));
-        assert!(text.contains("equivalent work"));
-    }
-
-    #[test]
     fn task_space_summaries_preserve_source_limits_and_bound_details_without_native_payload_copies() {
         let report = TaskSpaceReport {
             source_state: Some(SourceState::Partial),
@@ -1298,7 +943,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let text = task_space(&report);
+        let text = culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(report.clone())).text().only().unwrap();
         assert!(text.contains(&t!("evidence.cli.source_partial")));
         assert!(text.contains(report.source_reason.as_deref().unwrap()));
         assert!(text.contains(report.limitations[0].as_str()));
@@ -1434,17 +1079,11 @@ mod tests {
     }
 }
 
-mod storage;
-pub use storage::storage;
-
 mod session_census;
 pub use session_census::session_census;
 
 #[cfg(test)]
 mod jobs_tests;
-
-mod member_replication;
-pub use member_replication::member_replication;
 
 #[cfg(test)]
 mod hyperscale_replication_tests {
@@ -1481,18 +1120,11 @@ mod hyperscale_replication_tests {
     }
 }
 
-mod managed_instance_resources;
-pub use managed_instance_resources::managed_instance_resources;
-
-mod index_configuration;
-pub use index_configuration::index_configuration;
-
-mod indexed_views;
-pub use indexed_views::indexed_views;
-
 mod provider_acquisition;
 pub use provider_acquisition::{provider_acquisition, provider_acquisition_brief};
 
+mod cases;
+pub use cases::live_shortage;
 mod incidents;
 pub use incidents::incidents;
 #[cfg(test)]
@@ -1506,7 +1138,7 @@ mod mssql_current_request_work_tests {
         let (source, records) = crate::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence(
             crate::capture_fixtures::current_request_work::mssql::MssqlWorkCase::CacheChanged,
         );
-        let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
+        let (snapshot, result) = source.observation.current_request_work_result().unwrap();
         let observations = records
             .into_iter()
             .map(|record| {
@@ -1516,7 +1148,6 @@ mod mssql_current_request_work_tests {
             .collect();
         let report = culprit_core::analysis::current_request_work::explain(
             &CurrentRequestWorkSnapshot {
-                profile,
                 source: source.source.clone(),
                 context: result.read_context(&source, snapshot),
                 coverage: snapshot.sources[0].clone(),
@@ -1537,20 +1168,7 @@ mod window;
 pub use window::{artifacts, window, window_artifact_choices};
 
 mod prepared;
-pub(crate) use prepared::{PreparedSection, prepared_sections};
 pub use prepared::{scan_markdown, scan_text};
-
-#[cfg(test)]
-fn assert_markdown_scan_section(text: String, fence: &str, populate: impl FnOnce(&mut culprit_core::Report)) {
-    let mut scan: culprit_core::Report = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/mssql-demo.report.json"
-    )))
-    .unwrap();
-    scan.sections = Default::default();
-    populate(&mut scan);
-    assert_eq!(scan_markdown(&scan.sections), format!("{fence}text\n{text}\n{fence}\n"));
-}
 
 #[cfg(test)]
 fn assert_no_json_keys(value: &serde_json::Value, forbidden: &[&str]) {

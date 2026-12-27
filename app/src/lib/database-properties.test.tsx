@@ -27,7 +27,7 @@ test("native code, unknown, zero and independent catalog flags remain text-only 
 });
 test("Health shows property-only partial evidence or an explicit missing explanation without an engine branch", () => {
   const data = databasePropertiesHealthReport();
-  const render = () => renderToStaticMarkup(<HealthTab report={data} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  const render = () => renderToStaticMarkup(<HealthTab report={data} pressure={null} resources={[]} />);
   expect(render()).toContain(t("view.database_properties.title"));
   removeDetail(data, "database_properties");
   expect(render()).toContain(t("ui.common.read_partial"));

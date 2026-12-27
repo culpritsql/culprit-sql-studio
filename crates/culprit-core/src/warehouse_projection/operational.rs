@@ -1,20 +1,14 @@
-use crate::collected_resource_analysis::CollectedResourceAnalysis;
-use crate::{WindowStoragePoint, telemetry::SnapshotDataset};
-use crate::{WindowTelemetry, evidence::EvidenceCapture, warehouse_projection::BuiltinWarehouseProjection};
+use crate::retained_synthesis::collected_resources::engine_report_in;
+use crate::{
+    EngineReport, EngineReportKind, WindowTelemetry, evidence::EvidenceCapture, telemetry::SnapshotDataset,
+    warehouse_projection::BuiltinWarehouseProjection,
+};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::error::Result;
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_protocol::{
-    DiagnosticCaptureRef, OperationalWindowRead, WindowMemoryGrantKind, WindowMemoryGrantPoint, WindowNativeClock,
+    DiagnosticCaptureRef, WarehouseProjection, WarehouseWindowGap, WindowEngineReport, WindowJobsPoint,
+    WindowMemoryGrantPoint, WindowNativeClock, saved_report::SavedWindow,
 };
-use culprit_protocol::{WarehouseProjection, WindowJobsPoint};
-
-/// A warehouse row and its interpretation are registered together by the native owner.
-pub(super) struct MemoryProjection {
-    pub kind: WindowMemoryGrantKind,
-    pub analyze:
-        fn(&EvidenceCapture, &culprit_model::Roster) -> Result<CollectedResourceAnalysis<MemoryParticipantsReport>>,
-}
 
 pub(super) struct WindowCapture<'a> {
     pub capture: &'a EvidenceCapture,
@@ -32,6 +26,7 @@ impl WindowCapture<'_> {
         captures: &[&EvidenceCapture],
         projection: &BuiltinWarehouseProjection,
         telemetry: &mut WindowTelemetry,
+        gaps: &mut Vec<WarehouseWindowGap>,
     ) -> Result<()> {
         let capture = self.capture;
         let roster = self.roster;
@@ -40,17 +35,6 @@ impl WindowCapture<'_> {
             && let Some(snap) = source.observation.snapshot()
         {
             match snap.dataset {
-                SnapshotDataset::Operational => {
-                    if let Ok(analysis) = crate::retained_synthesis::collected_resources::storage_in(capture, roster) {
-                        telemetry.storage.push(WindowStoragePoint {
-                            original: self.reference()?,
-                            native_clock: self.native_clock.clone(),
-                            read_complete: capture.is_read_complete(),
-                            report: *analysis.report,
-                        });
-                    }
-                    self.append_memory_clerks(telemetry)?;
-                }
                 SnapshotDataset::Jobs => {
                     let analysis = crate::retained_synthesis::collected_resources::jobs_in(capture, roster)?;
                     telemetry.jobs.push(WindowJobsPoint {
@@ -61,8 +45,11 @@ impl WindowCapture<'_> {
                     });
                 }
                 dataset => {
+                    for (kind, part) in EngineReportKind::in_windows(source) {
+                        self.append_report(kind, part, telemetry, gaps)?;
+                    }
                     if let Some(read) = projection.operational_read(dataset) {
-                        self.append_native(read, captures, projection, telemetry)?;
+                        self.append_native(read, captures, projection, telemetry, gaps)?;
                     }
                 }
             }
@@ -71,29 +58,59 @@ impl WindowCapture<'_> {
         Ok(())
     }
 
-    fn append_native(
+    /// What a read says, or `None` when the capture holds no such read. The window names a read that nobody can explain.
+    pub(super) fn explained<T>(
         &self,
-        read: OperationalWindowRead,
-        captures: &[&EvidenceCapture],
-        projection: &BuiltinWarehouseProjection,
+        read: Option<Result<T>>,
+        gaps: &mut Vec<WarehouseWindowGap>,
+    ) -> Result<Option<T>> {
+        match read {
+            None => Ok(None),
+            Some(Ok(analysis)) => Ok(Some(analysis)),
+            Some(Err(_)) => name_unexplained(self.capture, gaps).map(|()| None),
+        }
+    }
+
+    /// A report that only this capture's engine has, where its declaration says that a window shows it.
+    fn append_report(
+        &self,
+        kind: EngineReportKind,
+        part: &SavedWindow<EngineReport>,
         telemetry: &mut WindowTelemetry,
+        gaps: &mut Vec<WarehouseWindowGap>,
     ) -> Result<()> {
-        let memory = match read {
-            OperationalWindowRead::RequestGrants => super::mssql::MEMORY,
-            OperationalWindowRead::SessionMemory => super::mysql::MEMORY,
-            OperationalWindowRead::CompletedSpills => {
-                return self.append_completed_spills(captures, projection, telemetry);
+        let report = engine_report_in(self.capture, self.roster, kind).map(|analysis| analysis.report);
+        let (native_clock, read_complete) = (self.native_clock.clone(), self.capture.is_read_complete());
+        match part {
+            SavedWindow::Listed => {
+                if let Some(report) = self.explained(Some(report), gaps)? {
+                    let original = self.reference()?;
+                    let point = WindowEngineReport { original, native_clock, read_complete, report };
+                    telemetry.engine_reports.push(point);
+                }
             }
-        };
-        if let Ok(analysis) = (memory.analyze)(self.capture, self.roster) {
-            telemetry.memory_grants.push(WindowMemoryGrantPoint {
-                original: self.reference()?,
-                native_clock: self.native_clock.clone(),
-                read_complete: self.capture.is_read_complete(),
-                kind: memory.kind,
-                report: analysis.report,
-            });
+            SavedWindow::Memory(memory) => {
+                let held = report.and_then(|report| memory.participants(&report).cloned());
+                if let Some(report) = self.explained(Some(held), gaps)? {
+                    let (original, kind) = (self.reference()?, memory.kind);
+                    let point = WindowMemoryGrantPoint { original, native_clock, read_complete, kind, report };
+                    telemetry.memory_grants.push(point);
+                }
+            }
         }
         Ok(())
     }
+}
+
+/// The window lists a capture that it can't explain. One capture can hold several reads, and it's listed once.
+pub(super) fn name_unexplained(capture: &EvidenceCapture, gaps: &mut Vec<WarehouseWindowGap>) -> Result<()> {
+    let original = culprit_evidence::original_projection::references::from_capture(capture)?;
+    let names_it = |gap: &WarehouseWindowGap| match gap {
+        WarehouseWindowGap::UnsupportedOriginal { original: named } => *named == original,
+        _ => false,
+    };
+    if !gaps.iter().any(names_it) {
+        gaps.push(WarehouseWindowGap::UnsupportedOriginal { original });
+    }
+    Ok(())
 }

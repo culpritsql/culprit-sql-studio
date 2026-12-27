@@ -16,11 +16,13 @@ use culprit_check_kit::test_support::{
     step,
 };
 use culprit_model::{
-    IndexState, MissingCapability, Profile, ResolvedServer,
+    AdviceSql, IndexState, IndexStep, MissingCapability, NewIndexSpec, Profile, ResolvedServer,
+    UnfinishedIndexOperation,
     catalog::{IndexUsageScope, TableStat},
+    dialect::{Dialect, EmptyIdentifier},
     finding::{Actionability, CatalogObjectRef, Category, Finding, FindingCause, QueryRef},
     plan::{NodeKind, PlanAutomaticIndex, PlanNode},
-    profile::CatalogProfile,
+    profile::{CatalogProfile, PlanProfile},
     reports::advice::{AdviceQuery, CandidateSource, CleanupKind, TableAdvice, TableAdviceKind},
 };
 
@@ -83,6 +85,8 @@ struct Case<'a> {
     scans: Vec<ScanGroup<'a>>,
     days: f64,
     scope: Option<IndexUsageScope>,
+    /// The counters may have started over since the server started.
+    may_have_reset: bool,
 }
 
 impl<'a> Case<'a> {
@@ -94,6 +98,7 @@ impl<'a> Case<'a> {
             scans: Vec::new(),
             days: 10.0,
             scope: Some(IndexUsageScope::AllReadMembers),
+            may_have_reset: false,
         }
     }
 
@@ -101,9 +106,13 @@ impl<'a> Case<'a> {
         let fields = self.fixture.base().fields();
         let engine = self.fixture.engine();
         let rows = fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, KeyLayout::Ordered)).collect();
-        let usage = Usage { scope: self.scope, watched_days: Some(self.days) };
+        let usage = Usage { scope: self.scope, watched_days: Some(self.days), every_index_matters: false };
         let taken_at = fields.taken_at.as_str();
         let catalog = CatalogReview::new(rows, &fields.foreign_keys, usage, taken_at, engine.spec());
+        let mut reading = CounterWindow::on_scan(&self.fixture.scan());
+        if self.may_have_reset {
+            (reading.may_have_reset, reading.say_per_day) = (true, false);
+        }
         let sources = CandidateSources {
             scans: self.scans,
             constraints: &fields.constraints,
@@ -119,7 +128,7 @@ impl<'a> Case<'a> {
             findings: &self.findings,
             workload: fields.workload.as_ref(),
             sources: &fields.sources,
-            reading: CounterWindow::on_scan(&self.fixture.scan()),
+            reading,
         }
         .compose(sources, |_| self.optimizer)
     }
@@ -208,7 +217,7 @@ fn each_list_says_when_the_scan_had_too_little_to_judge_it() {
     let nobody_knows = read().admit();
     let unjudged = Case { scope: None, ..Case::of(&nobody_knows) }.advice().unjudged;
     assert_eq!(unjudged.iter().map(|it| (it.list, it.gap)).collect::<Vec<_>>(), [(Cleanups, AdviceGap::OtherServers)]);
-    let started = read().with(|fields| fields.pressure.as_mut().unwrap().uptime_hours = Some(0.5));
+    let started = read().counted_for(0.5);
     let half_an_hour = [(Cleanups, YoungUsageCounters), (Tables, YoungUsageCounters)];
     assert_eq!(gaps(started, 0.02), half_an_hour, "no rate comes from less than an hour");
     let no_plan = || busy(orders(), "one", None);
@@ -504,6 +513,72 @@ fn an_unread_index_says_how_often_it_was_maintained() {
     assert_eq!([Some(1.0), Some(0.0), None].map(maintained), [true, false, false]);
 }
 
+/// Its lists have no steps of a finding, so each proposal says itself what has to end or to be looked at first.
+#[test]
+fn the_advisor_says_what_comes_before_a_change_of_an_index() {
+    struct Writes;
+    impl Dialect for Writes {
+        fn quote(&self, name: &str) -> Result<String, EmptyIdentifier> {
+            PROFILE.grammar().quote_strict(name)
+        }
+        fn create_index_advice(&self, _: &NewIndexSpec<'_>) -> Option<AdviceSql> {
+            Some(AdviceSql::builder().build())
+        }
+        fn drop_index_advice(&self, _: &str, _: &str, _: &str) -> Option<AdviceSql> {
+            Some(AdviceSql::builder().build())
+        }
+    }
+    static ASKS: Profile = Profile {
+        catalog: &CatalogProfile {
+            inactive_index_state: |_| IndexState::Invalid,
+            before_an_index_change: |_, step| {
+                Some(match step {
+                    IndexStep::Create | IndexStep::Rebuild => "Look for a build.".into(),
+                    IndexStep::DropInvalid { indexes, .. } => format!("Look for {}.", indexes.join(", ")).into(),
+                    IndexStep::Change { unfinished, .. } => format!("End {} first.", unfinished.index).into(),
+                })
+            },
+            ..*PROFILE.catalog
+        },
+        plan: &PlanProfile { dialect: &Writes, ..*PROFILE.plan },
+        ..PROFILE
+    };
+    let told = |unfinished: bool| {
+        let scan = ScanFixture::of(&ASKS).table("orders", |table| {
+            let (index, started_at) = ("ix_new".to_owned(), ScanFixture::TAKEN_AT.to_owned());
+            let operation = UnfinishedIndexOperation { index, paused: true, started_at, percent_done: 40 };
+            (table.rows, table.unfinished_index_operation) = (Some(50_000.0), unfinished.then_some(operation));
+        });
+        let scan = busy(scan, "one", Some(builds(&["day"]))).index("orders", "ix_note", &["note"], |index| {
+            (index.is_disabled, index.state) = (true, Some(IndexState::Invalid));
+        });
+        let scan = scan.admit();
+        let mut advice = Case::of(&scan).advice();
+        (advice.candidates.remove(0), advice.cleanups.remove(0).reason)
+    };
+    let (new, dropped) = told(false);
+    assert_eq!(new.verify[0].as_str(), "Look for a build.");
+    assert!(dropped.ends_with(" Look for ix_note."), "{dropped}");
+    let (new, dropped) = told(true);
+    assert!(new.reason.starts_with("End ix_new first. ") && dropped.starts_with("End ix_new first. "));
+    assert!(new.verify.iter().all(|step| !step.contains("Look for a build")), "the other build is that one");
+}
+
+/// The list shows the statement next to its reason, so the reason begins with who has to wait for it.
+#[test]
+fn the_advisor_says_first_that_others_wait_for_a_drop() {
+    use crate::tests::writing::{LOCKED_BY_A_DROP, WARNING, WRITES_INDEXES};
+    let warning = culprit_model::i18n::Message::catalog(WARNING, &[]).render();
+    let reasons = |kind: Option<&str>| {
+        let scan = ScanFixture::of(&WRITES_INDEXES).table("orders", |table| table.kind = kind.map(Into::into));
+        let scan = read(read(scan, "ix_a", &["day"], 5.0), "ix_b", &["day", "state"], 5.0);
+        let found = cleanups(read(scan, "ix_unread", &["note"], 0.0), 10.0, Vec::new());
+        found.into_iter().map(|(_, reason, _)| reason).collect::<Vec<_>>()
+    };
+    let expected: Vec<String> = reasons(None).iter().map(|reason| format!("{warning} {reason}")).collect();
+    assert_eq!((expected.len(), reasons(Some(LOCKED_BY_A_DROP))), (2, expected));
+}
+
 /// A build that never finished leaves an index that nothing reads. Culprit removes it unless it is being rebuilt.
 #[test]
 fn an_unfinished_index_is_removed_unless_a_proposal_rebuilds_it() {
@@ -515,7 +590,7 @@ fn an_unfinished_index_is_removed_unless_a_proposal_rebuilds_it() {
     let with = |profile: &'static Profile, days: f64, change: Change<'_>, optimizer: Vec<IndexCandidate>| {
         let scan = busy(ScanFixture::of(profile).table("orders", |_| {}), "one", None);
         let scan = scan.index("orders", "ix_day", &["day"], |index| {
-            index.is_disabled = true;
+            (index.is_disabled, index.state) = (true, Some(IndexState::Invalid));
             change(index);
         });
         cleanups(scan, days, optimizer)
@@ -523,6 +598,9 @@ fn an_unfinished_index_is_removed_unless_a_proposal_rebuilds_it() {
     let found = |change: Change<'_>| with(&KEEPS_INVALID, 10.0, change, Vec::new());
     assert_eq!(found(&|_| {}).len(), 1);
     assert_eq!(found(&|index| index.is_disabled = false).len(), 0);
+    for building in [IndexState::Building, IndexState::MaybeBuilding] {
+        assert_eq!(found(&|index| index.state = Some(building)).len(), 0, "{building:?}");
+    }
     assert_eq!(found(&|index| index.is_primary_key = true).len(), 0);
     assert_eq!(found(&|index| index.partition_of = Some("app.ix".into())).len(), 0);
     assert_eq!(with(&KEEPS_INVALID, 6.9, &|_| {}, Vec::new()).len(), 0, "a week hasn't passed");
@@ -568,4 +646,35 @@ fn a_table_is_advised_on_only_with_its_finding() {
     assert_eq!(advised(unmoved, heap), []);
     let clustered = |table: &mut TableStat| (table.is_heap, table.forwarded_fetches) = (Some(false), Some(500.0));
     assert_eq!(advised(clustered, heap), []);
+}
+
+/// The server's uptime says nothing about counters that may have started over since. Then the advice gives the totals
+/// and no number a day, just as its sentences do.
+#[test]
+fn counters_that_may_have_started_over_give_no_daily_number() {
+    let scan = busy(orders(), "one", Some(builds(&["day"]))).with(|fields| {
+        let table = &mut fields.tables[0];
+        (table.seq_scans, table.seq_rows_read) = (Some(1_000.0), Some(50_000_000.0));
+        (table.is_heap, table.forwarded_fetches) = (Some(true), Some(500.0));
+        table.inserts = Some(2_000.0);
+    });
+    let scan = scan.admit();
+    let daily = |may_have_reset| {
+        let findings = vec![
+            about("scan-heavy", "orders", FindingRole::ScanHeavy),
+            about("heap-table", "orders", FindingRole::HeapTable),
+        ];
+        let advice = Case { findings, may_have_reset, ..Case::of(&scan) }.advice();
+        let [index] = advice.candidates.as_slice() else { panic!("one index is worth proposing") };
+        assert!(index.write_cost.is_some(), "the total is still told");
+        let tables = advice
+            .tables
+            .iter()
+            .map(|row| (row.writes_per_day, row.full_scans_per_day, row.rows_scanned_per_day, row.forwarded_per_day));
+        (index.writes_per_day, tables.collect::<Vec<_>>())
+    };
+    let writes = Some(200.0);
+    let measured = [(writes, Some(100.0), Some(5_000_000.0), None), (writes, None, None, Some(50.0))];
+    assert_eq!(daily(false), (writes, measured.to_vec()));
+    assert_eq!(daily(true), (None, vec![(None, None, None, None); 2]));
 }

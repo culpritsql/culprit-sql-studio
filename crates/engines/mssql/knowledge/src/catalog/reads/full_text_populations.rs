@@ -4,14 +4,11 @@ use crate::operations::full_text_populations::{
     FullTextSelection, MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
     MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget,
 };
-use crate::row::{
-    NativeRow, Val, integer, invalid_data, optional_boolean, optional_integer, optional_signed_integer, optional_text,
-    text,
-};
+use crate::row::{NativeRow, Val, integer, invalid_data, optional_boolean, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
-use culprit_model::{Error, ErrorCode, Result, StateSourceCoverage};
+use culprit_model::{Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -46,7 +43,6 @@ pub struct TargetPoint {
     pub metadata: MssqlFullTextPopulationMetadata,
 }
 
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates() -> Vec<String> {
     let permissions =
         [StatePermission::ServerState, StatePermission::ServerPerformanceState, StatePermission::AzureDatabase];
@@ -166,7 +162,7 @@ pub async fn read(
     let mut coverage = match (permission, layout) {
         (Some(false), _) => StateSourceCoverage::unavailable(
             MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
-            ErrorCode::PermissionDenied,
+            SourceFailure::missing(crate::rights::STATE),
             None,
         ),
         (_, Some(false)) => {
@@ -196,8 +192,8 @@ impl Read {
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                let number = |name| optional_integer(row, name)?.map(crate::row::narrow::<u32>).transpose();
-                let code = |name| optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose();
+                let number = |name| crate::row::optional_code::<u32>(row, name);
+                let code = |name| crate::row::optional_code::<i32>(row, name);
                 let point = MssqlFullTextPopulation {
                     context: context.clone(),
                     target: target.clone(),

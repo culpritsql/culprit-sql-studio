@@ -1,5 +1,4 @@
-use super::{Evidence, SourceState, explain_read, fixture, t};
-use crate::analysis::views::mssql::completed_spills::explain_snapshot;
+use super::{Evidence, SourceState, explain_read, explain_snapshot, fixture, t};
 use crate::telemetry::{CachedRuntimeRead, CapturedOperationalRead};
 use culprit_model::Counter;
 use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
@@ -113,7 +112,7 @@ fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_name
     snapshot.server.engine = database.engine.clone();
     snapshot.server.database = database.database.clone();
     snapshot.identity = Some(database.clone());
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read(&input)))).unwrap();
+    culprit_mssql::facts::scan::set_cached_runtime(&mut snapshot, Some(Box::new(read(&input)))).unwrap();
     assert!(explain_snapshot(&snapshot).unwrap().is_some());
 
     let mut foreign = Evidence::runtime(Some(17));
@@ -124,10 +123,10 @@ fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_name
     let foreign = read(&foreign);
     assert!(foreign.is_valid());
     assert!(explain_read(&foreign).is_ok(), "independent analysis remains valid in its original namespace");
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(foreign))).unwrap();
+    culprit_mssql::facts::scan::set_cached_runtime(&mut snapshot, Some(Box::new(foreign))).unwrap();
     assert!(explain_snapshot(&snapshot).is_err());
 
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read(&input)))).unwrap();
+    culprit_mssql::facts::scan::set_cached_runtime(&mut snapshot, Some(Box::new(read(&input)))).unwrap();
     snapshot.identity = None;
     assert!(explain_snapshot(&snapshot).is_err(), "a captured population cannot borrow an unknown scan identity");
     let unavailable = {
@@ -144,7 +143,7 @@ fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_name
             .iter()
             .any(|source| { source.source == CACHED_RUNTIME_READ_SOURCE && source.state == SourceState::Unavailable })
     );
-    crate::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(input.runtime_read()))).unwrap();
+    culprit_mssql::facts::scan::set_cached_runtime(&mut snapshot, Some(Box::new(input.runtime_read()))).unwrap();
     let independent = explain_snapshot(&snapshot).unwrap().unwrap();
     assert!(independent.entries[0].observation.captured().is_none());
     assert!(independent.limitations.contains(&t!("view.observations.limit.namespace")));

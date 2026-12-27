@@ -20,20 +20,26 @@ pub(super) fn project(
     catalogs: &CatalogContext,
     context: &mut FindingContext<'_>,
 ) -> Result<()> {
+    let roster = context.engine.roster();
     let outcome =
-        analyze_statement_counters_in(primary, originals, context.pipeline, catalogs, context.engine.roster())?;
+        analyze_statement_counters_in(primary, originals, context.pipeline, catalogs, context.earlier, roster)?;
     match outcome {
         StatementCounterOutcome::CounterOnly { limitations } => context.record_counter_gap(limitations),
-        StatementCounterOutcome::Evaluated(evaluated) => context.project(
-            DerivedFindingScope::StatementCounters,
-            &evaluated.report,
-            &evaluated.limitations,
-            catalogs.inputs(),
-            |finding| {
-                let FindingEvidence { query, inputs } = evaluated.query_evidence.finding(&finding.queries)?;
-                let inputs = catalogs.provenance.complete_inputs(originals, &finding.facts.catalog_refs, inputs)?;
-                Ok(FindingEvidence { query, inputs })
-            },
-        ),
+        StatementCounterOutcome::Evaluated(evaluated) => {
+            context.hours.extend(evaluated.hour);
+            context.project(
+                DerivedFindingScope::StatementCounters,
+                &evaluated.report,
+                &evaluated.limitations,
+                catalogs.inputs(),
+                |finding| {
+                    let statement = finding.facts.recorded_statement.as_deref().map(|recorded| &recorded.statement);
+                    let found = evaluated.query_evidence.finding(&finding.queries, statement)?;
+                    let links =
+                        catalogs.provenance.complete_links(originals, &finding.facts.catalog_refs, found.links)?;
+                    Ok(FindingEvidence { links, ..found })
+                },
+            )
+        }
     }
 }

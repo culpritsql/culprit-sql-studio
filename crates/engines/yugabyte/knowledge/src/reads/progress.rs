@@ -1,5 +1,8 @@
 //! Node-scoped progress and the evidence required before estimating a running statement.
-use super::{ScanDriver, native, probe, recipes::Registration};
+use super::{
+    ScanDriver, native, probe,
+    recipes::{Registration, TELEMETRY},
+};
 use crate::interactive::{ProgressCommand, YsqlProgress, append_note, progress_activity_sql, progress_phase_sql};
 use culprit_model::{ActivityKey, NativeActivityIdentity, Result, message};
 use culprit_protocol::{
@@ -13,14 +16,8 @@ pub use reader::{capture, validate_origin};
 pub const SOURCE: &str = "yugabyte-maintenance-progress";
 
 /// The session's own setup, two three-query identity bounds, two actor points and progress, within a short deadline.
-pub(super) const LIMIT: CollectionBudget = CollectionBudget {
-    max_snapshot_rows: 1,
-    page_rows: 1,
-    max_queries: 10,
-    statement_timeout_ms: 1_000,
-    total_timeout_ms: 5_000,
-    ..CollectionBudget::upper_limits()
-};
+pub(super) const LIMIT: CollectionBudget =
+    CollectionBudget { max_snapshot_rows: 1, page_rows: 1, max_queries: 10, ..TELEMETRY };
 
 /// The clocks of the selected request are parameters, so any request has the same statements.
 pub(super) fn statements(_: &Registration, server: &probe::Probe) -> Result<Vec<String>> {
@@ -65,7 +62,8 @@ impl<'a> Request<'a> {
             )
             .await
             .and_then(optional_row)?;
-        let mut progress = YsqlProgress { session: id.into(), taken_at: p.now, ..Default::default() };
+        let database = p.oid;
+        let mut progress = YsqlProgress { session: id.into(), taken_at: p.identity.now, ..Default::default() };
         progress.note = Some(message!("provider.yugabyte.progress.note").into());
         let Some(row) = activity else {
             progress.note = Some(message!("provider.yugabyte.progress.backend_gone").into());
@@ -109,14 +107,17 @@ impl<'a> Request<'a> {
                     return Ok((progress, false));
                 }
                 let actor = ActivityKey {
-                    session: NativeActivityIdentity { id: format!("{node}/{pid}"), generation: started.clone() },
+                    session: NativeActivityIdentity {
+                        id: crate::activity::session_id(&node, pid),
+                        generation: started.clone(),
+                    },
                     request: Some(NativeActivityIdentity { id: "statement".into(), generation: query_start.clone() }),
                     transaction: None,
                 };
-                let (query, params) = index::sql(p.oid, &node, &actor)?;
+                let (query, params) = index::sql(database, &node, &actor)?;
                 session.query_array_rows(&query, ArrayParameter::Text(params), 2).await.and_then(optional_row)
             } else {
-                let phase_sql = progress_phase_sql(command, p.global, p.oid, pid);
+                let phase_sql = progress_phase_sql(command, p.global, database, pid);
                 session
                     .query_array_rows(&phase_sql, ArrayParameter::Text(vec![started, query_start, node]), 2)
                     .await

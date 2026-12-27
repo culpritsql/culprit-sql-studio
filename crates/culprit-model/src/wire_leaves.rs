@@ -67,6 +67,18 @@ impl UtcInstant {
         self.moment
     }
 
+    /// Whole milliseconds since 1970. What is left of the last one is cut off.
+    pub fn millis(&self) -> i64 {
+        self.moment.timestamp_millis()
+    }
+
+    pub fn from_millis(millis: i64) -> Result<Self> {
+        let time = DateTime::from_timestamp_millis(millis);
+        Self::from_datetime(
+            time.ok_or_else(|| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))?,
+        )
+    }
+
     pub fn epoch_seconds(&self) -> f64 {
         crate::time::seconds(self.moment)
     }

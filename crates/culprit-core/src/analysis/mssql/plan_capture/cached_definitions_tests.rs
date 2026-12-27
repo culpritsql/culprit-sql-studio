@@ -78,6 +78,7 @@ const SQL: &str = "SELECT * FROM @Rows";
 fn context() -> CachedStatementContext {
     CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x0102".into(),
             sql_handle: "0x0304".into(),
             statement_start_bytes: 0,
@@ -125,7 +126,7 @@ fn plan_payload(raw: &str) -> MssqlCachedPayload {
 fn payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     let value = MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(raw.as_bytes())),
+        native_sha256: Some(digest(raw.as_bytes()).into()),
         payload,
     };
     assert!(value.is_valid());

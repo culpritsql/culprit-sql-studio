@@ -46,7 +46,7 @@ fn native_rows_are_referenced_once(
     for entry in &analysis.report.entries {
         assert_eq!(entry.snapshot_key, original.key().unwrap());
         assert!(original.observations.iter().any(|row| row.context.identity == entry.identity
-            && row.context.identity.key().unwrap() == entry.observation_key));
+            && row.context.identity.row_name().unwrap().into_text() == entry.observation_key));
     }
     assert_eq!(analysis.context.source, original.description);
     assert_eq!(analysis.context.capture, original.capture);
@@ -192,13 +192,9 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
                 ));
             }
         }
-        let wrong = Fixture::read_after_refusal(
-            source,
-            records,
-            EvidenceFamily::OperationalSamples,
-            OriginalRefusal::CachedSample,
-        )
-        .await;
+        // A read of statement counters holds nothing but these on any engine. That rule comes before SQL Server's own.
+        let refusal = if change == 0 { OriginalRefusal::UnscopedSample } else { OriginalRefusal::CachedSample };
+        let wrong = Fixture::read_after_refusal(source, records, EvidenceFamily::OperationalSamples, refusal).await;
         let expected = if change <= 1 { DeliveryProblem::UnsupportedSchema } else { DeliveryProblem::Integrity };
         assert_eq!(
             collected_resources::statement_grants(&wrong).unwrap_err().detail,

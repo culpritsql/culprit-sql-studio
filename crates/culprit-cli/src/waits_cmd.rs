@@ -10,12 +10,12 @@ use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     error::{Error, Result},
     format,
-    resources::{FileIo, Replica, ReplicaRole, Signal, SignalStatus, SignalUnit},
+    resources::{Replica, ReplicaRole, Signal, SignalStatus, SignalUnit},
     t,
     waits::{SignalScope, WaitsReport},
 };
-use culprit_workspace::presentation::records;
 use culprit_workspace::presentation::waits::overview::RetainedOverview;
+use culprit_workspace::presentation::{CounterPeriod, records};
 use culprit_workspace::{Workspace, presentation::waits::wire};
 
 use crate::output::{Format, Out};
@@ -95,6 +95,7 @@ fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedRep
         ReportTarget::Saved(name) => name,
         ReportTarget::File(_) => &original.wire().connection,
     };
+    let taken_at = original.wire().taken_at.as_str();
     let policy = SqlDisclosure::redacted(original.engine());
     wire::with_retained(admitted, policy, |view| {
         let waits = view.rows(TEXT_WIDTH);
@@ -104,7 +105,7 @@ fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedRep
         match out.format() {
             Format::Json => out.value(&view.record(false)?),
             format => out.document(|writer| {
-                write_body(writer, format, &report_text(name, target, pressure, waits.as_ref(), overview))?;
+                write_body(writer, format, &report_text(name, taken_at, target, pressure, waits.as_ref(), overview))?;
                 for section in sections.iter() {
                     if format == Format::Md {
                         writeln!(writer, "\n{}", section.markdown())?;
@@ -134,6 +135,7 @@ fn bar(share: f64) -> String {
 
 fn report_text(
     name: &str,
+    taken_at: &str,
     target: ReportTarget<'_>,
     pressure: Option<&Pressure>,
     waits: Option<&WaitsReport>,
@@ -229,10 +231,10 @@ fn report_text(
     if let Some(reason) = overview.sessions_unavailable() {
         let _ = writeln!(body, "\n{}", t!("cli.note", note = reason));
     }
-    body.push_str(&overview.termination_text());
+    body.push_str(overview.endings_text());
     if let Some(p) = pressure {
-        write_signals(&mut body, &t!("cli.waits.health"), p, &p.signals);
-        write_storage(&mut body, &p.files);
+        write_signals(&mut body, &t!("cli.waits.health"), taken_at, &p.signals);
+        write_storage(&mut body, p);
         write_replicas(&mut body, &p.replicas);
     }
     body.push_str(&overview.operations_text());
@@ -263,7 +265,7 @@ fn sample_text(name: &str, s: &wire::PublishedSample) -> String {
         let _ = writeln!(body, "{}", t!("cli.waits.busy_sessions", count = format::count(a)));
     }
     if !s.signals.is_empty() {
-        write_signals(&mut body, &t!("cli.waits.during_sample"), &Pressure::default(), &s.signals);
+        write_signals(&mut body, &t!("cli.waits.during_sample"), &s.taken_at, &s.signals);
     }
     for note in &s.notes {
         let _ = writeln!(body, "{}", t!("cli.note", note = note));
@@ -271,17 +273,26 @@ fn sample_text(name: &str, s: &wire::PublishedSample) -> String {
     body
 }
 
-fn write_signals(body: &mut String, title: &str, p: &Pressure, signals: &[Signal]) {
+/// What a value covers. A total says what it began with and how long ago that was, if its source knows it.
+fn covers(signal: &Signal, taken_at: &str) -> String {
+    if let Some(period) = signal.counted_from.as_ref().and_then(|from| CounterPeriod::since(from, taken_at)) {
+        return period.label();
+    }
+    match signal.scope {
+        SignalScope::Now => t!("cli.waits.signal_scope.now"),
+        SignalScope::SinceStartup | SignalScope::Cumulative => t!("common.signal_scope.cumulative"),
+        SignalScope::Sampled => t!("cli.waits.signal_scope.sampled"),
+        SignalScope::LastHour => t!("cli.waits.signal_scope.last_hour"),
+        SignalScope::QueryHistory => t!("cli.waits.signal_scope.query_history"),
+        SignalScope::Window => t!("cli.waits.signal_scope.window"),
+    }
+}
+
+fn write_signals(body: &mut String, title: &str, taken_at: &str, signals: &[Signal]) {
     if signals.is_empty() {
         return;
     }
-    body.push('\n');
-    let _ = match p.uptime_hours.filter(|_| !signals.iter().any(|signal| signal.scope == SignalScope::Cumulative)) {
-        Some(h) => {
-            writeln!(body, "{}", t!("cli.waits.signals_since", title = title, span = format::duration(h * 3_600_000.0)))
-        }
-        None => writeln!(body, "{title}"),
-    };
+    let _ = writeln!(body, "\n{title}");
     for s in signals {
         let mark = match s.status {
             SignalStatus::Bad => "●",
@@ -289,15 +300,7 @@ fn write_signals(body: &mut String, title: &str, p: &Pressure, signals: &[Signal
             SignalStatus::Good => "○",
             SignalStatus::Info => " ",
         };
-        let scope = match s.scope {
-            SignalScope::Now => t!("cli.waits.signal_scope.now"),
-            SignalScope::SinceStartup => t!("cli.waits.signal_scope.since_start"),
-            SignalScope::Cumulative => t!("common.signal_scope.cumulative"),
-            SignalScope::Sampled => t!("cli.waits.signal_scope.sampled"),
-            SignalScope::LastHour => t!("cli.waits.signal_scope.last_hour"),
-            SignalScope::QueryHistory => t!("cli.waits.signal_scope.query_history"),
-            SignalScope::Window => t!("cli.waits.signal_scope.window"),
-        };
+        let scope = covers(s, taken_at);
         let line =
             format!("  {mark} {:<36} {:>10}  {:<11} {}", s.label, value(s), scope, s.healthy.as_deref().unwrap_or(""));
         let _ = writeln!(body, "{}", line.trim_end());
@@ -321,7 +324,9 @@ pub fn value(s: &Signal) -> String {
 }
 
 /// Latency per file, slowest first: what reads and writes took on average since startup.
-fn write_storage(body: &mut String, files: &[FileIo]) {
+fn write_storage(body: &mut String, pressure: &Pressure) {
+    const SHOWN: usize = 12;
+    let files = &pressure.files;
     if files.is_empty() {
         return;
     }
@@ -334,7 +339,7 @@ fn write_storage(body: &mut String, files: &[FileIo]) {
         _ if n.is_finite() && n > 0.0 => format!("{:>9} × {:<6}", t!("cli.waits.untimed"), format::count(n)),
         _ => format!("{:>18}", ""),
     };
-    for f in files.iter().take(12) {
+    for f in files.iter().take(SHOWN) {
         let valid = f.context.is_valid();
         let name = match &f.database {
             Some(db) if !f.name.starts_with(db.as_str()) => format!("{db} · {}", f.name),
@@ -347,6 +352,10 @@ fn write_storage(body: &mut String, files: &[FileIo]) {
             t!("cli.waits.reads", reads = avg(valid, f.read_ms, f.reads)),
             t!("cli.waits.writes", writes = avg(valid, f.write_ms, f.writes))
         );
+    }
+    let more = pressure.file_count().saturating_sub(SHOWN);
+    if more > 0 {
+        let _ = writeln!(body, "  {}", t!("cli.waits.more_files", n = more, count = format::count(more as f64)));
     }
 }
 
@@ -385,4 +394,47 @@ fn short(text: &str, max: usize) -> String {
         return text.to_string();
     }
     format!("{}…", text.chars().take(max - 1).collect::<String>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{
+        FileKind,
+        resources::{FileIo, FileIoContext},
+    };
+
+    #[test]
+    fn storage_says_how_many_files_it_does_not_show() {
+        let file = |at: usize| FileIo {
+            name: format!("data-{at}"),
+            kind: FileKind::Data,
+            context: FileIoContext::STORAGE,
+            database: None,
+            reads: 1.0,
+            read_ms: Some(1.0),
+            queued_read_ms: None,
+            read_bytes: None,
+            writes: 0.0,
+            write_ms: None,
+            queued_write_ms: None,
+            write_bytes: None,
+            logical_size: None,
+            maximum_size: None,
+            scope: None,
+            stats_reset: None,
+            write_operation: None,
+        };
+        let written = |count: usize| {
+            let mut pressure = Pressure::default();
+            pressure.keep_files((0..count).map(file).collect());
+            let mut body = String::new();
+            write_storage(&mut body, &pressure);
+            (body.matches("data-").count(), body.lines().last().unwrap().trim().to_owned())
+        };
+        let more = |n: usize| t!("cli.waits.more_files", n = n, count = n.to_string());
+        assert!(written(12).1.starts_with("data-"));
+        assert_eq!(written(13), (12, more(1)));
+        assert_eq!(written(40), (12, more(28)));
+    }
 }

@@ -11,11 +11,11 @@ use culprit_check_kit::{
 use culprit_model::{
     EngineId, Fix, Result, SectionProvenance, Severity,
     finding::{
-        Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryRef, Subject,
-        SubjectKind,
+        Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryPart, QueryRef,
+        Subject, SubjectKind,
     },
-    i18n::{Message, MessageValue},
-    workload::Workload,
+    i18n::Message,
+    workload::{Workload, family::FamilyBasis},
 };
 
 use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHousePartsMinute, ClickHouseReplicationTask};
@@ -25,6 +25,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         ClickhouseCheck::ClickhouseHealth,
         Category::Maintenance,
+        crate::who::HEALTH,
         &[Requirement::Additional(crate::evidence::CLICKHOUSE_INCIDENT_SOURCES)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("provider.clickhouse.check"),
@@ -71,7 +72,7 @@ pub(crate) struct Case {
     point: ClickHouseObservation,
     incident: ClickHouseIncident,
     key: String,
-    observations: usize,
+    observations: u64,
     failed_elapsed_ms: u64,
     context: Vec<IncidentContext>,
     resource_points: Option<Arc<[ClickHouseObservation]>>,
@@ -195,7 +196,14 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
             queries: case.query.iter().cloned().collect(),
             ..Default::default()
         },
-        facts: FindingFacts { catalog_refs: case.relations(), ..Default::default() },
+        facts: FindingFacts {
+            catalog_refs: case.relations(),
+            query_part: case.query.is_some().then(|| match case.incident.is_the_work_of_the_query() {
+                true => QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition },
+                false => QueryPart::HadTheTrouble,
+            }),
+            ..Default::default()
+        },
         rate_basis: Default::default(),
         tense: Default::default(),
         case,
@@ -204,12 +212,9 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
 
 pub(crate) fn words(case: &Case) -> Words {
     let example = case.point.summary_message();
-    let mut summary = if case.observations > 1 {
-        culprit_model::message!(
-            "provider.clickhouse.repeated",
-            example = example,
-            observations = MessageValue::Count(case.observations as f64)
-        )
+    let says_how_often = matches!(&case.point, ClickHouseObservation::Failure(row) if row.counted.is_some());
+    let mut summary = if case.observations > 1 && !says_how_often {
+        culprit_model::message!("provider.clickhouse.repeated", example = example, observations = case.observations)
     } else {
         example
     };
@@ -243,7 +248,48 @@ pub(crate) fn words(case: &Case) -> Words {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::{ClickHousePostponement, ClickHouseReplica};
+    use crate::evidence::{
+        ClickHouseExecutionPressure, ClickHousePostponement, ClickHousePressureEvent, ClickHouseReplica,
+        ClickHouseRequestIdentity,
+    };
+
+    #[test]
+    fn a_counted_failure_says_how_often_it_happened_only_once() {
+        let mut point = crate::test_capture::failed_insert();
+        let ClickHouseObservation::Failure(row) = &mut point else { unreachable!() };
+        row.counted = Some(crate::evidence::ClickHouseCountedFailures { failures: 7, runs: 12 });
+        let cases = select_cases(None::<&Workload>, &[&point]);
+        let [case] = cases.as_slice() else { panic!("one group for one failed insert") };
+        assert_eq!(case.observations, 7);
+        let said = words(case).summary;
+        assert!(said.contains("7 of its 12 runs"), "{said}");
+        assert_eq!(said, point.summary_message().render());
+    }
+
+    #[test]
+    fn a_query_that_waited_had_the_trouble_and_one_that_wrote_to_disk_made_it() {
+        let part = |event, value, query| {
+            let request = ClickHouseRequestIdentity {
+                node: "node-a".into(),
+                database: "shop".into(),
+                query_id: "one".into(),
+                started_us: 1_000_000,
+                ended_us: 2_000_000,
+            };
+            let row =
+                ClickHouseExecutionPressure { request, family: "42".into(), query_duration_ms: 1000, event, value };
+            let mut cases = select_cases(None::<&Workload>, &[&ClickHouseObservation::ExecutionPressure(row)]);
+            let mut case = cases.remove(0);
+            case.query = query;
+            decision(case).facts.query_part
+        };
+        let query = || Some(QueryRef { id: "42".into(), plan_node: None, note: None });
+        let waited = ClickHousePressureEvent::RWLockReadersWaitMilliseconds;
+        assert_eq!(part(waited, 1000, query()), Some(QueryPart::HadTheTrouble));
+        let worked = QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition };
+        assert_eq!(part(ClickHousePressureEvent::ExternalSortCompressedBytes, 64 << 20, query()), Some(worked));
+        assert_eq!(part(waited, 1000, None), None, "nobody knows the query");
+    }
 
     #[test]
     fn only_the_oldest_matching_postponement_supplements_the_replica_summary() {
@@ -257,6 +303,8 @@ mod tests {
             queue_size: 4,
             oldest_seconds: 900,
             absolute_delay: 540,
+            read_seconds: 0,
+            readonly_start_seconds: None,
         });
         for (reason, explanation) in [
             (Some(ClickHousePostponement::MergesPaused), "Merges and mutations are paused."),
@@ -296,16 +344,18 @@ mod tests {
                 format!("ClickHouse postponed PRIVATE_TASK_TYPE (private-queue-entry) 13 times. {explanation}");
             assert_eq!(report.summary, format!("{} {sentence}", replica.summary()));
             let original =
-                super::super::original::explain_original(&replica, [(4, &unrelated), (5, &matching)]).unwrap();
-            let [context] = original.context.as_slice() else { panic!("only the matching queue entry is evidence") };
-            assert_eq!(context.position, 5);
-            assert!(context.label.contains(explanation), "{}", context.label);
-            assert!(context.label.contains("13 times"), "{}", context.label);
-            let mechanism = original.words.mechanism.render();
+                super::super::original::recorded_meaning(&replica, [(4, &unrelated), (5, &matching)]).unwrap();
+            let [(place, label)] = original.beside.as_slice() else {
+                panic!("only the matching queue entry is evidence")
+            };
+            assert_eq!(*place, 5);
+            assert!(label.contains(explanation), "{label}");
+            assert!(label.contains("13 times"), "{label}");
+            let mechanism = original.mechanism.render();
             for name in ["private-node", "shop.orders", "private-replica"] {
                 assert!(mechanism.contains(name), "{mechanism}");
             }
-            assert!(original.words.verify.render().contains("private-node"), "{}", original.words.verify.render());
+            assert!(original.verify.render().contains("private-node"), "{}", original.verify.render());
             assert!(report.caveats.is_empty());
             let mut summary = culprit_model::i18n::recipe(|| words(case).summary);
             assert_eq!(summary.render(), report.summary);

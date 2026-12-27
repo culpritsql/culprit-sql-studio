@@ -1,4 +1,4 @@
-import { sectionBody } from "../../lib/report-sections";
+import { ownReport } from "../../lib/report-sections";
 import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
 import type { SourceState } from "../../gen/SourceState";
@@ -19,12 +19,12 @@ import { TemporalConfiguration } from "./TemporalConfiguration";
 function MssqlTableTags({ report, table, sourceState }: SchemaTableProps) {
   const { snapshot } = report;
   const facts = tableFacts(table);
-  const fullText = sectionBody(report, "native", "table_full_text");
+  const fullText = ownReport(report, "mssql", "table_full_text");
   const fullTextEntries = fullText?.entries.filter((entry) => entry.schema === table.schema && entry.table === table.name) ?? [];
   const fullTextEntry = fullTextEntries.length === 1 ? fullTextEntries[0] : null;
   return <>
     <StorageConfiguration key={JSON.stringify(["storage", snapshot.id, table.schema, table.name, facts?.storage_configuration ?? null])} engine={snapshot.server.engine} table={table} sourceState={sourceState} />
-    <TemporalConfiguration key={JSON.stringify(["temporal", snapshot.id, table.schema, table.name, facts?.temporal_configuration ?? null])} engine={snapshot.server.engine} table={table} sourceState={sourceState} report={sectionBody(report, "native", "table_temporal")} />
+    <TemporalConfiguration key={JSON.stringify(["temporal", snapshot.id, table.schema, table.name, facts?.temporal_configuration ?? null])} engine={snapshot.server.engine} table={table} sourceState={sourceState} report={ownReport(report, "mssql", "table_temporal")} />
     <CdcEnrollment key={JSON.stringify(["cdc", snapshot.id, table.schema, table.name, facts?.tracked_by_cdc ?? null])} engine={snapshot.server.engine} table={table} sourceState={sourceState} />
     <IndexConfiguration report={report} table={table} />
     {fullText && fullTextEntry && facts?.full_text?.index && <FullText key={JSON.stringify(["full-text", snapshot.id, table.schema, table.name, facts?.full_text ?? null])} report={fullText} entry={fullTextEntry} />}
@@ -39,7 +39,7 @@ function MssqlSchemaIndexRows({ report, index, sourceState }: { report: Report; 
 }
 
 export const panels = Object.freeze<EnginePanels>({
-  StatementGrantPanel: CachedGrantStatement,
+  OriginalRowPanel: CachedGrantStatement,
   FindingEvidence,
   compileHistory,
   SchemaTableFacts: TableSignalFacts,

@@ -23,10 +23,10 @@ fn rows() -> Vec<crate::Observation> {
     let space = serde_json::from_value(fixture["space"].clone()).unwrap();
     let file: MssqlDatabaseFile = serde_json::from_value(fixture["file"].clone()).unwrap();
     vec![
-        crate::Observation::sample(
+        crate::Observation::engine_sample(
             crate::source_id::FILE_CAPACITY,
             "filegroup:1",
-            crate::ObservationBody::OperationalSpace(space),
+            crate::facts::MssqlFact::OperationalSpace(Box::new(space)).into(),
         ),
         crate::Observation::sample(
             crate::source_id::FILE_CAPACITY,
@@ -151,7 +151,12 @@ fn tempdb_allocations() -> StorageRead {
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = 1;
     header.sources = vec![StateSourceCoverage::collected(crate::source_id::TEMP_CAPACITY.into(), 1)];
-    let crate::ObservationBody::OperationalSpace(mut space) = rows().remove(0).body else { panic!() };
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::OperationalSpace(
+        mut space,
+    ))) = rows().remove(0).body
+    else {
+        panic!()
+    };
     space.kind = FileKind::Temp;
     space.scope = culprit_model::resources::FileScope::Server;
     space.population = StoragePopulation::SharedTempdbDataFiles;
@@ -162,10 +167,10 @@ fn tempdb_allocations() -> StorageRead {
         SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some(Counter::new(0)) },
         SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
     ];
-    let row = crate::Observation::sample(
+    let row = crate::Observation::engine_sample(
         crate::source_id::TEMP_CAPACITY,
         "shared-tempdb",
-        crate::ObservationBody::OperationalSpace(space),
+        crate::facts::MssqlFact::OperationalSpace(space).into(),
     );
     assert_eq!(row.scope, culprit_model::MeasurementScope::Server);
     StorageRead::from_source(&source, [&row], true).unwrap()
@@ -491,13 +496,15 @@ fn native_database_file_rows_cannot_acquire_foreign_engine_or_shared_target_auth
 
 #[test]
 fn recorded_tempdb_allocation_parts_require_their_original_measurements() {
-    use crate::analysis::storage::allocations;
+    use culprit_mssql::{facts::scan::storage_read, resources::space::allocations::AllocationEvidence};
+    let allocations =
+        |scan: &crate::SnapshotDraft| AllocationEvidence::from_read(storage_read(scan), scan.spaces()).map(drop);
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let read = tempdb_allocations();
     snapshot.set_spaces(read.projected_spaces().collect());
-    crate::facts::mssql::set_storage_read(&mut snapshot, Some(Box::new(read))).unwrap();
+    culprit_mssql::facts::scan::set_storage_read(&mut snapshot, Some(Box::new(read))).unwrap();
     let mut projected = snapshot.spaces().next().unwrap().clone();
     assert_eq!(projected.parts.len(), 1);
     // Display labels depend on language and disclosure. Authority belongs to the measured values.

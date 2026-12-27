@@ -3,16 +3,20 @@
 //! [`ScanFixture::healthy`] is a scan with nothing wrong and nothing in it: every shared source was read, every
 //! capability is there and the counters cover ten days. A test adds only the rows its rule reads.
 
+mod anybody;
+mod counted;
 mod fixture;
 mod measurements;
 mod plans;
 pub mod profile;
 mod reports;
 
+pub use anybody::ANYBODY;
+pub use counted::counted_for;
 pub use fixture::{FixtureScan, ScanFixture};
-pub use measurements::{Places, is_blanked, is_measured, places};
+pub use measurements::{Places, is_blanked, is_measured, places, signals_asked};
 pub use plans::{plan_of, step};
 pub use reports::{
-    Run, assert_reports, checks_without_a_scan, findings, findings_prepared, run, severity, unsorted_arguments,
-    unsorted_in, unworded_finding, without_a_recipe,
+    Run, assert_reports, checks_without_a_scan, claims_more, findings, findings_prepared, run, severity,
+    unsorted_arguments, unsorted_in, unworded_finding, without_a_recipe,
 };

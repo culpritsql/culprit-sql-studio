@@ -67,6 +67,9 @@ impl CaptureSource<BuiltinCaptureFiles> for Reader {
         assert!(matches!(self.refusal, Refusal::FinalHeader));
         Ok(SourceCompletion::Verified)
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         if matches!(self.refusal, Refusal::FinalHeader) {
             use std::io::Write;
@@ -78,8 +81,14 @@ impl CaptureSource<BuiltinCaptureFiles> for Reader {
 }
 #[async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     async fn check_lost_read(&self, _: &str) -> culprit_protocol::lost_read::ReadEnd {
         culprit_protocol::lost_read::ReadEnd::Ended
+    }
+    async fn end_lost_read(&self, _: &str, _: &culprit_protocol::lost_read::RecordedSessions) -> bool {
+        true
     }
     async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
         Ok(UnsettledReads::default())
@@ -91,7 +100,7 @@ impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
         &self,
         _: &str,
         _: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         unreachable!("snapshot work does not discover intervals")
     }
@@ -101,7 +110,7 @@ impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let mut lease = outbox.reserve(connection, &request).await.unwrap();
         let directory = lease.directory().to_owned();
@@ -162,7 +171,7 @@ pub async fn incomplete_capture_events() -> Vec<(FleetCollectionEvent, &'static 
         let event = result.event;
         assert!(matches!(event.status, CollectionStatus::Incomplete(_)));
         assert!(event.capture.is_some());
-        assert_eq!(event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator()), Some(rule));
+        assert_eq!(event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator_in_test()), Some(rule));
         let status = outbox.status(1, None).await.unwrap();
         assert_eq!(status.entries[0].state, OutboxCaptureState::Incomplete);
         assert!(status.entries[0].quarantine_rule.is_none());

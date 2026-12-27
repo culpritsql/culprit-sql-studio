@@ -19,7 +19,7 @@ test("the shared statement disclosure is folded, historical, text-only and expli
     expect(html).not.toContain("<script");
     expect(html).not.toContain("<img");
     expect(html).toContain(t("view.query_store_statement.shortened"));
-    expect(html).toContain(t("ui.query_store_statement.reference", { reference: "opaque-original-definition" }));
+    expect(html).toContain(t("ui.query_store_statement.reference", { reference: "batch-of-definitions:4" }));
     expect(html).not.toMatch(/<(?:a|button|input|textarea)(?:\s|>)/);
   }
 });
@@ -49,7 +49,7 @@ test("unknown or unavailable SQL uses supplied Rust wording and has no numeric o
     expect(html).toContain(statement.unavailable_explanation);
     expect(html).not.toContain("<pre");
     expect(html).not.toContain("<code");
-    expect(html).not.toContain("opaque-original-definition");
+    expect(html).not.toContain("batch-of-definitions");
   }
 });
 

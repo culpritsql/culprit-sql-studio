@@ -1,11 +1,12 @@
 //! Compose every available portable diagnosis using the same ordered check slots.
 
 use crate::ResolvedSnapshot;
-use culprit_check_kit::{Check, Contributed, Contributions, Scan};
+use culprit_check_kit::{Check, Contributions, Scan};
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::{EngineRefusal, Result, SectionProvenance, SnapshotBase};
 
 use crate::analysis::checks::{self, context::CheckContext};
+use crate::engines::place::engine_of;
 
 /// Keep only the portable base alongside a prepared snapshot. Moving the original
 /// companions back into the draft avoids copying native observation histories.
@@ -42,18 +43,13 @@ impl<'s> ScanInputs<'s> {
     }
 
     pub(crate) fn contributions(&self, mut supplied: Contributions) -> Result<Contributions> {
-        // Check the supplied input before any owner projection can replace it.
         self.scan(&supplied)?;
-        let owner = self.source.engine();
-        let origin = scan_origin(self.source, self.base());
-        let Some(projected) = crate::native_spec(owner).evidence().check_contributions(self.source, origin)? else {
-            if supplied.config_cases.is_some() || supplied.automatic_plan_correction.is_some() {
-                return Err(EngineRefusal::InvalidSource.into());
-            }
-            return Ok(supplied);
-        };
-        Contributed::reconcile(&mut supplied.config_cases, projected.config_cases)?;
-        Contributed::reconcile(&mut supplied.automatic_plan_correction, projected.automatic_plan_correction)?;
+        // Only the engine's facts of this scan say it, so nobody else may.
+        if supplied.pinning_note.is_some() {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        let engine = engine_of(&self.source.engine().id());
+        supplied.pinning_note = engine.and_then(|engine| engine.pinning_note(self.source.wire()));
         Ok(supplied)
     }
 }
@@ -96,7 +92,7 @@ pub fn analyze_portable_snapshot(
             );
         }
     }
-    let mut findings = context.with_unlisted(findings);
+    let mut findings = context.with_the_rest(findings);
     findings.extend(context.extensions(extra, ids)?);
     Ok(findings)
 }

@@ -98,6 +98,10 @@ impl ClickHouseObservation {
                 hide("partition", &mut row.partition_id);
                 (&mut row.node, &mut row.database)
             }
+            Self::PartLimit(row) => {
+                hide("partition", &mut row.partition_id);
+                (&mut row.node, &mut row.database)
+            }
             Self::Merge(row) => {
                 hide("partition", &mut row.partition_id);
                 hide("part", &mut row.result_part_name);

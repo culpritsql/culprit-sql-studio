@@ -1,4 +1,4 @@
-import { sectionBody } from "../../lib/report-sections";
+import { ownReport } from "../../lib/report-sections";
 import type { Report } from "../../gen/Report";
 import { percent } from "../../lib/format";
 import { t } from "../../lib/i18n";
@@ -27,12 +27,12 @@ function MysqlOperationalHealthCards({ report }: { report: Report }) {
 type ClusterRow = { report: Report };
 
 function GroupReplicationRow({ report }: ClusterRow) {
-  const reports = sectionBody(report, "native", "group_replication") ?? [];
+  const reports = ownReport(report, "mysql", "group_replication") ?? [];
   return reports.length > 0 && <GroupReplication key={`group-replication:${report.snapshot.id}`} reports={reports} />;
 }
 
 function GaleraRow({ report }: ClusterRow) {
-  const reports = sectionBody(report, "native", "galera") ?? [];
+  const reports = ownReport(report, "mysql", "galera") ?? [];
   return reports.length > 0 && <Galera key={`galera:${report.snapshot.id}`} reports={reports} />;
 }
 

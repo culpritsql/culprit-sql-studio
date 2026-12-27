@@ -1,14 +1,12 @@
 //! Canonical native-shaped ticket cohorts, not actual engine execution or native-work qualification.
 
 #[cfg(test)]
-use super::MysqlPrerequisite;
-#[cfg(test)]
 use super::SourceReadPrerequisite;
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivitySessionContext,
     ActivityWait, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
-    MetadataLockContextDescription, MetadataLockContextReceipt, SessionNativeContext, SourceObservation,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, observe_diagnostic_activity,
+    SessionNativeContext, SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{
     Recovery,
@@ -26,16 +24,17 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_mysql_knowledge::metadata_locks::{
-    MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint, MysqlMetadataLockResource,
-    MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
+    MetadataLockContextDescription, MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint,
+    MysqlMetadataLockResource, MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
 };
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
-use culprit_mysql_knowledge::source_question::{MetadataLockSelection, MysqlQuestion};
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef, MAX_BLOCKING_LOOKUPS,
     MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
     activity::{ActivityCounters, BlockingClosureDescription, BlockingClosureStatus},
     collector_fleet::ActivityPolicy,
+    source_read::AsksAboutRequest,
 };
 
 pub struct MetadataLockOriginal {
@@ -95,7 +94,7 @@ pub fn metadata_lock_original() -> MetadataLockOriginal {
     .unwrap()
     .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&source).unwrap()).unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &source.source_read_context().unwrap()).unwrap();
     MetadataLockOriginal { source, original, episode, focus, execution }
 }
 pub fn metadata_lock_context_evidence(case: MetadataLockContextCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -109,7 +108,7 @@ pub fn metadata_lock_context_result(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     use MetadataLockContextCase::*;
-    let original = focus.metadata_lock_request().unwrap();
+    let original = focus.asked_request().unwrap();
     let mut root = original.original.clone();
     let mut gate = actor(702, false);
     let holder = actor(703, true);
@@ -165,7 +164,7 @@ pub fn metadata_lock_context_result(
         resource: Some("METADATA".into()),
         object: None,
         index: None,
-        native: Some(Box::new(NativeLockEvidence::MysqlMetadata(Box::new(point)))),
+        native: Some(Box::new(NativeLockEvidence::Mysql(point))),
     }]);
     let mut rows = vec![root, gate, holder];
     if case == EndedRequest {
@@ -184,7 +183,7 @@ pub fn metadata_lock_context_result(
         partition: context.partition.clone(),
         source: name.into(),
         continuity: SourceContinuity::Unverified,
-        observation: culprit_core::facts::mysql::metadata_lock_context_observation(
+        observation: SourceObservation::activity_source_read(
             ActivitySnapshotDescription {
                 epoch: context.partition.native_epoch().map(str::to_owned),
                 database_writable: context.database_writable,
@@ -194,50 +193,61 @@ pub fn metadata_lock_context_result(
                 scope: MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: rows.len() as u32,
+                counted: Default::default(),
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::observed(name.into(), rows.len() as u32, false),
             },
             focus.key().unwrap(),
             Box::new(context),
-            Box::new(MetadataLockContextDescription {
-                request: ActivityBlockingFocusResult {
-                    focus: original.clone(),
-                    binding: if case == EndedRequest {
-                        FocusedRequestBinding::ParticipantMissing
-                    } else {
-                        FocusedRequestBinding::Matched
-                    },
-                    membership: if case == EndedRequest {
-                        FocusedRequestMembership::NotObserved
-                    } else {
-                        FocusedRequestMembership::Observed
-                    },
-                    request_end: if case == EndedRequest {
-                        BlockingRequestState::NotRead
-                    } else {
-                        BlockingRequestState::SameStatement
-                    },
-                    closure: BlockingClosureDescription {
-                        status: if case == EndedRequest {
-                            BlockingClosureStatus::NotRead
+            culprit_mysql_knowledge::facts::MysqlFact::MetadataLockContextScope(Box::new(
+                MetadataLockContextDescription {
+                    request: ActivityBlockingFocusResult {
+                        chain: Default::default(),
+                        focus: original.clone(),
+                        binding: if case == EndedRequest {
+                            FocusedRequestBinding::ParticipantMissing
                         } else {
-                            BlockingClosureStatus::LockEvidenceLimit
+                            FocusedRequestBinding::Matched
                         },
-                        max_lookups: MAX_BLOCKING_LOOKUPS,
-                        max_depth: 1,
-                        max_participants: MAX_BLOCKING_PARTICIPANTS,
+                        membership: if case == EndedRequest {
+                            FocusedRequestMembership::NotObserved
+                        } else {
+                            FocusedRequestMembership::Observed
+                        },
+                        request_end: if case == EndedRequest {
+                            BlockingRequestState::NotRead
+                        } else {
+                            BlockingRequestState::SameStatement
+                        },
+                        closure: BlockingClosureDescription {
+                            status: if case == EndedRequest {
+                                BlockingClosureStatus::NotRead
+                            } else {
+                                BlockingClosureStatus::LockEvidenceLimit
+                            },
+                            max_lookups: MAX_BLOCKING_LOOKUPS,
+                            max_depth: 1,
+                            max_participants: MAX_BLOCKING_PARTICIPANTS,
+                        },
                     },
+                    cohort: rows.iter().map(|row| row.key.clone()).collect(),
                 },
-                cohort: rows.iter().map(|row| row.key.clone()).collect(),
-            }),
+            )),
         ),
     };
     assert!(source.partition_is_consistent(), "{case:?}");
     let borrowed = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
-    let (_, _, result) = source.metadata_lock_context().unwrap();
+    let result = metadata_locks_of(&source);
     assert!(result.accepts_frame(&frame), "{case:?}");
     (source, rows.into_iter().map(TelemetryRecord::from).collect())
+}
+/// What the read says of the queue. Its rows are the sessions of the chain.
+fn metadata_locks_of(source: &CollectionDescription) -> &MetadataLockContextDescription<ActivityBlockingFocusResult> {
+    let Some((_, _, culprit_core::facts::EngineFact::Mysql(own))) = source.asked_sessions() else {
+        panic!("a read of MySQL's locks")
+    };
+    own.metadata_lock_context().expect("a read of MySQL's locks")
 }
 fn actor(id: u32, idle: bool) -> ActivityObservation {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
@@ -273,6 +283,9 @@ fn actor(id: u32, idle: bool) -> ActivityObservation {
             request_schema: (!idle).then(|| "db".into()),
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
+            last_statement_ms: None,
+            unseen_owners: Default::default(),
+            unnamed_waiters: None,
         }))),
     }));
     actor.client = Some(ActivityClient {
@@ -325,7 +338,7 @@ pub fn assert_metadata_lock_context_capture(
     assert!(capture.is_read_complete());
     let actual = capture.records().iter().map(|row| row.row().record.clone()).collect::<Vec<_>>();
     assert_eq!(&actual, records);
-    let (_, _, result) = capture.source().metadata_lock_context().unwrap();
+    let result = metadata_locks_of(capture.source());
     let rows = actual
         .iter()
         .map(|record| match record {
@@ -338,19 +351,17 @@ pub fn assert_metadata_lock_context_capture(
 
 #[cfg(test)]
 mod original_statement_controls {
-    use super::{
-        DiagnosticSignal, MysqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-        TelemetryRecord,
-    };
+    use super::{DiagnosticSignal, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, TelemetryRecord};
     use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
     use culprit_model::{identity::NativeIdentity, plan::DefinitionPayload};
-    use culprit_mysql_knowledge::source_question::{MetadataLockSelection, MysqlQuestion};
+    use culprit_mysql_knowledge::source_question::{MysqlPrerequisite, MysqlQuestion};
+    use culprit_protocol::source_read::AsksAboutRequest;
     #[test]
     fn native_lock_signal_uses_its_exact_original_focus_and_receipt_without_a_second_statement_token() {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
         let original = metadata_lock_original();
         assert!(
-            matches!(&original.episode.signal,DiagnosticSignal::LockWait {key} if key==&original.focus.metadata_lock_request().unwrap().original.key)
+            matches!(&original.episode.signal,DiagnosticSignal::LockWait {key, ..} if key==&original.focus.asked_request().unwrap().original.key)
         );
         let mut focus = original.focus.clone();
         let SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait { request }) =

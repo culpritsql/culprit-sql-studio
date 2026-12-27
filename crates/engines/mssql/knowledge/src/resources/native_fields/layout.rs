@@ -99,7 +99,6 @@ impl NativeFieldLayout {
         }
         Ok(Self { available, object, fields })
     }
-    #[cfg(feature = "native-reads")]
     pub(crate) fn declared_layouts(object: &'static str, fields: &'static [Field]) -> [Self; 2] {
         [false, true].map(|extended| Self {
             object,

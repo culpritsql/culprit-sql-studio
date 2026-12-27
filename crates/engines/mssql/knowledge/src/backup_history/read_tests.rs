@@ -5,9 +5,9 @@ use crate::backup_history::{
     MssqlBackupHistoryObservation, MssqlBackupHistoryProfile, MssqlBackupRecord, MssqlBackupType,
 };
 use crate::row::{Val, replace};
-use crate::session::SqlServerSession;
+use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::UtcInstant;
+use culprit_model::{Error, ErrorCode, UtcInstant};
 use culprit_protocol::CollectionStop;
 
 async fn held(edition: i64) -> Authority {
@@ -50,6 +50,17 @@ async fn one_native_decoder_preserves_all_azure_fields_and_exact_msdb_numeric_un
                 assert_eq!(row.flags.checksums, Some(false));
             }
         }
+    }
+}
+/// The views about the running server need a right that a login of one database lacks.
+#[tokio::test]
+async fn a_server_that_refuses_to_say_when_it_started_is_a_missing_right_and_not_another_server() {
+    for (code, permission) in [(ErrorCode::PermissionDenied, true), (ErrorCode::NotFound, false)] {
+        let mut replies = authority_replies(3, "2020-01-01T06:00:00Z");
+        replies[2] = Err(ReadError::Source(Error::new(code, "refused")));
+        let refused = Authority::read(&mut reader(replies), "fixture.invalid", 1433).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable);
+        assert_eq!(refused.code == ErrorCode::PermissionDenied, permission, "{refused:?}");
     }
 }
 #[tokio::test]

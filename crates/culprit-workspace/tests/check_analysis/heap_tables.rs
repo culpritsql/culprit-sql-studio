@@ -1,18 +1,19 @@
 //! A heap costs the extra reads it causes, not its size: an insert-only log heap costs nothing. Medium needs forwarded
 //! reads measured as a rate (at least an hour of counters), at 100K a day.
 
+use culprit_check_kit::test_support::counted_for;
 use culprit_core::SnapshotDraft as Snapshot;
-use culprit_model::Severity;
+use culprit_model::{CounterStart, Severity};
 
 fn snapshot(forwarded: Option<f64>, counter_hours: f64) -> (Snapshot, String) {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
     let mut s: Snapshot = serde_json::from_str(&text).expect("snapshot");
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(counter_hours);
     let t = s.tables.first_mut().expect("a table");
     t.is_heap = Some(true);
     t.rows = Some(10_000_000.0);
     t.forwarded_fetches = forwarded;
+    t.counted_from = counted_for(counter_hours, &s.taken_at, CounterStart::ServerStart);
     let id = format!("heap-table:{}", t.qualified());
     (s, id)
 }

@@ -132,8 +132,8 @@ impl ClickHouseNodePressure {
             ReplicatedMergeQueue => culprit_model::message!(
                 "provider.clickhouse.pressure.merges.summary",
                 node = self.node.as_str(),
-                earlier = MessageValue::Count(self.values[0]),
-                recent = MessageValue::Count(self.values[MINUTES - 1])
+                earlier = self.values[0],
+                recent = self.values[MINUTES - 1]
             ),
         }
     }

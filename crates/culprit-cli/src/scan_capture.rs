@@ -22,29 +22,19 @@ type ScanTask<'a> = Pin<Box<dyn Future<Output = Result<culprit_workspace::Provid
 #[derive(Args, Default)]
 #[command(group(clap::ArgGroup::new("captured_original").multiple(false)))]
 pub(crate) struct CapturedScanArgs {
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.source_overhead.intake"))]
-    source_overhead_capture: Option<String>,
-    #[arg(long, value_name = "DIRECTORY", requires = "captured_original", help = culprit_model::t!("view.hyperscale_log_components.intake.outbox"))]
+    #[arg(long, value_name = "DIRECTORY", requires = "captured_original", help = culprit_model::t!("cli.scan.evidence_outbox"))]
     evidence_outbox: Option<PathBuf>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.numa_nodes.intake"))]
-    numa_nodes_capture: Option<String>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.change_capture.history.intake"))]
-    cdc_capture: Option<String>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.change_capture.history.intake"))]
-    change_feed_capture: Option<String>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.mi_resources.intake"))]
-    managed_instance_resources_capture: Option<String>,
     #[command(flatten)]
-    section: SectionCapture,
+    saved: SavedCapture,
 }
 
-/// Which of the options that an engine's table lists was given. There is one for each saved section a scan can carry.
+/// Which saved capture was named. There is one option for each that a scan can carry, and only one may be given.
 #[derive(Default)]
-struct SectionCapture(Option<(String, ScanAttachment)>);
+struct SavedCapture(Option<(String, ScanAttachment)>);
 
-impl Args for SectionCapture {
+impl Args for SavedCapture {
     fn augment_args(command: Command) -> Command {
-        ScanAttachment::section_options().fold(command, |command, option| {
+        ScanAttachment::options().fold(command, |command, option| {
             command.arg(
                 Arg::new(option.name)
                     .long(option.name)
@@ -61,10 +51,10 @@ impl Args for SectionCapture {
     }
 }
 
-impl FromArgMatches for SectionCapture {
+impl FromArgMatches for SavedCapture {
     fn from_arg_matches(matches: &ArgMatches) -> std::result::Result<Self, clap::Error> {
         let given = |name| matches.get_one::<String>(name).cloned();
-        Ok(Self(ScanAttachment::section_options().find_map(|option| Some((given(option.name)?, option.attachment)))))
+        Ok(Self(ScanAttachment::options().find_map(|option| Some((given(option.name)?, option.attachment)))))
     }
 
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> std::result::Result<(), clap::Error> {
@@ -79,22 +69,9 @@ struct CapturedOriginal<'a> {
     attachment: ScanAttachment,
 }
 impl CapturedScanArgs {
-    fn original(&self) -> Result<Option<CapturedOriginal<'_>>> {
-        let mut selected = [
-            (self.source_overhead_capture.as_deref(), ScanAttachment::SOURCE_OVERHEAD),
-            (self.numa_nodes_capture.as_deref(), ScanAttachment::NUMA_NODES),
-            (self.cdc_capture.as_deref(), ScanAttachment::CHANGE_DATA_CAPTURE),
-            (self.change_feed_capture.as_deref(), ScanAttachment::CHANGE_FEED),
-            (self.managed_instance_resources_capture.as_deref(), ScanAttachment::MANAGED_INSTANCE_RESOURCES),
-        ]
-        .into_iter()
-        .chain(self.section.0.as_ref().map(|(id, attachment)| (Some(id.as_str()), *attachment)))
-        .filter_map(|(id, attachment)| id.map(|observation_id| CapturedOriginal { observation_id, attachment }));
-        let original = selected.next();
-        if selected.next().is_some() {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        Ok(original)
+    fn original(&self) -> Option<CapturedOriginal<'_>> {
+        let (observation_id, attachment) = self.saved.0.as_ref()?;
+        Some(CapturedOriginal { observation_id, attachment: *attachment })
     }
 }
 
@@ -113,7 +90,7 @@ async fn scan_body(
     observation: culprit_workspace::ProviderOperationObservation,
 ) -> Result<culprit_workspace::ProviderCall<Box<Report>>> {
     let options = args.try_snapshot_options()?;
-    match (&args.captured.evidence_outbox, args.captured.original()?) {
+    match (&args.captured.evidence_outbox, args.captured.original()) {
         (None, None) => {
             boxed_report(source.scan(
                 culprit_workspace::ScanRequest { options: &options, query_log: args.query_log.as_deref() },

@@ -1,6 +1,6 @@
-//! Event-file format and input limits are checked before passing bytes to an admitted codec.
+//! Only the codec of an admitted owner reads an event file. It refuses limits that aren't valid and a file above them.
 use culprit_model::plan::{NativeLogLimits, NativePlanFacts};
-use culprit_model::{EngineId, EngineOwners, EngineRefusal, Error, Result, format, t};
+use culprit_model::{EngineId, EngineOwners, EngineRefusal, Result};
 
 use crate::PlanScope;
 
@@ -20,12 +20,6 @@ pub fn parse_in_with_policy<F: NativePlanFacts, E: EngineOwners<EngineId> + 'sta
     limits: &NativeLogLimits,
     scope: PlanScope<'_, F, E>,
 ) -> Result<(E, &'static culprit_model::PlanPolicy)> {
-    if !limits.is_valid() {
-        return Err(Error::invalid(t!("engine.events.invalid_limits")));
-    }
-    if bytes.len() > limits.input_bytes {
-        return Err(Error::invalid(t!("engine.events.too_large", bytes = format::count(limits.input_bytes as f64))));
-    }
     let (owner, registration) = scope
         .registrations
         .iter()

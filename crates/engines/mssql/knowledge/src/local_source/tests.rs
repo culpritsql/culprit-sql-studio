@@ -6,9 +6,7 @@ use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_protocol::{
-    CollectionStop, LocalResourceReadScope, NativeSourceReadScope, SourcePartition, SourceShutdown,
-};
+use culprit_protocol::{CollectionStop, LocalResourceReadScope, SourcePartition, SourceShutdown};
 
 #[tokio::test]
 async fn shared_owner_uses_the_callers_reader_and_keeps_source_scope_separate_from_execution_history() {
@@ -155,6 +153,28 @@ async fn azure_current_and_catalog_ids_remain_distinct_through_the_same_owned_re
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
+/// The views say for how many milliseconds the process has run, on Azure and on a server of one's own.
+#[tokio::test]
+async fn a_process_started_as_long_before_the_read_as_it_has_run() {
+    let started = |context: &Context| context.server_started_at().map(|at| at.as_str().to_owned());
+    let instant = |text: &str| UtcInstant::parse(text).ok().map(|at| at.as_str().to_owned());
+    let mut boxed = FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![row(3)])]);
+    let owner = Context::read(&mut boxed, "fixture.invalid", 1433).await.unwrap();
+    assert_eq!(started(&owner), instant("2020-01-01T05:59:59.600Z"));
+    let azure = |row: NativeRow| async move {
+        let mut reader = FakeRead::new(vec![Ok(vec![row])]);
+        let detail = IdentityDetail::AzureDatabase;
+        read_initial(&mut reader, "fixture.invalid", 1433, detail, Detail::Authority).await.unwrap().0
+    };
+    let first = azure(row(5)).await;
+    assert_eq!(started(&first), instant("2020-01-01T05:59:59.100Z"));
+    let later = azure(replace(&row(5), &[("local_now_ticks", Val::Int(2_000))])).await;
+    assert!(first.same_observed_source(&later), "for how long it has run is no part of who it is");
+    let hidden = ["local_process_id", "local_started_ticks", "local_now_ticks", "local_started_without_offset"];
+    let unknown = azure(replace(&row(5), &hidden.map(|name| (name, Val::Null)))).await;
+    assert_eq!(started(&unknown), None);
+}
+
 #[tokio::test]
 async fn changed_catalog_id_is_not_repaired_from_an_equal_current_id_or_display_name() {
     let initial = replace(&row(5), &[("catalog_database_id", Val::Int(90_001))]);
@@ -214,7 +234,7 @@ async fn boxed_local_comparison_uses_the_original_recovery_and_process_epoch_wit
     assert!(original.target.database().unwrap().incarnation.is_none());
     assert!(original.same_local_database_owner(&original));
     assert!(LocalResourceReadScope::from_context(&original).is_ok());
-    assert!(NativeSourceReadScope::from_context(&original).is_err());
+    assert!(!SourcePartition::Target.identifies_database(&original.target));
     assert_eq!(first.queries(), 3);
     assert_eq!(first.close().await, SourceShutdown::Quiescent);
     for changed in ["database_guid", "recovery_fork_guid", "database_file_guid", "process", "member", "unknown"] {

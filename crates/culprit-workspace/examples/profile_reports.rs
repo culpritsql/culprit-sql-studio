@@ -59,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let workspace = Workspace::open_in(dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let reports_dir = workspace.paths().reports_dir("profile");
-    let summary = reports::latest_summary(&reports_dir, None).ok_or("run prepare first")?;
+    let summary = reports::latest_summary(&reports_dir, None)?.ok_or("run prepare first")?;
     let path = reports_dir.join(format!("{}.json", summary.id));
     let iterations = amount.clamp(1, 20);
     let started = Instant::now();

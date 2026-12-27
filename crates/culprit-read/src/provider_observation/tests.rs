@@ -1,12 +1,7 @@
-use culprit_model::{Error, ErrorCode, Result, error::DatabaseFailure, error_detail::CollectionStop};
-use culprit_protocol::{
-    provider_observation::{ProviderReadDisposition, ProviderReadKind},
-    read_metrics::{NativeSummary, NativeWork},
-};
+use culprit_model::{Error, ErrorCode, error::DatabaseFailure, error_detail::CollectionStop};
+use culprit_protocol::provider_observation::{ProviderReadDisposition, ProviderReadKind};
 
-/// This probe only observes the operation itself. No native session can be opened.
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-enum NoSession {}
+use super::NoSession;
 
 #[test]
 fn original_refusals_are_only_exposed_as_settled_after_successful_finalization() {
@@ -23,30 +18,6 @@ fn original_refusals_are_only_exposed_as_settled_after_successful_finalization()
     assert!(call(Ok(())).with_publication_check(Err(denied())).into_settled().is_err());
 }
 
-impl NativeSummary for NoSession {
-    fn is_valid(&self) -> bool {
-        match *self {}
-    }
-}
-impl NativeWork for NoSession {
-    type Source = ();
-    type Summary = Self;
-    fn is_valid(&self) -> bool {
-        match *self {}
-    }
-    fn has_unconfirmed_work(&self) -> bool {
-        match *self {}
-    }
-    fn is_settled(&self) -> bool {
-        match *self {}
-    }
-    fn is_unobserved_after_failed_acquisition(&self) -> bool {
-        match *self {}
-    }
-    fn summary(&self, _: Option<&Self::Source>) -> Result<Self> {
-        match *self {}
-    }
-}
 type ProviderCall<T> = super::ProviderCall<T, NoSession>;
 
 #[test]

@@ -29,13 +29,8 @@ fn fixture_route(id: &str) -> LocalCaptureRoute<'_> {
 
 /// The labels and values that one saved read was explained with.
 fn section(analysis: &LocalSnapshotAnalysis) -> &culprit_model::GenericSection {
-    let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
-        report, ..
-    }) = analysis.report()
-    else {
-        panic!("a section of labels and values")
-    };
-    report
+    let LocalSnapshotReport::Engine(report) = analysis.report() else { panic!("a report that only one engine has") };
+    crate::capture_fixtures::own_reports::labels(report)
 }
 
 async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalPageServerReads> {
@@ -277,6 +272,8 @@ mod instance_resources;
 mod group_replication;
 
 mod galera;
+
+mod node_resources;
 
 mod pool_settings;
 
@@ -562,16 +559,14 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
     let kinds = [
         LocalCaptureAnalysisKind::IncidentHistory,
         LocalCaptureAnalysisKind::SourceOverhead,
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::ManagedInstanceResources),
+        crate::capture_fixtures::own_reports::managed_instance_resources::ANALYSIS,
         LocalCaptureAnalysisKind::Replication,
         LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::PageServerReads),
         LocalCaptureAnalysisKind::RuntimeFragments,
         LocalCaptureAnalysisKind::QueryWaitFragments,
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::WaitCounters),
+        LocalCaptureAnalysisKind::WaitCounters,
         LocalCaptureAnalysisKind::CatalogObjects,
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-        )),
+        crate::capture_fixtures::own_reports::memory_clerks::ANALYSIS,
         LocalCaptureAnalysisKind::SessionCensus,
         LocalCaptureAnalysisKind::Blocking,
     ];
@@ -703,7 +698,7 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
     let full_roster = Arc::new(culprit_portable_roster::builtin_roster());
     // Variants whose `captured_engine()` previously returned `None` (R41-H8) plus Complete SourceOverhead.
     let kinds = [
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::WaitCounters),
+        LocalCaptureAnalysisKind::WaitCounters,
         LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::PageServerReads),
         LocalCaptureAnalysisKind::IncidentHistory,
         LocalCaptureAnalysisKind::QueryWaitFragments,

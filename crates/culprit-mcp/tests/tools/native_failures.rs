@@ -83,13 +83,6 @@ impl ProviderReads for NativeFailure {
         let mut coverage = Coverage::default();
         let failure = self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err();
         coverage.read::<()>(&Source::QUERY_LOG, Err(failure));
-        if snapshot.server.engine == culprit_portable_roster::engine_ids::CLICKHOUSE {
-            let mut fields = snapshot.checked_pair()?.base().clone().into_fields();
-            fields.workload = None;
-            let base = culprit_model::SnapshotBase::assemble(fields, coverage)?;
-            let capture = culprit_clickhouse_knowledge::evidence::ClickHouseAcquisition::new(base, None, Vec::new())?;
-            return Ok(culprit_core::SnapshotAcquisition::from_clickhouse(capture));
-        }
         coverage.append_to(&mut snapshot);
         culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
@@ -123,7 +116,7 @@ impl Provider for NativeFailure {
 fn provider(spec: &ConnectionSpec, forward_live: bool) -> Result<Box<dyn Provider>> {
     let native: Box<dyn Provider> = if spec.engine == Some(culprit_portable_roster::engine_ids::MSSQL) {
         assert_eq!(spec.host, "127.0.0.1");
-        culprit_workspace::registry::bind_mssql(
+        culprit_mssql_host::test_support::bind(
             culprit_mssql_provider::native_test_support::loopback_statement_provider(spec.port.unwrap()),
         )
     } else {

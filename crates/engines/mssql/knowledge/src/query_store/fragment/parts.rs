@@ -29,6 +29,7 @@ pub(super) fn add_runtime(row: &mut RuntimeMeasurement, part: RuntimeMeasurement
     if let Some((pages, part)) = row.page_server_reads.as_mut().zip(part.page_server_reads.as_ref()) {
         join.pages(pages, part);
     }
+    row.is_forced = row.is_forced.filter(|_| row.is_forced == part.is_forced);
     if compare_instants(&part.first_execution_at, &row.first_execution_at) == Some(Ordering::Less) {
         row.first_execution_at = part.first_execution_at;
     }
@@ -39,11 +40,17 @@ pub(super) fn add_runtime(row: &mut RuntimeMeasurement, part: RuntimeMeasurement
 }
 
 pub(super) fn add_waits(row: &mut WaitMeasurement, part: WaitMeasurement) -> bool {
-    let Some(total) = integers(&row.total, &part.total).and_then(|(row, part)| sum(row, part)) else { return false };
+    let total = match row.total.as_ref().zip(part.total.as_ref()) {
+        Some((row, part)) => match integers(row, part).and_then(|(row, part)| sum(row, part)) {
+            Some(total) => Some(MeasurementValue::Integer(total)),
+            None => return false,
+        },
+        None => None,
+    };
     let share = executions(row).zip(executions(&part)).map(|(row, part)| part / (row + part));
     // No column says which part is the later one.
     let join = Join { share, latest: None };
-    row.total = MeasurementValue::Integer(total);
+    row.total = total;
     (row.average, row.standard_deviation) =
         join.moments((row.average, row.standard_deviation), (part.average, part.standard_deviation));
     row.minimum = extreme(&row.minimum, &part.minimum, Counter::min);
@@ -61,7 +68,7 @@ pub(super) fn add_waits(row: &mut WaitMeasurement, part: WaitMeasurement) -> boo
 /// The wait view doesn't count executions. Its average is the total of all executions that waited, divided by their
 /// number, so the two give the number back.
 fn executions(row: &WaitMeasurement) -> Option<f64> {
-    let quotient = row.total.integer()? as f64 / row.average?;
+    let quotient = row.total.as_ref()?.integer()? as f64 / row.average?;
     let count = quotient.round();
     (quotient.is_finite() && count >= 1.0 && (quotient - count).abs() <= count * 1e-9).then_some(count)
 }

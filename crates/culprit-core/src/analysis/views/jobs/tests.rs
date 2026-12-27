@@ -1,18 +1,17 @@
 use super::explain;
 use crate::JobsReport;
-use crate::telemetry::TimescaleJobsSnapshot;
 use culprit_model::{Result, SourceState, reports::jobs::MAX_JOB_EXECUTION_ENTRIES, t};
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest};
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure,
     TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow,
     TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
-    TimescaleReportedJobProcedure,
+    TimescaleJobsSnapshot, TimescaleReportedJobProcedure,
 };
 use culprit_protocol::{NativeReadContext, SourcePartition};
-fn explain_native(snapshot: &TimescaleJobsSnapshot, read_complete: bool) -> Result<JobsReport> {
+fn explain_native(snapshot: &TimescaleJobsSnapshot<crate::Observation>, read_complete: bool) -> Result<JobsReport> {
     explain(
-        &crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobs {
+        &crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobs {
             snapshot: Box::new(snapshot.clone()),
             read_complete,
         }),
@@ -20,7 +19,7 @@ fn explain_native(snapshot: &TimescaleJobsSnapshot, read_complete: bool) -> Resu
         &culprit_portable_roster::builtin_roster(),
     )
 }
-fn input() -> TimescaleJobsSnapshot {
+fn input() -> TimescaleJobsSnapshot<crate::Observation> {
     let context = NativeReadContext {
         target: culprit_model::identity::DatabaseIdentity::server(
             culprit_portable_roster::engine_ids::POSTGRES,
@@ -82,7 +81,7 @@ fn input() -> TimescaleJobsSnapshot {
         TIMESCALE_JOB_RUNS_SOURCE,
         point.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::TimescaleJobRun(Box::new(point)),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(Box::new(point)),
         )),
     );
     TimescaleJobsSnapshot {
@@ -115,7 +114,7 @@ fn null_outcome_or_unfinished_row_and_error_view_membership_do_not_become_failur
         let mut input = input();
         let row = &mut input.observations[0];
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::TimescaleJobRun(point),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(point),
         )) = &mut row.body
         else {
             panic!()
@@ -170,7 +169,7 @@ fn presentation_limits_preserve_raw_counts_and_do_not_hide_a_late_recorded_failu
     for i in 0..MAX_JOB_EXECUTION_ENTRIES + 10 {
         let mut row = original.clone();
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::TimescaleJobRun(point),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(point),
         )) = &mut row.body
         else {
             panic!()
@@ -183,7 +182,7 @@ fn presentation_limits_preserve_raw_counts_and_do_not_hide_a_late_recorded_failu
     rows.push(original.clone());
     let last = rows.last_mut().unwrap();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleJobRun(point),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(point),
     )) = &mut last.body
     else {
         panic!()
@@ -206,7 +205,7 @@ fn a_stored_reported_label_is_available_without_becoming_a_definition_or_resourc
     input.metadata.run_view = Some(TimescaleJobViewKind::Errors);
     let row = &mut input.observations[0];
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleJobRun(point),
+        culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobRun(point),
     )) = &mut row.body
     else {
         panic!()
@@ -224,6 +223,8 @@ fn a_stored_reported_label_is_available_without_becoming_a_definition_or_resourc
 mod policy;
 
 mod agent;
+
+mod events;
 
 mod configuration_check;
 

@@ -7,11 +7,12 @@ use culprit_check_kit::index_remedy::{IndexFix, IndexShape};
 use culprit_checks::plan_advice::catalog::{CatalogAdvice, IndexChanges};
 use culprit_model::Fix;
 use culprit_model::engine_access::{CheckPlans, EngineAccess};
+use culprit_model::i18n::Message;
 use culprit_plans::insights::PlanInsights;
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 
 use crate::analysis::indexes::{IndexCatalogRows, catalog};
-use crate::analysis::support::{check_query_plan, drop_large_includes_in, index_work_is_material};
+use crate::analysis::support::{check_query_plan, index_work_is_material, large_includes_in};
 use culprit_check_kit::index_remedy::ExistingIndexAdvice;
 
 pub fn annotate_admitted_plans(
@@ -119,8 +120,8 @@ impl IndexChanges for PlanChanges<'_> {
         crate::analysis::evidence::index_catalog_in(self.snapshot, access).is_some()
     }
 
-    fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<String> {
-        drop_large_includes_in(self.snapshot, self.policies, &self.snapshot.server.engine, schema, table, include)
+    fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<Message> {
+        large_includes_in(self.snapshot, self.policies, &self.snapshot.server.engine, schema, table, include)
     }
 
     fn table_gone(&self, table: &str) -> bool {

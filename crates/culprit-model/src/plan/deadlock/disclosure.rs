@@ -134,10 +134,9 @@ pub fn lock_mode(raw: &str) -> &'static str {
     canonical(raw, EXACT)
 }
 
-/// Product graph IDs are either the native SHA-256 reference or the 16-digit event fingerprint.
+/// Every ID that Culprit gives a deadlock is a digest.
 pub(super) fn graph_id(raw: &str) -> &str {
-    let fingerprint = raw.len() == 16 && raw.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if fingerprint || crate::valid_digest(raw) { raw } else { REDACTED_PLACEHOLDER }
+    if crate::valid_digest(raw) { raw } else { REDACTED_PLACEHOLDER }
 }
 
 fn redacting() -> bool {

@@ -4,8 +4,10 @@ use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::ProjectionCatalog;
+use culprit_evidence::analytical::evidence::FleetResourceQuery;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
+use culprit_evidence::analytical::evidence::WindowPartsQuery;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::test_support::read_only::ReadOnlyStore;
@@ -73,18 +75,43 @@ impl AnalyticalReadStore for PublishedFixture {
     ) -> Result<AnalyticalReadPage> {
         query.validate(contract)?;
         assert!(query.selection.after.is_none());
-        Ok(AnalyticalReadPage {
-            rows: self.publication.clone(),
-            response_bytes: serde_json::to_vec(&self.publication).unwrap().len(),
-        })
+        let catalog = self.originals.catalog();
+        let is_asked_for =
+            |row: &&Vec<Value>| query.content.accepts_publication(&catalog.publication().logical_values(row).unwrap());
+        let rows: Vec<_> = self.publication.iter().filter(is_asked_for).cloned().collect();
+        Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
-    async fn unanalyzed_intervals(
+    async fn window_analyses(
         &self,
-        _: &Contract,
-        _: &PublishedResourceQuery,
-        _: usize,
+        contract: &Contract,
+        query: &PublishedResourceQuery,
+        limit: usize,
     ) -> Result<AnalyticalReadPage> {
-        Ok(AnalyticalReadPage { rows: vec![vec![0.into()]], response_bytes: 5 })
+        self.originals.window_analyses(contract, query, limit).await
+    }
+    async fn fleet_candidates(
+        &self,
+        contract: &Contract,
+        query: &FleetResourceQuery,
+        limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.originals.fleet_candidates(contract, query, limit).await
+    }
+    async fn window_arrival(
+        &self,
+        contract: &Contract,
+        query: &PublishedResourceQuery,
+        limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.originals.window_arrival(contract, query, limit).await
+    }
+    async fn window_parts(
+        &self,
+        contract: &Contract,
+        query: &WindowPartsQuery,
+        limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.originals.window_parts(contract, query, limit).await
     }
     async fn incident_candidates(
         &self,
@@ -109,6 +136,7 @@ async fn archive(engine: EngineId, plan_text: Option<&str>) -> (EvidenceService,
                     sha256: culprit_model::Digest::sha256(text.as_bytes()),
                     redaction_version: REDACTION_VERSION,
                     recompile_on_execution: None,
+                    is_cut: false,
                 };
             }
         }
@@ -393,6 +421,9 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
                     request_schema: Some("orders".into()),
                     thread_type: None,
                     thread_name: None,
+                    last_statement_ms: None,
+                    unseen_owners: Default::default(),
+                    unnamed_waiters: None,
                 }))),
             }));
         }
@@ -480,8 +511,14 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
             assert_eq!(narrow_error.detail, CollectionStop::InvalidPage.error().detail);
             assert_eq!(serde_json::to_value(narrow_error).unwrap(), serde_json::to_value(full.unwrap_err()).unwrap());
         } else {
-            let full = full.unwrap();
-            let narrow = result.unwrap();
+            // Each answer says when it read the archive's root. Nothing else may differ.
+            let [full, narrow] = [full, result].map(|report| {
+                let mut report = report.unwrap();
+                for work in [&mut report.archive_work, &mut report.incidents.archive_work] {
+                    work.root.as_mut().unwrap().at.clear();
+                }
+                report
+            });
             assert_eq!(serde_json::to_vec(&narrow).unwrap(), serde_json::to_vec(&full).unwrap());
             for report in [full, narrow] {
                 let activity = report.telemetry.unwrap().activity;
@@ -509,7 +546,7 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
         output.description.inputs.iter_mut().find(|input| input.role == DerivedInputRole::Observation).unwrap();
     observation.capture = DiagnosticCaptureRef {
         capture: original.manifest.capture.clone(),
-        manifest_sha256: original.manifest.capture_manifest_sha256.clone(),
+        manifest_sha256: original.manifest.capture_manifest_sha256.clone().into(),
         source_scope_id: parent.captured_range().unwrap().scope_id,
     };
     output.description.analysis_id = output.description.expected_analysis_id().unwrap();

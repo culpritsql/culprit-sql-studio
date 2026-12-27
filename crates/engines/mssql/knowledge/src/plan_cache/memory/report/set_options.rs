@@ -86,11 +86,13 @@ fn mask(entry: &MssqlCacheEntryMemory) -> Option<u32> {
     if attribute.native_type.as_deref() != Some("int") {
         return None;
     }
-    u32::try_from(attribute.value.as_deref()?.parse::<i32>().ok()?).ok()
+    u32::try_from(attribute.value.as_ref()?.shown()?.parse::<i32>().ok()?).ok()
 }
 
 impl Difference<'_> {
-    pub(super) fn render(&self) -> (String, String) {
+    /// `places` are the numbers of the two entries in the list.
+    pub(super) fn render(&self, places: [usize; 2]) -> (String, String) {
+        let [left, right] = places.map(|place| format::digits(place.to_string()));
         let options = self
             .options
             .iter()
@@ -107,8 +109,8 @@ impl Difference<'_> {
             t!(
                 "view.cache_entry_memory.context.set_options",
                 options = options,
-                left_handle = &self.left.plan_handle,
-                right_handle = &self.right.plan_handle,
+                left = left,
+                right = right,
                 left_bytes = format::digits(self.left.size_bytes.into()),
                 right_bytes = format::digits(self.right.size_bytes.into())
             ),

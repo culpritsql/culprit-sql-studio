@@ -90,6 +90,12 @@ impl ClickHouseObservation {
                 .qualified("database", &row.database)
                 .qualified("table", &row.table)
                 .qualified("partition_id", &row.partition_id),
+            Self::PartLimit(row) => NativeIdentity::new("clickhouse-part-limit-v1")
+                .qualified("node", &row.node)
+                .qualified("database", &row.database)
+                .qualified("table", &row.table)
+                .qualified("partition_id", &row.partition_id)
+                .qualified("at", row.observed_us.to_string()),
             Self::Merge(row) => NativeIdentity::new("clickhouse-merge-v1")
                 .qualified("node", &row.node)
                 .qualified("database", &row.database)
@@ -193,6 +199,7 @@ impl ClickHouseObservation {
                         && row.family.parse::<u64>().is_ok()
                         && row.tables.len() <= 32
                         && row.total_tables >= row.tables.len() as u64
+                        && row.counted.is_none_or(|counted| (1..=counted.runs).contains(&counted.failures))
                         && valid_key(&row.exception_name)
                         && row.tables.iter().all(|t| valid_key(t))
                 }
@@ -211,6 +218,7 @@ impl ClickHouseObservation {
                 }
                 Self::AsyncInsert(row) => valid_key(&row.status) && row.queued_us > 0,
                 Self::Parts(row) => row.active_parts > 0,
+                Self::PartLimit(row) => row.observed_us > 0 && row.active_parts > 0 && row.refuses_from > 0,
                 Self::Mutation(row) => row.created_seconds > 0,
             }
     }

@@ -1,11 +1,11 @@
 //! Bracket the declared process-list read on the same native session.
 use super::*;
 use crate::{
-    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, CurrentRequestWork},
-    reads::ProcessRow,
+    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK},
+    reads::{PROCESS_POLICY_SQL, ProcessRow, recipes::rights},
 };
 use culprit_model::{
-    NativeIdentity,
+    NativeIdentity, SourceFailure, StatementMaintenance,
     identity::{ActivityKey, ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{
@@ -29,7 +29,31 @@ pub struct ActivityFrame {
     clocks: ActivityClocks,
     rows: Vec<ProcessRow>,
     capped: bool,
+    /// Why nobody can say that the poll has the requests of every login. `None` if it has them.
+    hidden: Option<Hidden>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Hidden {
+    /// A row policy hides requests from this login.
+    ByPolicy,
+    /// The server didn't say whether one does.
+    NotKnown,
+}
+
+#[derive(serde::Deserialize)]
+struct ProcessPlan {
+    explain: String,
+}
+
+impl Hidden {
+    /// `plan` is the answer to [`PROCESS_POLICY_SQL`]. A policy that hides nothing leaves no filter in it.
+    fn in_plan(plan: &str) -> Option<Self> {
+        let Ok(parsed) = culprit_clickhouse_portable::plan::parse(plan) else { return Some(Self::NotKnown) };
+        parsed.plan.nodes().iter().any(|node| node.op == "Filter").then_some(Self::ByPolicy)
+    }
+}
+
 pub(super) fn partition(identity: &Identity, epoch: Option<String>) -> SourcePartition {
     SourcePartition::InstanceLocal { member: Some(identity.node_identity()), epoch }
 }
@@ -42,7 +66,7 @@ impl<S: Session> CaptureReader<S> {
         budget: &CollectionBudget,
     ) -> Result<ActivityFrame> {
         if let Some(original) = focus
-            && (original.target.engine() != CURRENT_REQUEST_WORK.owner()
+            && (original.target.engine() != crate::ID
                 || !original.statement_identity.as_ref().is_some_and(|statement| {
                     CURRENT_REQUEST_WORK.matches_identity(&original.actor, original.scope, statement)
                 }))
@@ -59,7 +83,7 @@ impl<S: Session> CaptureReader<S> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let limit = if focus.is_some() { 1 } else { reads::Activity::READ.row_limit.min(budget.max_snapshot_rows) };
-        self.charge_query()?;
+        self.effort.charge()?;
         let mut rows: Vec<ProcessRow> = self
             .client
             .rows(
@@ -75,6 +99,8 @@ impl<S: Session> CaptureReader<S> {
         if rows.iter().any(|row| !row.matches_owner(before)) {
             return Err(CollectionStop::SourceChanged.error());
         }
+        // One request that a poll has shown is visible.
+        let hidden = if focus.is_none() { self.hidden_processes().await? } else { None };
         let after = self.owner().await?;
         if after.target(&self.host, self.port) != target {
             return Err(CollectionStop::SourceChanged.error());
@@ -91,7 +117,23 @@ impl<S: Session> CaptureReader<S> {
         };
         let capped = rows.len() > limit as usize;
         rows.truncate(limit as usize);
-        Ok(ActivityFrame { context, clocks, epoch, rows, capped })
+        Ok(ActivityFrame { context, clocks, epoch, rows, capped, hidden })
+    }
+
+    async fn hidden_processes(&mut self) -> Result<Option<Hidden>> {
+        self.effort.charge()?;
+        match self.client.rows::<ProcessPlan>(PROCESS_POLICY_SQL, vec![]).await {
+            Ok(rows) => Ok(match rows.as_slice() {
+                [row] => Hidden::in_plan(&row.explain),
+                _ => Some(Hidden::NotKnown),
+            }),
+            // Whatever reason the server had, the poll has its rows. It only can't say that these are all. A stop of
+            // the collector itself has a detail.
+            Err(error) if self.client.shutdown() == SourceShutdown::Quiescent && error.detail.is_none() => {
+                Ok(Some(Hidden::NotKnown))
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -104,12 +146,22 @@ impl ActivityFrame {
         let rows: Vec<_> = self
             .rows
             .iter()
-            .filter_map(|row| row.activity(self.clocks.processes, &self.context.observed_until))
-            .map(CurrentRequestWork::into_activity_row)
+            .filter_map(|row| {
+                let work = row.activity(self.clocks.processes, &self.context.observed_until)?;
+                let mut request: RequestPoint<Session, Lock> = work.into_activity_row();
+                request.statement_maintenance =
+                    row.maintenance().map(|kind| StatementMaintenance::Maintenance { kind });
+                Some(request)
+            })
             .collect();
         let observations = rows.len() as u32;
-        // The native reader can omit other users. Absence cannot establish recovery.
-        let mut coverage = StateSourceCoverage::observed(CURRENT_REQUEST_WORK.source().into(), observations, false);
+        // Only a poll that has the requests of every login can show that one of them has ended.
+        let is_complete = self.hidden.is_none() && !self.capped;
+        let hidden = (self.hidden == Some(Hidden::ByPolicy)).then(|| SourceFailure::missing(rights::EVERY_PROCESS));
+        let source = CURRENT_REQUEST_WORK.source().into();
+        let mut coverage = StateSourceCoverage::observed(source, observations, is_complete)
+            .with_server_start(self.clocks.server_started_at())
+            .with_failure(hidden);
         if self.capped {
             coverage.stopped = Some(CollectionStop::RowLimit);
         }
@@ -122,6 +174,7 @@ impl ActivityFrame {
             scope: culprit_model::MeasurementScope::Node,
             population: ActivityPopulation::InitialQueriesInCurrentDatabase,
             native_rows: self.rows.len() as u32 + u32::from(self.capped),
+            counted: Default::default(),
             observations,
             coverage,
         };

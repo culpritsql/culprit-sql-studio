@@ -1,21 +1,13 @@
 //! The member that actually executed the read can differ from the stable namespace of its data.
 use super::{AcquisitionPolicy, CollectionSource, SnapshotProof, SourceObservation};
 use crate::{
-    CollectionTarget, DatasetFields, FocusedSnapshotHeader, NativeReadContext, PagedCaptureHeader,
-    SnapshotCaptureHeader, SourcePartition, StateSnapshotDescription, invalid_page, subject::same_time,
+    CollectionTarget, DatasetFields, NativeReadContext, PagedCaptureHeader, SnapshotCaptureHeader, SourcePartition,
+    StateSnapshotDescription, invalid_page, subject::same_time,
 };
-use culprit_model::{Result, SharedResourceKind};
+use culprit_model::Result;
 
-impl<Dataset, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
-    SourceObservation<
-        Dataset,
-        Settings,
-        Profile,
-        crate::request_work::FocusedRequestResult<Activity>,
-        Blocking,
-        Scope,
-        Fact,
-    >
+impl<Dataset, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
+    SourceObservation<Dataset, Settings, crate::request_work::FocusedRequestResult<Activity>, Blocking, Scope, Fact>
 {
     /// A guarded read needs the actual executor's role. An activity scope keeps its
     /// original census clock, while a snapshot follow-up retains the execution header.
@@ -75,11 +67,9 @@ impl<Dataset, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<
                 scope: None,
                 ..
             } => Some(*database_writable),
-            Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-                scope: None,
-                ..
-            } => result.database_writable,
+            Self::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { result }), scope: None, .. } => {
+                result.database_writable
+            }
             Self::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_database_writable(),
             _ => None,
         };
@@ -102,19 +92,22 @@ impl<D> DatasetFields<D> {
     where
         D: AcquisitionPolicy<Settings>,
     {
-        if !execution.has_qualified_local_owner()
-            || execution.target.database().is_none()
-            || execution.database_writable.is_none()
-            || !matches!(&execution.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
-                if member.kind == SharedResourceKind::Instance)
-            || !same_time(from, &execution.observed_from)
-        {
+        if execution.target.database().is_none() || !same_time(from, &execution.observed_from) {
             return None;
         }
+        let engine = execution.target.engine();
+        let names_its_server = execution.names_its_server(D::servers_have_role(&engine));
         match (self, settings) {
+            (Self::StatementCounters | Self::StatementDefinitions | Self::RetainedPlans, None) => {
+                names_its_server.then_some(&execution.partition)
+            }
+            // The tables are those of the whole database, whichever server lists them.
+            (dataset, None) if dataset.supports_standalone_catalog() => {
+                names_its_server.then_some(&SourcePartition::Target)
+            }
+            _ if execution.database_writable.is_none() => None,
             (Self::Settings, Some(settings)) => D::settings_partition(execution, settings),
-            (Self::StatementCounters | Self::StatementDefinitions, None) => Some(&execution.partition),
-            (Self::Replication, None) if D::owns_database_replication(&execution.target.engine()) => {
+            (Self::Replication, None) if execution.names_its_instance() && D::owns_database_replication(&engine) => {
                 Some(&execution.partition)
             }
             _ => None,
@@ -138,8 +131,8 @@ impl<D> StateSnapshotDescription<DatasetFields<D>> {
     }
 }
 
-impl<D: AcquisitionPolicy<Settings>, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D: AcquisitionPolicy<Settings>, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 {
     /// Both paged and completed headers bind the exact target and the same data partition.
     pub fn matches_acquisition_partition(

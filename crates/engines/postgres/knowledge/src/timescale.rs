@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 
 use crate::scan::{ScanCatalog, ScanOperations};
 use culprit_model::{
-    Counter, Result, SourceState,
+    Counter, GrammarProfile, Result, SourceState,
     catalog::{TableDdlSource, TableStorage},
+    own_facts::{OwnTable, ShareOwn},
+    redact::public,
 };
 use culprit_postgres_portable::UNRESOLVED_TABLE_KIND;
 
@@ -247,6 +249,21 @@ pub struct HypertableStorage {
     pub chunk_details: Option<Vec<HypertableChunk>>,
 }
 
+/// Names, settings and counts.
+impl ShareOwn for HypertableStorage {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { chunks, compressed_chunks, dimensions, compression_enabled, chunk_details } = self;
+        public((chunks, compressed_chunks, dimensions, compression_enabled, chunk_details));
+    }
+}
+
+/// A plan reads the chunks, not the hypertable.
+impl OwnTable for HypertableStorage {
+    fn parts(&self) -> Vec<(&str, &str)> {
+        self.chunk_details.iter().flatten().map(|chunk| (chunk.schema.as_str(), chunk.name.as_str())).collect()
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct HypertableChunk {
@@ -272,7 +289,8 @@ pub fn retain_application_catalog(catalog: &mut ScanCatalog, operations: &mut Sc
 
 pub fn unresolved_catalog(catalog: &mut ScanCatalog) {
     for table in &mut catalog.tables {
-        table.kind = Some(UNRESOLVED_TABLE_KIND.into());
+        // PostgreSQL's own catalog says of a partitioned table what it is.
+        table.kind.get_or_insert_with(|| UNRESOLVED_TABLE_KIND.into());
         clear_parent_counters(table);
         table.rows = None;
         table.total_bytes = None;

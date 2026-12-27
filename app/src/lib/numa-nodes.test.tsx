@@ -1,4 +1,4 @@
-import { nativeSection } from "../test/health-report";
+import { ownSection } from "../test/health-report";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { numaNodeReport as original } from "../test/numa-nodes";
@@ -42,8 +42,8 @@ test("partial and denied original coverage remains visible with bounded paging a
     const saved = pageServerReadHealthReport(null);
     saved.snapshot.sources = [];
     const read = original(name);
-    saved.sections.push(nativeSection({ kind: "numa_nodes", body: [read] }));
-    const html = renderToStaticMarkup(<HealthTab report={saved} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+    saved.sections.push(ownSection({ engine: "mssql", report: { kind: "numa_nodes", body: [read] } }));
+    const html = renderToStaticMarkup(<HealthTab report={saved} pressure={null} resources={[]} />);
     expect(html).not.toContain(t("ui.health.empty"));
     for (const population of read.numa_nodes!.populations) {
       expect(html).toContain(population.title);

@@ -14,7 +14,7 @@ use culprit_evidence::delivery::coverage::coverage_key;
 use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::object_store::{TypedRecoveryReader, encode, read_bytes, validate_payload};
 use culprit_evidence::delivery::object_store::{state::*, transport::*};
-use culprit_evidence::delivery::{heads::DiagnosticCompletion, originals::OriginalHistoryPointer};
+use culprit_evidence::delivery::{heads::DiagnosticCompletion, originals::*};
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::plan::digest;
@@ -65,6 +65,7 @@ pub struct ObjectRecoveryStore<P: RecoveryPolicy> {
     /// The newest commit has its indexes. Until this owner knows it, the next commit looks after them.
     indexed: AtomicBool,
     undelivered: AtomicU64,
+    root_bytes: AtomicU64,
     numbers: numbers::CommitNumbers,
 }
 
@@ -88,13 +89,17 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     }
 
     fn new(reader: TypedRecoveryReader<P::Domain>, transport: Arc<Watched>) -> Self {
-        let (kept_root, indexed, undelivered, numbers) = Default::default();
-        Self { reader, transport, kept_root, indexed, undelivered, numbers }
+        let (kept_root, indexed, undelivered, root_bytes, numbers) = Default::default();
+        Self { reader, transport, kept_root, indexed, undelivered, root_bytes, numbers }
     }
     /// How many ranges the warehouse didn't have when this owner last wrote the root, which it does before anything
     /// else. Asks nobody, so an archive that is silent holds nobody up.
     pub fn undelivered(&self) -> u64 {
         self.undelivered.load(Ordering::SeqCst)
+    }
+    /// The size of the root that this owner last wrote. Every commit writes all of it again.
+    pub fn root_bytes(&self) -> u64 {
+        self.root_bytes.load(Ordering::SeqCst)
     }
 
     /// One local writer at a time changes the root. The remote ETag and the owner fence protect us from another process
@@ -115,9 +120,11 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
             });
             let refused = match changed {
                 Ok((value, bytes)) => {
+                    let size = bytes.len() as u64;
                     match self.transport.put(ROOT_KEY, bytes, WriteCondition::Matches(&etag)).await? {
                         ObjectWrite::Written(etag) => {
                             self.undelivered.store(root.pending.unpublished(), Ordering::SeqCst);
+                            self.root_bytes.store(size, Ordering::SeqCst);
                             *kept = etag.map(|etag| (root, etag));
                             return Ok(value);
                         }
@@ -131,17 +138,21 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
             }
         }
     }
-    /// Whether the archive has an index of this range, or its root names it. Only a commit may follow from a "no": its
+    /// What the kept root says, or the root itself if there is none. Only a commit may follow from the answer: its
     /// conditional write fails when the kept root is no longer the archive's.
-    async fn may_have(&self, range_id: &str) -> Result<bool> {
+    async fn last_known<T: Send>(&self, answer: impl Fn(&Root) -> T + Send) -> Result<T> {
         let mut kept = self.kept_root.lock().await;
         let known = match kept.take() {
             Some(known) => known,
             None => self.root().await?,
         };
-        let is_head = known.0.head_id() == Some(range_id);
+        let answer = answer(&known.0);
         *kept = Some(known);
-        drop(kept);
+        Ok(answer)
+    }
+    /// Whether the archive has an index of this range, or its root names it.
+    async fn may_have(&self, range_id: &str) -> Result<bool> {
+        let is_head = self.last_known(|root| root.head_id() == Some(range_id)).await?;
         Ok(is_head || self.saved_range_index(range_id).await?.is_some())
     }
     /// Call once during explicit owner startup. There is no lease-expiry takeover or automatic reacquisition.

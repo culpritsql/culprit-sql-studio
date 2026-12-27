@@ -50,16 +50,14 @@ pub struct YugabyteAcquisition {
 }
 
 impl YugabyteAcquisition {
+    /// A database has no identity of its own here. Its OID says nothing, because every cluster counts from the same number.
     pub fn new(base: SnapshotBase, facts: ScanFacts) -> Result<Self> {
         let fields = base.fields();
         let identity = fields.identity.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         if fields.server.engine != culprit_yugabyte_portable::ID
             || fields.workload.is_some()
             || !matches!(identity.location, DatabaseLocation::Server { .. })
-            || identity
-                .incarnation
-                .as_ref()
-                .is_none_or(|value| value.parse::<u32>().ok().is_none_or(|oid| oid == 0 || oid.to_string() != *value))
+            || identity.incarnation.is_some()
         {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -72,5 +70,34 @@ impl YugabyteAcquisition {
 
     pub fn into_parts(self) -> (SnapshotBase, ScanFacts) {
         (self.base, self.facts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::test_support::ScanFixture;
+    use culprit_model::DatabaseIdentity;
+
+    #[test]
+    fn a_local_oid_cannot_disambiguate_databases_on_different_clusters() {
+        for incarnation in [None, Some("42")] {
+            let fixture = ScanFixture::of(&culprit_yugabyte_portable::PROFILE)
+                .with(|fields| {
+                    fields.workload = None;
+                    let mut identity = DatabaseIdentity::server(
+                        culprit_yugabyte_portable::ID,
+                        &fields.server.database,
+                        "fixture.invalid",
+                        5433,
+                        None,
+                    );
+                    identity.incarnation = incarnation.map(str::to_owned);
+                    fields.identity = Some(identity);
+                })
+                .admit();
+            let attempt = YugabyteAcquisition::new(fixture.base().clone(), ScanFacts::default());
+            assert_eq!(attempt.is_ok(), incarnation.is_none());
+        }
     }
 }

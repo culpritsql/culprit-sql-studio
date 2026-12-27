@@ -1,6 +1,7 @@
 //! Real canonical capture/Ready/queue paths; controlled native bodies are not source-cost qualification.
 
-use culprit_core::telemetry::PostgresDiagnosticSignal;
+use culprit_core::telemetry::EngineSignal;
+use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 
 use super::*;
@@ -50,7 +51,7 @@ async fn context_selection_refuses_the_excluded_original_before_pure_analysis() 
     let manifest = captured_fixture(&mut outbox, original_fixture.source, original_fixture.records).await;
 
     let expected = original(&root, &manifest);
-    let SynthesisTurn::Failed { primary, code } = turn(&outbox, &observer).await else {
+    let SynthesisTurn::Failed { primary, code, .. } = turn(&outbox, &observer).await else {
         panic!("expected an excluded original to stop automatic synthesis");
     };
     assert_eq!(primary, expected);
@@ -303,13 +304,13 @@ async fn later_retained_points_do_not_rewrite_an_already_frozen_missing_context(
 }
 
 #[tokio::test]
-async fn retained_native_points_and_catalogs_share_one_unchanged_head_and_pin_allowance() {
+async fn one_database_keeps_a_bounded_number_of_native_point_kinds_and_their_pins() {
     let temporary = tempfile::tempdir().unwrap();
     let (_, mut outbox) = box_at(&temporary);
     let observer = automatic(Arc::new(Mutex::new(vec![])), None);
     install(&mut outbox, &observer).await;
     let point = commit_pipeline_fixture(Case::Exact).originals.remove(1);
-    let cap = crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_HEADS;
+    let cap = u32::try_from(crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_KINDS).unwrap();
     assert_eq!(cap, 64);
     for index in 0..=cap {
         let mut source = point.source.clone();
@@ -373,11 +374,11 @@ async fn metadata_point(
         actor.wait.as_ref().and_then(|wait| wait.class).and_then(TransactionMetadataWait::from_class).unwrap();
     let episode = DiagnosticEpisode::start(
         original_case.source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
+        DiagnosticSignal::Engine(EngineSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),
             mechanism,
-        }),
+        })),
         culprit_model::UtcInstant::parse(&original_case.source.observation.activity().unwrap().at).unwrap(),
         reference,
     )
@@ -521,7 +522,7 @@ async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyze
                     .find(|entry| entry.capture == manifest.capture)
                     .unwrap();
                 assert_eq!(
-                    entry.quarantine_rule.as_ref().map(|rule| rule.as_str()),
+                    entry.quarantine_rule.map(|rule| rule.to_string()).as_deref(),
                     Some("telemetry.export.owner_matches_capture")
                 );
             }
@@ -538,7 +539,7 @@ async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyze
 }
 
 #[tokio::test]
-async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
+async fn a_worker_with_fewer_engines_waits_until_it_is_installed_and_the_full_one_gets_its_job_back() {
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
@@ -569,13 +570,13 @@ async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
 
     drop(outbox);
     let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
-    let owner = OperationGuard::new(budget.timeout).unwrap();
-    let error = outbox.register_automatic_synthesis(&narrow, owner.handle(), ()).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
-    assert_eq!(counts(&outbox).await, queued);
+    install(&mut outbox, &narrow).await;
+    assert_eq!(counts(&outbox).await, queued, "it has taken the job over");
+    drop(outbox);
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
     install(&mut outbox, &full).await;
     let SynthesisTurn::Committed { primary, queue_retired: true, .. } = turn(&outbox, &full).await else {
-        panic!("full worker should still own its original");
+        panic!("the full worker makes it");
     };
     assert_eq!(primary, expected);
     assert!(matches!(turn(&outbox, &full).await, SynthesisTurn::Idle));
@@ -619,7 +620,7 @@ async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership
             let reference = original(&root, &point);
             let row = anchor_row(&outbox, &primary).await;
             let plan = serde_json::json!({
-                "context": [reference], "catalogs": [], "points": [point_binding(&primary, &reference, &row)], "issues": [],
+                "context": [reference], "catalogs": [], "points": [point_binding(&primary, &reference, &row)], "issues": [], "refused": [],
                 "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
             });
             let primary_id = primary.capture.observation_id.clone();
@@ -645,7 +646,7 @@ async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership
                 .unwrap();
             let result = turn(&outbox, &worker).await;
             if !point_role || wrong_target || excluded {
-                let SynthesisTurn::Failed { code, primary: selected } = result else {
+                let SynthesisTurn::Failed { code, primary: selected, .. } = result else {
                     panic!("expected a refusal: {result:?}")
                 };
                 let expected = if point_role && !wrong_target {
@@ -753,7 +754,7 @@ async fn ordinary_waiter_has_no_frozen_commit_witness() {
         seen.lock().unwrap().clear();
         let plan = serde_json::json!({
             "context": [point], "catalogs": [], "points": [{ "point": point.key().unwrap(), "anchor": anchor }],
-            "issues": [], "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
+            "issues": [], "refused": [], "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
         });
         outbox
             .files
@@ -822,7 +823,7 @@ async fn corrupt_frozen_plan(roster: Option<Arc<culprit_model::Roster>>) -> culp
     let plan = serde_json::json!({
         "context": references, "catalogs": [],
         "points": [point_binding(&primary_ref, &references[0], &row), point_binding(&primary_ref, &references[1], &row)],
-        "issues": [],
+        "issues": [], "refused": [],
         "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
     });
     let primary_id = primary_ref.capture.observation_id.clone();
@@ -852,7 +853,7 @@ async fn corrupt_frozen_plan(roster: Option<Arc<culprit_model::Roster>>) -> culp
     bytes.pop().unwrap();
     fs::write(&path, bytes).unwrap();
 
-    let SynthesisTurn::Failed { primary, code } = turn(&outbox, &observer).await else {
+    let SynthesisTurn::Failed { primary, code, .. } = turn(&outbox, &observer).await else {
         panic!("corrupt replay must fail");
     };
     assert_eq!(primary, primary_ref);
@@ -869,17 +870,12 @@ async fn corrupt_frozen_plan(roster: Option<Arc<culprit_model::Roster>>) -> culp
 }
 
 #[tokio::test]
-async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_owner() {
+async fn a_link_to_a_row_that_its_original_never_had_is_left_to_the_incident_that_names_it() {
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
     let budget = CompletedCaptureBudget::default();
-    let observer = AutomaticSynthesis::new_in(
-        Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
-        budget,
-        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
-    )
-    .unwrap();
+    let observer = automatic(seen.clone(), None);
     install(&mut outbox, &observer).await;
     let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let original_capture = captured_fixture(&mut outbox, source.clone(), rows).await;
@@ -911,10 +907,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
     .unwrap();
     let at = "2020-01-01T12:01:00Z";
     let revision = DiagnosticRevision::between(None, episode, at).unwrap().unwrap();
-    assert!(matches!(
-        turn(&outbox, &observer).await,
-        SynthesisTurn::Failed { code: culprit_model::ErrorCode::InvalidInput, .. }
-    ));
+    settle(&outbox, &observer, 1).await;
 
     let step = digest(b"synthetic missing original row");
     let request = CollectionRequest {
@@ -933,6 +926,9 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
         input: parent.clone(),
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -942,8 +938,8 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
-            parent,
+            refusals: Default::default(),
+            parent: parent.clone(),
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             step_id: step.clone(),
             analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),
@@ -961,13 +957,19 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: checkpoint.target.clone(),
             input: checkpoint.input.clone(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: checkpoint.episodes.clone(),
         },
     };
-    let update_digest = digest(
-        &serde_json::to_vec(&(&update.step_id, &update.checkpoint, &update.historical_episodes, vec![&revision.id]))
-            .unwrap(),
-    );
+    let update_digest = culprit_protocol::capture_digest(&(
+        &update.step_id,
+        &update.checkpoint,
+        &update.historical_episodes,
+        &update.revisions,
+    ))
+    .unwrap();
     let controller = update.checkpoint.key().unwrap();
     let input_id = update.checkpoint.input.capture.observation_id.clone();
     let row = TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -982,7 +984,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
                 let reservation = files.reserve("fixture", &request)?;
                 let identity = reservation.entry.identity.clone();
                 // Simulate a retained diagnostic whose producer claimed an ordinal the original never had.
-            // Keep the journal and canonical body consistent so the synthesis reader owns the refusal.
+            // Keep the journal and canonical body consistent, so that only the check of an incident's links can notice.
             files.journal.test_conn().execute(
                 "INSERT INTO diagnostic_steps(observation_id,input_id,controller_key,expected_head,step_id,update_json,update_digest,result_json,archived) VALUES(?1,?2,?3,NULL,?4,?5,?6,NULL,0)",
                 rusqlite::params![identity.observation_id,input_id,controller,step,serde_json::to_string(&update).unwrap(),update_digest],
@@ -1000,12 +1002,13 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
         .await
         .unwrap();
     assert_eq!(outbox.verify(&capture.observation_id).await.unwrap().status, CollectionStatus::Complete);
-    let SynthesisTurn::Failed { primary, code } = turn(&outbox, &observer).await else {
-        panic!("missing row must fail synthesis");
+    let SynthesisTurn::Committed { primary, refused_captures, .. } = turn(&outbox, &observer).await else {
+        panic!("both captures are intact")
     };
     assert_eq!(primary.capture, capture);
-    assert_eq!(code, DeliveryProblem::Integrity.error().code);
-    assert!(seen.lock().unwrap().is_empty());
+    assert_eq!(refused_captures, []);
+    let seen = seen.lock().unwrap();
+    assert!(seen.last().unwrap().context.contains(&parent));
 }
 
 #[tokio::test]
@@ -1053,7 +1056,7 @@ async fn refused_worker_does_not_restore_an_excluded_retention_head() {
             .await
             .unwrap();
         match turn(&outbox, &worker).await {
-            SynthesisTurn::Failed { primary: selected, code } if exclude => {
+            SynthesisTurn::Failed { primary: selected, code, .. } if exclude => {
                 assert_eq!(selected, primary);
                 assert_eq!(Some(code), denial);
                 assert!(seen.lock().unwrap().is_empty());

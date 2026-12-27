@@ -49,6 +49,10 @@ fn native_contention() -> IndexContention {
 
 struct Probe(Finding);
 impl Check for Probe {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("example.index").expect("declared check ID"),

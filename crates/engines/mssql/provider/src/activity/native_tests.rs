@@ -118,10 +118,10 @@ async fn local_blocking_uses_the_shared_reader_for_live_and_export_at_compatibil
             .iter()
             .any(|owner| owner.session().is_some_and(|session| session.id == blocker_id))
     );
-    assert_eq!(live_waiter.sql.as_deref(), Some(current));
+    assert_eq!(live_waiter.sql.as_deref(), Ok(current));
     assert!(live_waiter.point.request_counters.as_ref().unwrap().cpu_ms.unwrap() >= cpu.unwrap());
     let live_blocker = live.census.rows.iter().find(|row| row.point.key.session.id == blocker_id).unwrap();
-    assert_eq!(live_blocker.sql.as_deref(), Some(previous));
+    assert_eq!(live_blocker.sql.as_deref(), Ok(previous));
     assert_eq!(live_blocker.point.client.as_ref().unwrap().application.as_deref(), Some("culprit"));
     // Complete the fixture and prove a later shared observation contains no old request identity.
     batch(&mut blocker, "COMMIT").await;
@@ -140,7 +140,7 @@ async fn local_blocking_uses_the_shared_reader_for_live_and_export_at_compatibil
             .any(|row| row.point.key.session.id == waiter_id || row.point.key.session.id == blocker_id)
     );
     // The shared source returns only fully drained statistics sessions to the existing pool.
-    let mut reused = pool.get_observed(None, None).await.unwrap();
+    let mut reused = pool.get_observed(None, None, &pool.connecting()).await.unwrap();
     assert_eq!(
         crate::conn::query_one(&mut reused, "SELECT /* culprit */ 1 AS value").await.unwrap().f64("value"),
         Some(1.0)

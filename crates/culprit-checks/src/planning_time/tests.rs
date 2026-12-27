@@ -1,8 +1,11 @@
 //! What planning is blamed on, for an engine that plans a statement and for one that compiles it.
 use super::*;
-use culprit_check_kit::test_support::{ScanFixture, findings, profile::PROFILE};
+use culprit_check_kit::{
+    compiling::AskedEachRun,
+    test_support::{ScanFixture, findings, profile::PROFILE},
+};
 use culprit_model::{
-    Profile,
+    Profile, catalog_key,
     finding::Finding,
     profile::{ReportingProfile, StatementMetricValues},
     workload::QueryCosts,
@@ -20,9 +23,20 @@ static COMPILES: Profile = Profile {
     ..PROFILE
 };
 
-const NOTED: IntervalHistoryPolicy = IntervalHistoryPolicy {
-    planning_caveat_key: Some(culprit_model::catalog_key!("check.planning_time.caveat.event_counts")),
-    ..IntervalHistoryPolicy::NONE
+/// Texts of an engine that compiles. Any that the check doesn't say itself in these cases will do.
+const WORDS: CompilingWords = CompilingWords {
+    asked_each_run: AskedEachRun {
+        summary: catalog_key!("check.planning_time.info.title"),
+        fix: catalog_key!("check.planning_time.info.description"),
+        verify: catalog_key!("check.planning_time.fix.planning"),
+    },
+    memory: CompileMemoryWords {
+        average: key!("check.planning_time.metric.plans"),
+        last: key!("check.planning_time.metric.per_plan"),
+        maximum: key!("check.planning_time.metric.share"),
+        caveat: catalog_key!("check.sequence_capacity.info.title"),
+    },
+    counts: catalog_key!("check.sequence_capacity.info.description"),
 };
 
 /// A statement planned as long as it ran: ten minutes in ten days.
@@ -34,14 +48,14 @@ fn planned(profile: &'static Profile, change: impl FnOnce(&mut QueryStat)) -> Sc
     })
 }
 
-fn finding(scan: ScanFixture, memory: Option<CompilationMemory>, history: IntervalHistoryPolicy) -> Finding {
+fn finding(scan: ScanFixture, memory: Option<CompilationMemory>, compiling: Option<CompilingWords>) -> Finding {
     let fixture = scan.admit();
     let memory: BTreeMap<_, _> = memory.into_iter().map(|memory| (0, memory)).collect();
-    findings(&fixture, &PlanningTimeDiagnosis::bind(fixture.contributed(memory), history)).remove(0)
+    findings(&fixture, &PlanningTimeDiagnosis::bind(fixture.contributed(memory), compiling)).remove(0)
 }
 
 fn plain(scan: ScanFixture) -> Finding {
-    finding(scan, None, IntervalHistoryPolicy::NONE)
+    finding(scan, None, None)
 }
 
 fn labels(finding: &Finding) -> Vec<&str> {
@@ -63,19 +77,25 @@ fn planning_and_compiling_are_told_apart() {
         let labels = labels(finding);
         assert!(labels.contains(&average.as_str()) && labels.contains(&events.as_str()), "{labels:?}");
     }
-    let noted = |profile| finding(planned(profile, |_| {}), None, NOTED).caveats.len();
-    assert_eq!((noted(&PROFILE), noted(&COMPILES)), (1, 2), "only compile counts carry the source's own caveat");
+    let caveats = |compiling| finding(planned(&COMPILES, |_| {}), None, compiling).caveats;
+    let noted = caveats(Some(WORDS));
+    assert_eq!(noted.last(), Some(&t!("check.sequence_capacity.info.description")), "the engine's own caveat");
+    assert_eq!(noted[..noted.len() - 1], caveats(None), "beside the ones that every engine has");
 }
 
-/// Only the statement's own directive explains its compilations.
+/// Only the statement's own directive explains its compilations, and only its engine can say what to do about it.
 #[test]
 fn a_recompile_directive_is_the_cause_where_the_text_has_one() {
-    let fix = |directive: Option<bool>| {
-        plain(planned(&COMPILES, |query| query.recompile_on_execution = directive)).fix.unwrap().summary
+    let told = |directive: Option<bool>, compiling| {
+        let found = finding(planned(&COMPILES, |query| query.recompile_on_execution = directive), None, compiling);
+        let explained = found.summary.contains(&t!("check.planning_time.info.title"));
+        (explained, found.fix.unwrap().summary, found.verify.contains(&t!("check.planning_time.fix.planning")))
     };
-    assert_eq!(fix(Some(true)), t!("check.planning_time.fix.recompile_hint"));
-    assert_eq!(fix(Some(false)), t!("check.planning_time.fix.compilation_unknown"));
-    assert_eq!(fix(None), t!("check.planning_time.fix.compilation_unknown"));
+    let unknown = (false, t!("check.planning_time.fix.compilation_unknown"), false);
+    assert_eq!(told(Some(true), Some(WORDS)), (true, t!("check.planning_time.info.description"), true));
+    assert_eq!(told(Some(false), Some(WORDS)), unknown);
+    assert_eq!(told(None, Some(WORDS)), unknown);
+    assert_eq!(told(Some(true), None), unknown, "an engine without words for it");
 }
 
 #[test]
@@ -91,8 +111,8 @@ fn an_average_needs_a_counted_event() {
 fn compile_memory_is_shown_when_it_was_measured() {
     let memory = |average_kb, last_kb| CompilationMemory { average_kb, last_kb, maximum_kb: None };
     let shown = |memory| {
-        let found = finding(planned(&COMPILES, |_| {}), Some(memory), IntervalHistoryPolicy::NONE);
-        let caveat = found.caveats.contains(&t!("check.planning_time.caveat.compile_memory"));
+        let found = finding(planned(&COMPILES, |_| {}), Some(memory), Some(WORDS));
+        let caveat = found.caveats.contains(&t!("check.sequence_capacity.info.title"));
         (labels(&found).len(), caveat)
     };
     assert_eq!(shown(memory(Some(64.0), None)), (5, true));

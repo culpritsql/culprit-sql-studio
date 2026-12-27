@@ -1,5 +1,5 @@
 use super::{FocusedRequestResult, MaintenanceProgressSnapshot, explain, t};
-use crate::facts::{EngineFact, PostgresFact};
+use crate::facts::EngineFact;
 use culprit_model::Counter;
 use culprit_model::DatabaseIdentity;
 use culprit_model::coverage::SourceState;
@@ -11,6 +11,7 @@ use culprit_model::{
         FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     },
 };
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::{
     family::maintenance_command::MaintenanceCommand,
     maintenance_progress::{
@@ -92,7 +93,11 @@ fn snapshot() -> MaintenanceProgressSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![crate::telemetry::bind_postgres_maintenance(pg_point(), source).unwrap()],
+        observations: vec![crate::Observation::engine_sample(
+            source,
+            pg_point().key().unwrap(),
+            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(Box::new(pg_point())).into(),
+        )],
     }
 }
 
@@ -108,7 +113,11 @@ fn progress_entries_require_a_validated_work_kind_and_keep_the_original_database
         point.work.kind(),
     ))
     .unwrap();
-    let entry = point.entry().unwrap();
+    let entry_of =
+        |point: &PostgresMaintenanceProgressObservation| -> culprit_model::Result<crate::MaintenanceProgressEntry> {
+            point.entry()
+        };
+    let entry = entry_of(&point).unwrap();
     assert_eq!(entry.observation_key, expected_key);
     assert_eq!(
         entry.relation,
@@ -118,10 +127,10 @@ fn progress_entries_require_a_validated_work_kind_and_keep_the_original_database
 
     let mut invalid_command = point.clone();
     invalid_command.command = MaintenanceCommand::Vacuum;
-    assert!(invalid_command.entry().is_err());
+    assert!(entry_of(&invalid_command).is_err());
     let mut missing_index = point;
     missing_index.index_oid = None;
-    assert!(missing_index.entry().is_err());
+    assert!(entry_of(&missing_index).is_err());
 }
 
 #[test]
@@ -163,7 +172,11 @@ fn ysql_snapshot() -> MaintenanceProgressSnapshot {
             tuples_total_estimate: Some(Counter::new(42)),
         }),
     };
-    input.observations = vec![crate::telemetry::bind_yugabyte_maintenance(ysql, input.source.clone()).unwrap()];
+    input.observations = vec![crate::Observation::engine_sample(
+        input.source.as_str(),
+        ysql.key().unwrap(),
+        culprit_yugabyte_knowledge::evidence::YugabyteFact::MaintenanceProgress(Box::new(ysql)).into(),
+    )];
     input
 }
 

@@ -9,7 +9,11 @@ import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { severityOf } from "../lib/dashboard";
 import { duration, oneLine } from "../lib/format";
 import { t } from "../lib/i18n";
+import { whySqlIsMissing } from "../lib/missing-sql";
+import { requestCodeNote, requestCodeText } from "../lib/request-code";
+import { statementLabel } from "../lib/statement-label";
 import { SessionActionControls } from "./SessionActionControls";
+import { WhoIsResponsible } from "./WhoIsResponsible";
 
 type Blocking = NonNullable<LiveState["blocking"]>;
 type BlockingChain = Blocking["chains"][number];
@@ -23,6 +27,8 @@ type Props = {
   actionsNote: string | null;
   onInterrupt: (request: SessionActionRequest) => Promise<SessionActionOutcome>;
   onLocate: (session: string) => void;
+  /** Asks the server at once, also while the view waits to list the locks again. Null while the view is paused. */
+  onRefresh: (() => void) | null;
 };
 
 function headLabel({ head_kind, tree }: BlockingChain): string {
@@ -31,6 +37,8 @@ function headLabel({ head_kind, tree }: BlockingChain): string {
       return t("ui.blocking_chains.head.idle_in_transaction");
     case "running":
       return t("ui.blocking_chains.head.running");
+    case "waiting":
+      return t("ui.blocking_chains.head.waiting");
     case "idle":
       return t("ui.blocking_chains.head.idle");
     case "unknown":
@@ -39,9 +47,14 @@ function headLabel({ head_kind, tree }: BlockingChain): string {
 }
 
 /** Every chain, biggest first: a calm card with the head blocker, the story, and the tree of who waits behind whom. */
-export function BlockingChains({ blocking, connection, route, actions, actionsNote, onInterrupt, onLocate }: Props) {
+export function BlockingChains({ blocking, connection, route, actions, actionsNote, onInterrupt, onLocate, onRefresh }: Props) {
   return (
     <div className="block-chains" role="group" aria-label={t("ui.blocking_chains.label", { count: blocking.waiting })}>
+      {blocking.note && (
+        <p className="block-note muted">
+          {blocking.note} {onRefresh && <button type="button" className="btn small" onClick={onRefresh}>{t("ui.common.refresh")}</button>}
+        </p>
+      )}
       {blocking.chains.map((chain, i) => (
         <ChainCard key={chain.tree.key} chain={chain} connection={connection} route={route} actions={actions} actionsNote={actionsNote} onInterrupt={onInterrupt} onLocate={onLocate} defaultOpen={i < 2} />
       ))}
@@ -49,7 +62,7 @@ export function BlockingChains({ blocking, connection, route, actions, actionsNo
   );
 }
 
-function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt, onLocate, defaultOpen }: Omit<Props, "blocking"> & { chain: BlockingChain; defaultOpen: boolean }) {
+function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt, onLocate, defaultOpen }: Omit<Props, "blocking" | "onRefresh"> & { chain: BlockingChain; defaultOpen: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const [adviceOpen, setAdviceOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
@@ -110,6 +123,7 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
           {t("ui.blocking_chains.more")}
         </button>
       )}
+      <WhoIsResponsible answer={chain.case} />
       <div className="block-tree-head">
         <button type="button" className="link-button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />} {open ? t("ui.blocking_chains.hide_tree") : t("ui.blocking_chains.show_tree")}
@@ -153,6 +167,10 @@ function maintenanceLabel(kind: MaintenanceKind): string {
       return t("view.maintenance.kind.table_optimize");
     case "table-repair":
       return t("view.maintenance.kind.table_repair");
+    case "backup":
+      return t("view.maintenance.kind.backup");
+    case "integrity-check":
+      return t("view.maintenance.kind.integrity_check");
   }
 }
 
@@ -161,6 +179,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
   const { transaction } = node;
   const who = s ? [s.user && s.host ? `${s.user}@${s.host}` : (s.user ?? s.host), s.application].filter(Boolean).join(" · ") : (transaction ?? t("ui.blocking_chains.not_visible"));
   const waited = s?.wait_ms ?? s?.elapsed_ms ?? null;
+  const sql = s?.sql ?? (s?.code ? requestCodeText(s.code) : null);
   return (
     <>
       <div
@@ -188,7 +207,10 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
           <span className="block-who" title={transaction}>{who}</span>
           {node.waits_for && <span className="block-lock">{t("ui.blocking_chains.wants", { lock: node.waits_for })}</span>}
           {s?.maintenance && <span className="pill">{maintenanceLabel(s.maintenance)}</span>}
-          {s?.sql && <span className="block-sql mono">{oneLine(s.sql)}</span>}
+          {s?.sql_context && s.sql_context !== "current-request" && <span className="block-lock">{statementLabel(s.sql_context)}</span>}
+          {s?.code && <span className="block-lock">{requestCodeNote(s.code)}</span>}
+          {s?.sql_unavailable && <span className="block-lock">{whySqlIsMissing(s.sql_unavailable)}</span>}
+          {sql && <span className="block-sql mono">{oneLine(sql)}</span>}
         </span>
       </div>
       {node.children.map((c) => (

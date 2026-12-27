@@ -167,6 +167,10 @@ impl MssqlPoolNativeScope {
         }
         Ok(digest(&bytes))
     }
+    /// The process that all rows of this read are from.
+    pub fn start(&self) -> Option<&str> {
+        self.observed().map(|(start, _)| start)
+    }
     pub fn observed(&self) -> Option<(&str, &[MssqlPoolNativeMember])> {
         match self {
             Self::Observed { process_epoch, members, .. } => Some((process_epoch, members)),

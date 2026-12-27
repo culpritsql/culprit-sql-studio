@@ -1,5 +1,6 @@
 use super::*;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::derived_diagnosis::DerivedAttributionStatus;
 use culprit_model::plan::digest;
 use culprit_protocol::IncidentDatabaseSelector;
 use culprit_protocol::TelemetryStream;
@@ -102,7 +103,8 @@ async fn original_gold_incident_replays_through_existing_manifest_proof_and_whol
         let SourceObservation::DerivedDiagnosis(header) = &capture.source().observation else { panic!() };
         assert_eq!(header.input_read_complete, !partial);
         let TelemetryRecord::DerivedIncident(row) = &capture.records()[0].row().record else { panic!() };
-        assert!(row.culprit_queries.is_empty() && row.mechanism.is_none());
+        assert_eq!(row.case.status, DerivedAttributionStatus::Unestablished);
+        assert!(row.case.claims.is_empty());
         assert_eq!(capture.metrics().recovery_objects, 0, "retained Gold DTOs do not read substitute native payloads");
         assert!(!serde_json::to_string(&capture.records()[0].row()).unwrap().contains("private-gold-canary"));
         let mut request = request();

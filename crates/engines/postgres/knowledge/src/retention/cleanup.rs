@@ -1,16 +1,21 @@
 //! Decide which native cleanup horizons a complete capture can attribute.
 //! A replayed row can confirm an existing pin. Only a complete roster can nominate it.
 use super::{
-    CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, every_distance_known,
-    oldest_retention_holders, read,
+    CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, RetentionSnapshot,
+    RetentionSourceCoverage, every_distance_known, oldest_retention_holders, read,
 };
+use crate::facts::{PostgresFact, rows::OwnRow};
 use culprit_model::{
-    ObservationBounds, StateSourceCoverage,
+    ObservationBounds, Result, StateSourceCoverage,
+    coverage::read_outcome,
     i18n::Message,
-    message,
+    locate_error, message,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, CLEANUP_SLOT_ATTENTION_XIDS, CleanupHolder},
 };
-use culprit_protocol::{CollectionTarget, DatasetFields, SourcePartition, StateSnapshotDescription};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, DatasetFields, SourcePartition, StateSnapshotDescription,
+    diagnostic_revision::AfterRestart,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -37,6 +42,14 @@ impl PostgresCleanupPin {
             && !self.name.chars().any(char::is_control)
             && self.horizon != CleanupHorizon::SharedCatalog
             && self.native_xid.parse::<u32>().is_ok_and(|x| x >= 3 && x.to_string() == self.native_xid)
+    }
+
+    /// A session and its transaction end with the server. A slot and a prepared transaction are saved.
+    pub fn after_restart(&self) -> AfterRestart {
+        match self.holder {
+            CleanupHolder::Session => AfterRestart::Over,
+            CleanupHolder::ReplicationSlot | CleanupHolder::PreparedTransaction => AfterRestart::GoesOn,
+        }
     }
 
     pub fn title(&self) -> Message {
@@ -138,8 +151,19 @@ impl<'a> CleanupCapture<'a> {
             && holder.key().is_ok_and(|observed| observed == key)
     }
 
+    /// The oldest transaction that a holder needs can be another one by now.
     pub fn matches_pin(&self, row: CleanupRow<'_>, pin: &PostgresCleanupPin) -> bool {
-        self.pin(row, |horizon| horizon == pin.horizon).as_ref() == Some(pin)
+        self.pin(row, |_| true).is_some_and(|now| (now.holder, &now.name) == (pin.holder, &pin.name))
+    }
+
+    /// The holder is still there, and what it needs is recent.
+    pub fn no_longer_holds(&self, row: CleanupRow<'_>) -> bool {
+        let CleanupRow::Holder { source, key, holder } = row else { return false };
+        self.accepts(source, key, holder)
+            && [CleanupHorizon::Data, CleanupHorizon::Catalog]
+                .into_iter()
+                .all(|horizon| every_distance_known([holder], horizon))
+            && self.pin(row, |_| true).is_none()
     }
 
     fn pin(&self, row: CleanupRow<'_>, eligible: impl Fn(CleanupHorizon) -> bool) -> Option<PostgresCleanupPin> {
@@ -223,6 +247,50 @@ impl<'a> CleanupCapture<'a> {
             }
         }
         Some(selected)
+    }
+}
+
+/// What the host's row says about cleanup. `None` is a row of another read.
+pub fn cleanup_row<Row: OwnRow>(row: &Row) -> Option<CleanupRow<'_>> {
+    let sample = row.sample();
+    let (source, key) = (sample.source.as_str(), sample.key);
+    match row.lend()? {
+        PostgresFact::RetentionCoverage(coverage) => Some(CleanupRow::Coverage { source, key, coverage }),
+        PostgresFact::Retention(holder) => Some(CleanupRow::Holder { source, key, holder }),
+        _ => None,
+    }
+}
+
+impl RetentionSnapshot {
+    /// The holders of a saved capture, with what each of its reads could see. `None` without the row that says which
+    /// horizons the reads cover: the holders alone don't say which one is the oldest.
+    pub fn from_rows<'a>(
+        sources: &[StateSourceCoverage],
+        rows: impl IntoIterator<Item = Option<CleanupRow<'a>>>,
+        complete: bool,
+    ) -> Result<Option<Self>> {
+        let invalid = || locate_error!(CollectionStop::InvalidPage.error());
+        let mut coverage = None;
+        let mut holders = Vec::new();
+        for row in rows {
+            match row.ok_or_else(invalid)? {
+                CleanupRow::Coverage { coverage: observed, .. } if coverage.is_none() => coverage = Some(observed),
+                CleanupRow::Holder { holder, .. } => holders.push(holder.clone()),
+                CleanupRow::Coverage { .. } => return Err(invalid()),
+            }
+        }
+        let Some(coverage) = coverage.cloned() else { return Ok(None) };
+        let sources = coverage
+            .native_sources
+            .iter()
+            .map(|name| {
+                let read = sources.iter().find(|read| read.source == *name).ok_or_else(invalid)?;
+                let rows = holders.iter().filter(|holder| holder.source == *name).count();
+                Ok(RetentionSourceCoverage { source: name.clone(), state: read_outcome(read, rows, complete)?.state })
+            })
+            .collect::<Result<_>>()?;
+        let snapshot = Self { holders, sources, coverage };
+        snapshot.is_valid().then_some(snapshot).ok_or_else(invalid).map(Some)
     }
 }
 

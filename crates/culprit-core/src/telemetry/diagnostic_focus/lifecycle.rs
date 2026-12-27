@@ -5,7 +5,7 @@ use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
     DiagnosticInvestigationOutcome,
 };
-use culprit_model::Result;
+use culprit_model::{Result, i18n::Message};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     diagnostic_revision::{FocusIntent, FocusedCheckpoint},
@@ -32,6 +32,10 @@ impl FocusIntent for DiagnosticInvestigationIntent {
             }
             _ => true,
         }
+    }
+
+    fn finding(&self, found: Option<u32>) -> Option<Message> {
+        self.focus.finding(found)
     }
 
     fn recorded_recipe(&self) -> (&str, u32) {

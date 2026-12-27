@@ -1,4 +1,5 @@
 //! Unconfirmed native work permanently closes admission for this owner. Only a new owner starts healthy.
+use crate::Connecting;
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, error_detail::CollectionStop};
 use culprit_protocol::SourceShutdown;
 use std::sync::{
@@ -14,6 +15,7 @@ pub struct ReadFence(Arc<AtomicBool>);
 pub struct ReadWork {
     fence: ReadFence,
     confirmed: bool,
+    connecting: Option<Connecting>,
 }
 impl ReadWork {
     pub fn complete(mut self, shutdown: SourceShutdown) {
@@ -22,7 +24,7 @@ impl ReadWork {
 }
 impl Drop for ReadWork {
     fn drop(&mut self) {
-        if !self.confirmed {
+        if !self.confirmed && self.connecting.as_ref().is_none_or(|connecting| connecting.leave().may_run()) {
             self.fence.mark_uncertain();
         }
     }
@@ -54,7 +56,13 @@ impl ReadFence {
     }
     pub fn start_work(&self) -> Result<ReadWork> {
         self.ensure_available()?;
-        Ok(ReadWork { fence: self.clone(), confirmed: false })
+        Ok(ReadWork { fence: self.clone(), confirmed: false, connecting: None })
+    }
+    /// For work that first opens a connection. Whoever drops it before a statement was sent leaves nothing behind.
+    pub fn start_connecting(&self, connecting: &Connecting) -> Result<ReadWork> {
+        let mut work = self.start_work()?;
+        work.connecting = Some(connecting.clone());
+        Ok(work)
     }
 }
 #[cfg(test)]
@@ -97,6 +105,22 @@ mod tests {
             }
             assert!(fence.is_uncertain());
             assert!(fence.start_work().is_err());
+        }
+    }
+    #[test]
+    fn work_that_never_got_a_connection_leaves_admission_available() {
+        use crate::ConnectionStep;
+        for (reached, uncertain) in
+            [(None, false), (Some(ConnectionStep::SigningIn), false), (Some(ConnectionStep::SettingUp), true)]
+        {
+            let (fence, connecting) = (ReadFence::default(), Connecting::to("db.example.com:3306"));
+            let work = fence.start_connecting(&connecting).unwrap();
+            if let Some(step) = reached {
+                assert!(connecting.reached(step));
+            }
+            drop(work);
+            assert_eq!(fence.is_uncertain(), uncertain, "{reached:?}");
+            assert_eq!(connecting.reached(ConnectionStep::SettingUp), uncertain, "nothing follows its caller");
         }
     }
     #[test]

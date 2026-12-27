@@ -179,7 +179,7 @@ fn browser_demo_outputs_match_current_analysis() {
             .filter_map(|q| Some((q.id.clone(), browser_value(&admitted, &q.plan.as_ref()?.insights))))
             .collect();
         assert_browser_json(&insights[connection], &serde_json::Value::Object(by_query), &context);
-        if culprit_core::facts::yugabyte::activity_history(&current.snapshot).is_some() {
+        if culprit_yugabyte_knowledge::evidence::scan::activity_history(&current.snapshot).is_some() {
             activity_seen += 1;
             assert_browser_json(
                 &waits["reports"][connection],
@@ -925,7 +925,7 @@ fn a_floor_is_said_as_one_and_a_scan_named_when_it_is_compared_with() {
     }
 }
 
-/// Each demo read again on a server started `days` before its scan, its counters that old (`uptime_hours`), and, with
+/// Each demo read again on a server started `days` before its scan, its counters that old, and, with
 /// `digests_too`, performance_schema's statement digests counting from that start as well.
 fn demo_reports_up_for(days: f64, digests_too: bool) -> Vec<(String, Report)> {
     use culprit_model::format::{epoch_seconds, iso_from_epoch};
@@ -935,7 +935,7 @@ fn demo_reports_up_for(days: f64, digests_too: bool) -> Vec<(String, Report)> {
             let mut s = report.snapshot.clone();
             let taken = epoch_seconds(&s.taken_at)?;
             s.server.started_at = Some(iso_from_epoch(taken - days * 86_400.0));
-            s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(days * 24.0);
+            culprit_core::dated_counters::counted_for(&mut s, days * 24.0);
             if digests_too
                 && let Some(w) =
                     s.workload.as_mut().filter(|w| w.kind() == Some(culprit_model::WorkloadKind::PerformanceSchema))
@@ -2372,10 +2372,12 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                         last_read: None,
                         definition: None,
                         created_at_latest: None,
+                        unread_days: None,
                         partition_of: None,
                         opclasses: None,
                         counters_since: None,
                         filter_facts: None,
+                        missing_parts: None,
                     },
                     native: (after.server.engine == engine_ids::YUGABYTE)
                         .then(|| culprit_core::NativeIndexFacts::Yugabyte(Default::default())),

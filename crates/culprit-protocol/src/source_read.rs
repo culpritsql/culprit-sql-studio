@@ -15,12 +15,14 @@ mod receipt;
 pub use policy::{QuestionDefinition, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
 pub use receipt::SnapshotReceipts;
 mod scope;
-pub use scope::{ReadAuthority, SharedReadAuthority, SourceReadExecutionScope};
+pub use scope::{ReadAuthority, SourceReadExecutionScope};
 mod stages;
 pub use stages::SourceReadStages;
+#[cfg(test)]
+pub(crate) mod tests;
 
 /// Maximum source-read stages enrolled on a single diagnostic episode, including continuations.
-pub const MAX_SOURCE_READ_STAGES: usize = 11;
+pub const MAX_SOURCE_READ_STAGES: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ObservationOrdinal {
@@ -31,7 +33,6 @@ pub enum ObservationOrdinal {
 /// Recovery closes admission to new live work. A previously admitted read still owns its result.
 pub trait ReadQuestion: Copy + Eq {
     type Dataset: Copy + PartialEq;
-    type SharedAuthority: SharedReadAuthority;
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId>;
     fn contract(self) -> QuestionDefinition<Self::Dataset>;
@@ -51,7 +52,7 @@ pub trait ReadQuestion: Copy + Eq {
         dataset: Option<Self::Dataset>,
         sources: impl Iterator<Item = &'a str>,
         context: &crate::NativeReadContext,
-    ) -> Result<SourceReadExecutionScope<Self::SharedAuthority>> {
+    ) -> Result<SourceReadExecutionScope> {
         let owner = SourceReadExecutionScope::from_context(self, context)?;
         let contract = self.contract();
         if contract.dataset() != dataset || !contract.policy().source.accepts(sources) {
@@ -69,8 +70,32 @@ pub trait ReadQuestion: Copy + Eq {
     }
 
     fn can_start_during(self, lifecycle: DiagnosticLifecycle) -> bool {
-        lifecycle != DiagnosticLifecycle::Resolved || !self.requires_live_episode()
+        match lifecycle {
+            DiagnosticLifecycle::Active | DiagnosticLifecycle::Uncertain => true,
+            DiagnosticLifecycle::Resolved | DiagnosticLifecycle::Happened => !self.requires_live_episode(),
+            DiagnosticLifecycle::NoLongerObserved | DiagnosticLifecycle::NotFollowed => false,
+        }
     }
+}
+
+/// Which work an answer is about.
+pub trait SeenWork {
+    /// When it saw at work what the asked request runs. None if that had ended, or if the answer is about this request
+    /// alone.
+    fn saw_work_at(&self) -> Option<&str>;
+}
+
+/// Each of these answers is about one session, one recorded query or one moment of the server. No other request can use
+/// them.
+#[macro_export]
+macro_rules! about_one_request {
+    ($($answer:ty),+ $(,)?) => {
+        $( impl $crate::source_read::SeenWork for $answer {
+            fn saw_work_at(&self) -> Option<&str> {
+                None
+            }
+        } )+
+    };
 }
 
 /// Bind an observed source question to the authority that can execute it.
@@ -90,6 +115,12 @@ pub trait SelectedRead {
     fn matches_activity_scope(&self, scope: &Self::Scope) -> bool;
 }
 
+/// A question that can be about one request.
+pub trait AsksAboutRequest<Row> {
+    /// The request that its proof kept. `None` if it kept none, or if the question doesn't hold together.
+    fn asked_request(&self) -> Option<&crate::activity::ActivityRequestFocus<Row>>;
+}
+
 /// Native proof required to attach an observation to its owner.
 pub trait ReadFocus<Answer>:
     SelectedRead + Clone + PartialEq + crate::diagnostic_revision::DiagnosticReferences
@@ -104,7 +135,8 @@ pub trait ReadFocus<Answer>:
     fn stage_key(&self, episode_id: &str) -> Result<String>;
     fn follows(&self, stages: &SourceReadStages<Self, Answer>) -> bool;
     fn accepts_answer(&self, answer: &Answer) -> bool;
-    fn retains_result_rows(&self) -> bool;
+    /// Whether this question needs no read of its own, because another incident asked the same about the same work.
+    fn shares_answer(&self, asked: &Self, answer: &Answer) -> bool;
     fn matches_prerequisite(&self, episode: &Self::Episode) -> bool;
     fn requires_latest_original(&self) -> bool;
 }
@@ -118,9 +150,19 @@ pub trait ReadAnswer: crate::diagnostic_revision::DiagnosticReferences {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct SourceReadStage<Focus, Answer> {
     pub focus: Focus,
+    /// The question of another incident that the answer belongs to. None if this incident asked itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asked_as: Option<Box<Focus>>,
     pub state: SourceReadStageState<Answer>,
+    /// Why its last try had no answer, while it is asked again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_try: Option<DiagnosticAnalysisIssue>,
 }
 
+/// A refused question may be asked again while its incident goes on, and one whose try broke a rule also later. A stopped
+/// one isn't.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -128,20 +170,18 @@ pub enum SourceReadStageState<Answer> {
     Pending,
     Deferred { issue: DiagnosticAnalysisIssue },
     Collecting,
-    Captured { capture: DiagnosticCaptureRef },
     Answered { answer: Box<Answer> },
     Recovered,
     Stopped { issue: DiagnosticAnalysisIssue },
+    Refused { issue: DiagnosticAnalysisIssue },
 }
 
 impl<Answer> SourceReadStageState<Answer> {
-    /// An answered question owns its full proof. A capture alone can settle only
-    /// questions that never need original result rows for offline interpretation.
+    /// An answered question owns its full proof. A stored result without an answer never settles a question.
     fn accepts_focus(&self, focus: &impl ReadFocus<Answer>) -> bool {
         match self {
             Self::Answered { answer } => focus.accepts_answer(answer),
             _ if !focus.is_valid() => false,
-            Self::Captured { capture } => !focus.retains_result_rows() && capture.is_source_result_for(focus.basis()),
             Self::Recovered => focus.question().requires_live_episode(),
             _ => true,
         }
@@ -154,7 +194,15 @@ fn belongs_to_episode<Focus: ReadFocus<Answer>, Answer>(focus: &Focus, episode: 
 
 impl<Answer> SourceReadStageState<Answer> {
     pub fn lacks_permission(&self) -> bool {
-        matches!(self, Self::Deferred { issue } | Self::Stopped { issue } if issue.lacks_permission())
+        self.issue().is_some_and(DiagnosticAnalysisIssue::lacks_permission)
+    }
+
+    /// Why the question has no answer.
+    pub fn issue(&self) -> Option<&DiagnosticAnalysisIssue> {
+        match self {
+            Self::Deferred { issue } | Self::Stopped { issue } | Self::Refused { issue } => Some(issue),
+            _ => None,
+        }
     }
 }
 
@@ -162,20 +210,70 @@ impl<Answer: PartialEq> SourceReadStageState<Answer> {
     fn permits(&self, next: &Self) -> bool {
         self == next
             || match self {
-                Self::Pending | Self::Deferred { .. } => {
-                    matches!(next, Self::Deferred { .. } | Self::Collecting | Self::Recovered | Self::Stopped { .. })
-                }
+                Self::Pending | Self::Deferred { .. } | Self::Refused { .. } => matches!(
+                    next,
+                    Self::Deferred { .. }
+                        | Self::Collecting
+                        | Self::Recovered
+                        | Self::Stopped { .. }
+                        | Self::Refused { .. }
+                ),
                 Self::Collecting => {
-                    matches!(next, Self::Captured { .. } | Self::Answered { .. } | Self::Stopped { .. })
+                    matches!(next, Self::Answered { .. } | Self::Stopped { .. } | Self::Refused { .. })
                 }
-                Self::Captured { .. } | Self::Answered { .. } | Self::Recovered | Self::Stopped { .. } => false,
+                Self::Answered { .. } | Self::Recovered | Self::Stopped { .. } => false,
             }
     }
 }
 
 impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
+    pub fn new(focus: Focus, state: SourceReadStageState<Answer>) -> Self {
+        Self { focus, asked_as: None, state, last_try: None }
+    }
+
+    /// Why it has no answer, or none so far.
+    pub fn reason(&self) -> Option<&DiagnosticAnalysisIssue> {
+        self.state.issue().or(self.last_try.as_ref())
+    }
+
+    /// Why it had no answer so far, once it is in this state.
+    fn last_try_in(&self, state: &SourceReadStageState<Answer>) -> Option<DiagnosticAnalysisIssue> {
+        let is_asked = matches!(state, SourceReadStageState::Collecting);
+        is_asked.then(|| DiagnosticAnalysisIssue::while_asked(self.reason())).flatten()
+    }
+
+    /// Whether a reader learns nothing from the next state of this question. A new field has to be decided here.
+    fn says_the_same(&self, next: &Self) -> bool
+    where
+        Answer: PartialEq,
+    {
+        // The reason has it.
+        let Self { focus, asked_as, state, last_try: _ } = self;
+        (focus, asked_as) == (&next.focus, &next.asked_as)
+            && if self.needs_work() && next.needs_work() {
+                DiagnosticAnalysisIssue::leave_the_same_open(self.reason(), next.reason())
+            } else {
+                *state == next.state
+            }
+    }
+
     pub fn is_valid(&self) -> bool {
-        self.state.accepts_focus(&self.focus)
+        if self.last_try.is_some() && !matches!(self.state, SourceReadStageState::Collecting) {
+            return false;
+        }
+        let Some(asked) = &self.asked_as else { return self.state.accepts_focus(&self.focus) };
+        let SourceReadStageState::Answered { answer } = &self.state else { return false };
+        self.focus.is_valid() && asked.accepts_answer(answer) && self.focus.shares_answer(asked, answer)
+    }
+
+    /// The question that was really asked, with its answer.
+    pub fn answered(&self) -> Option<(&Focus, &Answer)> {
+        match &self.state {
+            SourceReadStageState::Answered { answer } => {
+                Some((self.asked_as.as_deref().unwrap_or(&self.focus), answer.as_ref()))
+            }
+            _ => None,
+        }
     }
 
     pub fn matches_episode(&self, episode: &Focus::Episode) -> bool {
@@ -199,15 +297,33 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
 
     /// An admitted owner remains owed without granting a replacement admission after a cold restore.
     pub fn needs_admission(&self) -> bool {
-        matches!(self.state, SourceReadStageState::Pending | SourceReadStageState::Deferred { .. })
+        matches!(
+            self.state,
+            SourceReadStageState::Pending
+                | SourceReadStageState::Deferred { .. }
+                | SourceReadStageState::Refused { .. }
+        )
     }
 
+    /// Whether its last try had a reason to which nobody knows an end: the server refused it, or was too busy.
+    fn waits_for_the_server(&self) -> bool {
+        matches!(&self.state, SourceReadStageState::Refused { issue } if !issue.outlives_its_incident())
+    }
+
+    /// Such a question isn't asked again once its incident is over, so that this incident doesn't stay open for it.
+    fn cannot_start(&self, lifecycle: DiagnosticLifecycle) -> bool {
+        self.needs_admission()
+            && (!self.focus.question().can_start_during(lifecycle)
+                || self.waits_for_the_server() && lifecycle == DiagnosticLifecycle::Resolved)
+    }
+
+    /// One that had no answer because of the server keeps this as its reason.
     fn awaits_recovery(&self, lifecycle: DiagnosticLifecycle) -> bool {
-        self.needs_admission() && !self.focus.question().can_start_during(lifecycle)
+        self.cannot_start(lifecycle) && !self.waits_for_the_server()
     }
 
     pub fn owes_work(&self, lifecycle: DiagnosticLifecycle) -> bool {
-        self.needs_work() && !self.awaits_recovery(lifecycle)
+        self.needs_work() && !self.cannot_start(lifecycle)
     }
 
     /// A captured answer can materialize native facts, but must keep the original attempt's receipt.
@@ -217,10 +333,13 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
     {
         use crate::diagnostic_revision::DiagnosticInvestigationOutcome as Outcome;
         match outcome {
-            Outcome::Captured { capture } => self.result() == Some(capture),
+            Outcome::Captured { capture, .. } => self.result() == Some(capture),
             Outcome::Admitted => matches!(self.state, SourceReadStageState::Collecting),
             Outcome::Stopped { issue } => {
                 matches!(&self.state,SourceReadStageState::Stopped{issue:actual} if issue==actual)
+            }
+            Outcome::Refused { issue } => {
+                matches!(&self.state, SourceReadStageState::Refused { issue: actual } if issue == actual)
             }
         }
     }
@@ -230,7 +349,6 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         Answer: ReadAnswer,
     {
         match &self.state {
-            SourceReadStageState::Captured { capture } => Some(capture),
             SourceReadStageState::Answered { answer } => Some(answer.capture()),
             _ => None,
         }
@@ -242,10 +360,36 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
     {
         self.state.permits(state)
             && match state {
-                SourceReadStageState::Collecting => !self.awaits_recovery(lifecycle),
+                SourceReadStageState::Collecting => !self.cannot_start(lifecycle),
                 SourceReadStageState::Recovered => !self.focus.question().can_start_during(lifecycle),
                 _ => true,
             }
+    }
+
+    /// This question with the answer that another incident got, if it is still open and the answer is about the same work.
+    fn answered_by(&self, others: &SourceReadStages<Focus, Answer>, lifecycle: DiagnosticLifecycle) -> Option<Self>
+    where
+        Answer: Clone,
+    {
+        if !self.owes_work(lifecycle) || !self.needs_admission() {
+            return None;
+        }
+        let own = others.iter().filter(|stage| stage.asked_as.is_none());
+        let (asked, answer) =
+            own.filter_map(Self::answered).find(|(asked, answer)| self.focus.shares_answer(asked, answer))?;
+        let state = SourceReadStageState::Answered { answer: Box::new(answer.clone()) };
+        Some(Self { focus: self.focus.clone(), asked_as: Some(Box::new(asked.clone())), state, last_try: None })
+    }
+
+    /// Whether the next revision of an incident may have this question in its new state.
+    fn accepts_next(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool
+    where
+        Answer: PartialEq,
+    {
+        if self.asked_as == next.asked_as {
+            return self.permits(&next.state, lifecycle) && next.last_try == self.last_try_in(&next.state);
+        }
+        self.asked_as.is_none() && next.is_valid() && self.needs_admission() && self.owes_work(lifecycle)
     }
 
     fn check_transition(&self, state: &SourceReadStageState<Answer>, lifecycle: DiagnosticLifecycle) -> Result<()>

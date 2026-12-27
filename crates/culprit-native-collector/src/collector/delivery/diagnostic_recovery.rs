@@ -8,12 +8,14 @@ use culprit_core::telemetry::diagnostic_custody::{takes_back, takes_back_inciden
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::delivery::recovery::RecoveryRead;
-use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_model::{OriginalDigest, Result};
 use culprit_protocol::DiagnosticCapturePolicy;
+use culprit_protocol::own_focus::{BuildsOn, BuiltFrom};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
 use std::collections::{BTreeMap, BTreeSet};
+mod built_from;
 mod originals;
 mod replication_pressure;
 mod source_reads;
@@ -24,8 +26,9 @@ use culprit_evidence::delivery::{
 };
 pub(crate) use originals::authenticate_original_capture;
 pub use originals::authenticate_original_history;
+#[cfg(test)]
+pub(crate) use source_reads::authenticate as authenticate_followup;
 pub(super) use staged::validate_staged;
-mod task_holders;
 
 const MAX_DIAGNOSTIC_RECOVERY_BYTES: u64 = 16 * 1024 * 1024;
 pub struct RecoveredDiagnosticInput {
@@ -170,6 +173,8 @@ pub(super) fn validate_pending_input(
     }
     Ok(())
 }
+/// One capture with its rows. If it's the answer to a further question, this doesn't look at what the question started
+/// from: the analysis of the answer reads that, and ends the question if it's gone.
 pub async fn load_diagnostic_input(
     store: &dyn RecoveryRead<NativeRange>,
     range_id: &str,
@@ -186,13 +191,12 @@ pub async fn load_diagnostic_input(
         range.manifest().source.observation,
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
     ) {
-        let intent = range
+        range
             .manifest()
             .investigation
             .as_ref()
             .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.input.source_read_lineage_present"))?
             .intent_for_source(&range.manifest().source)?;
-        source_reads::authenticate(store, intent).await?;
         // A control input attests the committed capture pointer. It neither loads nor interprets history rows.
         if BuiltinCaptureFiles::result_focus(&range.manifest().source, range.manifest().investigation.as_ref())?
             .is_none()
@@ -306,6 +310,23 @@ async fn original_participant_id(
     Ok(id)
 }
 
+/// The capture of this row and that of the manifest, which only together show what a counter says.
+async fn neighbours<'a>(
+    store: &dyn RecoveryRead<NativeRange>,
+    manifest: &RangeManifest,
+    before: &DiagnosticEvidenceRef,
+    originals: &'a mut BTreeMap<String, DiagnosticOriginalEvidence>,
+) -> Result<[&'a DiagnosticOriginalEvidence; 2]> {
+    let before = original_participant_id(store, manifest, before, originals).await?;
+    original_source_evidence(store, manifest, originals).await?;
+    let read = |id: &String| {
+        originals.get(id).ok_or_else(|| {
+            locate_error!(invalid(), "delivery.diagnostic_recovery.neighbours.compared_original_present")
+        })
+    };
+    Ok([read(&before)?, read(&manifest.range_id)?])
+}
+
 async fn authenticate_report_participants(
     store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
@@ -316,6 +337,12 @@ async fn authenticate_report_participants(
         .report
         .as_ref()
         .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.participant.report_present"))?;
+    if episode.signal.heavy_statement().is_some() {
+        return episode
+            .was_last_seen_in(&manifest.source)
+            .then_some(())
+            .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.participant.hour_matches_episode"));
+    }
     if matches!(report, DiagnosticReport::OriginalObservation { .. }) {
         if let Some(trigger) = episode.signal.replication_pressure() {
             replication_pressure::authenticate_opening(store, manifest, trigger, originals).await?;
@@ -352,8 +379,13 @@ async fn authenticate_report_participants(
                 ));
             }
         }
-        let original = original_source_evidence(store, manifest, originals).await?;
-        return original.matches_episode(episode).then_some(()).ok_or_else(|| {
+        let shown = if let Some(before) = report.compared_with() {
+            let [before, original] = neighbours(store, manifest, before, originals).await?;
+            original.matches_compared_episode(episode, before)?
+        } else {
+            original_source_evidence(store, manifest, originals).await?.matches_episode(episode)
+        };
+        return shown.then_some(()).ok_or_else(|| {
             locate_error!(invalid(), "delivery.diagnostic_recovery.participant.original_matches_episode")
         });
     }
@@ -366,27 +398,23 @@ async fn authenticate_report_participants(
         .iter()
         .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
         .collect::<Vec<_>>();
-    if let Some(required) = episode.verify_focused_rows(&manifest.source, &originals)? {
-        let parent =
-            load_diagnostic_input(store, &range_id_for(&manifest.contract, &required.activity().capture)?).await?;
-        verify_reference(parent.range().manifest(), required.activity())?;
-        let rows = input_rows(&parent)?;
-        let activity = activity_rows(&rows)?;
-        let frame = ActivityFrameEvidence::new(&parent.range().manifest().source, &activity, true)?;
-        let related = match required.related_page() {
-            Some(reference) => Some(load_diagnostic_evidence(store, reference).await?),
-            None => None,
-        };
-        required.verify(&frame, related.as_ref().map(|evidence| (evidence.source(), &evidence.record().record)))?;
-    }
-    Ok(())
+    let Some((scope, from)) = manifest.source.own_scope().and_then(|scope| Some((scope, scope.built_from()?))) else {
+        return episode.verify_focused_rows(&manifest.source, &originals, None);
+    };
+    let poll = built_from::authenticate(store, &manifest.contract, scope, &from).await?;
+    let poll_rows = input_rows(&poll)?;
+    let activity = activity_rows(&poll_rows)?;
+    let frame = ActivityFrameEvidence::new(&poll.range().manifest().source, &activity, true)?;
+    episode.verify_focused_rows(&manifest.source, &originals, Some(&frame))
 }
 
+/// For a report from a shared server. [`authenticate_report_participants`] has already checked the whole read. Here one row
+/// only ties the report to the question that was asked there.
 async fn authenticate_owned_report<'a>(
     store: &dyn RecoveryRead<NativeRange>,
     manifest: &'a RangeManifest,
     episode: &DiagnosticEpisode,
-    authenticated: &mut BTreeSet<String>,
+    authenticated: &mut BTreeSet<OriginalDigest>,
 ) -> Result<&'a DiagnosticInvestigationIntent> {
     let report = episode
         .report
@@ -405,12 +433,12 @@ async fn authenticate_owned_report<'a>(
     Ok(intent)
 }
 
-fn authorize_shared_owner(
-    authorized: &mut BTreeMap<String, BTreeSet<String>>,
-    intent: &DiagnosticInvestigationIntent,
-) -> Result<()> {
+/// What an incident may refer to although it's in another target: by its proof, so nothing else passes under the same name.
+type SharedReferences = BTreeMap<String, BTreeSet<OriginalDigest>>;
+
+fn authorize_shared_owner(authorized: &mut SharedReferences, intent: &DiagnosticInvestigationIntent) -> Result<()> {
     if let Some(owner) = &intent.shared_owner {
-        authorized.entry(intent.episode_id.clone()).or_default().insert(owner.key()?);
+        authorized.entry(intent.episode_id.clone()).or_default().insert(owner.proof()?);
     }
     Ok(())
 }
@@ -419,17 +447,17 @@ async fn authenticate_investigation_intent(
     store: &dyn RecoveryRead<NativeRange>,
     contract: &culprit_evidence::delivery::contract::Contract,
     intent: &DiagnosticInvestigationIntent,
-    authenticated: &mut BTreeSet<String>,
+    authenticated: &mut BTreeSet<OriginalDigest>,
 ) -> Result<()> {
-    let native = intent.focus.page_prerequisite();
+    let native = intent.focus.built_from();
     let shared = intent.shared_owner.as_deref();
     let recorded = matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. });
     let source_read = matches!(intent.focus, DiagnosticFocus::SourceRead { .. });
     if native.is_none() && shared.is_none() && !source_read && !recorded {
         return Ok(());
     }
-    let key = intent.key()?;
-    if authenticated.contains(&key) {
+    let question = intent.proof()?;
+    if authenticated.contains(&question) {
         return Ok(());
     }
     if authenticated.len() >= MAX_DIAGNOSTIC_EPISODES {
@@ -444,8 +472,8 @@ async fn authenticate_investigation_intent(
     if source_read {
         source_reads::authenticate(store, intent).await?;
     }
-    if let Some(native) = native {
-        pages::authenticate(native, store, contract, intent).await?;
+    if let Some(from) = native {
+        built_from::authenticate(store, contract, &intent.focus, &from).await?;
     }
     if let Some(owner) = shared {
         let parent = load_diagnostic_evidence(store, intent.focus.parent()).await?;
@@ -457,23 +485,8 @@ async fn authenticate_investigation_intent(
             return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.intent.shared_owner_matches"));
         }
     }
-    authenticated.insert(key);
+    authenticated.insert(question);
     Ok(())
-}
-
-async fn authenticate_page_writer_focus(
-    store: &dyn RecoveryRead<NativeRange>,
-    contract: &culprit_evidence::delivery::contract::Contract,
-    focus: &PageWaitWriterFocus,
-) -> Result<Vec<DiagnosticEvidenceRef>> {
-    let original = focus.waiter.participant();
-    let parent = load_diagnostic_input(store, &range_id_for(contract, &original.parent.capture)?).await?;
-    verify_reference(parent.range().manifest(), &original.parent)?;
-    let rows = input_rows(&parent)?;
-    let activity = activity_rows(&rows)?;
-    let frame = ActivityFrameEvidence::new(&parent.range().manifest().source, &activity, true)?;
-    let page = load_diagnostic_evidence(store, &focus.page).await?;
-    page.source().writer_blocking_contexts(focus, &page.record().record, &frame)
 }
 
 fn activity_rows<'a>(rows: &'a [(DiagnosticEvidenceRef, &'a ExportedRecord)]) -> Result<Vec<ActivityFrameRow<'a>>> {
@@ -548,5 +561,3 @@ fn invalid() -> culprit_model::Error {
 
 #[cfg(test)]
 mod tests;
-
-mod pages;

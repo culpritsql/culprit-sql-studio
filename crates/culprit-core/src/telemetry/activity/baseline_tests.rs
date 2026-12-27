@@ -15,6 +15,7 @@ fn description(records: u32, complete: bool) -> ActivitySnapshotDescription {
         scope: culprit_model::MeasurementScope::Database,
         population: ActivityPopulation::ClientBackends,
         native_rows: records,
+        counted: Default::default(),
         observations: records,
         coverage: StateSourceCoverage::observed("activity".into(), records, complete),
     }

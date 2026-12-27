@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    EngineId, Error, ErrorCode, Roster, SourceContinuity, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant,
-    identity::FocusedRequestBinding,
+    EngineId, Error, ErrorCode, MissingRight, Roster, SourceContinuity, SourceOutcome, SourceState,
+    StateSourceCoverage, UtcInstant,
+    identity::{ActivityScopeBasis, FocusedRequestBinding},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
@@ -110,29 +111,50 @@ fn replica(queue_size: u64) -> ClickHouseReplica {
         queue_size,
         oldest_seconds: 0,
         absolute_delay: 0,
+        read_seconds: 0,
+        readonly_start_seconds: None,
+    }
+}
+
+/// The collector looks for incidents each minute, and no question may delay that. It reserves the whole time limit of a
+/// read, 5 seconds for its start and 2 for its end.
+#[test]
+fn a_question_about_one_query_fits_between_two_polls() {
+    let limits = |kind| {
+        let budget = recipes().find(|recipe| recipe.kind == kind).unwrap().budget;
+        (budget.statement_timeout_ms, budget.total_timeout_ms)
+    };
+    let reserved = |kind| 5_000 + limits(kind).1 + 2_000;
+    assert_eq!(limits(RecipeKind::Activity), (1_000, 5_000));
+    assert_eq!(limits(RecipeKind::RecordedExecution), (5_000, 15_000));
+    assert_eq!(limits(RecipeKind::CurrentRequestWork), (1_000, 5_000));
+    for question in [RecipeKind::RecordedExecution, RecipeKind::CurrentRequestWork] {
+        assert!(reserved(RecipeKind::Activity) + reserved(question) < 60_000, "{question:?}");
     }
 }
 
 #[test]
 fn inventory_and_recipes_are_derived_from_the_same_reads() {
     let all: Vec<_> = SOURCES.iter().map(|source| source.name).collect();
-    assert_eq!(all.len(), 28);
+    assert_eq!(READS.len(), 29);
+    assert_eq!(all.len(), READS.len() + 1);
+    assert_eq!(DISK_TIMINGS.needs, ActivityMinutes::READ.source.needs);
     assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     assert_eq!(&all[..4], ["tables", "columns", "workload", "system.query_log.timeline"]);
-    assert_eq!(all.last(), Some(&"system.query_log.families"));
-    assert_eq!(OBSERVATION_SOURCES.len(), 24);
+    assert_eq!(&all[READS.len() - 1..], ["system.query_log.families", culprit_model::coverage::sources::FILE_LATENCY]);
+    assert_eq!(OBSERVATION_SOURCES.len(), 25);
     assert!(OBSERVATION_SOURCES.iter().all(|(_, source)| all.contains(source)));
     assert!(READS.iter().all(|read| read.source_id().is_ok() && read.budget().validate().is_ok()));
     let recipes: Vec<_> = recipes().collect();
     assert!(recipes.iter().flat_map(Recipe::templates).all(|sql| sql.starts_with("/* culprit */")));
-    for recipe in &recipes[2..4] {
-        assert_eq!(recipe.templates().collect::<Vec<_>>(), [IDENTITY_SQL, Activity::READ.statements[0]]);
-        assert_ne!(Activity::READ.statements[0], LiveProcesses::READ.statements[0]);
-    }
+    let [poll, question] = [2, 3].map(|at: usize| recipes[at].templates().collect::<Vec<_>>());
+    assert_eq!(poll, [IDENTITY_SQL, Activity::READ.statements[0], PROCESS_POLICY_SQL]);
+    assert_eq!(question, [IDENTITY_SQL, Activity::READ.statements[0]]);
+    assert_ne!(Activity::READ.statements[0], LiveProcesses::READ.statements[0]);
     assert_eq!(
         recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
-            ("clickhouse.operational", 4, 2048),
+            ("clickhouse.operational", 5, 2176),
             ("clickhouse.recorded-execution", 5, 273),
             ("clickhouse.activity", 1, 128),
             ("clickhouse.current-request-work", 1, 1),
@@ -140,8 +162,8 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
         ]
     );
     let ordered: Vec<_> = recipes[0].reads().map(|read| read.source.name).collect();
-    assert_eq!(ordered.len(), 17);
-    assert_eq!(ordered[..16], scan_health_reads().map(|read| read.source.name).collect::<Vec<_>>());
+    assert_eq!(ordered.len(), 18);
+    assert_eq!(ordered[..17], scan_health_reads().map(|read| read.source.name).collect::<Vec<_>>());
     assert_eq!(
         &ordered[..5],
         [
@@ -156,6 +178,14 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
 }
 
 #[test]
+fn a_scan_reads_every_source_that_the_health_check_needs() {
+    let read: Vec<_> = scan_health_reads().map(|read| read.source.name).collect();
+    for source in crate::evidence::CLICKHOUSE_INCIDENT_SOURCES {
+        assert!(read.contains(source), "{source}");
+    }
+}
+
+#[test]
 fn scan_opt_ins_do_not_switch_to_background_reads() {
     // The host accounts for each optional request when the engine declares no satisfying read.
     assert_eq!(SCAN_SOURCES.optional, culprit_protocol::scan_sources::OptionalSources::NONE);
@@ -166,14 +196,69 @@ fn scan_opt_ins_do_not_switch_to_background_reads() {
     assert_eq!(RecordedExecution::READ.target, Target::RecordedRequest);
 }
 
+/// Every login may ask them, and they list only what it may see.
+const OPEN: [&str; 3] = ["columns", "databases", "tables"];
+/// They leave out the tables of the application that the login may not see.
+const OF_TABLES: [&str; 7] =
+    ["distribution_queue", "merges", "mutations", "parts", "replicas", "replication_queue", "tables"];
+
+fn right_to_read(statements: &[&str]) -> String {
+    // The columns of a log are visible to whoever may read that log.
+    let statements = statements.iter().map(|sql| sql.replace("system.columns WHERE database='system'", ""));
+    let asked = statements.collect::<Vec<_>>().join("\n");
+    let words = asked.split(|letter: char| !(letter.is_alphanumeric() || "._".contains(letter)));
+    // A column can follow its table.
+    let tables: BTreeSet<_> = words.filter_map(|word| word.strip_prefix("system.")?.split('.').next()).collect();
+    let shown = if tables.contains("columns") {
+        Some("SHOW COLUMNS")
+    } else if OF_TABLES.iter().any(|table| tables.contains(table)) {
+        Some("SHOW TABLES")
+    } else {
+        tables.contains("databases").then_some("SHOW DATABASES")
+    };
+    let read = tables.into_iter().filter(|table| !OPEN.contains(table)).collect::<Vec<_>>().join(" + ");
+    let read = (!read.is_empty()).then(|| format!("SELECT ON system.{read}"));
+    shown.map(str::to_owned).into_iter().chain(read).collect::<Vec<_>>().join(" + ")
+}
+
+#[test]
+fn a_source_and_a_recipe_name_the_right_that_opens_what_their_statements_read() {
+    for read in READS.iter().chain([&Activity::READ]) {
+        let [right] = read.source.needs else { panic!("{} names {:?}", read.source.name, read.source.needs) };
+        assert_eq!(right.right, right_to_read(read.statements), "{}", read.source.name);
+    }
+    for recipe in recipes() {
+        let [right] = recipe.rights else { panic!("{} names {:?}", recipe.id, recipe.rights) };
+        assert_eq!(right.right, right_to_read(&recipe.templates().collect::<Vec<_>>()), "{}", recipe.id);
+    }
+}
+
+/// ClickHouse sorts its logs by date and `event_time`. Without that column it goes over the whole day, however few
+/// minutes the microseconds ask for.
+#[test]
+fn a_read_of_a_log_goes_over_no_more_than_the_time_that_it_asks_for() {
+    let count =
+        |statement: &str, parts: &[&str]| parts.iter().map(|part| statement.matches(part).count()).sum::<usize>();
+    for (read, statement) in
+        READS.iter().flat_map(|read| read.statements.iter().map(move |statement| (read, statement)))
+    {
+        let logs = statement.split("FROM system.").skip(1).filter_map(|rest| rest.split_whitespace().next());
+        let logs = logs.filter(|table| table.ends_with("_log")).count();
+        let (from, until) = (["event_time >= ", "event_time = "], ["event_time < ", "event_time <= ", "event_time = "]);
+        assert_eq!((count(statement, &from), count(statement, &until)), (logs, logs), "{}", read.source.name);
+    }
+}
+
 #[test]
 fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
     let denied = Error::new(ErrorCode::PermissionDenied, culprit_model::message!("provider.clickhouse.response"));
-    let failure = Availability::settled_failure(culprit_protocol::SourceShutdown::Quiescent, &denied).unwrap();
     let source = &Replicas::READ;
+    let failure = Availability::settled_failure(culprit_protocol::SourceShutdown::Quiescent, &denied, source).unwrap();
     assert_eq!(failure.coverage(source).state, SourceState::Unavailable);
     assert_eq!(failure.coverage(source).error_code, Some(ErrorCode::PermissionDenied));
-    assert!(Availability::settled_failure(culprit_protocol::SourceShutdown::Unconfirmed, &denied).is_none());
+    let right = MissingRight::Named { rights: vec!["SHOW TABLES + SELECT ON system.replicas".into()] };
+    assert_eq!(failure.coverage(source).missing_right, Some(right), "only what this source needs");
+    assert!(Availability::settled_failure(culprit_protocol::SourceShutdown::Unconfirmed, &denied, source).is_none());
     let empty = Availability::Observed { records: 0, complete: true }.coverage(source);
     let partial = Availability::Observed { records: 0, complete: false }.coverage(source);
     assert_eq!(empty.state, SourceState::Empty);
@@ -303,6 +388,20 @@ fn native_row_decoder_checks_the_byte_limit_before_parsing() {
     );
 }
 
+/// The server names a column that a pattern chose after the function that it applied.
+#[test]
+fn a_replica_says_since_when_it_takes_no_writes_if_its_server_knows() {
+    let read = |time: serde_json::Value| {
+        let mut row = serde_json::to_value(replica(0)).unwrap();
+        row.as_object_mut().unwrap().extend(time.as_object().unwrap().clone());
+        decode_row::<Replicas>(&serde_json::to_vec(&row).unwrap(), &CollectionBudget::default()).unwrap()
+    };
+    let name = "toUnixTimestamp(readonly_start_time)";
+    assert_eq!(read(serde_json::json!({ name: 1_700_000_000 })).readonly_start_seconds, Some(1_700_000_000));
+    assert_eq!(read(serde_json::json!({ name: null })).readonly_start_seconds, None);
+    assert_eq!(read(serde_json::json!({})).readonly_start_seconds, None, "an older server");
+}
+
 #[test]
 fn retained_families_require_one_population_and_unique_families() {
     let family = |name| ClickHouseQueryFamily {
@@ -349,7 +448,7 @@ fn retained_families_require_one_population_and_unique_families() {
             .into_positioned()
             .unwrap();
     assert_eq!(positioned.workload.queries[0].id, "2");
-    assert_eq!(positioned.resources, vec![(1, resources.clone())]);
+    assert_eq!(positioned.costs, vec![(1, resources.clone())]);
     let orphan =
         CapturedWorkload { workload: workload.clone(), resources: [("different-family".into(), resources)].into() };
     assert!(orphan.into_positioned().is_err());
@@ -395,14 +494,13 @@ fn a_positive_fault_is_reported_despite_partial_coverage() {
     assert_eq!(health::operational_dashboard(&[], &covered, None, "ClickHouse").0.status, TileStatus::Info);
 }
 
-#[test]
-fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
-    let before = fixture();
-    let after = Identity { observed_at: "2026-01-02 03:04:01.000000".into(), uptime_s: 501, ..before.clone() };
-    let clocks = ActivityClocks::read(&before, &after).unwrap();
-    let process = ProcessRow {
-        node: before.node.clone(),
-        database: before.database.clone(),
+/// A request that has run for 45 seconds on the server of [`fixture`].
+fn process() -> ProcessRow {
+    let Identity { node, database, .. } = fixture();
+    ProcessRow {
+        maintenance: String::new(),
+        node,
+        database,
         user: "reader".into(),
         query_id: "query".into(),
         elapsed_us: 45_000_000,
@@ -412,7 +510,17 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
         written_bytes: 0,
         memory_bytes: None,
         cpu_us: Some(0),
-    };
+        slept_us: None,
+    }
+}
+
+#[test]
+fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
+    let before = fixture();
+    let after = Identity { observed_at: "2026-01-02 03:04:01.000000".into(), uptime_s: 501, ..before.clone() };
+    let clocks = ActivityClocks::read(&before, &after).unwrap();
+    assert_eq!(clocks.server_started_at(), UtcInstant::parse("2026-01-02T02:55:40Z").ok(), "500 seconds before");
+    let process = process();
     let point = process.activity(clocks.processes, UNTIL).unwrap();
     assert!(point.is_valid());
     let old_key = culprit_model::plan::digest(
@@ -430,6 +538,13 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     assert_eq!(counters.elapsed_us.get(), 45_000_000);
     assert_eq!(counters.cpu_us.map(culprit_model::Counter::get), Some(0));
     assert_eq!(counters.memory_bytes, None);
+    for (slept_us, pauses) in
+        [(None, false), (Some(22_400_000), false), (Some(22_500_000), true), (Some(90_000_000), true)]
+    {
+        let point = ProcessRow { slept_us, ..process.clone() }.activity(clocks.processes, UNTIL).unwrap();
+        let row = point.into_activity_row::<(), ()>();
+        assert_eq!(row.is_pausing(), pauses, "slept for {slept_us:?} of 45 seconds");
+    }
     let repeated = ProcessRow { elapsed_us: 2_000_000, ..process };
     let (binding, work) = repeated.focused(&point.actor, clocks.processes, UNTIL).unwrap();
     assert_eq!(binding, FocusedRequestBinding::ParticipantChanged);
@@ -544,4 +659,32 @@ fn pruning_plan_output_requires_clickhouse_25_9() {
     assert!(!supports_pruning_plan_output("25.8.9"));
     assert!(supports_pruning_plan_output("25.9.0"));
     assert!(supports_pruning_plan_output("25.10.1.2"));
+}
+
+#[test]
+fn a_read_waits_for_a_lock_to_the_end_where_giving_up_would_let_a_change_in() {
+    for version in ["", "unknown", "23.8.4.69", "24.7.99", "24.8.13"] {
+        assert!(!can_give_up_a_lock(version), "{version}");
+    }
+    for version in ["24.8.14.39", "24.9.1", "25.8.33.6", "26.11.5.8"] {
+        assert!(can_give_up_a_lock(version), "{version}");
+    }
+}
+
+#[test]
+fn the_operational_header_must_name_a_source_of_the_database_read() {
+    let accepted = |name: &str| {
+        let read = saved(
+            fixture().target("db.example.test", 8443).into(),
+            SourcePartition::Target,
+            ReadScope::Database,
+            CLICKHOUSE_OPERATIONAL_SOURCE,
+            vec![],
+            vec![StateSourceCoverage::collected(name.into(), 0)],
+        );
+        check_operational_header(&read.description).is_ok()
+    };
+    assert!(accepted(Replicas::READ.source.name));
+    assert!(!accepted("system.other"));
+    assert!(!accepted(RecordedExecution::READ.source.name));
 }

@@ -170,7 +170,8 @@ pub enum MssqlBackupRecord {
     Msdb(Box<MssqlMsdbBackup>),
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct BackupHistoryEntry {
     pub observation_key: String,
@@ -182,7 +183,8 @@ pub struct BackupHistoryEntry {
     pub verify: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct BackupHistoryReport<NativeContext> {
     pub context: NativeContext,
@@ -190,7 +192,7 @@ pub struct BackupHistoryReport<NativeContext> {
     pub source: StateSourceCoverage,
     pub source_state: SourceState,
     pub read_complete: bool,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<BackupHistoryEntry>,

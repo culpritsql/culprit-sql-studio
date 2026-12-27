@@ -1,103 +1,37 @@
-//! The closed snapshot union selects possible readers. Their owners qualify the
-//! original source, route, partition and measurement on capture and on replay.
-use super::{CollectionDescription, Deserialize, MeasurementScope, Serialize, TS};
-use crate::telemetry::{DiagnosticScope, SnapshotCaptureHeader, SnapshotDataset, SourceObservation};
-use culprit_mssql::diagnostic_incident::MssqlIncidentFamily;
-use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
-use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
-use culprit_protocol::{CollectionTarget, SourcePartition};
+//! Which engine's captures can hold its incidents. Their owners qualify the original source, route, partition and
+//! measurement on capture and on replay.
+use super::{CollectionDescription, ProviderIncidentSource, own};
+use crate::telemetry::{DiagnosticScope, TelemetryRecord};
+use culprit_check_kit::incident_limit::Extent;
+use culprit_model::MeasurementScope;
+use culprit_protocol::own_incidents::IncidentFamily;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
-pub enum ProviderIncidentSource {
-    YsqlOperational,
-    #[serde(untagged)]
-    Mssql(MssqlIncidentFamily),
-    #[serde(untagged)]
-    Postgres(PostgresIncidentFamily),
-    #[serde(untagged)]
-    Mysql(MysqlIncidentFamily),
-}
 impl ProviderIncidentSource {
-    pub(super) fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
-            Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
-            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
-            Self::YsqlOperational => Some(crate::engines::admission_ids::YUGABYTE),
-        }
-    }
-
     pub(in crate::telemetry::diagnostics::originals) fn classify(
         source: &CollectionDescription,
     ) -> Option<(Self, MeasurementScope)> {
-        let snapshot = source.observation.snapshot()?;
-        let candidates: &[Self] = match &source.observation {
-            SourceObservation::Snapshot { header: None, scope: None, .. } => match snapshot.dataset {
-                SnapshotDataset::Cleanup => &[Self::Postgres(PostgresIncidentFamily::Cleanup)],
-                SnapshotDataset::Sequences => {
-                    &[Self::Postgres(PostgresIncidentFamily::Sequences), Self::Mysql(MysqlIncidentFamily::Allocators)]
-                }
-                SnapshotDataset::Operational => &[
-                    Self::Mysql(MysqlIncidentFamily::ThreadPool),
-                    Self::Mysql(MysqlIncidentFamily::GlobalStatus),
-                    Self::Postgres(PostgresIncidentFamily::Database),
-                    Self::Postgres(PostgresIncidentFamily::Archiver),
-                    Self::YsqlOperational,
-                ],
-                SnapshotDataset::Replication => &[Self::Mssql(MssqlIncidentFamily::AvailabilityGroups)],
-                _ => return None,
-            },
-            SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::Acquisition { .. }),
-                scope: None,
-                ..
-            } => match snapshot.dataset {
-                SnapshotDataset::StatementCounters => &[Self::Mysql(MysqlIncidentFamily::Digests)],
-                SnapshotDataset::Replication => {
-                    &[Self::Postgres(PostgresIncidentFamily::Slots), Self::Mysql(MysqlIncidentFamily::Channels)]
-                }
-                _ => return None,
-            },
-            _ if source.timescale_original().is_some() => &[Self::Postgres(PostgresIncidentFamily::TimescaleJobs)],
-            _ if source.agent_original().is_some() => &[Self::Mssql(MssqlIncidentFamily::AgentJobs)],
-            _ => match source.replication_original()?.scope {
-                culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope::Galera(..) => {
-                    &[Self::Mysql(MysqlIncidentFamily::Galera)]
-                }
-                culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope::Group(..) => {
-                    &[Self::Mysql(MysqlIncidentFamily::Group)]
-                }
-            },
-        };
-        let mut admitted = candidates.iter().filter_map(|&candidate| {
-            let measurement = candidate.measurement(&source.target, &source.partition, &source.source)?;
-            Some((candidate, measurement))
-        });
-        let input = admitted.next()?;
-        (admitted.next().is_none() && snapshot.is_valid() && source.partition_is_consistent()).then_some(input)
-    }
-
-    fn measurement(
-        self,
-        target: &CollectionTarget,
-        partition: &SourcePartition,
-        source: &str,
-    ) -> Option<MeasurementScope> {
-        match self {
-            Self::Mysql(family) => family.measurement(target, partition, source),
-            Self::Postgres(family) => family.measurement(target, partition, source),
-            Self::Mssql(family) => family.measurement(target, partition, source),
-            Self::YsqlOperational => {
-                culprit_yugabyte_knowledge::evidence::incidents::incident_measurement(target, partition, source)
-            }
-        }
+        let found = own::rules_of(&source.target.engine())?.classify(source)?;
+        (source.observation.snapshot()?.is_valid() && source.partition_is_consistent()).then_some(found)
     }
 
     pub(in crate::telemetry::diagnostics::originals) fn fits_scope(self, scope: &DiagnosticScope) -> bool {
         self.measurement(&scope.target, &scope.partition, &scope.source) == Some(scope.measurement_scope)
     }
+
+    /// `None` if each row speaks for itself.
+    pub(in crate::telemetry::diagnostics::originals) fn incidents_of_all<'a>(
+        self,
+        source: &CollectionDescription,
+        records: &[&'a TelemetryRecord],
+    ) -> Option<own::ByRow<'a>> {
+        own::rules_of(&source.target.engine())?.incidents_of_all(self, source, records)
+    }
+}
+
+/// `None` for a row that says it with its own fact.
+pub(in crate::telemetry::diagnostics::originals) fn shared_extent(
+    source: &CollectionDescription,
+    row: &crate::Observation,
+) -> Option<Extent> {
+    own::rules_of(&source.target.engine())?.extent(source, row)
 }

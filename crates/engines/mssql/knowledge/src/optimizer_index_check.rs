@@ -1,15 +1,17 @@
 //! Evaluate the optimizer's recorded index requests against the admitted scan.
 use crate::MssqlCheck;
 use crate::included_columns::LargeIncludes;
-use crate::optimizer_requests::{Candidate, observations::OptimizerInputs, workload::RequestWorkload};
+use crate::optimizer_requests::{Candidate, observations::OptimizerInputs};
 use crate::workload_advice::TuningAdvice;
 use assessment::{Assessment, Omissions, trim_includes};
 use culprit_check_kit::IndexTarget;
 use culprit_check_kit::counter_period::CounterWindow;
 use culprit_check_kit::engine_policy::AnalysisPolicies;
 use culprit_check_kit::evidence::{all_stopped, complete_workload, requirements::Requirement, silent_long_enough};
+use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric, measured_table_writes};
 use culprit_check_kit::index_remedy::IndexFix;
+use culprit_check_kit::settings::table_counter_hours;
 use culprit_check_kit::workload_finding::QueryImpact;
 use culprit_check_kit::{Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words};
 use culprit_model::catalog::{IndexStat, MissingIndex, TableStat};
@@ -19,7 +21,8 @@ use culprit_model::finding::{
 };
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
-    Capability, EngineRefusal, Fix, ResolvedServer, Result, Severity, SnapshotBase, Unit, UtcInstant, format, key, t,
+    Capability, EngineRefusal, Fix, ResolvedServer, Result, Severity, SnapshotBase, SnapshotBaseFields, Unit,
+    UtcInstant, format, key, t,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -31,6 +34,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
         MssqlCheck::MissingIndex,
         Category::Indexes,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::MISSING_INDEXES.id)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.missing_index.info.title"),
@@ -45,7 +49,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     decl
 });
 
-pub mod advisor;
+pub(crate) mod advisor;
 pub(crate) mod assessment;
 
 pub struct OptimizerIndexes<'a> {
@@ -76,9 +80,7 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
         if self.inputs.candidates.is_empty() {
             return Ok(Vec::new());
         }
-        let workload = RequestWorkload::observe(&base.fields().server.database, base.queries(), |position, _| {
-            Some(self.inputs.local_plan(position)?.index_hints.as_slice())
-        });
+        let workload = self.inputs.asking();
         Ok(self
             .inputs
             .candidates
@@ -98,22 +100,25 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
     fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
         let fields = self.inputs.catalog.base().fields();
         let (workload, taken_at) = (fields.workload.as_ref(), fields.taken_at.as_str());
-        let uptime_hours = fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
-        // The requests have counters of their own, which the start of the index usage counters doesn't date.
+        // The requests have counters of their own. They can be younger than those of the table, but never older than the
+        // server.
         let profile = self.server.engine().spec();
-        let window = CounterWindow::observed(&fields.server, workload, uptime_hours, taken_at, profile);
-        let context = RequestWords { workload, taken_at, window };
+        let window = CounterWindow::on_fields(fields, profile);
+        let context = |c: &Candidate| {
+            let table = self.inputs.catalog.base().table(&c.schema, &c.table);
+            RequestWords { workload, taken_at, window: window.of_table(table, taken_at) }
+        };
         case.words(|value| match value {
             IndexRequest::Literal(literal) => {
                 let sql = literal.miss.statement(&literal.remainder, self.server, self.policies);
                 let cost =
-                    sql.as_ref().and_then(|_| self.inputs.catalog.new_index_cost(&literal.c.schema, &literal.c.table));
-                literal_words(literal, &context, sql, cost)
+                    sql.as_ref().and_then(|_| self.inputs.catalog.write_cost(&literal.c.schema, &literal.c.table));
+                literal_words(literal, &context(&literal.c), sql, cost.as_ref().map(IndexWriteCost::for_new_index))
             }
             IndexRequest::Request(request) => {
                 let fix = matches!(request.shape, Shape::Advice(_))
                     .then(|| self.inputs.catalog.remedy(request.c.shape(), &request.linked, self.policies));
-                request_words(request, &context, fix)
+                request_words(request, &context(&request.c), fix)
             }
         })
     }
@@ -191,9 +196,9 @@ impl<'a> FilteredIndex<'a> {
                 policies.modify_existing_index(server.wire(), server.engine(), index, columns).into_fix().sql
             }
             Remainder::Index { keys, include } => {
-                IndexTarget { schema: &index.schema, table: &index.table, kind: self.table_kind }
-                    .create(server, keys, include, Some(index.filter.as_deref()?))
-                    .map(Into::into)
+                let (schema, table) = (&index.schema, &index.table);
+                let target = IndexTarget { schema, table, kind: self.table_kind, partitions: Vec::new() };
+                target.create(server, keys, include, Some(index.filter.as_deref()?)).map(Into::into)
             }
         }
     }
@@ -295,6 +300,11 @@ enum Shape<'s> {
     Advice(Omissions),
 }
 
+/// The most hours for which the optimizer can have counted the requests for an index on this table.
+fn counter_hours(fields: &SnapshotBaseFields, table: &TableStat) -> Option<f64> {
+    table_counter_hours(table, fields.taken_at.as_str())
+}
+
 fn decide<'s>(
     inputs: &OptimizerInputs<'s>,
     table: &'s TableStat,
@@ -318,13 +328,8 @@ fn decide<'s>(
         all_stopped(workload, &linked, complete)
     });
     let history = all_stopped || asked.as_ref().is_some_and(LastAsked::stopped);
-    let assessment = Assessment::measure(
-        &c,
-        base.fields().workload.as_ref(),
-        &linked,
-        base.fields().pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-        tuning,
-    );
+    let assessment =
+        Assessment::measure(&c, base.fields().workload.as_ref(), &linked, counter_hours(base.fields(), table), tuning);
     let small = assessment.too_small(rows);
     let Assessment { impact, mut severity, azure } = assessment;
     let (mut score, mut confidence) = match &impact {
@@ -364,12 +369,8 @@ fn decide<'s>(
         last_seen = UtcInstant::parse(&a.last).ok();
     }
     let writes = || {
-        measured_table_writes(
-            Some(table),
-            base.indexes_on(&c.schema, &c.table),
-            base.fields().pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-        )
-        .filter(|(writes, _)| *writes > 0.0)
+        measured_table_writes(table, base.indexes_on(&c.schema, &c.table), base.fields().taken_at.as_str())
+            .filter(|(writes, _)| *writes > 0.0)
     };
     let shape = if small {
         actionability = Some(Actionability::Information);

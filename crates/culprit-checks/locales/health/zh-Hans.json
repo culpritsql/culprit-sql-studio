@@ -2,8 +2,6 @@
   "_meta": {
     "source_hashes": {
       "health.cleanup_holder": "a65632201411decd1c5f9bda0f959682d072c45c087d82ac49ba9b459a65714d",
-      "health.explain.buffer_pool_hit": "0ce1694907d89135b655d96f99585c24d455185790f91762c6f891d1526693e8",
-      "health.explain.cache_hit": "666a9d2a1bc63df8e29fe123ca61f7748019f18325a15a2dc1f81ea93e54bf8a",
       "health.explain.checkpoints_requested": "79dc6cf99a90ac9c7998d75a6015f8413799c7460d9b9b75d945202bea7ae1ac",
       "health.explain.compiles_per_batch": "26c4a2465d2b3cebb8d2b0da35841e73c3a767cd7b1b2ec4deb1d23afb1f8b1a",
       "health.explain.deadlocks": "a78598a9a7fa6eeb9b249e6fd234c5628df69b54b3c5ba112ac27605de12d1ff",
@@ -11,7 +9,6 @@
       "health.explain.max_used_connections": "0339f346bf794e6513cece90b859bba89bd2ebd13562ba6b176a406f1df7bc8f",
       "health.explain.new_connections": "485e04ee63bfc57b9ef5739e01ac9e0a372f44a949e2745cf6728eca991f15ba",
       "health.explain.page_life": "d8b97a23c8ba7dfc367e6da3821a60bc5b1b3d3e83a955cf2be2df89fd7a2930",
-      "health.explain.pooled_reuse": "54697649c9aae6b9f26a69e67f21637baef08c60b236a845af648078b0a54ec7",
       "health.explain.rollbacks": "1c63a8505bafec2b7044f13c9d90c267f2f7a062b95ad8443b7a6c584eb27872",
       "health.explain.row_lock_avg": "7857a41139f214f09dba4f3887dc95cc457ad3bc5e488146ed2b82f5acae3b5e",
       "health.explain.session_length": "d6104b659349c73bf88d4ae2c29c0073b2a4e347ca7c06414386094d738b4164",
@@ -39,8 +36,6 @@
     }
   },
   "health.cleanup_holder": "仅在扫描瞬间观察到清理持有者；本次扫描的证据不足以判定存在长期阻塞清理的诊断项。",
-  "health.explain.buffer_pool_hit": "整台服务器上由 InnoDB 缓冲池直接命中的读取占比。仅凭未命中率本身不足以证明当前数据库内存不足。",
-  "health.explain.cache_hit": "由 PostgreSQL shared_buffers 命中的读取占比；未命中部分仍可能由操作系统缓存提供。仅凭该比率本身不足以证明存储缓慢或内存不足。",
   "health.explain.checkpoints_requested": "请求触发的检查点包括 WAL 触发的检查点、手动 CHECKPOINT、备份及 CREATE DATABASE。这一共享历史比率无法指明触发原因，也不足以证明当前存在写入压力。",
   "health.explain.compiles_per_batch": "整台服务器上新计划编译次数与批处理次数的比值。计划编译属于正常现象；仅凭该比率本身不足以证明当前数据库存在编译压力。",
   "health.explain.deadlocks": "统计周期内的累计次数，而非当前正在发生的死锁。死锁诊断项会同时依据记录的数量和统计时长进行判定。",
@@ -48,7 +43,6 @@
   "health.explain.max_used_connections": "自计数器启动以来的最高并发连接峰值与当前上限的对比。这不足以证明当前存在连接数不足。",
   "health.explain.new_connections": "新建连接的历史速率。高负载应用即便使用了连接池仍会按需建立新连接；仅凭该速率不足以证明未启用连接池。",
   "health.explain.page_life": "扫描瞬间的服务器缓存页寿命计数器。不存在放之四海皆准的健康秒数阈值，需结合缓存容量、工作负载及实测 I/O 综合判断。",
-  "health.explain.pooled_reuse": "整台服务器上 SQL Server 记录的连接重置次数与新登录次数的对比。部分连接池在复用连接时不发送重置指令，因此该指标无法单独证明应用程序是否使用了连接池。",
   "health.explain.rollbacks": "回滚可能是应用程序的正常业务逻辑。仅凭这一历史占比不足以证明存在请求失败。",
   "health.explain.row_lock_avg": "整台服务器已记录行锁等待的平均耗时，而非当前正在发生的等待。锁相关诊断项还会综合评估总等待量。",
   "health.explain.session_length": "统计周期内的平均会话存活时长。仅凭会话时长无法衡量连接开销或请求延迟。",

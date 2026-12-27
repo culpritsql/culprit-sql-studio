@@ -102,7 +102,7 @@ impl WriterSelection<'_> {
         if row.target_state == PageWriterTargetState::CurrentMapped {
             let Some(page) = &row.page else { return false };
             if page.request.key() != self.wait.origin.actor
-                || !page.matches_statement(self.wait.origin.statement_identity)
+                || !page.continues(self.wait.origin.work())
                 || !page.supports_writers(self.wait.resource)
                 || !page.target.as_deref().is_some_and(|target| self.wait.matches_target(target))
             {
@@ -213,7 +213,7 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
     where
         Self: Serialize,
     {
-        hash(&("page-wait-writer-focus-v1", self))
+        culprit_protocol::capture_id(&("page-wait-writer-focus-v1", self))
     }
 
     /// The frame authenticates request generations and statements for the entire candidate roster.
@@ -222,7 +222,7 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
         frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, impl ActivityFocusSource>,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         let original = self.waiter.participant();
         self.is_valid()

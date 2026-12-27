@@ -3,9 +3,12 @@ use super::{
     AgentPoint, AgentRow, AgentRows, CONTEXT, HISTORY, JOBS, MAX_ROWS, MssqlAgentAvailability, MssqlAgentContext,
     MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobsMetadata, MssqlAgentStep, STEPS,
 };
-use crate::authority::invalid;
+use crate::{
+    authority::invalid,
+    facts::snapshot::{FactIn, OwnRow},
+};
 use culprit_model::{ObservationBounds, Result, StateSourceCoverage};
-use culprit_protocol::NativeReadContext;
+use culprit_protocol::{NativeReadContext, own_rows::StoredRow};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
@@ -55,6 +58,17 @@ pub struct AgentSampleRef<'a> {
 /// Project an authenticated host row without copying the underlying job or history.
 pub trait AgentObservation {
     fn agent_sample(&self) -> Option<AgentSampleRef<'_>>;
+}
+
+impl<Row: OwnRow> AgentObservation for Row {
+    fn agent_sample(&self) -> Option<AgentSampleRef<'_>> {
+        if !StoredRow::is_valid(self) {
+            return None;
+        }
+        let sample = self.sample();
+        let own: &FactIn<Row> = self.lend()?;
+        Some(AgentSampleRef { source: sample.source.as_str(), key: sample.key, row: own.agent_row()? })
+    }
 }
 
 pub type MssqlAgentJobsSnapshot<Row> = culprit_protocol::scheduler::SchedulerSnapshot<MssqlAgentJobsMetadata, Row>;

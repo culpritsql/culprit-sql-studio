@@ -1,6 +1,5 @@
 use super::*;
 use culprit_model::Counter;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_postgres_knowledge::transaction_metadata::{
     MAX_TRANSACTION_METADATA_OBSERVATIONS, TransactionMetadataWait,
 };
@@ -37,14 +36,14 @@ pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_n
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                        culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
                     )),
                 ..
             }) = &row.row().record
             else {
                 panic!()
             };
-            assert!(culprit_core::telemetry::transaction_metadata_fits_source(point, capture.source()));
+            assert!(point.answers(capture.source()));
             assert_eq!(point.slrus[0].blocks_hit, Some(Counter::new(9_223_372_036_854_775_807)));
             assert_eq!(point.retention.holders[0].horizons[0].native_value, "1234");
         }
@@ -70,18 +69,7 @@ pub async fn edited_cache_status_database_scope_or_native_xmin_cannot_borrow_the
         let mut details: Value = serde_json::from_str(rows[0][details_column].as_str().unwrap()).unwrap();
         *details.pointer_mut(path).unwrap() = value;
         rows[0][details_column] = json!(details.to_string());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[EvidenceFamily::OperationalSamples],
-                EvidenceReadBudget { page_rows: 1, ..Default::default() },
-                None,
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }
 
@@ -119,7 +107,7 @@ pub async fn retained_slru_pair_corpus_preserves_native_bigints_resets_independe
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+                        culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
                     )),
                 ..
             }) = &capture.records()[0].row().record
@@ -127,7 +115,7 @@ pub async fn retained_slru_pair_corpus_preserves_native_bigints_resets_independe
                 panic!()
             };
             assert_eq!(point.slrus.len(), 3);
-            assert!(culprit_core::telemetry::transaction_metadata_fits_source(point, capture.source()));
+            assert!(point.answers(capture.source()));
         }
     }
 }

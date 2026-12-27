@@ -25,7 +25,7 @@ use culprit_mssql::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState,
     writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterTargetState},
 };
-use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
+use culprit_mssql_portable::{Handle, reports::page_writers::PageWriterRelation};
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition};
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -195,14 +195,15 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         case,
         PageWriterCase::PartialSource | PageWriterCase::PayloadUnavailable | PageWriterCase::PermissionUnavailable
     );
-    let mut coverage = StateSourceCoverage::observed(culprit_core::source_id::PAGE_WAIT_TARGETS.into(), 1, complete);
+    let mut coverage =
+        StateSourceCoverage::observed(culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(), 1, complete);
     if case == PageWriterCase::PermissionUnavailable {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
     let source = CollectionDescription {
         target: page_source.target.clone(),
         partition: page_source.partition.clone(),
-        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -361,10 +362,8 @@ fn candidate(
         parent: selected.parent.clone(),
         request_state: PageWaitRequestState::SameStatement,
         request: Some(original.clone()),
-        plan_identity: (relation != PageWriterRelation::Unavailable).then(|| {
-            NativeIdentity::new(format!("AABBCC0{index}"))
-                .qualified("native_object", "sys.dm_exec_requests.plan_handle")
-        }),
+        plan_identity: (relation != PageWriterRelation::Unavailable)
+            .then(|| Handle::from(format!("AABBCC0{index}")).identity("sys.dm_exec_requests.plan_handle")),
         plan,
         relation,
         binding: None,

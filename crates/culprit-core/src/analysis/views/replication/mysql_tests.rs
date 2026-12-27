@@ -15,13 +15,8 @@ fn conditions(row: &ReplicationObservation, sample: &NativeReplicationSample) ->
 }
 
 fn explain(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Option<ReplicationEntry> {
-    with_sample(row, sample, |native| {
-        culprit_mysql_knowledge::replica_view::explain(native, || {
-            let condition = crate::telemetry::mysql_purged_gtids_from_observation(row)?;
-            Some((condition.explanation(), condition.investigation()))
-        })
-    })
-    .map(|details| native_entry(row, details, None))
+    with_sample(row, sample, |native| culprit_mysql_knowledge::replica_view::describe(native, sample))
+        .map(|(details, session)| native_entry(row, details, session))
 }
 
 use culprit_model::replication::ReplicationField;

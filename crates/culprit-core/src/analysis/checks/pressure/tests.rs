@@ -1,8 +1,8 @@
-use super::startup_wait;
 use super::{
     Confidence, Finding, MINUTE_MS, Pressure, Snapshot, WaitClass, checkpoint_pressure, compile_pressure, format,
     held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
+use super::{started, startup_wait};
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
 use culprit_model::Counter;
@@ -12,19 +12,15 @@ use culprit_model::resources::{CleanupHolder, TransactionActivity};
 use culprit_model::resources::{OpenTransaction, Signal, SignalThresholds, SignalUnit};
 use culprit_model::{Severity, SignalScope};
 use culprit_mssql::resources::scan_pressure::signals::{pending_grants_signal, threadpool_now_signal};
+use culprit_postgres_knowledge::facts as postgres;
 
 fn with_signals(engine: culprit_model::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
     s.pressure = Some(Pressure {
-        base: culprit_model::resources::Pressure {
-            uptime_hours: Some(72.0),
-            signals,
-            oldest_transaction: None,
-            ..Default::default()
-        },
-        native: crate::waits::PressureNative { grants: vec![], ..Default::default() },
+        base: culprit_model::resources::Pressure { signals, ..Default::default() },
+        ..Default::default()
     });
-    s
+    started(s, 72.0)
 }
 
 fn sig(key: &str, value: f64) -> Signal {
@@ -170,7 +166,7 @@ fn active_queues_require_one_current_database_count() {
 }
 
 #[test]
-fn resettable_worker_and_grant_wait_totals_do_not_borrow_server_uptime() {
+fn resettable_worker_and_grant_wait_totals_do_not_borrow_the_start_of_other_counters() {
     use culprit_model::resources::signal_id::{GRANT_WAIT_MS, THREADPOOL_WAIT_MS};
     let waits = [THREADPOOL_WAIT_MS, GRANT_WAIT_MS].map(|key| Signal {
         measurement_scope: Some(culprit_model::MeasurementScope::Database),
@@ -180,6 +176,8 @@ fn resettable_worker_and_grant_wait_totals_do_not_borrow_server_uptime() {
     let owner = crate::analysis::test_engine_access(&snapshot).resolved();
     snapshot.server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap();
     snapshot.waits.clear();
+    let pressure = snapshot.pressure.as_mut().unwrap();
+    pressure.signals.iter_mut().for_each(|signal| signal.counted_from = None);
     assert!(worker_pressure(&snapshot).is_empty());
     assert!(memory_queue(&snapshot).is_empty());
 }
@@ -217,6 +215,19 @@ fn a_single_pending_grant_is_low_and_grant_history_is_at_most_medium() {
     );
 }
 
+/// One statement that this database sends with 900 different values.
+fn literals() -> Vec<culprit_model::workload::QueryFamily> {
+    vec![culprit_model::workload::QueryFamily {
+        key: "0xAB".into(),
+        sample: "SELECT * FROM orders WHERE id = 42".into(),
+        variants: 900.0,
+        executions: 900.0,
+        total_time_ms: 9_000.0,
+        cached_bytes: None,
+        query_ids: Vec::new(),
+    }]
+}
+
 #[test]
 fn compile_pressure_needs_load_and_ratio() {
     let mut s = with_signals(
@@ -226,15 +237,7 @@ fn compile_pressure_needs_load_and_ratio() {
     // The server-wide ratio alone establishes no compilation problem in this database.
     assert!(compile_pressure(&s).is_empty());
     // This database sends one statement with different literal values: it's a likely source.
-    s.query_families = vec![culprit_model::workload::QueryFamily {
-        key: "0xAB".into(),
-        sample: "SELECT * FROM orders WHERE id = 42".into(),
-        variants: 900.0,
-        executions: 900.0,
-        total_time_ms: 9_000.0,
-        cached_bytes: None,
-        query_ids: Vec::new(),
-    }];
+    s.query_families = literals();
     let f = compile_pressure(&s);
     assert!(f[0].title.contains("31% of batches (about 2.2K a minute)"), "{}", f[0].title);
     // Shared historical context does not attribute CPU cost to this database.
@@ -265,19 +268,16 @@ fn shared_compile_counters_raise_nothing() {
         ..sig("compiles-per-batch", 45.0)
     };
     let mut s = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![shared, sig("batch-requests", 300.0)]);
+    s.query_families = literals();
+    assert!(!compile_pressure(&s).is_empty());
+    // Under an hour since the start there is no rate to judge.
+    assert!(compile_pressure(&started(s.clone(), 0.4)).is_empty());
     {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap()
     };
-    assert!(compile_pressure(&s).is_empty());
-    // Under an hour since the start there is no rate to judge.
-    let mut s = with_signals(
-        culprit_portable_roster::engine_ids::MSSQL,
-        vec![graded("compiles-per-batch", 45.0), sig("batch-requests", 300.0)],
-    );
-    s.pressure.as_mut().unwrap().uptime_hours = Some(0.4);
     assert!(compile_pressure(&s).is_empty());
 }
 
@@ -345,7 +345,7 @@ fn sql_server_says_what_the_transaction_holds() {
     let f = held_cleanup(&s);
     assert!(f[0].title.contains("uncommitted changes"), "{}", f[0].title);
     assert!(f[0].summary.contains("Work logged in this database remains uncommitted."));
-    assert!(f[0].summary.contains("SQL Server's reported reuse wait"));
+    assert!(f[0].summary.contains("the reuse wait that the server reports"));
     assert!(!f[0].summary.contains("version store"), "{}", f[0].summary);
 }
 
@@ -463,8 +463,8 @@ fn threadpool_waits_since_startup_are_totals_not_rates() {
     );
     s.server.platform = Some(culprit_model::platform::Platform::AzureSqlDatabase);
     s.pressure.as_mut().unwrap().signals[0].measurement_scope = Some(MeasurementScope::Database);
-    s.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
-    assert!(worker_pressure(&s).is_empty());
+    assert!(!worker_pressure(&s).is_empty());
+    assert!(worker_pressure(&started(s, 0.5)).is_empty());
 }
 
 #[test]
@@ -621,7 +621,7 @@ fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
     assert_eq!(f[0].severity, Severity::Low);
     assert!(f[0].caveats[0].contains("whole server"));
     // Under an hour of counters there is no rate.
-    s.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
+    crate::dated_counters::counted_for(&mut s, 0.5);
     assert!(row_lock_waits(&s).is_empty());
 }
 
@@ -663,7 +663,6 @@ fn mysql_row_lock_attribution_uses_the_admitted_statement_and_isolation() {
 #[test]
 fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
     let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-    s.pressure.get_or_insert_default().uptime_hours = Some(100.0);
     s.workload.as_mut().unwrap().window_hours = Some(1.0);
     s.workload.as_mut().unwrap().queries[0].waits = vec![crate::WaitStat {
         mechanism: None,
@@ -673,24 +672,24 @@ fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
         tasks: None,
     }];
     use culprit_check_kit::wait_policy::DatabaseWaitWindow;
-    let window = |snapshot: &Snapshot| {
+    let window = |snapshot: &Snapshot, counted| {
         let pair = snapshot.checked_pair().unwrap();
         let supplied = culprit_check_kit::Contributions::default();
         let engine = crate::analysis::checks::signals::test_access(snapshot).resolved();
         let scan =
             culprit_check_kit::Scan::open(pair.base(), engine, &supplied, crate::engines::builtin_analysis_policies())
                 .unwrap();
-        DatabaseWaitWindow::for_scan(&scan)
+        DatabaseWaitWindow::for_scan(&scan, counted)
     };
-    assert_eq!(window(&s), DatabaseWaitWindow::Uptime(Some(100.0)));
+    assert_eq!(window(&s, Some(100.0)), DatabaseWaitWindow::SinceStart(Some(100.0)));
     let query = &mut s.workload.as_mut().unwrap().queries[0];
     query.waits[0].wait_ms = Some(500.0);
     query.text = "SELECT * FROM sys.dm_exec_requests".into();
-    assert_eq!(window(&s), DatabaseWaitWindow::Uptime(Some(100.0)));
+    assert_eq!(window(&s, Some(100.0)), DatabaseWaitWindow::SinceStart(Some(100.0)));
     s.workload.as_mut().unwrap().queries[0].text = "SELECT * FROM shop.orders".into();
-    assert_eq!(window(&s), DatabaseWaitWindow::Workload(Some(1.0)));
+    assert_eq!(window(&s, Some(100.0)), DatabaseWaitWindow::Workload(Some(1.0)));
     s.workload.as_mut().unwrap().window_hours = Some(0.5);
-    assert_eq!(window(&s), DatabaseWaitWindow::Workload(None));
+    assert_eq!(window(&s, Some(100.0)), DatabaseWaitWindow::Workload(None));
 }
 
 #[test]
@@ -707,7 +706,7 @@ fn mixed_retention_horizons_produce_separate_data_and_catalog_evidence() {
             ..Default::default()
         },
     );
-    let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+    let retention = postgres::scan::retention_mut(&mut snapshot).unwrap();
     retention.holders[0].horizons.push(RetentionHorizon {
         protects: vec![CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
         native_name: "catalog_xmin".into(),
@@ -736,7 +735,7 @@ fn tied_and_partial_retainers_remain_explicit_without_pid_termination_sql() {
         &snapshot,
         &OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("43", 3600.0) },
     );
-    let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+    let retention = postgres::scan::retention_mut(&mut snapshot).unwrap();
     retention.holders.push(second);
     retention.sources[0].state = SourceState::Partial;
     let findings = held_cleanup(&snapshot);
@@ -746,7 +745,7 @@ fn tied_and_partial_retainers_remain_explicit_without_pid_termination_sql() {
     assert!(findings.iter().all(|finding| finding.fix.as_ref().unwrap().sql.is_none()));
     assert!(findings.iter().all(|finding| finding.summary.contains("other retainers may be missing")
         && finding.summary.contains("this horizon: 2")));
-    snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state = SourceState::Unavailable;
+    postgres::scan::retention_mut(&mut snapshot).unwrap().sources[0].state = SourceState::Unavailable;
     assert!(
         held_cleanup(&snapshot).is_empty(),
         "contradictory unavailable-source rows cannot establish a native diagnosis"
@@ -760,7 +759,7 @@ fn a_partial_recovery_horizon_remains_observed_context_without_exclusive_cleanup
         &mut snapshot,
         OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("42", 7200.0) },
     );
-    snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =
+    postgres::scan::retention_mut(&mut snapshot).unwrap().sources[0].state =
         culprit_model::coverage::SourceState::Partial;
     let findings = held_cleanup(&snapshot);
     assert_eq!(findings.len(), 1);
@@ -781,7 +780,7 @@ fn registered_cleanup_uses_the_same_qualified_horizon_on_scan_and_replay() {
         &mut snapshot,
         OpenTransaction { xid_age: Some(5_000_000.0), ..transaction("42", 7200.0) },
     );
-    let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+    let retention = postgres::scan::retention_mut(&mut snapshot).unwrap();
     retention.sources[0].state = culprit_model::coverage::SourceState::Partial;
 
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -812,6 +811,6 @@ fn registered_cleanup_uses_the_same_qualified_horizon_on_scan_and_replay() {
     assert_eq!(live[0].facts.cleanup_visibility_complete, Some(false));
     assert!(live[0].fix.as_ref().unwrap().sql.is_none());
 
-    snapshot.pressure.as_mut().unwrap().native.retention = None;
+    postgres::scan::set_retention(&mut snapshot, None).unwrap();
     assert!(cleanup(&replay(snapshot).findings).is_empty());
 }

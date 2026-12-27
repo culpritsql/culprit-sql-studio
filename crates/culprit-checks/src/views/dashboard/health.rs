@@ -1,5 +1,6 @@
 //! Portable health dashboard tile.
 
+use culprit_check_kit::{own_dashboard::OwnTiles, own_policies::DashboardPolicy};
 use culprit_model::{
     catalog_key,
     finding::DashboardSignalSlot,
@@ -25,6 +26,16 @@ impl OperationalTiles {
     pub fn new(health: Tile, replication: Tile) -> Self {
         Self { health, replication, failures: None, connection_source: None, statistics_warning: None }
     }
+
+    /// Put the tiles that an engine fills from its own facts in the place of the shared ones.
+    pub fn with_own(self, findings: &DashboardFindings<'_>, own: OwnTiles) -> Self {
+        Self {
+            health: own.health.map_or(self.health, |health| attach_operational(findings, health)),
+            replication: own.replication.unwrap_or(self.replication),
+            failures: own.failures.or(self.failures),
+            ..self
+        }
+    }
 }
 
 /// What looks healthy can end with a period of its own.
@@ -36,16 +47,16 @@ fn one_period(mut words: String) -> String {
 }
 
 impl DashboardReadings<'_> {
-    pub fn replica_lag(
-        &self,
-        findings: &DashboardFindings<'_>,
-        pressure_source: Option<&str>,
-        empty_status: TileStatus,
-        empty_message: &str,
-    ) -> OperationalTiles {
-        let health = self.health(findings, pressure_source);
-        let replication = super::signal_tiles::replication(self, findings, empty_status, empty_message);
-        OperationalTiles::new(health, replication)
+    /// The tiles that every scan can fill, in the way that its engine declares.
+    pub fn tiles(&self, findings: &DashboardFindings<'_>, own: &DashboardPolicy) -> OperationalTiles {
+        OperationalTiles {
+            connection_source: own.connection_source,
+            statistics_warning: own.statistics_warning.and_then(|warning| warning(self.settings)),
+            ..OperationalTiles::new(
+                self.health(findings, own.pressure_source),
+                super::signal_tiles::replication(self, findings, &own.no_replication),
+            )
+        }
     }
 
     fn health(&self, findings: &DashboardFindings<'_>, pressure_source: Option<&str>) -> Tile {
@@ -173,7 +184,7 @@ impl DashboardReadings<'_> {
     }
 }
 
-pub fn attach_operational(findings: &DashboardFindings<'_>, mut tile: Tile) -> Tile {
+fn attach_operational(findings: &DashboardFindings<'_>, mut tile: Tile) -> Tile {
     let findings = findings.slot(DashboardSignalSlot::OperationalHealth);
     for f in findings.iter().take(3) {
         let status = if f.actionable { severity_status(f.severity) } else { TileStatus::Info };

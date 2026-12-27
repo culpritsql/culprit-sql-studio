@@ -1,5 +1,6 @@
 //! One local owner, immutable capture artifacts and a transactional commit boundary.
 
+use culprit_collector::service::name_text;
 use culprit_model::{
     CaptureIdentity,
     error_detail::{DeliveryProblem, OutboxProblem},
@@ -7,7 +8,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CapturedRange, CollectionStatus, OutboxCaptureState, OutboxLimits, OutboxRecovery, OutboxReplay,
-    RecoveredQuarantine, SourceWorkState, TelemetryStream,
+    QuarantinedCapture, SourceWorkState, TelemetryStream,
 };
 mod archive;
 mod completed_blocking;
@@ -39,7 +40,7 @@ mod eviction;
 mod file_feeds;
 #[cfg(test)]
 use culprit_collector_host::outbox::CAPTURE_ACCOUNTING;
-use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
+use culprit_collector_host::outbox::room::{Entrant, Kept, QueueRoom, Space};
 pub(crate) use culprit_collector_host::outbox::{
     CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OriginalHistoryWitness, OutboxQuarantines, RevisionAuthority, StoreLifecycle,
     problem, records, storage, valid_id, validate_limits,
@@ -48,7 +49,7 @@ pub(crate) mod repository;
 pub use culprit_collector_host::outbox::repository::UnsettledCapture;
 #[cfg(test)]
 pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as diagnostic_source_eligible;
-pub(crate) use diagnostic_types::SelectedInput;
+pub(crate) use diagnostic_types::{ChosenInput, PassedOver, SelectedInput, UnusableAnswer};
 pub use diagnostic_types::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
 };
@@ -56,10 +57,22 @@ pub use qualification_types::{
     IssuedQualification, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationOutcome,
     NativeQualificationRequest, NativeQualificationSource, QualificationBindingsRead,
 };
+mod refused_in_a_row;
+mod returning;
 mod room;
 mod runtime;
-pub(crate) use runtime::RefusedDiagnoses;
+pub(crate) use runtime::OutboxBeside;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
+pub(crate) use runtime::{RefusedDiagnoses, RefusedSamples};
+mod service_records;
+pub use culprit_collector::{
+    failing::sentence as failed_work_sentence,
+    health::{pool_rest_sentences, unread_sentences},
+    quarantine::is_only_copy,
+};
+pub use service_records::ServiceRecords;
+#[cfg(test)]
+pub(crate) use service_records::pass;
 mod unusable;
 pub(crate) use unusable::EvidenceRead;
 pub(crate) mod saved_binding;
@@ -67,6 +80,11 @@ pub use culprit_collector::capture_binding::is_capture_binding_mismatch;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+fn status(journal: &repository::Journal, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
+    let (failed_work, seen) = (service_records::failed_work(journal)?, service_records::seen_reads(journal)?);
+    Ok(domain::status(journal.status(limit, cursor)?, failed_work, seen))
+}
 
 use crate::collector::capture::CaptureAdmission;
 use crate::collector::durable_fs;
@@ -90,6 +108,15 @@ struct Identity {
     id: String,
     authority: RevisionAuthority,
 }
+/// The diagnoses that nobody can make any more, and the incidents that had to go while the server was being asked about
+/// them: the connection, its database and why. The operator hasn't heard of them yet.
+pub(crate) type LostDiagnoses = Vec<(String, culprit_protocol::CollectionTarget, culprit_protocol::DiagnosisRefusal)>;
+
+/// Nobody has this capture any more, or its copy here is an operator's.
+pub(crate) fn is_missing(error: &culprit_model::Error) -> bool {
+    error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture))
+}
+
 pub(crate) struct CaptureStore {
     pub(crate) capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
     pub(crate) root: PathBuf,
@@ -97,8 +124,20 @@ pub(crate) struct CaptureStore {
     pub(crate) lifecycle: StoreLifecycle,
     pub(crate) authority: RevisionAuthority,
     recovery_quarantines: Option<OutboxQuarantines>,
-    /// The largest poll of the running schedule. Every other read leaves room for one.
-    poll: Option<Space>,
+    /// Those that a recovery didn't report, until the operator hears of them.
+    quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
+    pub(crate) lost_diagnoses: LostDiagnoses,
+    pub(crate) kept: Kept,
+    pub(crate) refused_in_a_row: refused_in_a_row::RefusedInARow,
+    /// What a test lets go wrong when an incident changes.
+    #[cfg(test)]
+    pub(crate) planted: Option<crate::collector::diagnostics::Plant>,
+    /// Only the questions of these incidents can be queued. Every other one breaks a rule.
+    #[cfg(test)]
+    pub(crate) questions_only_of: Option<std::collections::BTreeSet<String>>,
+    /// No answer fits the record that its question was about.
+    #[cfg(test)]
+    pub(crate) refuses_answers: bool,
 }
 
 pub(crate) struct Files {
@@ -132,17 +171,13 @@ struct ReservationLinks<'a> {
     binding: Option<&'a completed_capture::CaptureBinding>,
 }
 
-pub(crate) fn queue_room(
-    conn: &repository::JournalRead<'_>,
-    limits: &OutboxLimits,
-    poll: Option<Space>,
-) -> Result<QueueRoom> {
-    QueueRoom::read(conn, limits, DIAGNOSTIC_CONTROLLER_VERSION, poll)
+pub(crate) fn queue_room(conn: &repository::JournalRead<'_>, limits: &OutboxLimits, kept: Kept) -> Result<QueueRoom> {
+    QueueRoom::read(conn, limits, DIAGNOSTIC_CONTROLLER_VERSION, kept)
 }
 
 fn reserve_capture(
     journal: &mut repository::Journal,
-    poll: Option<Space>,
+    kept: Kept,
     connection: &str,
     request: &CollectionRequest,
     lifecycle: &mut StoreLifecycle,
@@ -162,7 +197,7 @@ fn reserve_capture(
                 Some(_) => Entrant::collected(collection),
                 None => Entrant::local(collection),
             };
-            queue_room(journal, limits, poll)?.admit(entrant, Space::capture(space.charge))
+            queue_room(journal, limits, kept)?.admit(entrant, Space::capture(space.charge))
         },
         |tx, identity| {
             if let Some(control) = control {
@@ -264,7 +299,16 @@ impl Files {
                 lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
                 recovery_quarantines: None,
-                poll: None,
+                quarantined: Default::default(),
+                lost_diagnoses: LostDiagnoses::default(),
+                kept: Kept::default(),
+                refused_in_a_row: Default::default(),
+                #[cfg(test)]
+                planted: None,
+                #[cfg(test)]
+                questions_only_of: None,
+                #[cfg(test)]
+                refuses_answers: false,
             },
             extensions,
             _owner: owner,
@@ -291,7 +335,16 @@ impl Files {
                 lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
                 recovery_quarantines: None,
-                poll: None,
+                quarantined: Default::default(),
+                lost_diagnoses: LostDiagnoses::default(),
+                kept: Kept::default(),
+                refused_in_a_row: Default::default(),
+                #[cfg(test)]
+                planted: None,
+                #[cfg(test)]
+                questions_only_of: None,
+                #[cfg(test)]
+                refuses_answers: false,
             },
             extensions,
             _owner: owner,
@@ -299,16 +352,11 @@ impl Files {
     }
     pub(crate) fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         let identity = read_identity(path)?;
-        repository::Journal::open(
-            &path.join(crate::collector::journal_open::CAPTURE_JOURNAL_FILENAME),
-            &identity.id,
-            false,
-        )?
-        .status(limit, cursor)
-        .map(domain::status)
+        let file = path.join(crate::collector::journal_open::CAPTURE_JOURNAL_FILENAME);
+        status(&repository::Journal::open(&file, &identity.id, false)?, limit, cursor)
     }
     pub fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
-        self.journal.status(limit, cursor).map(domain::status)
+        status(&self.journal, limit, cursor)
     }
 
     pub fn recover(&mut self) -> Result<OutboxRecovery> {
@@ -343,11 +391,11 @@ impl Files {
                         continue;
                     }
                     Err(ValidationError::Unavailable(error)) => return Err(error),
-                    Err(ValidationError::Artifact(_))
+                    Err(ValidationError::Artifact(_) | ValidationError::File(_))
                         if attempts::read_manifest(&self.root, &self.journal, &capture).is_ok_and(|recorded| {
                             recorded.is_some_and(|original| original.manifest.status != CollectionStatus::Complete)
                         }) => {}
-                    Err(ValidationError::Artifact(error)) => {
+                    Err(ValidationError::Artifact(error) | ValidationError::File(error)) => {
                         let rule = crate::collector::quarantine::code_rule(&error);
                         self.quarantine_capture(
                             &capture,
@@ -380,8 +428,49 @@ impl Files {
     pub fn unsettled(&self) -> Result<Vec<UnsettledCapture>> {
         self.journal.unsettled()
     }
+    /// Whoever asked for this read has written down its result by now, or never will.
     pub fn settle_source(&mut self, observation_id: &str) -> Result<()> {
-        self.journal.acknowledge(observation_id)
+        self.journal.acknowledge(observation_id)?;
+        self.journal.with_tx(|tx| records::connection_control::release_result(tx, observation_id))
+    }
+    /// A provider returned something for this capture that belongs to another request or question. The capture stays for
+    /// an operator, nobody analyzes or archives it, and its read counts as unconfirmed until its source is settled.
+    /// False if this isn't a capture of this connection, which then stays as it is.
+    pub(crate) fn distrust(
+        &mut self,
+        connection: &str,
+        identity: &CaptureIdentity,
+        rule: Option<&culprit_model::error::NamedRule>,
+    ) -> Result<bool> {
+        let id = &identity.observation_id;
+        let capture = match self.journal.capture(id) {
+            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+                return Ok(false);
+            }
+            capture => capture?,
+        };
+        let is_over = matches!(
+            capture.state,
+            OutboxCaptureState::Ready | OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted
+        );
+        if capture.identity != *identity || capture.connection != connection || !is_over {
+            return Ok(false);
+        }
+        self.store.journal.commit_terminal(
+            &capture,
+            OutboxCaptureState::Quarantined,
+            Some(OutboxProblem::Integrity),
+            capture.charged_bytes,
+            None,
+            rule,
+            |tx| {
+                connection_control::seal(tx, &capture, OutboxCaptureState::Quarantined, None)?;
+                records::diagnostics::discard(tx, id)?;
+                records::connection_control::distrust(tx, id)
+            },
+        )?;
+        self.report_quarantined(&capture, rule);
+        Ok(true)
     }
     pub fn verify(&mut self, observation_id: &str) -> Result<CollectionManifest> {
         self.validated(observation_id).map(|validated| validated.manifest)
@@ -419,12 +508,7 @@ impl CaptureStore {
         observer: &mut dyn artifacts::VerificationObserver,
     ) -> Result<artifacts::ValidatedCapture> {
         let id = &capture.identity.observation_id;
-        if capture.state == OutboxCaptureState::Quarantined {
-            return Err(artifacts::damaged(locate_error!(problem(OutboxProblem::Integrity)), id, None));
-        }
-        if capture.state != OutboxCaptureState::Ready {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
+        artifacts::check_result(capture)?;
         let directory = self.directory(id)?;
         let verified = match authenticated {
             Some(manifest) => artifacts::validate_authenticated_payload(
@@ -455,14 +539,17 @@ impl CaptureStore {
         match verified {
             Ok(validated) => Ok(validated),
             Err(ValidationError::Unavailable(error)) => Err(error),
-            Err(ValidationError::Artifact(error)) if observer.caller_refused(&error) => Err(error),
-            Err(ValidationError::Artifact(error)) => {
-                self.quarantine_capture(
-                    capture,
-                    capture.charged_bytes,
-                    crate::collector::quarantine::code_rule(&error).as_ref(),
-                )?;
-                Err(artifacts::damaged(error, id, None))
+            Err(ValidationError::Artifact(error) | ValidationError::File(error)) if observer.caller_refused(&error) => {
+                Err(error)
+            }
+            Err(failure) => {
+                let error = match failure {
+                    ValidationError::Artifact(error) => artifacts::damaged(error, id, None),
+                    named => named.into(),
+                };
+                let rule = crate::collector::quarantine::code_rule(&error);
+                self.quarantine_capture(capture, capture.charged_bytes, rule.as_ref())?;
+                Err(error)
             }
         }
     }
@@ -483,18 +570,27 @@ impl CaptureStore {
             None,
             rule,
         )?;
-        if let Some(report) = &mut self.recovery_quarantines {
-            crate::collector::quarantine::count_rule(&mut report.quarantine_rules, rule.cloned());
-            if report.entries.len() < crate::collector::quarantine::MAX_REPORTED_ENTRIES {
-                report.entries.push(RecoveredQuarantine {
-                    observation_id: capture.identity.observation_id.clone(),
-                    rule: rule.cloned(),
-                });
-            } else {
-                report.omitted += 1;
-            }
-        }
+        self.report_quarantined(capture, rule);
         Ok(())
+    }
+    /// Whatever sets a capture aside says so here, so that the operator hears of each one once: from the recovery that
+    /// found it, or from the running collector.
+    fn report_quarantined(&mut self, capture: &repository::Capture, rule: Option<&culprit_model::error::NamedRule>) {
+        let quarantined = QuarantinedCapture {
+            observation_id: capture.identity.observation_id.clone(),
+            connection: capture.connection.clone(),
+            rule: rule.cloned(),
+        };
+        let Some(report) = &mut self.recovery_quarantines else {
+            self.quarantined.send_modify(|captures| captures.push(quarantined));
+            return;
+        };
+        crate::collector::quarantine::count_rule(&mut report.quarantine_rules, rule.cloned());
+        if report.entries.len() < crate::collector::quarantine::MAX_REPORTED_ENTRIES {
+            report.entries.push(quarantined);
+        } else {
+            report.omitted += 1;
+        }
     }
 
     fn fail_capture(
@@ -565,9 +661,7 @@ impl Files {
             false,
         )?;
         let capture = journal.capture(observation_id)?;
-        if capture.state != OutboxCaptureState::Ready {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
+        artifacts::check_result(&capture)?;
         durable_fs::create_directory(destination)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, destination))?;
         let seal = preflight_seal(&journal, &capture)?;
@@ -644,10 +738,8 @@ impl Files {
             Some(binding)
                 if request.selection.requires_authenticated_parent() && !request.collection().is_local_output() =>
             {
+                self.require_recorded_by(request, &binding.id)?;
                 let parents = saved_binding::prerequisites(request);
-                for parent in &parents {
-                    self.require_parent_owner(parent, &binding.id)?;
-                }
                 saved_binding::intersection(Some(binding.clone()), self.inherited_binding(parents)?)
             }
             binding => binding.cloned(),
@@ -658,7 +750,7 @@ impl Files {
         self.extensions.verify_reservation_prerequisites(&mut self.store, request)?;
         let capture = reserve_capture(
             &mut self.store.journal,
-            self.store.poll,
+            self.store.kept,
             connection,
             request,
             &mut self.store.lifecycle,
@@ -670,12 +762,17 @@ impl Files {
     }
     pub(crate) fn room(&self) -> Result<QueueRoom> {
         let limits = self.journal.limits();
-        self.journal.with_conn(|conn| queue_room(conn, limits, self.store.poll))
+        self.journal.with_conn(|conn| queue_room(conn, limits, self.store.kept))
     }
-    /// What may leave now, oldest first. The originals of open incidents only leave when the queue needs their room.
+    /// What may leave now, oldest first. The originals of open incidents, and what later analyses would read beside
+    /// their own capture, only leave when the queue needs their room.
     pub(crate) fn next_eviction(&mut self, limit: u32) -> Result<Vec<culprit_protocol::ArchivedCapture>> {
-        if !self.room()?.is_ample() {
-            self.journal.with_tx(records::diagnostics::release_open_incidents)?;
+        let room = self.room()?;
+        if !room.is_ample() {
+            self.journal.with_tx(|tx| {
+                records::diagnostics::release_open_incidents(tx)?;
+                records::heads::make_room(tx, &room, limit)
+            })?;
         }
         self.journal.next_eviction(limit)
     }
@@ -722,20 +819,21 @@ impl Files {
         }
         Ok(())
     }
+    /// Comes before anything is changed, and its message says so.
     fn check_inventory(&self) -> Result<()> {
         let known = self.journal.ids()?;
-        let mut seen = 0;
         let directory = self.root.join("captures");
         for entry in fs::read_dir(&directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, &directory))? {
-            seen += 1;
-            if seen > self.journal.limits().max_captures {
-                return Err(locate_error!(problem(OutboxProblem::Integrity)));
-            }
             let entry = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?;
             if !entry.file_type().map_err(|io| io_failure_at(locate_error!(storage()), &io, entry.path()))?.is_dir()
                 || !entry.file_name().to_str().is_some_and(|id| known.contains(id))
             {
-                return Err(locate_error!(problem(OutboxProblem::Integrity)));
+                let entry = name_text(&entry.file_name().to_string_lossy());
+                let unlisted = culprit_model::message!("outbox.unlisted", entry = entry);
+                return Err(locate_error!(
+                    problem(OutboxProblem::Integrity).with_message(unlisted),
+                    "outbox.captures.listed"
+                ));
             }
         }
         Ok(())
@@ -822,7 +920,7 @@ impl Files {
         match self.commit_candidate(&capture, &directory) {
             Ok(candidate) => self.prepare_capture_commit(&candidate)?.commit(),
             Err(ValidationError::Unavailable(error)) => Err(error),
-            Err(ValidationError::Artifact(error)) => {
+            Err(ValidationError::Artifact(error) | ValidationError::File(error)) => {
                 self.quarantine_capture(
                     &capture,
                     capture.charge_artifacts(measure(&directory)?)?,
@@ -914,8 +1012,8 @@ pub(crate) fn capture_directory(root: &Path, id: &str) -> Result<PathBuf> {
     }
     Ok(root.join("captures").join(id))
 }
-mod completed_managed_instance_resources;
-pub use completed_managed_instance_resources::CompletedResourceSamples;
+mod completed_resource_samples;
+pub use completed_resource_samples::CompletedResourceSamples;
 
 pub(crate) fn prepare_native_range(
     directory: &Path,

@@ -40,13 +40,13 @@ async fn a_server_clock_that_goes_back_costs_one_diagnosis_and_no_other_database
         let diagnoses = shard.diagnoses(database, stopped - Duration::from_secs(60)).await;
         let last_before = diagnoses.iter().rfind(|diagnosis| diagnosis.sampled < moved).unwrap();
         assert!(last_before.records > 0, "an incident has to be open when the clock goes back");
-        let refused = diagnoses.iter().filter(|diagnosis| diagnosis.refusal.is_some()).collect::<Vec<_>>();
+        let refused = diagnoses.iter().filter(|diagnosis| !diagnosis.refusals.is_empty()).collect::<Vec<_>>();
         if database != MOVED {
             assert!(refused.is_empty(), "{refused:?}");
             continue;
         }
         let [refused] = refused[..] else { panic!("only the first sample is refused: {refused:?}") };
-        assert_eq!(refused.refusal, Some(DiagnosisRefusal::ClockWentBack));
+        assert_eq!(refused.refusals, [DiagnosisRefusal::ClockWentBack].into());
         assert!((moved..moved + Samples::LONGEST_GAP).contains(&refused.sampled));
         assert!(diagnoses.last().unwrap().records > 0, "the incident goes on once the clock has caught up");
     }

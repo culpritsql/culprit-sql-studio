@@ -1,13 +1,14 @@
 //! Portable PostgreSQL profile and plan policy.
 
 use crate::dialect::{Postgres, RESERVED_IDENTIFIERS};
+use crate::partitioned::PARTITIONED;
 use crate::timescale::Timescale;
 use culprit_model::{
     Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionProfile,
-    ConstraintValidation, CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix,
-    GrammarProfile, IndexWriteAccounting, LockCapture, LockHistory, ParallelWorkerRows, ParallelWorkerUnit,
-    PartitionTail, PlanCostInput, PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor,
-    Profile, QueryFamilyGrouping, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind,
+    ConstraintValidation, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile,
+    IndexWriteAccounting, LockCapture, LockHistory, ParallelWorkerRows, ParallelWorkerUnit, PartitionTail,
+    PlanCostInput, PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile,
+    QueryFamilyGrouping, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind,
     ReportingProfile, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues,
     StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage,
     WaitSampling, WriteLog, WriteRows, catalog_key,
@@ -25,7 +26,7 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_postgres_family_portable as family;
+use culprit_postgres_family_portable::{self as family, PARTITIONED_TABLE_KIND};
 
 /// Settings of context `user` in pg_settings: a database's owner sets them for that database (`ALTER DATABASE … SET`),
 /// no superuser needed, so they work on a managed service too. Settings of context `superuser` (track_io_timing,
@@ -123,17 +124,16 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
         saved_product: None,
         external_history_hint: None,
         url_schemes: &["postgres:", "postgresql:", "jdbc:postgresql:"],
-        semicolon_jdbc_schemes: &[],
-        jtds_jdbc_schemes: &[],
-        supports_libpq_properties: true,
-        supports_ado_server_properties: false,
-        ado_host_keyword_selects_engine: true,
+        address_formats: crate::server_address::FORMATS,
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[],
         inferred_host_tokens: &["postgres"],
-        passwordless_cloud_host_promotes_to_entra: false,
-        ads_default_provider: false,
-        ads_providers: &["PGSQL", "POSTGRES", "POSTGRESQL"],
+        cloud_sign_in: None,
+        ads_matches_provider: |provider| {
+            provider.is_some_and(|name| {
+                ["PGSQL", "POSTGRES", "POSTGRESQL"].iter().any(|own| own.eq_ignore_ascii_case(name))
+            })
+        },
         dbeaver_matches_driver: |driver| driver.contains("postgres"),
         datagrip_matches_driver: |driver| driver.contains("postgres"),
         parse_server_endpoint: None,
@@ -197,6 +197,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
                 entra: culprit_model::profile::FlexibleEntraSource::ServerProperty,
                 hidden_databases: &["azure_maintenance", "azure_sys"],
                 skip_default: true,
+                io_metric: culprit_model::profile::FlexibleIoMetric::OperationsUsed,
             }),
         }),
         rds: Ok(&[
@@ -215,23 +216,29 @@ static TIMESCALE_WITHOUT_PER_CHUNK: Timescale = Timescale { per_chunk: false };
 fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Option<culprit_model::AdviceSql> {
     use crate::advice_fragments as sql;
     use culprit_model::AdviceIdentifierQuote::Engine;
+    use culprit_postgres_family_portable::partitioned::{IndexHead, Script};
+    let column = input.column.as_str();
+    let name = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
+    let trigrams = |b: &mut culprit_model::AdviceSqlBuilder| {
+        b.fragment(sql::GIN_OPEN).identifier(column, Engine).fragment(sql::GIN_CLOSE);
+    };
     let mut b = culprit_model::AdviceSql::builder();
-    b.fragment(sql::TRIGRAM_INDEX);
+    b.fragment(sql::TRIGRAM_EXTENSION).fragment(sql::family::NEWLINE);
     match input.table_kind {
         Some("timescale-unresolved") => return None,
-        Some("hypertable" | "timescale-chunk") => {}
-        _ => {
-            b.fragment(sql::CONCURRENTLY);
+        Some(PARTITIONED_TABLE_KIND) => {
+            let whole = IndexHead { name: &name, on: input.target, unique: false, partitioned: true };
+            let mut script = Script::new(&PARTITIONED);
+            script.create(&whole, trigrams);
+            b.push_advice(script.build()?).fragment(sql::family::NEWLINE).fragment(sql::family::OTHER_PARTS);
+            return Some(b.build());
         }
-    }
-    let column = input.column.as_str();
-    let index = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
-    b.identifier(index, Engine)
-        .fragment(sql::family::ON_NEWLINE)
-        .relation(input.target, &sql::ADVICE_SYNTAX, Engine)
-        .fragment(sql::GIN_OPEN)
-        .identifier(column, Engine)
-        .fragment(sql::GIN_CLOSE);
+        Some("hypertable" | "timescale-chunk") => b.fragment(sql::family::CREATE_KW).fragment(sql::family::INDEX_KW),
+        _ => b.fragment(sql::family::CREATE_KW).fragment(sql::INDEX_CONCURRENTLY),
+    };
+    b.identifier(&name, Engine).fragment(sql::family::ON_NEWLINE).relation(input.target, &sql::ADVICE_SYNTAX, Engine);
+    trigrams(&mut b);
+    b.fragment(sql::family::SEMICOLON);
     Some(b.build())
 }
 
@@ -276,20 +283,20 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
         ("hypertable", &TIMESCALE_PER_CHUNK),
         ("timescale-chunk", &TIMESCALE_PER_CHUNK),
         ("timescale-unresolved", &TIMESCALE_WITHOUT_PER_CHUNK),
+        (PARTITIONED_TABLE_KIND, &PARTITIONED),
     ],
     native_plan_extension: None,
     native_plan_save_label: key!("ui.plans.share.save_native"),
     native_plan_save_hint: key!("ui.plans.share.save_native_hint"),
-    at_prefixed_compiled_parameters: false,
+    captured_parameters: None,
     primary_key_size_note: None,
     distributed_query_workers: false,
     plans_may_be_generic: true,
     plan_omits_filter_predicates: false,
     supports_plan_trigger_timings: true,
-    deadlock_key_lookup_uses_rcsi: false,
+    deadlock_key_lookup_avoided_by_row_versions: false,
     deadlock_write_lock_hint_sql: "SELECT … FROM … WHERE … FOR UPDATE;",
     has_uncosted_plan_sort_and_temp_steps: false,
-    supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: true,
     preserve_subplan_references: true,
     redact_parameter_type: None,
@@ -385,7 +392,8 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: family::REDACT_TEMPLATE_LEADS,
     redact_ddl_modifiers: family::REDACT_DDL_MODIFIERS,
-    declares_parameters: None,
+    redact_definition_kinds: family::REDACT_DEFINITION_KINDS,
+    own_syntax: None,
     redact_explain_forms: family::REDACT_EXPLAIN_FORMS,
     redact_explain_paren_options: family::REDACT_EXPLAIN_PAREN_OPTIONS,
     redact_known_non_template_leads: family::REDACT_KNOWN_NON_TEMPLATE_LEADS,
@@ -412,6 +420,10 @@ pub(crate) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
 pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
     tables_dataset_proves_statistics_coverage: true,
     inactive_index_state: family::inactive_index_state,
+    #[cfg(feature = "native-profile")]
+    before_an_index_change: crate::index_builds::before_an_index_change,
+    #[cfg(not(feature = "native-profile"))]
+    before_an_index_change: |_, _| None,
     hide_index: family::hide_index,
     unused_index_advice,
     change_setting,
@@ -433,14 +445,20 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
 pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     query_log_status: None,
     index_write_accounting: IndexWriteAccounting::NonHotRows,
-    uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "postgres" }),
+    uuid_storage: Some(UuidStorage {
+        data_type: "uuid",
+        cost: catalog_key!("check.unindexed_fk.summary.uuid_text_cost.postgres"),
+    }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about_postgres"),
         health_empty: key!("ui.health.empty_hint"),
         generic_plan_context: key!("ui.plan_surface.generic_settings"),
         statistics_freshness: StatisticsFreshness::PerTable,
         statistics_absence_known: true,
-        workload_windowed_by_default: false,
+        windowed_history: None,
+        spill_hint: Some(key!("ui.measured_run.spill.postgres_family")),
+        reads_hint: Some(key!("ui.measured_run.reads.postgres_family")),
+        large_values_hint: Some(key!("ui.large_values.postgres")),
         deadlock_source: key!("ui.deadlocks.source.postgres"),
         wait_history: key!("ui.waits_panel.no_history.postgres"),
         deadlock_time_window: false,
@@ -485,6 +503,7 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     ],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
+    every_index_matters: false,
     requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
     counts_per_index_writes: false,
     enforces_integer_column_bounds: true,
@@ -523,7 +542,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         planning: PlanningStep::Planning,
         planning_label: key!("core.engines.planning.planning"),
         planning_setting: Some("pg_stat_statements.track_planning"),
-        compilation_history: false,
+        statement_history: None,
         reads: READ_UNIT,
         reads_label: READ_PER_RUN_KEY,
         write_rows: Some(WriteRows::Changed),
@@ -564,13 +583,11 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,
-    per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::CompareWithServerStart,
     counter_start_override: |_| None,
     many_keys_phrase: family::many_keys_phrase,
     bulk_insert_phrase: family::BULK_INSERT_PHRASE,
     sequence_allocation_advice: family::sequence_allocation_advice,
-    deadlocks_keep_latest_only: false,
+    undated_latest_deadlock: None,
     unstable_query_guidance: UnstableQueryGuidance {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_checkpoint"),
@@ -584,11 +601,17 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     connection_slot_uses_processes: Some(true),
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: family::IDLE_IN_TRANSACTION_ADVICE,
-    reader_lock_rcsi_advice: None,
+    prepared_transaction_advice: Some(TextSpec {
+        key: catalog_key!("core.blocking.advice.prepared.postgres"),
+        args: &[],
+    }),
+    reader_lock_advice: None,
     session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: family::classify_postgres_lock,
     is_lock_wait_type: family::is_postgres_lock_wait,
     is_reader_lock_wait: culprit_model::profile::no_wait_match,
+    start_times_round_to_ms: 0,
+    lock_can_belong_to_session: family::lock_can_belong_to_session,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.postgres"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.postgres"), args: &[] },
     explain_aggregate_run_variation: true,
@@ -631,10 +654,9 @@ fn plan_work_threshold(_: PlanCostInput<'_>) -> Option<f64> {
 }
 
 fn unused_index_advice(_: ServerPolicyInput<'_>, table_kind: Option<&str>) -> String {
-    if matches!(table_kind, Some("hypertable" | "timescale-chunk" | "timescale-unresolved")) {
-        t!("core.engines.postgres.unused_index.hypertable")
-    } else {
-        t!("core.engines.postgres.unused_index.concurrently")
+    match PROFILE.table_dialect(table_kind).online_index_ddl() {
+        culprit_model::OnlineIndexDdlKind::Concurrently => t!("core.engines.postgres.unused_index.concurrently"),
+        _ => t!("core.engines.postgres.unused_index.save_definition"),
     }
 }
 

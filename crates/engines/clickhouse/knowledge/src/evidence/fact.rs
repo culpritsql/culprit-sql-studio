@@ -1,3 +1,4 @@
+use culprit_check_kit::incident_limit::Extent;
 use culprit_model::{MeasurementScope, Result, error_detail::CollectionStop};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -39,6 +40,19 @@ enum PublishedScope<Snapshot> {
 }
 
 impl ClickhouseFact {
+    pub fn observation(&self) -> Option<&ClickHouseObservation> {
+        match self {
+            Self::Observation(row) => Some(row),
+            Self::CurrentRequestWork(_) | Self::ClickHouseInvestigationScope { .. } => None,
+        }
+    }
+
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        let Self::Observation(row) = self else { return Extent::default() };
+        row.incident_extent()
+    }
+
     pub fn investigation(&self) -> Option<&ClickHouseInvestigation> {
         match self {
             Self::ClickHouseInvestigationScope { focus } => Some(focus.as_ref()),
@@ -51,7 +65,10 @@ impl ClickhouseFact {
     }
 
     /// Publish only the validated focus digest alongside the host's public snapshot header.
-    pub fn published_investigation<Snapshot: Serialize>(&self, snapshot: Snapshot) -> Result<Option<impl Serialize>> {
+    pub(crate) fn published_investigation<Snapshot: Serialize>(
+        &self,
+        snapshot: Snapshot,
+    ) -> Result<Option<impl Serialize>> {
         Ok(self.investigation_key()?.map(|focus_key| PublishedScope::ClickHouseInvestigation { snapshot, focus_key }))
     }
 
@@ -107,6 +124,7 @@ impl ClickhouseFact {
                 ClickHouseObservation::PartEvent(_)
                 | ClickHouseObservation::PartRetention(_)
                 | ClickHouseObservation::Parts(_)
+                | ClickHouseObservation::PartLimit(_)
                 | ClickHouseObservation::Merge(_)
                 | ClickHouseObservation::Mutation(_) => {}
             },
@@ -164,55 +182,6 @@ impl ClickhouseFact {
     pub fn current_request_work(&self) -> Option<&CurrentRequestWork> {
         if let Self::CurrentRequestWork(point) = self { Some(point) } else { None }
     }
-
-    pub fn validates_operational_scope(&self, is_operational_dataset: bool, snapshot_valid: bool) -> bool {
-        is_operational_dataset && snapshot_valid && self.investigation().is_some_and(ClickHouseInvestigation::is_valid)
-    }
-
-    pub fn matches_operational_partition(
-        &self,
-        is_operational_dataset: bool,
-        source: &str,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-    ) -> bool {
-        is_operational_dataset
-            && self.investigation().is_some_and(|focus| focus.matches_capture(source, target, partition))
-    }
-
-    pub fn matches_operational_selection(
-        &self,
-        is_operational_dataset: bool,
-        source: &str,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-        covers_request: bool,
-        requested: &Self,
-    ) -> bool {
-        self.investigation().is_some_and(|focus| {
-            is_operational_dataset
-                && requested.investigation() == Some(focus)
-                && focus.matches_capture(source, target, partition)
-        }) && covers_request
-    }
-
-    pub fn is_valid_operational_selection(
-        &self,
-        is_operational_dataset: bool,
-        subject: &culprit_protocol::CollectionSubject,
-    ) -> bool {
-        is_operational_dataset
-            && matches!(subject, culprit_protocol::CollectionSubject::Database)
-            && self.investigation().is_some_and(ClickHouseInvestigation::is_valid)
-    }
-
-    pub fn matches_operational_target(
-        &self,
-        is_operational_dataset: bool,
-        target: &culprit_protocol::CollectionTarget,
-    ) -> bool {
-        is_operational_dataset && self.investigation().is_some_and(|focus| focus.matches_target(target))
-    }
 }
 
 impl culprit_protocol::SamplePayload for ClickhouseFact {
@@ -235,10 +204,14 @@ impl culprit_protocol::SamplePayload for ClickhouseFact {
     fn matches_sample_key(&self, key: &str) -> bool {
         self.sample_key().is_ok_and(|expected| key == expected)
     }
+
+    fn is_named_by_its_read(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::evidence::{
         ClickHouseProcessInterval, RequestCounters, RequestWorkScope, clickhouse_running_actor,
@@ -251,7 +224,7 @@ mod tests {
         plan::{DefinitionPayload, PayloadUnavailable},
     };
 
-    fn request_work() -> CurrentRequestWork {
+    pub(crate) fn request_work() -> CurrentRequestWork {
         let actor = clickhouse_running_actor("reader", "client-query", "75000000").unwrap();
         CurrentRequestWork {
             observed_at: "2026-01-02T03:04:05Z".into(),
@@ -268,6 +241,7 @@ mod tests {
                 written_bytes: Counter::new(0),
                 memory_bytes: Some(Counter::new(0)),
                 cpu_us: None,
+                slept_us: None,
             },
             interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
         }

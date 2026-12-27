@@ -13,7 +13,8 @@ type Change = fn(&mut IndexStat);
 type ChangeWith<'a> = &'a dyn Fn(&mut IndexStat);
 
 const TAKEN_AT: &str = ScanFixture::TAKEN_AT;
-const MONTH: Usage = Usage { scope: Some(IndexUsageScope::AllReadMembers), watched_days: Some(30.0) };
+const MONTH: Usage =
+    Usage { scope: Some(IndexUsageScope::AllReadMembers), watched_days: Some(30.0), every_index_matters: false };
 /// A month of counting on the server Culprit is connected to.
 const MONTH_HERE: Usage = Usage { scope: Some(IndexUsageScope::ConnectedMember), ..MONTH };
 
@@ -69,6 +70,23 @@ fn of_two_equal_indexes_the_less_useful_one_goes() {
     assert_eq!(pair(|_| {}, |b| b.reads = Some(999.0)), drops("b", "a"));
     assert_eq!(pair(|a| a.reads = Some(1.0e6), |b| b.is_unique = true), drops("a", "b"), "unique values stay checked");
     assert_eq!(pair(|a| a.reads = Some(1.0e6), |b| b.is_primary_key = true), drops("a", "b"));
+}
+
+/// A rebuild makes a second index with the same keys, and a new wide index may never be finished.
+#[test]
+fn an_index_that_somebody_builds_neither_goes_nor_replaces_another() {
+    use culprit_model::IndexState::{Building, Invalid, MaybeBuilding};
+    let pairs = |state, disabled, rebuilt: &str, keys: &[&str]| {
+        let new = with(rebuilt, keys, |index| {
+            (index.state, index.is_disabled, index.reads) = (Some(state), disabled, None);
+        });
+        covered_on(&KEEPS_INVALID, &[index("by_day", &["day"]), new])
+    };
+    for (state, disabled) in [(Building, false), (MaybeBuilding, true)] {
+        assert_eq!(pairs(state, disabled, "by_day_new", &["day"]), [], "{state:?}");
+        assert_eq!(pairs(state, disabled, "wide", &["day", "id"]), [], "{state:?}");
+    }
+    assert_eq!(pairs(Invalid, true, "by_day_new", &["day"]), drops("by_day_new", "by_day"), "nobody was building it");
 }
 
 /// An index that does more than find rows is never the one to drop.
@@ -208,12 +226,13 @@ fn an_index_is_unused_when_nobody_read_it_and_nothing_else_needs_it() {
     };
     assert!(MONTH.proves_unused(&unread(&|_| {}), TAKEN_AT));
     assert!(MONTH.proves_unused(&unread(&|index| index.created_at_latest = created(7.0)), TAKEN_AT));
-    let needed: [(&str, ChangeWith); 9] = [
+    let needed: [(&str, ChangeWith); 10] = [
         ("primary key", &|index| index.is_primary_key = true),
         ("unique", &|index| index.is_unique = true),
         ("clustered", &|index| index.is_clustered = true),
         ("disabled", &|index| index.is_disabled = true),
         ("partition", &|index| index.partition_of = Some("app.orders".into())),
+        ("being built", &|index| index.state = Some(culprit_model::IndexState::Building)),
         ("read", &|index| index.reads = Some(1.0)),
         ("not counted", &|index| index.reads = None),
         ("small", &|index| index.size_bytes = Some(64.0 * 1024.0 - 1.0)),
@@ -222,7 +241,9 @@ fn an_index_is_unused_when_nobody_read_it_and_nothing_else_needs_it() {
     for (reason, change) in needed {
         assert!(!MONTH.proves_unused(&unread(change), TAKEN_AT), "{reason}");
     }
-    assert!(!MONTH.proves_unused(&unread(&|index| index.size_bytes = None), TAKEN_AT));
+    let without_size = unread(&|index| index.size_bytes = None);
+    assert!(!MONTH.proves_unused(&without_size, TAKEN_AT));
+    assert!(Usage { every_index_matters: true, ..MONTH }.proves_unused(&without_size, TAKEN_AT));
     for usage in [
         Usage { scope: None, ..MONTH },
         MONTH_HERE,
@@ -248,6 +269,24 @@ fn one_servers_counts_say_only_that_nobody_read_an_index_there() {
         assert!(!usage.unread(&new, TAKEN_AT));
     }
     assert!(!Usage { scope: None, ..MONTH }.unread(&index, TAKEN_AT), "nobody knows whose reads were counted");
+}
+
+/// The counters of a server that restarts often never cover a week themselves.
+#[test]
+fn days_that_a_collector_added_up_count_instead_of_the_counters_and_the_age() {
+    let index = |days: f64| {
+        with("a", &["note"], |index| {
+            (index.reads, index.size_bytes, index.unread_days) = (Some(0.0), Some(1.0e6), Some(days));
+            index.created_at_latest = Some(TAKEN_AT.into());
+        })
+    };
+    let after_a_restart = Usage { watched_days: Some(0.5), ..MONTH_HERE };
+    assert!(after_a_restart.unread(&index(7.0), TAKEN_AT));
+    assert!(!after_a_restart.unread(&index(6.9), TAKEN_AT));
+    assert!(!MONTH_HERE.unread(&index(6.9), TAKEN_AT), "a long life of the counters is part of the days");
+    assert!(!Usage { scope: None, ..after_a_restart }.unread(&index(30.0), TAKEN_AT));
+    let read = IndexStat { reads: Some(1.0), ..index(30.0) };
+    assert!(!after_a_restart.unread(&read, TAKEN_AT));
 }
 
 /// Dropping both would leave the reads of the first without an index.
@@ -294,6 +333,9 @@ fn an_index_read_a_hundredth_as_often_as_one_that_holds_its_keys_overlaps_it() {
     assert!(!read(Some(1.0), Some(999.0)));
     assert!(!read(None, Some(1_000.0)));
     assert!(!read(Some(1.0), None));
+    let building = |index: &mut IndexStat| index.state = Some(culprit_model::IndexState::Building);
+    assert!(overlaps(&[barely(|_| {}), wide(building)], MONTH).is_empty(), "nobody can read it instead yet");
+    assert!(overlaps(&[barely(building), wide(|_| {})], MONTH).is_empty(), "nobody could read it so far");
 
     let pair = [barely(|_| {}), wide(|_| {})];
     assert!(!overlaps(&pair, Usage { watched_days: Some(7.0), ..MONTH }).is_empty());

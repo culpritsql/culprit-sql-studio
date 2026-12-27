@@ -216,7 +216,7 @@ async fn completed_original_capture_produces_distinct_cache_incarnations_without
     pages.last = Counter::new(0);
     pages.minimum = Counter::new(0);
     pages.maximum = Counter::new(0);
-    *key = runtime.context.identity.key().unwrap();
+    *key = runtime.context.identity.row_name().unwrap().into_text();
     rows.push(second);
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
         panic!()

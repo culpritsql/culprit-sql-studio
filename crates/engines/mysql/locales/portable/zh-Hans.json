@@ -1,8 +1,10 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.blocking.advice.prepared.mysql": "9dafcf5cd28e194f545821d1e342f874d191e86c1a6484f17601e19962548bba",
       "core.blocking.advice.prevent.mysql": "57c1eeed0af3f0237e1364ae9b9e2b538511c27a45b1980cc122879e06aadec8",
       "core.engines.mysql.accepts": "09d465121cc824a709d0828e5c094c194b49f8855b4348337a749856c2729d18",
+      "core.engines.mysql.buffer_pool_hit": "0ce1694907d89135b655d96f99585c24d455185790f91762c6f891d1526693e8",
       "core.engines.mysql.change_setting.global": "c8e59f0aea839bd5eb63e38278c0038fe1a9974226e37247d1ed391283614721",
       "core.engines.mysql.change_setting.persist": "09bd0b17912589f673caa93740714c6ae6f1934e7b3d6465815be5d0a9aaa8d0",
       "core.engines.mysql.index_advice_sources.logged": "2fbdde352c4140b72224335562f44acb0b6726641508f2b861507ac8fa6fd120",
@@ -10,6 +12,7 @@
       "core.engines.mysql.limitation.digests": "7f90aa6a01c69411b50cfbcbdfe415f846ea8e676ee6d2023d61c550e2300e0f",
       "core.engines.mysql.limitation.innodb_status": "1676a29155975b5d2c0ec41c4ca24a62fdc29acb66c9f05fd89e8ee88f15362b",
       "core.engines.mysql.limitation.products": "b8f6e5413b3f8af0b48edcabeb61d87e666bc070ee899c567a4b04b45157bc62",
+      "core.engines.mysql.look_before_a_create": "dd0345c8ca563b7e185aeca35da713ce4a94ea7345f5b20d022be39c771468bd",
       "core.engines.mysql.mariadb_plan_format": "451c3879a517a5501f28ffbcf68d1cbab15570260611e3ec097822ee103f17d1",
       "core.engines.mysql.missing_costs_note": "81128a4825b1aa586a3fe1b45ad7de1e38c52a78268ee0be012a6802db3b1e96",
       "core.engines.mysql.plan_format": "dbf428259381d2879a52347540e641eec91d753b49f574668ae656eee78862a7",
@@ -39,8 +42,10 @@
       "view.dashboard.storage.no_performance_schema": "1a3eea27edb915d961522b1cdcd617611582dbb2f6bcac9dcb15354560f62a4d"
     }
   },
+  "core.blocking.advice.prepared.mysql": "没有可以结束的会话：该事务是为两阶段提交 (XA) 预备的。在有人结束它之前，它会一直持有锁，重启后也是如此。XA RECOVER 会列出它。请先向预备该事务的应用确认它本应如何结束，再使用其 XID 执行 XA COMMIT 或 XA ROLLBACK。",
   "core.blocking.advice.prevent.mysql": "请保持短事务；等待会话会在超过 innodb_lock_wait_timeout（默认 50 秒）后放弃等待。",
   "core.engines.mysql.accepts": "支持 mysql://、mariadb:// 或 JDBC URL、.NET 连接字符串（Server=…;Uid=…），或 host:port/database。",
+  "core.engines.mysql.buffer_pool_hit": "整台服务器上由 InnoDB 缓冲池直接命中的读取占比。仅凭未命中率本身不足以证明当前数据库内存不足。",
   "core.engines.mysql.change_setting.global": "立即将 {setting} 设置为 {value}，并同步写入服务器配置文件（my.cnf）以确保重启后仍然生效。",
   "core.engines.mysql.change_setting.persist": "将 {setting} 设置为 {value}；SET PERSIST 可使其在重启后继续生效。",
   "core.engines.mysql.index_advice_sources.logged": "{server} 不记录缺失索引请求。候选索引来自已记录语句的执行计划和外键；启用 performance_schema 可补充无索引读取行数的统计。",
@@ -48,6 +53,7 @@
   "core.engines.mysql.limitation.digests": "语句摘要（statement digest）仅保留聚合总量，不包含应用请求链路、事务边界或每次历史执行的计划。Culprit 仅对比其扫描或慢查询日志所记录的时段。",
   "core.engines.mysql.limitation.innodb_status": "InnoDB 状态仅保留最近一次死锁。完整的故障历史需要查看错误日志；最近死锁报告为空或较旧并不证明期间未发生其他死锁。",
   "core.engines.mysql.limitation.products": "MySQL 与 MariaDB 在执行计划细节、监控探针和语法上存在差异。运行时指标、元数据锁可见性及复制诊断取决于具体产品、版本和权限。",
+  "core.engines.mysql.look_before_a_create": "{server} 不会列出正在构建的索引。请在创建此索引之前，在 SHOW FULL PROCESSLIST 中查找针对同一个表的 ALTER TABLE 或 CREATE INDEX。这需要 PROCESS 权限；没有该权限时，{server} 只显示您自己的会话。",
   "core.engines.mysql.mariadb_plan_format": "EXPLAIN FORMAT=JSON 或 ANALYZE FORMAT=JSON",
   "core.engines.mysql.missing_costs_note": "{engine} 不按单条语句记录计划生成时间或 redo 字节数。",
   "core.engines.mysql.plan_format": "EXPLAIN FORMAT=JSON、EXPLAIN ANALYZE 或 FORMAT=TREE",

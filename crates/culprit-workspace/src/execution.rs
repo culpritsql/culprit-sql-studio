@@ -27,6 +27,8 @@ use culprit_protocol::{ActivityWaitOwner, SessionActionRequest};
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
 mod live_evidence;
+pub(crate) mod lock_lists;
+pub(crate) use lock_lists::Look;
 
 pub(crate) mod approval;
 pub(crate) mod dashboard_binding;
@@ -277,7 +279,7 @@ impl Execution<'_> {
         if !engine.spec().abilities().sessions {
             return Ok(culprit_core::DashboardLive { dashboard, live: None, error: None });
         }
-        let live = self.live_on(route).await;
+        let live = self.live_on(route, Look::Refresh).await;
         self.connections.require_current_route(route)?;
         let reply =
             culprit_core::analysis::dashboard::refresh(engine.spec(), dashboard, live.map(PreparedLive::into_live));
@@ -737,11 +739,18 @@ impl Execution<'_> {
     }
 
     /// Sessions, blocking and waits, plus what Live may do to other sessions here (nothing on production).
+    ///
+    /// A list of locks that cost the server much is shown again for a while. `live_now` always reads a new one.
     pub async fn live(&self, connection: &SelectedConnection<'_>) -> Result<PreparedLive> {
-        self.live_on(&connection.route()?).await
+        self.live_on(&connection.route()?, Look::Refresh).await
     }
 
-    pub(crate) async fn live_on(&self, route: &SavedRoute) -> Result<PreparedLive> {
+    /// The same for a person who asks for it.
+    pub async fn live_now(&self, connection: &SelectedConnection<'_>) -> Result<PreparedLive> {
+        self.live_on(&connection.route()?, Look::Asked).await
+    }
+
+    pub(crate) async fn live_on(&self, route: &SavedRoute, look: Look) -> Result<PreparedLive> {
         let engine = self.reports.roster.require(&route.stored.engine)?;
         let owner = EngineAccess::admitted(engine);
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
@@ -783,16 +792,23 @@ impl Execution<'_> {
             // Lock details are read only when someone waits, so a quiet server costs one query per refresh.
             if live.blocking.is_none() && live.sessions.iter().any(|s| s.blocked_by.is_some()) {
                 self.connections.require_current_route(route)?;
-                let locks = match self.connections.forget_rejected(route, provider.lock_waits().await) {
+                let lists = self.connections.lock_lists;
+                let now = tokio::time::Instant::now();
+                let (locks, note) = match lists.last(look, &route.revision, engine.spec(), &live.sessions, now) {
+                    Some(last) => (last.locks, Some(last.note)),
+                    None => {
+                        let listed = self.connections.forget_rejected(route, provider.lock_waits().await);
+                        let read = (now, tokio::time::Instant::now());
+                        (lists.keep(look, &route.revision, &live.taken_at, listed, read), None)
+                    }
+                };
+                let locks = match locks {
                     Ok(locks) => locks,
                     Err(error) if culprit_read::shutdown_unknown(&error) => {
                         return Err(error);
                     }
                     Err(error) => {
-                        live.notes.push(
-                            culprit_model::message!("engine.execution.no_lock_details", why = error.summary_message())
-                                .into(),
-                        );
+                        live.notes = live_evidence::without_lock_details(live.notes, &error);
                         Vec::new()
                     }
                 };
@@ -813,7 +829,8 @@ impl Execution<'_> {
                         unmatched.into_iter().chain(transactions.cloned())
                     })
                     .collect::<Vec<_>>();
-                live.blocking = culprit_core::blocking::analyze_in(engine.spec(), &live.sessions, &locks, &unresolved);
+                live.blocking = culprit_core::blocking::analyze_in(engine.spec(), &live.sessions, &locks, &unresolved)
+                    .map(|blocking| culprit_core::Blocking { note, ..blocking });
             }
             self.connections.require_current_route(route)?;
             if route.stored.environment.is_production() {
@@ -1095,7 +1112,7 @@ impl Execution<'_> {
                 let mut result = self.connections.forget_rejected(&route, read)?;
                 // Say so when the second opinion couldn't be asked for: the person (or the agent's approver) should know.
                 if !server_checked && spec.validates_statements_on_server() {
-                    result.messages.push(t!("engine.execution.no_showplan"));
+                    result.messages.push(t!("engine.execution.no_showplan", engine = spec.label()));
                 }
                 Ok(result)
             },
@@ -1338,6 +1355,7 @@ mod tests {
             has_secret: true,
             display: String::new(),
             last_report: None,
+            last_report_error: None,
             agent_access: Default::default(),
             query_log: None,
             ssh: None,

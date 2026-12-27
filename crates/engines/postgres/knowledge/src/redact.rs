@@ -4,8 +4,12 @@ use culprit_model::redact::redact_resource_identity;
 use culprit_model::{NativeIdentity, Result, error_detail::CollectionStop, hide_secrets, message};
 use culprit_protocol::redact::{FactShareDisposition, redact_read_context};
 
-use crate::facts::PostgresFact;
+use crate::facts::{
+    PostgresFact,
+    rows::{FactIn, OwnRow},
+};
 use crate::native_failures::log::PostgresLogFailuresSnapshot;
+use crate::retention::RetentionCoverage;
 use crate::timescale::jobs::evidence::{
     SchedulerRow, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobPoint,
     TimescaleJobProcedure, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot, TimescaleReportedJobState,
@@ -19,6 +23,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             | Self::MultixactFreezeAge(_)
             | Self::TimescaleJobs { .. }
             | Self::LogFailures(_)
+            | Self::RetentionRead(_)
             | Self::MaintenanceProgressRead(_) => FactShareDisposition::Keep,
             // The collector's rows. A scan holds the same cleanup holders in its own read.
             Self::Retention(_)
@@ -38,7 +43,12 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         }
     }
 
-    pub fn redact_for_sharing(&mut self, source: &mut culprit_protocol::ObservedSourceId) -> FactShareDisposition
+    /// `database` is the one that the report is about.
+    pub fn redact_for_sharing(
+        &mut self,
+        database: &str,
+        source: &mut culprit_protocol::ObservedSourceId,
+    ) -> FactShareDisposition
     where
         Row: SharedSchedulerRow,
     {
@@ -57,6 +67,15 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             Self::LogFailures(evidence) => {
                 hide_secrets([&mut evidence.source]);
                 redact_log_failures(evidence);
+            }
+            Self::RetentionRead(read) => {
+                if read.share_for_database(database).is_err() {
+                    return FactShareDisposition::DropAndRecordUnavailable {
+                        order: 4,
+                        source: RetentionCoverage::SOURCE,
+                        message: message!("view.cleanup.invalid"),
+                    };
+                }
             }
             // Ages of a database or a table, and progress that the host redacts with its own request types.
             Self::MultixactFreezeAge(_) | Self::MaintenanceProgressRead(_) => {}
@@ -104,6 +123,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             | Self::MultixactFreezeAge(_)
             | Self::TimescaleJobs { .. }
             | Self::LogFailures(_)
+            | Self::RetentionRead(_)
             | Self::MaintenanceProgressRead(_) => {}
         }
     }
@@ -136,9 +156,18 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
     }
 }
 
-/// A host wrapper binds the native point and its key to a single observation.
+/// A row of the scheduler whose names a shared copy can hide.
 pub trait SharedSchedulerRow: SchedulerRow {
     fn redact_scheduler_row(&mut self) -> Result<()>;
+}
+
+impl<Row: OwnRow> SharedSchedulerRow for Row {
+    fn redact_scheduler_row(&mut self) -> Result<()> {
+        let own: Option<&mut FactIn<Row>> = self.lend_mut();
+        let key = own.ok_or_else(|| CollectionStop::InvalidPage.error())?.redact_scheduler_point()?;
+        self.rename(key);
+        Ok(())
+    }
 }
 
 /// A rewritten key must never repair an invalid input or leave a stale key behind.

@@ -1,15 +1,6 @@
 use super::*;
 use crate::views::activity_fixture::{Lock, Session, running};
-use culprit_protocol::secondary_recovery::RecoveryReaderEvidence;
-
-#[derive(Clone, serde::Serialize)]
-struct NoCachedStatement;
-
-impl CachedStatementEvidence for NoCachedStatement {
-    fn is_valid_statement(&self) -> bool {
-        true
-    }
-}
+use culprit_protocol::secondary_recovery::{RecoveryReaderEvidence, RecoveryReaderRole};
 
 /// What the reader sees when the replica gave no usable row.
 #[test]
@@ -35,9 +26,9 @@ fn a_report_says_what_it_could_not_establish() {
 fn a_named_reader_needs_the_read_that_saw_it() {
     let told = |readers: Vec<RecoveryReaderEvidence>| {
         let report = ReadableSecondaryRecoveryReport { readers, ..baseline::<()>(SourceState::Collected) };
-        incident::<(), Session, Lock, NoCachedStatement>(report, None)
+        incident::<(), Session, Lock>(report, None)
     };
-    assert!(told(Vec::new()).unwrap().culprits.is_empty());
+    assert!(told(Vec::new()).unwrap().participants.is_empty());
     let request = running("7");
     let evidence = RecoveryReaderEvidence {
         session: request.key.session,

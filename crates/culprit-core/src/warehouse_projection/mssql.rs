@@ -1,20 +1,19 @@
 use crate::telemetry::NativeDataset;
 use crate::{
-    WindowSchemaCatalog,
+    WindowSpillPoint, WindowTelemetry,
+    collected_resource_analysis::CollectedCompletedSpillAnalysis,
+    evidence::EvidenceCapture,
     facts::{EngineFact, MssqlFact},
-    telemetry::{CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceObservation, TelemetryRecord},
+    retained_synthesis::collected_resources::completed_spills_in,
+    telemetry::{CollectionDescription, SnapshotDataset, SourceObservation},
 };
+use culprit_model::Result;
 use culprit_mssql::warehouse_replay::PrimaryObservation;
-use culprit_mssql_portable::capture::LabelledSection;
-
-pub(super) const MEMORY: super::operational::MemoryProjection = super::operational::MemoryProjection {
-    kind: culprit_protocol::WindowMemoryGrantKind::RequestGrants,
-    analyze: crate::retained_synthesis::collected_resources::request_memory_in,
-};
+use culprit_protocol::{OperationalWindowRead, WarehouseWindowGap};
 
 impl CollectionDescription {
     pub(super) fn mssql_companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary> {
-        let activity = crate::PageWaitActivityEvidence::declared_parent(self);
+        let activity = self.original_poll();
         let observation = match &self.observation {
             SourceObservation::QueryHistory(history) => PrimaryObservation::History(history),
             SourceObservation::Snapshot { snapshot, header, scope } => {
@@ -31,70 +30,36 @@ impl CollectionDescription {
     }
 }
 
-impl TelemetryRecord {
-    pub(in crate::warehouse_projection) fn append_warehouse_schema(
-        &self,
-        catalog: &mut WindowSchemaCatalog,
-        dataset: SnapshotDataset,
-    ) {
-        let fact = match self {
-            Self::Operational(row) => row.body.engine_fact(),
-            Self::ObjectDefinition(row) => match &row.fact {
-                ObjectDefinitionFact::Engine(fact) => Some(fact),
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(EngineFact::Mssql(fact)) = fact {
-            project_schema(catalog, dataset, fact);
-        }
-    }
-}
-
-fn project_schema(catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, fact: &MssqlFact) {
-    match (dataset, fact) {
-        (SnapshotDataset::Tables, MssqlFact::MssqlTable(table)) => {
-            if let Some(stat) = crate::TableStat::from_mssql_catalog(table.as_ref().clone()) {
-                catalog.tables.push(stat);
-            }
-        }
-        (SnapshotDataset::Indexes, MssqlFact::MssqlIndex(index)) => {
-            if let Some(stat) = index.warehouse_index() {
-                catalog.indexes.push(stat.into());
-            }
-        }
-        (SnapshotDataset::Columns, MssqlFact::MssqlColumn(column)) => catalog.columns.push(column.warehouse_column()),
-        (SnapshotDataset::ForeignKeys, MssqlFact::MssqlForeignKey(foreign_key)) => {
-            catalog.foreign_keys.push(foreign_key.as_ref().clone().into_foreign_key())
-        }
-        _ => {}
-    }
-}
-
 impl super::operational::WindowCapture<'_> {
-    pub(in crate::warehouse_projection) fn append_memory_clerks(
+    /// Its read that a window explains by itself.
+    pub(super) fn append_native(
         &self,
-        telemetry: &mut crate::WindowTelemetry,
-    ) -> culprit_model::Result<()> {
-        use crate::retained_synthesis::collected_resources::labelled_section_in;
-        if let Ok(analysis) = labelled_section_in(self.capture, self.roster, LabelledSection::MemoryClerks) {
-            telemetry.memory_clerks.push(crate::WindowMemoryClerkPoint {
-                original: self.reference()?,
-                native_clock: self.native_clock.clone(),
-                read_complete: self.capture.is_read_complete(),
-                report: *analysis.report,
-            });
+        read: OperationalWindowRead,
+        captures: &[&EvidenceCapture],
+        projection: &super::BuiltinWarehouseProjection,
+        telemetry: &mut WindowTelemetry,
+        gaps: &mut Vec<WarehouseWindowGap>,
+    ) -> Result<()> {
+        match read {
+            OperationalWindowRead::CompletedSpills => {
+                if let Some(analysis) = self.explained(Some(self.completed_spills(captures, projection)), gaps)? {
+                    telemetry.spills.push(WindowSpillPoint {
+                        original: self.reference()?,
+                        native_clock: self.native_clock.clone(),
+                        read_complete: self.capture.is_read_complete(),
+                        report: analysis.report,
+                    });
+                }
+            }
         }
         Ok(())
     }
 
-    pub(in crate::warehouse_projection) fn append_completed_spills(
+    fn completed_spills(
         &self,
-        captures: &[&crate::evidence::EvidenceCapture],
+        captures: &[&EvidenceCapture],
         projection: &super::BuiltinWarehouseProjection,
-        telemetry: &mut crate::WindowTelemetry,
-    ) -> culprit_model::Result<()> {
-        use crate::retained_synthesis::collected_resources::completed_spills_in;
+    ) -> Result<CollectedCompletedSpillAnalysis> {
         use culprit_evidence::analytical::evidence::EvidenceFamily;
         use culprit_protocol::WarehouseProjection;
         let capture = self.capture;
@@ -111,19 +76,9 @@ impl super::operational::WindowCapture<'_> {
                 },
             )
         });
-        let spill = definitions
-            .into_iter()
-            .map(Some)
-            .chain([None])
-            .find_map(|definitions| completed_spills_in(capture, definitions, self.roster).ok());
-        if let Some(analysis) = spill {
-            telemetry.spills.push(crate::WindowSpillPoint {
-                original: self.reference()?,
-                native_clock: self.native_clock.clone(),
-                read_complete: capture.is_read_complete(),
-                report: analysis.report,
-            });
-        }
-        Ok(())
+        // The definitions only name the statements. The counters are explained without them too.
+        definitions
+            .and_then(|definitions| completed_spills_in(capture, Some(definitions), self.roster).ok())
+            .map_or_else(|| completed_spills_in(capture, None, self.roster), Ok)
     }
 }

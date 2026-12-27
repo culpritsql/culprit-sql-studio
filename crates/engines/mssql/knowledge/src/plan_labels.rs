@@ -34,6 +34,16 @@ pub const PLAN_RULES: &[InsightRule] = &[
         InsightRole::Standalone,
     ),
     InsightRule::new(
+        MssqlPlanRule::RelationalInputAccess.id(),
+        catalog_key!("insight.relational_input_access.rule"),
+        InsightRole::Standalone,
+    ),
+    InsightRule::new(
+        MssqlPlanRule::ParameterContext.id(),
+        catalog_key!("insight.parameter_context.rule"),
+        InsightRole::Standalone,
+    ),
+    InsightRule::new(
         MssqlPlanRule::MissingStatistics.id(),
         catalog_key!("insight.missing_statistics.rule"),
         InsightRole::Covered,

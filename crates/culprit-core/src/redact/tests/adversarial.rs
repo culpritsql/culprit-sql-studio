@@ -282,6 +282,11 @@ fn numeric_separators_octal_hex_floats_money_and_glued_suffixes_redact_across_al
     }
 }
 
+/// Whether the engine has hints in `OPTION (...)`, which it reads itself.
+fn has_hints(grammar: &culprit_model::dialect::GrammarProfile) -> bool {
+    grammar.redact_cut_clauses.iter().any(|clause| clause.words.iter().any(|word| word.eq_ignore_ascii_case("OPTION")))
+}
+
 #[test]
 fn stale_hint_and_sized_type_state_never_leaks_numbers_across_all_six_engines() {
     let roster = culprit_portable_roster::builtin_roster();
@@ -313,19 +318,15 @@ fn stale_hint_and_sized_type_state_never_leaks_numbers_across_all_six_engines() 
             "…",
             "{id:?} a bare sized cast is not a statement"
         );
-        let option = if grammar
-            .redact_cut_clauses
-            .iter()
-            .any(|clause| clause.words.iter().any(|word| word.eq_ignore_ascii_case("OPTION")))
-        {
-            "SELECT * FROM t …"
+        let option = if has_hints(grammar) {
+            "SELECT * FROM t OPTION (LOOP JOIN, MAXDOP 1)"
         } else {
             "SELECT * FROM t OPTION (LOOP JOIN, MAXDOP ?)"
         };
         assert_eq!(
             redact_sql_for_grammar("SELECT * FROM t OPTION (LOOP JOIN, MAXDOP 1)", grammar),
             option,
-            "{id:?} OPTION cut follows the grammar"
+            "{id:?} a hint is shown where the engine has it"
         );
     }
 }
@@ -631,26 +632,24 @@ fn statement_state_machine_hints_ddl_option_dollars_settings_and_copy_never_leak
 
         // 3. OPTION(...) requires clause context and bounded hint values.
         assert_redacted_and_idempotent(&id, grammar, "SELECT option(fast 9876543210123456)", "9876543210123456");
-        assert_redacted_and_idempotent(&id, grammar, "SELECT option(fast 10)", "10");
+        if !has_hints(grammar) {
+            assert_redacted_and_idempotent(&id, grammar, "SELECT option(fast 10)", "10");
+        }
         assert_redacted_and_idempotent(
             &id,
             grammar,
             "SELECT * FROM t OPTION (FAST 9876543210123456)",
             "9876543210123456",
         );
-        let option = if grammar
-            .redact_cut_clauses
-            .iter()
-            .any(|clause| clause.words.iter().any(|word| word.eq_ignore_ascii_case("OPTION")))
-        {
-            "SELECT * FROM t WHERE id = ? …"
+        let option = if has_hints(grammar) {
+            "SELECT * FROM t WHERE id = ? OPTION (MAXDOP 1, FAST 10)"
         } else {
             "SELECT * FROM t WHERE id = ? OPTION (MAXDOP ?, FAST ?)"
         };
         assert_eq!(
             redact_sql_for_grammar("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", grammar),
             option,
-            "{id:?} OPTION cut follows the grammar"
+            "{id:?} a hint is shown where the engine has it"
         );
 
         // 4. Dollar amounts vs bounded $N parameter markers.
@@ -2608,7 +2607,8 @@ fn json_query_text_uses_statement_rules_and_refuses_duplicate_members() {
         let original = r#"{"Query Text":"CREATE USER private_login IDENTIFIED BY 'private_password'","query":"private_request private_host","Plan":{"Filter":"customer_id = 31"}}"#;
         let public = redact_native_in(original, policy);
         let parsed = serde_json::from_str::<serde_json::Value>(&public).unwrap();
-        assert!(!public.contains("private_"));
+        assert_eq!(parsed["Query Text"], "CREATE USER private_login …");
+        assert_eq!(public.matches("private_").count(), 1, "{public}");
         assert_eq!(parsed["query"], "…");
         assert_eq!(redact_native_in(&public, policy), public);
         let duplicate = r#"{"query":"SELECT 1","qu\u0065ry":"SELECT 2"}"#;

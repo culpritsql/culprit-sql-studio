@@ -34,6 +34,7 @@ impl CensusScope {
         if !crate::instance::supports_profile(context.activity.edition, context.activity.major) {
             return Err(unsupported());
         }
+        context.require_server()?;
         if !context.is_qualified() || context.connection_generation().is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceUnavailable.error());
         }

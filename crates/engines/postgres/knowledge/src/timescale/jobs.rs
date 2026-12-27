@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use culprit_model::{EngineOwners, Result, Source, UtcInstant, catalog_key};
+use culprit_model::{EngineOwners, Result, Source, UtcInstant, catalog_key, error::DeclaredRight};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -13,23 +13,35 @@ type Columns = BTreeMap<String, u32>;
 
 mod continuous_aggregate_view;
 mod report;
-pub use report::{ScheduleEntry, SchedulePresentation, present};
+pub(crate) use report::present;
 pub mod acquisition;
 pub mod discovery;
 pub mod evidence;
 pub mod recorded;
 mod schedule_view;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 use evidence::TimescaleRelationLabel;
 
-pub const JOBS: Source =
-    Source { name: "timescale-jobs", reads: catalog_key!("provider.postgres.source.jobs"), delivers: &[] };
-pub const JOB_RUNS: Source =
-    Source { name: "timescale-job-runs", reads: catalog_key!("provider.postgres.source.job_runs"), delivers: &[] };
+// Every login may read these views until somebody takes that away.
+pub const JOBS: Source = Source {
+    name: "timescale-jobs",
+    reads: catalog_key!("provider.postgres.source.jobs"),
+    delivers: &[],
+    needs: &[DeclaredRight::everywhere("SELECT ON timescaledb_information.jobs + job_stats")],
+};
+pub const JOB_RUNS: Source = Source {
+    name: "timescale-job-runs",
+    reads: catalog_key!("provider.postgres.source.job_runs"),
+    delivers: &[],
+    needs: &[DeclaredRight::everywhere("SELECT ON timescaledb_information.job_history + job_errors")],
+};
 pub const CONTINUOUS_AGGREGATES: Source = Source {
     name: "timescale-continuous-aggregates",
     reads: catalog_key!("provider.postgres.source.continuous_aggregates"),
     delivers: &[],
+    needs: &[DeclaredRight::everywhere("SELECT ON timescaledb_information.continuous_aggregates")],
 };
 const AGGREGATE_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(catalog_key!("view.jobs.continuous_aggregates.report_title"));

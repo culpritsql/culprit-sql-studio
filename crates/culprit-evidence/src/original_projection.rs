@@ -3,7 +3,7 @@ use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain};
 use culprit_model::{CaptureIdentity, Result, Roster, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, MAX_SYNTHESIS_CAPTURES,
-    ReferenceCoverage, ReplaySource, RetainedRecord, TelemetryStream,
+    ReferenceCoverage, ReplaySource, RetainedRecord, TelemetryStream, derived_diagnosis::JUDGED_INPUT,
 };
 
 pub mod activity;
@@ -20,14 +20,19 @@ pub mod finding;
 mod proof;
 pub mod query_history;
 pub mod references;
+pub mod reopened;
 pub mod revisions;
 pub mod settings;
 pub mod state;
 pub mod statements;
+#[cfg(test)]
+mod test_support;
 pub mod wait_intervals;
 pub mod waits;
 pub mod window;
 pub use proof::{OriginalOwners, OriginalProjectionRecord, validate_native_records_in};
+
+use references::RefusedOriginal;
 
 pub use domain::{CaptureDomain, RecordBinding};
 pub(crate) use domain::{ExportCapture, authenticate_row};
@@ -37,6 +42,7 @@ pub(crate) use domain::{ExportCapture, authenticate_row};
 pub struct SelectedOriginals<'a, D: RetainedRecord> {
     originals: &'a [&'a OriginalProjection<'a, D>],
     primary: &'a OriginalProjection<'a, D>,
+    refused: &'a [RefusedOriginal],
 }
 
 impl<'a, D: RetainedRecord> SelectedOriginals<'a, D> {
@@ -44,7 +50,7 @@ impl<'a, D: RetainedRecord> SelectedOriginals<'a, D> {
     where
         D::Source: ReplaySource,
     {
-        let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
+        let primary = *originals.get(usize::from(JUDGED_INPUT)).ok_or_else(|| locate_error!(invalid()))?;
         if originals.len() > MAX_SYNTHESIS_CAPTURES {
             return Err(locate_error!(invalid()));
         }
@@ -56,11 +62,30 @@ impl<'a, D: RetainedRecord> SelectedOriginals<'a, D> {
                 return Err(locate_error!(invalid()));
             }
         }
-        Ok(Self { originals, primary })
+        Ok(Self { originals, primary, refused: &[] })
+    }
+
+    /// The same with those that their reader refused, so that whatever rests on one can say why it's missing.
+    pub fn with_refused(self, refused: &'a [RefusedOriginal]) -> Result<Self> {
+        let is_here = |one: &RefusedOriginal| self.originals.iter().any(|original| *original.original() == one.capture);
+        if refused.iter().any(|one| !one.capture.is_valid() || is_here(one)) {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(Self { refused, ..self })
+    }
+
+    pub fn refused(&self) -> &'a [RefusedOriginal] {
+        self.refused
     }
 
     pub fn primary(&self) -> &'a OriginalProjection<'a, D> {
         self.primary
+    }
+
+    /// What the judged one is compared with. Each has its number among the inputs of the analysis.
+    pub fn others(&self) -> impl Iterator<Item = (usize, &'a OriginalProjection<'a, D>)> + use<'a, D> {
+        let numbered = self.originals.iter().copied().enumerate();
+        numbered.filter(|(input, _)| *input != usize::from(JUDGED_INPUT))
     }
 
     pub fn all(&self) -> &'a [&'a OriginalProjection<'a, D>] {
@@ -259,6 +284,15 @@ pub fn remap_integrity(
     if cause.diagnostic().is_some() { error.with_diagnostic_from(cause) } else { locate(error) }
 }
 
+/// What was read for one answer, or why that can't be used. An error of the store or a stopped step says nothing about what
+/// was read, so it stays an error and ends the work.
+pub fn usable<T>(read: Result<T>) -> Result<std::result::Result<T, culprit_model::Error>> {
+    match read {
+        Err(reason) if !reason.ends_the_work() => Ok(Err(reason)),
+        read => read.map(Ok),
+    }
+}
+
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
@@ -268,7 +302,11 @@ mod tests {
     use super::*;
     use culprit_model::{EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkResult};
 
-    use culprit_model::{CaptureIdentity, CaptureRevision};
+    use crate::analytical::{
+        catalog::PhysicalCatalog,
+        test_support::{FixtureRecovery, FixtureRow, JsonProjection},
+    };
+    use culprit_model::{CaptureIdentity, CaptureRevision, derived_diagnosis::DerivedContextIssue};
 
     pub(super) fn receipt(observation: &str, owner: &str, epoch: &str, sequence: &str) -> DiagnosticCaptureRef {
         DiagnosticCaptureRef {
@@ -281,8 +319,30 @@ mod tests {
                 }),
             },
             source_scope_id: "a".repeat(64),
-            manifest_sha256: "b".repeat(64),
+            manifest_sha256: "b".repeat(64).into(),
         }
+    }
+
+    /// The row of a fixture as it was captured, at this place in its stream.
+    pub(super) fn captured(fixture: &FixtureRecovery, ordinal: u32) -> OriginalProjection<'_, FixtureRow> {
+        let FixtureRecovery { manifest, row, .. } = fixture;
+        let digest = &manifest.capture_manifest_sha256;
+        let reference = DiagnosticEvidenceRef::from_export(&manifest.source, digest, row, ordinal).unwrap();
+        OriginalProjection {
+            source: &manifest.source,
+            receipt: reference.capture_ref(),
+            rows: vec![OriginalProjectionRecord::new(row, ordinal, reference.payload_sha256.as_str().to_owned())],
+            coverage: &manifest.reference_coverage,
+            streams: vec![(TelemetryStream::ResourceSamples, 1)],
+            collected_from: &manifest.collected_from,
+            collected_until: &manifest.collected_until,
+            gaps: &[],
+        }
+    }
+
+    pub(super) fn fixture(sequence: u32) -> FixtureRecovery {
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        FixtureRecovery::with_sequence("file:warehouse", &catalog, sequence).unwrap()
     }
 
     #[test]
@@ -296,6 +356,87 @@ mod tests {
         let error = owners.inspect(&EngineId::from_static("extra-owner")).unwrap_err();
         let expected = culprit_model::Error::from(EngineRefusal::InvalidSource);
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
+    }
+
+    #[test]
+    fn reopening_a_capture_cannot_borrow_a_row_from_a_sibling_in_the_same_report() {
+        let fixtures = [fixture(1), fixture(2)];
+        let rows = fixtures.each_ref().map(|one| captured(one, 0));
+        let inputs = rows.each_ref();
+        let index = references::ReferenceIndex::new(&inputs);
+        let here = index.reopen(&rows[0]);
+        assert!(index.holds(rows[0].original()));
+        let mut changed = rows[0].original().clone();
+        changed.manifest_sha256 = "f".repeat(64).into();
+        assert!(!index.holds(&changed));
+        assert_eq!(here.position(&rows[0].reference(0).unwrap()).unwrap(), Some(0));
+        assert!(here.position(&rows[1].reference(0).unwrap()).is_err());
+    }
+
+    #[test]
+    fn an_imported_revision_must_prove_its_row_identity_before_unpacking() {
+        let mut row = fixture(1).row;
+        row.batch_id =
+            culprit_protocol::batch_id(&row.capture.observation_id, TelemetryStream::OperationalSamples).unwrap();
+        for id in [None, Some("bad".into())] {
+            row.record_id = id;
+            assert!(revisions::imported_revision(row.clone(), |_| Some(Box::new(()))).is_err());
+        }
+    }
+
+    #[test]
+    fn comparison_inputs_keep_their_original_positions_and_exclude_the_judged_capture() {
+        let fixtures = [fixture(1), fixture(2), fixture(3)];
+        let rows = fixtures.each_ref().map(|one| captured(one, 0));
+        let inputs = rows.each_ref();
+        let selection = SelectedOriginals { originals: &inputs, primary: inputs[0], refused: &[] };
+        assert_eq!(selection.primary().capture(), rows[0].capture());
+        let others: Vec<_> = selection.others().map(|(i, row)| (i, row.capture())).collect();
+        assert_eq!(others, [(1, rows[1].capture()), (2, rows[2].capture())]);
+    }
+
+    #[test]
+    fn a_reader_says_why_it_refused_a_capture_and_whether_that_was_the_content_that_was_asked_for() {
+        let (first, second) = (fixture(1), fixture(2));
+        let (here, refused) = (captured(&first, 0), captured(&second, 0));
+        let (originals, asked) = ([&here], refused.original().clone());
+        let why = DeliveryProblem::UnsupportedSchema.error();
+        let selected = || SelectedOriginals { originals: &originals, primary: &here, refused: &[] };
+        for is_intact in [true, false] {
+            let by_reader =
+                [RefusedOriginal { capture: asked.clone(), why: why.clone(), is_intact, machines_at: None }];
+            let selection = selected().with_refused(&by_reader).unwrap();
+            let index = references::ReferenceIndex::new(selection.all()).with_refused(selection.refused());
+            assert_eq!(index.capture(&asked).err().unwrap().detail, why.detail);
+            let row = refused.reference(0).unwrap();
+            assert_eq!(index.resolve(&row).err().unwrap().detail, why.detail);
+            // This content under a scope that isn't its own: nobody may use it either, and the reason is known.
+            let elsewhere = "d".repeat(64);
+            let claimed = DiagnosticCaptureRef { source_scope_id: elsewhere.clone(), ..asked.clone() };
+            assert_eq!(index.capture(&claimed).err().unwrap().detail, why.detail);
+            let claimed = DiagnosticEvidenceRef { source_scope_id: elsewhere, ..row };
+            assert_eq!(index.resolve(&claimed).err().unwrap().detail, why.detail);
+            assert_eq!(index.holds(&asked), is_intact);
+            assert!(index.capture(here.original()).unwrap().is_some());
+            // Another content under the same name is another capture, and nobody has said anything about that one.
+            let other = DiagnosticCaptureRef { manifest_sha256: "c".repeat(64).into(), ..asked.clone() };
+            assert!(index.capture(&other).unwrap().is_none() && !index.holds(&other));
+        }
+        let twice = [RefusedOriginal { capture: here.original().clone(), why, is_intact: true, machines_at: None }];
+        assert!(selected().with_refused(&twice).is_err(), "it can't be used and be refused");
+    }
+
+    #[test]
+    fn an_analysis_without_room_for_a_capture_does_not_say_that_the_capture_could_not_be_read() {
+        let fixture = fixture(1);
+        let no_room = RefusedOriginal::no_room(captured(&fixture, 0).original().clone());
+        assert!(no_room.had_no_room() && !no_room.is_intact, "nobody has read it");
+        assert_eq!(no_room.context_issue(), DerivedContextIssue::ContextLimit);
+        for why in [DeliveryProblem::Integrity.error(), DeliveryProblem::Capacity.error()] {
+            let refused = RefusedOriginal { why, ..no_room.clone() };
+            assert!(!refused.had_no_room());
+            assert_eq!(refused.context_issue(), DerivedContextIssue::UnavailableOriginal);
+        }
     }
 
     struct NestedRow(u16);

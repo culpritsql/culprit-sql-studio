@@ -25,7 +25,7 @@ test("unknown size basis, unavailable values and hostile native names stay separ
 test("Health renders the shared storage report without an engine condition or healthy empty fallback", () => {
   const data = storageHealthReport(storageReport("partial"));
   const html = renderToStaticMarkup(
-    <HealthTab report={data} pressure={null} resources={[]} engineLabel="PostgreSQL" />,
+    <HealthTab report={data} pressure={null} resources={[]} />,
   );
   expect(html).toContain(t("view.storage.title"));
   expect(html).toContain(t("ui.common.read_partial"));
@@ -38,7 +38,7 @@ test("unavailable storage remains an explicit read gap without invented zero fie
   expect(native).not.toContain("<article");
   const data = storageHealthReport(null);
   const health = renderToStaticMarkup(
-    <HealthTab report={data} pressure={null} resources={[]} engineLabel="SQL Server" />,
+    <HealthTab report={data} pressure={null} resources={[]} />,
   );
   expect(health).toContain(t("view.storage.title"));
   expect(health).toContain(t("ui.dashboard.status.unavailable"));

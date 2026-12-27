@@ -2,6 +2,7 @@
 use crate::{CollectionStop, RetainedPointFamily, SnapshotStreams, TelemetryStream};
 use culprit_model::Result;
 use serde::{Deserialize, Serialize};
+use std::mem::discriminant;
 use ts_rs::TS;
 
 /// Reads name their native dataset under a fixed key. A recorded capture uses
@@ -49,39 +50,27 @@ pub enum DatasetFields<D> {
 impl<D> DatasetFields<D> {
     /// Structural observations that can support an independent catalog analysis.
     pub fn supports_standalone_catalog(&self) -> bool {
-        matches!(
-            self,
-            Self::Tables
-                | Self::Indexes
-                | Self::Columns
-                | Self::Statistics
-                | Self::ForeignKeys
-                | Self::CheckConstraints
-                | Self::Triggers
-                | Self::Partitions
-                | Self::Sequences
-        )
+        self.is_catalog() && !matches!(self, Self::Settings | Self::Objects)
     }
 
-    /// Catalogs that are read in the order of their object IDs, so that a capture can go on where one before it stopped.
-    pub fn is_read_in_parts(&self) -> bool {
-        matches!(
-            self,
-            Self::Tables
-                | Self::Indexes
-                | Self::Columns
-                | Self::Statistics
-                | Self::ForeignKeys
-                | Self::CheckConstraints
-                | Self::Objects
-                | Self::Triggers
-                | Self::Partitions
-        )
-    }
+    /// What an analysis takes the objects and settings of its time from. Settings have their own evaluator and object
+    /// definitions can contribute context.
+    pub const CATALOGS: [Self; 11] = [
+        Self::Tables,
+        Self::Indexes,
+        Self::Columns,
+        Self::Statistics,
+        Self::ForeignKeys,
+        Self::CheckConstraints,
+        Self::Triggers,
+        Self::Partitions,
+        Self::Sequences,
+        Self::Settings,
+        Self::Objects,
+    ];
 
-    /// Settings have their own evaluator and object definitions can contribute context.
     pub fn is_catalog(&self) -> bool {
-        self.supports_standalone_catalog() || matches!(self, Self::Settings | Self::Objects)
+        Self::CATALOGS.iter().any(|catalog| discriminant(catalog) == discriminant(self))
     }
 
     /// Engine-neutral retained plan definitions shared across providers.
@@ -117,6 +106,11 @@ impl<D> DatasetFields<D> {
             Self::RetainedPlans => DatasetFields::RetainedPlans,
             Self::Native(native) => DatasetFields::Native(project(native)?),
         })
+    }
+
+    /// Place an engine's own dataset in its host's union, where every one of them has a place.
+    pub fn map_native<N>(self, place: impl FnOnce(D) -> N) -> DatasetFields<N> {
+        self.try_map_native(|native| Some(place(native))).expect("this projection always answers")
     }
 }
 
@@ -193,6 +187,11 @@ impl<D: NativeDatasetRules> DatasetFields<D> {
             Self::Native(native) => native.streams(),
         }
     }
+    /// The two questions about one running request, each with the request in the header of its capture.
+    pub fn follows_a_request(self) -> bool {
+        matches!(self, Self::CurrentRequestWork | Self::MaintenanceProgress)
+    }
+
     pub fn permits_plain_capture(self) -> bool {
         match self {
             Self::Jobs | Self::MaintenanceProgress | Self::CurrentRequestWork => false,
@@ -205,7 +204,7 @@ impl<D: NativeDatasetRules> DatasetFields<D> {
         use RetainedPointFamily::*;
         match self {
             Self::Operational | Self::Cleanup | Self::Replication | Self::MaintenanceProgress => Some(Commit),
-            Self::StatementCounters | Self::StatementDefinitions => Some(Statement),
+            Self::StatementCounters | Self::StatementDefinitions | Self::RetainedPlans => Some(Statement),
             Self::Native(native) => native.retained_point_family(),
             _ => None,
         }
@@ -232,6 +231,17 @@ impl<D> From<crate::CatalogDefinitionKind> for DatasetFields<D> {
 #[cfg(test)]
 mod tests {
     use super::{DatasetFields, DeclaredDataset};
+
+    #[test]
+    fn every_catalog_but_settings_and_objects_has_an_analysis_of_its_own() {
+        type Dataset = DatasetFields<DeclaredDataset<String>>;
+        let (alone, context): (Vec<_>, Vec<_>) =
+            Dataset::CATALOGS.into_iter().partition(DatasetFields::supports_standalone_catalog);
+        assert_eq!((alone.len(), context), (9, vec![Dataset::Settings, Dataset::Objects]));
+        for other in [Dataset::Operational, Dataset::Jobs, Dataset::declared("tables".into())] {
+            assert!(!other.is_catalog() && !other.supports_standalone_catalog(), "{other:?}");
+        }
+    }
 
     #[test]
     fn a_native_name_cannot_impersonate_a_shared_dataset() {

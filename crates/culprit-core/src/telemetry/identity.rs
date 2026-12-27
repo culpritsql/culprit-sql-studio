@@ -128,8 +128,7 @@ impl TelemetryRecord {
     // Canonical record reconstruction is a native operation and never issues an admitted handle.
     fn original_profile(source: &CollectionDescription) -> Result<&'static culprit_model::Profile> {
         let id = source.target.engine();
-        crate::engines::native_spec_for_id(&id)
-            .record_profile()
+        culprit_portable_roster::profile_for_id(&id)
             .ok_or_else(|| culprit_model::EngineRefusal::unknown(id.as_str()).into())
     }
 
@@ -230,6 +229,8 @@ mod tests {
             target: database.into(),
             source: "query_store".into(),
             observation: crate::telemetry::SourceObservation::QueryHistory(culprit_protocol::QueryHistoryDescription {
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                 population_catalog: None,
@@ -290,7 +291,7 @@ mod tests {
             },
             category: (1).to_string(),
             unit: culprit_model::runtime_measurement::RuntimeMetricUnit::Milliseconds,
-            total: culprit_model::runtime_measurement::MeasurementValue::count(2),
+            total: Some(culprit_model::runtime_measurement::MeasurementValue::count(2)),
             average: Some(2.0),
             minimum: Some(culprit_model::runtime_measurement::MeasurementValue::count(2)),
             maximum: Some(culprit_model::runtime_measurement::MeasurementValue::count(2)),
@@ -319,6 +320,7 @@ mod tests {
                     1.25,
                 )],
                 page_server_reads: None,
+                is_forced: None,
                 first_execution_at: first.map(str::to_owned),
                 last_execution_at: last.map(str::to_owned),
             }),

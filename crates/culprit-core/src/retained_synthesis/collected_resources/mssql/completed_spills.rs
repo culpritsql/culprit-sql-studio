@@ -1,10 +1,12 @@
 //! Optional definitions share no execution population with the original counters; every receipt stays separate.
 use super::super::{EvidenceCapture, ObjectDefinitionRecord, Result, TelemetryRecord, invalid};
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
-use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotRow};
 use culprit_model::{Roster, locate_error};
-use culprit_mssql::plan_cache::runtime::read::{StatementInput, cached_statement_read_id};
+use culprit_mssql::plan_cache::runtime::{
+    read::{StatementInput, cached_statement_read_id},
+    spills_report::binding::{SpillEvidence, SpillRecord},
+};
 
 pub fn completed_spills(
     capture: &EvidenceCapture,
@@ -45,11 +47,10 @@ fn completed_spills_impl(
 fn reopen<'a, Point: SnapshotRow<TelemetryRecord> + 'a>(
     capture: &'a EvidenceCapture,
     role: StatementInput,
-) -> Result<CompletedSpillEvidence<'a>> {
+) -> Result<SpillEvidence<'a, crate::telemetry::CollectionDescription>> {
     let source = capture.source();
     let dataset = role.snapshot(source).ok_or_else(|| locate_error!(invalid()))?.snapshot.dataset;
-    let (sources, rows) =
-        CapturedRows::<Point>::bind_database_records(capture, dataset, CompletedSpillRecord::captured)?;
+    let (sources, rows) = CapturedRows::<Point>::bind_database_records(capture, dataset, SpillRecord::captured)?;
     let read_id = cached_statement_read_id(capture.capture())?;
-    Ok(CompletedSpillEvidence { read_id, source, rows, sources, read_complete: capture.is_read_complete() })
+    Ok(SpillEvidence { read_id, source, rows, sources, read_complete: capture.is_read_complete() })
 }

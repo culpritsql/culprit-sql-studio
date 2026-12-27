@@ -64,7 +64,7 @@ fn source(dataset: SnapshotDataset) -> CollectionDescription {
 fn payload(raw: &str, redact: impl FnOnce(&str) -> DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(raw.as_bytes())),
+        native_sha256: Some(digest(raw.as_bytes()).into()),
         payload: redact(raw),
     }
 }
@@ -74,6 +74,7 @@ fn cached(roster: &culprit_model::Roster) -> MssqlCachedDefinition {
     MssqlCachedDefinition {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x0102".into(),
                 sql_handle: "0x0304".into(),
                 statement_start_bytes: 0,
@@ -147,7 +148,10 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
             .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.object_native_plan_proofs_match"));
+        assert_eq!(
+            error.diagnostic().unwrap().locator_in_test(),
+            Some("telemetry.export.object_native_plan_proofs_match")
+        );
     }
 }
 
@@ -262,8 +266,8 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
                 changed.module_parameters.as_mut().unwrap().database_id = 8;
             }
             "module" => changed.module_parameters.as_mut().unwrap().object_id = 1002,
-            "native-sql" => changed.statement.native_sha256 = Some(digest(b"another original native statement")),
-            "native-plan" => changed.estimated_plan.native_sha256 = Some(digest(b"another original native plan")),
+            "native-sql" => changed.statement.native_sha256 = Some(digest(b"another original native statement").into()),
+            "native-plan" => changed.estimated_plan.native_sha256 = Some(digest(b"another original plan").into()),
             "redacted-sql" => {
                 changed.statement.payload = culprit_model::plan::DefinitionPayload::sql_with_grammar(
                     "SELECT value FROM @Other",

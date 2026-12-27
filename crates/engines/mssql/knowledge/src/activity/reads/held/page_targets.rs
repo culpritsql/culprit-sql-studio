@@ -9,12 +9,14 @@ pub mod file_epoch;
 pub mod focus;
 pub mod holders;
 pub mod index_context;
+mod page_alone;
 
 pub mod participants;
 pub mod rows;
 
 pub mod shared_tempdb;
 pub mod sql;
+use sql::TaskRows;
 pub use sql::focused_observation;
 pub mod task_waits;
 
@@ -23,13 +25,14 @@ pub mod fixture;
 pub mod writers;
 
 use super::{ActivityContext, ActivityFrame, ActivityReader};
+use crate::activity::reads::visibility::refused;
 use crate::row::invalid_data;
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
-use culprit_model::{ActivityScopeBasis, ErrorCode, NativeIdentity, Result, SharedResourceIdentity};
+use culprit_model::{ActivityScopeBasis, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, t};
 
 use crate::request_work::page_waits::capture::{ActivityPageRoster, ActivityRequestSelector};
 use crate::request_work::page_waits::holders::{
@@ -39,9 +42,11 @@ use crate::request_work::page_waits::writers::{MssqlPageWritePlanProof, PageWrit
 use crate::request_work::page_waits::{
     MAX_PAGE_WAIT_OBSERVATIONS, MappedPageIdentity, MappedPageTarget, MssqlPageTaskWait, PageHeaderFacts,
     PageIndexOperations, PageScopeAdmission, PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitRecheck,
-    PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, classify_sql_server_page_header,
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, UnreadTasks,
+    classify_sql_server_page_header,
 };
 use crate::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
+use culprit_model::coverage::UnreadCount;
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
@@ -55,6 +60,8 @@ pub struct PageWaitCapture {
     pub context: ActivityContext,
     pub snapshot: NativePageWaitSnapshot,
     pub limited: bool,
+    /// Numbers that the requests of these observations lack.
+    pub unread_counts: Vec<UnreadCount>,
     pub guard: PageWaitGuard,
 }
 pub struct PageWaitGuard(context::LookupContext);
@@ -77,12 +84,13 @@ impl PageWaitCapture {
             observed_from: self.snapshot.observed_from.clone(),
             observed_until: self.snapshot.observed_until.clone(),
         };
-        let task_visibility_unavailable = self.task_visibility_unavailable();
+        let unread_tasks = self.unread_tasks();
         let read = crate::request_work::page_waits::capture::PagePopulationRead {
             context,
             snapshot: self.snapshot,
             limited: self.limited,
-            task_visibility_unavailable,
+            unread_counts: self.unread_counts,
+            unread_tasks,
             focus,
         };
         Ok((read, self.guard))
@@ -103,8 +111,8 @@ impl PageWaitCapture {
     pub fn database_writable(&self) -> Option<bool> {
         self.collection_target().database().and(self.context.writable)
     }
-    pub fn task_visibility_unavailable(&self) -> bool {
-        self.guard.0.task_visibility == Some(false)
+    pub fn unread_tasks(&self) -> Option<UnreadTasks> {
+        self.guard.0.unread_tasks
     }
 }
 
@@ -124,6 +132,7 @@ struct Candidate {
     statement_identity: Option<NativeIdentity>,
     plan_identity: Option<NativeIdentity>,
     index_operations: Option<PageIndexOperations>,
+    unread_counters: Vec<String>,
     task_wait: Option<MssqlPageTaskWait>,
 }
 enum LookupState {
@@ -147,11 +156,11 @@ impl Candidate {
 impl<R: SqlServerSession> ActivityReader<R> {
     /// The caller owns confirmed close and stages the returned data until that close succeeds.
     pub async fn capture_page_wait_targets(&mut self) -> Result<PageWaitCapture> {
-        self.capture_scan_page_wait_targets(false).await
+        self.capture_page_population(false, None, TaskRows::Documented).await
     }
 
     pub async fn capture_scan_page_wait_targets(&mut self, include_shared: bool) -> Result<PageWaitCapture> {
-        self.capture_page_population(include_shared, None).await
+        self.capture_page_population(include_shared, None, TaskRows::Asked).await
     }
 
     pub async fn capture_paired_page_wait_targets(
@@ -166,13 +175,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         {
             return Err(invalid_data());
         }
-        self.capture_page_population(false, Some((original, requests))).await
+        self.capture_page_population(false, Some((original, requests)), TaskRows::Asked).await
     }
 
     async fn capture_page_population(
         &mut self,
         include_shared: bool,
         original: Option<(&NativeReadContext, &[ActivityRequestSelector])>,
+        wanted: TaskRows,
     ) -> Result<PageWaitCapture> {
         let initial = context::initial_scan(self, include_shared).await?;
         if let Some((original, _)) = original {
@@ -191,7 +201,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 return Err(CollectionStop::SourceChanged.error());
             }
         }
-        let mut population = self.page_population().await?;
+        let mut population = self.page_population(wanted).await?;
         if !initial.matches_initial(&population.frame) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -213,7 +223,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         resource: &SharedResourceIdentity,
     ) -> Result<PageWaitCapture> {
         let initial = context::initial_shared(self, resource).await?;
-        let population = self.page_population().await?;
+        let population = self.page_population(TaskRows::Documented).await?;
         if !initial.matches_initial(&population.frame) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -226,12 +236,17 @@ impl<R: SqlServerSession> ActivityReader<R> {
         mut initial: context::LookupContext,
         admission: LookupAdmission,
     ) -> Result<PageWaitCapture> {
-        let task_waits::Population { mut frame, tasks, limited, task_visibility } = population;
-        initial.task_visibility = task_visibility;
+        let task_waits::Population { mut frame, tasks, limited, unread, refusal } = population;
+        initial.unread_tasks = unread;
         let (mut candidates, selection_limited) = select(&frame, &tasks, &initial);
         let limited = limited || selection_limited;
         let keys = candidates.iter().map(|candidate| frame.records[candidate.record].facts.key.clone()).collect();
         if candidates.is_empty() {
+            // Without the right nobody can tell a request without waiting tasks from tasks that the login can't see.
+            if admission == LookupAdmission::OriginalFocus && initial.unread_tasks == Some(UnreadTasks::RightMissing) {
+                let hidden = || Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.page_tasks.visibility"));
+                return Err(refused(refusal.unwrap_or_else(hidden)));
+            }
             return self.finish_page_capture(frame, candidates, limited, initial).await;
         }
         for candidate in &mut candidates {
@@ -298,7 +313,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.admit_page_headers(&initial).await?;
         let index_points = index_read.acquire(&mut self.io).await?;
         for candidate in &mut candidates {
-            candidate.index_operations = candidate.address.and_then(|address| index_points.get(&address).cloned());
+            if let Some(point) = candidate.address.and_then(|address| index_points.get(&address).cloned()) {
+                (candidate.index_operations, candidate.unread_counters) = (Some(point.operations), point.unread);
+            }
             if candidate.address.is_some_and(|address| initial.shared_for(address).is_some()) && candidate.is_pending()
             {
                 candidate.index_operations = Some(PageIndexOperations::Unavailable);
@@ -555,6 +572,7 @@ fn select(
                 statement_identity: None,
                 plan_identity: None,
                 index_operations: None,
+                unread_counters: Vec::new(),
                 task_wait: task.cloned(),
             });
         }
@@ -607,6 +625,12 @@ fn finish(
     until: String,
 ) -> Result<PageWaitCapture> {
     let context = guard.capture_context()?;
+    let mut unread = BTreeMap::<usize, Vec<&String>>::new();
+    for candidate in &candidates {
+        let of_request = frame.records.get(candidate.record).into_iter().flat_map(|row| &row.unread);
+        unread.entry(candidate.record).or_default().extend(of_request.chain(&candidate.unread_counters));
+    }
+    let unread_counts = crate::row::unread_counts(unread.into_values());
     let records: BTreeMap<_, _> =
         frame.records.into_iter().enumerate().map(|(index, row)| (index, row.into_redacted_point())).collect();
     if let Some(shared) = &mut guard.shared {
@@ -653,6 +677,7 @@ fn finish(
                 statement_identity: candidate.statement_identity,
                 plan_identity: candidate.plan_identity,
                 index_operations: candidate.index_operations,
+                read_once: None,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -665,7 +690,7 @@ fn finish(
     if !snapshot.is_valid() {
         return Err(invalid_data());
     }
-    Ok(PageWaitCapture { context, snapshot, limited, guard: PageWaitGuard(guard) })
+    Ok(PageWaitCapture { context, snapshot, limited, unread_counts, guard: PageWaitGuard(guard) })
 }
 
 pub fn chronological(instants: &[&str]) -> bool {

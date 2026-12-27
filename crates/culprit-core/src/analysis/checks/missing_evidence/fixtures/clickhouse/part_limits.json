@@ -1,0 +1,70 @@
+{
+	"meta":
+	[
+		{
+			"name": "node",
+			"type": "String"
+		},
+		{
+			"name": "database",
+			"type": "String"
+		},
+		{
+			"name": "observed_us",
+			"type": "Int64"
+		},
+		{
+			"name": "table",
+			"type": "String"
+		},
+		{
+			"name": "partition_id",
+			"type": "String"
+		},
+		{
+			"name": "active_parts",
+			"type": "UInt64"
+		},
+		{
+			"name": "bytes_on_disk",
+			"type": "UInt64"
+		},
+		{
+			"name": "slows_from",
+			"type": "UInt64"
+		},
+		{
+			"name": "refuses_from",
+			"type": "UInt64"
+		},
+		{
+			"name": "largest_average_bytes",
+			"type": "UInt64"
+		}
+	],
+
+	"data":
+	[
+		{
+			"node": "ed71ed9743c3",
+			"database": "sales",
+			"observed_us": 1798317891659438,
+			"table": "orders",
+			"partition_id": "all",
+			"active_parts": 80,
+			"bytes_on_disk": 57279,
+			"slows_from": 60,
+			"refuses_from": 200,
+			"largest_average_bytes": 1073741824
+		}
+	],
+
+	"rows": 1,
+
+	"statistics":
+	{
+		"elapsed": 0.019728533,
+		"rows_read": 818,
+		"bytes_read": 274061
+	}
+}

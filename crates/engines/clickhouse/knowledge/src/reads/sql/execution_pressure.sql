@@ -1,6 +1,6 @@
 /* culprit */
 WITH {until:DateTime64(6, 'UTC')} AS upper_bound,
-     greatest({since:DateTime64(6, 'UTC')}, upper_bound - toIntervalMinute({window_minutes:UInt32})) AS lower_bound,
+     {since:DateTime64(6, 'UTC')} AS lower_bound,
      splitByChar(',', {pressure_events:String}) AS events,
      arrayMap(value -> toUInt64(value), splitByChar(',', {pressure_minima:String})) AS minima
 SELECT CAST((hostName(), currentDatabase(), query_id, toUnixTimestamp64Micro(query_start_time_microseconds),
@@ -11,6 +11,7 @@ SELECT CAST((hostName(), currentDatabase(), query_id, toUnixTimestamp64Micro(que
        ProfileEvents[event] AS value
 FROM system.query_log
 PREWHERE event_date BETWEEN toDate(lower_bound, timezone()) AND toDate(upper_bound, timezone())
+    AND event_time >= toDateTime(lower_bound) AND event_time <= toDateTime(upper_bound)
     AND event_time_microseconds >= lower_bound AND event_time_microseconds < upper_bound
     AND type = 'QueryFinish' AND is_initial_query = 1 AND query_duration_ms >= {min_duration_ms:UInt64}
     AND databases = [currentDatabase()] AND NOT match(query_id, {culprit_id_pattern:String})

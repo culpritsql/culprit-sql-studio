@@ -22,7 +22,7 @@ fn read() -> Box<WaitCounterSnapshot> {
         max_wait_time_ms: culprit_model::Counter::new(7),
     };
     Box::new(WaitCounterSnapshot {
-        pool_current: None,
+        scope: None,
         context: Some(ObservationReadContext::Collector {
             observed_from: "2020-01-01T00:00:00.000000001Z".into(),
             observed_until: "2020-01-01T00:00:00.000000002Z".into(),
@@ -39,8 +39,8 @@ fn shared_wait_counters_keep_their_names_counts_and_missing_parts() {
     let row = WaitCounterObservation {
         source: crate::source_id::WAITS.into(),
         wait_type: "RBIO_RG_STORAGE".into(),
-        mechanism: crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-            .wait_rules()
+        mechanism: crate::own_policies(&culprit_portable_roster::engine_ids::MSSQL)
+            .wait_rules
             .mechanism("RBIO_RG_STORAGE"),
         ..original.observations[0].clone()
     };
@@ -50,10 +50,9 @@ fn shared_wait_counters_keep_their_names_counts_and_missing_parts() {
     let before = original.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(original.clone());
-    let spec = crate::engines::native_spec_for_id(&snapshot.server.engine);
-    let share = |read| {
-        culprit_protocol::redact::redact_wait_counters(read, &snapshot.server.engine, spec.wait_rules()).unwrap()
-    };
+    let own = crate::own_policies(&snapshot.server.engine);
+    let share =
+        |read| culprit_protocol::redact::redact_wait_counters(read, &snapshot.server.engine, own.wait_rules).unwrap();
     let shared = share(original);
     assert!(crate::telemetry::checked_wait_counters(&shared, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert_eq!(

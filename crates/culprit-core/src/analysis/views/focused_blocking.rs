@@ -1,6 +1,7 @@
 //! Admit a native closure once before binding graph, maintenance and lock evidence to its owner.
 use crate::{BlockingReport, telemetry::*};
-use culprit_checks::views::focused_blocking::{FocusedClosure, metadata_queue, output_retention};
+use culprit_check_kit::presentation::metadata_queue;
+use culprit_checks::views::focused_blocking::{FocusedClosure, output_retention};
 use culprit_model::{
     Engine, EngineId, Result, Roster, engine_access::EngineAccess, error_detail::CollectionStop, locate_error,
 };
@@ -77,17 +78,10 @@ fn focused_membership<'a>(
     frame: &ActivityFrameEvidence<'_>,
 ) -> Result<&'a ActivityBlockingFocusResult> {
     validate_activity_owners(source.target.engine(), frame)?;
-    if let Some((_, result)) = source.observation.focused_blocking_result()
-        && frame.accepts_focused_blocking(result)
-    {
-        Ok(result)
-    } else if let Some((_, _, result)) = source.metadata_lock_context()
-        && result.accepts_frame(frame)
-    {
-        Ok(&result.request)
-    } else {
-        Err(locate_error!(CollectionStop::InvalidPage.error()))
-    }
+    source
+        .activity_blocking_result()
+        .filter(|_| source.accepts_blocking_frame(frame))
+        .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 #[derive(culprit_model::EngineOwners)]
@@ -127,7 +121,7 @@ fn explain_with<'a>(
     let metadata_queue = metadata_queue::report(crate::blocking::metadata_queue(frame)?);
     let output_retention = output_retention::report(crate::blocking::output_blocking_in(frame, owner)?);
     let maintenance_progress = if frame.row(&result.focus.original.key).is_some() {
-        source.maintenance_progress_in_blocking().map(|point| point.entry().map(Box::new)).transpose()?
+        source.maintenance_in_blocking().transpose()?.map(Box::new)
     } else {
         None
     };

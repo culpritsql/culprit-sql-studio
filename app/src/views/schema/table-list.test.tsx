@@ -38,6 +38,15 @@ test("the largest matching schema comes first and keyboard movement follows the 
   expect(tableResults(catalog, "log", "name").ordered.map((row) => row.key)).toEqual(["ops.logs"]);
 });
 
+test("tables of unknown size or row count come after the empty ones", () => {
+  const catalog = catalogOf([
+    table("sales", "unread", null, null), table("sales", "empty", 0, 0), table("sales", "orders", 10, 5), table("sales", "gone", null, 7),
+  ]);
+  const names = (sort: "size" | "rows") => tableResults(catalog, "", sort).ordered.map((row) => row.table.name);
+  expect(names("size")).toEqual(["orders", "empty", "unread", "gone"]);
+  expect(names("rows")).toEqual(["gone", "orders", "empty", "unread"]);
+});
+
 test("search prefers table names and highlights only visible characters of a qualified match", () => {
   const catalog = catalogOf([table("sales", "orders", 500), table("sales", "sales.orders", 5)]);
   const results = tableResults(catalog, "sales.or", "size");

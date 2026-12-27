@@ -84,6 +84,16 @@ impl Comparison {
     pub fn reason(&self) -> Option<&ComparisonReason> {
         if let Self::Incompatible(reason) = self { Some(reason) } else { None }
     }
+
+    /// Evidence that came with a scan can be shown if nobody knows whether it is about the same database, as long as
+    /// the report says so: `Some(true)`. `None` refuses evidence that is known to be about another one.
+    pub fn unknown_unless_refused(&self) -> Option<bool> {
+        match self {
+            Self::Compatible => Some(false),
+            Self::Incompatible(ComparisonReason::UnknownIdentity) => Some(true),
+            Self::Incompatible(_) => None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -157,6 +167,41 @@ impl ResetMarker {
     pub fn at(&self) -> Option<&str> {
         if let Self::At(at) = self { Some(at) } else { None }
     }
+}
+
+/// The earliest start of counters, and what proves that none of them is older.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CountedFrom {
+    pub at: crate::UtcInstant,
+    pub proof: CounterStart,
+}
+
+impl CountedFrom {
+    /// The hours until then.
+    pub fn hours_until(&self, taken_at: &str) -> Option<f64> {
+        let until = crate::UtcInstant::parse(taken_at).ok()?;
+        let hours = (until.epoch_seconds() - self.at.epoch_seconds()) / 3_600.0;
+        (hours >= 0.0).then_some(hours)
+    }
+
+    /// The start that all these counters have. `None` if they differ, or if nobody knows one of them.
+    pub fn shared<'a>(mut starts: impl Iterator<Item = Option<&'a Self>>) -> Option<&'a Self> {
+        let first = starts.next()??;
+        starts.all(|start| start == Some(first)).then_some(first)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum CounterStart {
+    /// The counters are gone when the server stops.
+    ServerStart,
+    /// Somebody set them all to zero then.
+    StatisticsReset,
+    /// The server's data was set up then. Counters that outlive a restart are never older than that.
+    ServerSetUp,
 }
 
 pub fn valid_reset(reset: &crate::ResetMarker) -> bool {

@@ -12,9 +12,12 @@ use crate::{
 };
 use culprit_mssql_knowledge::{
     memory_failures::reads::fixture::{platform, row},
-    resources::counter_capture::{
-        CounterRead::{self, MemoryFailures},
-        CounterRows,
+    resources::{
+        counter_capture::{
+            CounterRead::{self, MemoryFailures},
+            CounterRows,
+        },
+        reads::history::pool::fixture::process_start,
     },
 };
 
@@ -66,9 +69,9 @@ fn replies(after: Rec, failure: Option<ReadError>) -> Vec<crate::read::ReadResul
     let mut replies = vec![
         Ok(vec![platform(5)]),
         Ok(vec![identity_row()]),
+        Ok(vec![process_start(true)]),
         Ok(vec![super::tests::clock(false, "2020-01-01T06:02:00Z")]),
         Ok(vec![crate::resources::pool::test_support::pressure("2020-01-01T06:02:00Z")]),
-        Ok(vec![platform(5)]),
         failure.map_or_else(|| Ok(vec![row(), row()]), Err),
     ];
     replies.extend([Ok(vec![super::tests::clock(false, "2020-01-01T06:02:01Z")]), Ok(vec![after])]);
@@ -87,7 +90,7 @@ async fn nine_total_queries_keep_setup_and_both_clocks_without_widening_a_strict
         requested.max_queries = limit;
         let mut source = source_with_budget(identity_row(), None, &subject(), &requested);
         source.observe().await.unwrap();
-        assert!(source.trace.calls.lock().unwrap()[3].sql.contains("sys.dm_elastic_pool_resource_stats"));
+        assert!(source.trace.calls.lock().unwrap()[4].sql.contains("sys.dm_elastic_pool_resource_stats"));
         if limit == 9 {
             assert!(source.verify().await.unwrap());
         } else {
@@ -150,6 +153,7 @@ async fn explicit_pool_capture_pages_a_frozen_native_multiset_and_rechecks_the_e
     assert!(
         matches!(frame.context.target, CollectionTarget::Shared(ref target) if target.kind == SharedResourceKind::Pool)
     );
+    assert!(frame.context.has_qualified_local_owner(), "the rows belong to one start of the pool's process");
     assert_eq!(frame.coverage.records, 2);
     assert_eq!(frame.coverage.state, SourceState::Collected);
     let Some(CounterRows::MemoryFailures(rows)) = frame.rows else { panic!("memory failure rows") };

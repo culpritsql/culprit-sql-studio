@@ -22,6 +22,24 @@ pub(super) async fn profiled<R: SqlServerSession>(reader: &mut ActivityReader<R>
 pub async fn recheck<R: SqlServerSession>(reader: &mut ActivityReader<R>, initial: &Context) -> Result<Context> {
     read_again(reader, initial, Detail::Activity).await.map(|(context, _)| context)
 }
+/// At most three calls establish the source. Its final proof fits in a single call on either edition.
+pub(super) const CHECKED_SOURCE_QUERIES: u32 = 3 + 1;
+
+pub(super) async fn final_proof<R: SqlServerSession>(
+    reader: &mut ActivityReader<R>,
+    initial: &Context,
+    detail: Detail,
+) -> Result<Context> {
+    initial.check_transport(reader.connection_generation())?;
+    let owner = if initial.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
+        read_again(reader, initial, detail).await?.0
+    } else {
+        crate::local_source::instance_batch::recheck(&mut reader.io, &reader.host, reader.port, detail).await?
+    };
+    initial.check_transport(reader.connection_generation())?;
+    Ok(owner)
+}
+
 pub async fn read_initial<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
     detail: Detail,
@@ -29,7 +47,9 @@ pub async fn read_initial<R: SqlServerSession>(
     let result =
         crate::local_source::read_initial(&mut reader.io, &reader.host, reader.port, reader.options.identity, detail)
             .await?;
-    reader.request_page_server_read_capability = result.0.activity.request_page_server_read_capability;
+    let observed = &result.0.activity;
+    reader.request_page_server_read_capability = observed.request_page_server_read_capability;
+    reader.statement_names = crate::activity::reads::session_context::has_statement_names(observed.major);
     Ok(result)
 }
 pub async fn read_again<R: SqlServerSession>(

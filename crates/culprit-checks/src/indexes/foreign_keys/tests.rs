@@ -17,7 +17,10 @@ use culprit_model::{
 };
 
 const NATIVE_UUIDS: CapabilityProfile = CapabilityProfile {
-    uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "postgres" }),
+    uuid_storage: Some(UuidStorage {
+        data_type: "uuid",
+        cost: culprit_model::catalog_key!("check.unindexed_fk.fix_cost.uuid_text"),
+    }),
     tracks_heap_hot_updates: true,
     ..capabilities(false)
 };
@@ -96,6 +99,31 @@ fn only_an_unindexed_key_needs_the_size_of_its_table() {
         assert!(sized(table, true), "{table}");
         assert!(!sized(table, false), "{table}");
     }
+}
+
+/// The keys of the largest tables are listed, and as many wrong types. The others keep their IDs, so nobody takes them for
+/// fixed.
+#[test]
+fn a_schema_that_never_indexed_its_keys_lists_twenty_of_them_and_not_hundreds() {
+    let scan = (0..22).fold(
+        ScanFixture::of(&PROFILE).table("customers", |_| {}).column("customers", "id", "bigint"),
+        |scan, at| {
+            let table = format!("t{at:02}");
+            scan.table(&table, |table| table.rows = Some(20_000.0 * f64::from(at + 1)))
+                .column(&table, "customer_id", "int")
+                .foreign_key(&table, "customer_id", "customers", |_| {})
+        },
+    );
+    let fixture = scan.admit();
+    let check = ForeignKeyCheck::bind(admitted_catalog(&fixture, 10.0), |_| true, fixture.plans(), fixture.policies());
+    let found = culprit_check_kit::Check::run(&check, &fixture.scan()).unwrap();
+    let mut left: Vec<_> = found.unlisted.into_iter().map(culprit_model::FindingId::into_string).collect();
+    left.sort();
+    assert_eq!(found.listed.len(), 40);
+    let smallest = ["", "type-mismatch:"].map(|kind| ["t00", "t01"].map(|table| (kind, table)));
+    let smallest =
+        smallest.concat().into_iter().map(|(kind, table)| format!("unindexed-fk:{kind}app.{table}(customer_id)"));
+    assert_eq!(left, smallest.collect::<Vec<_>>());
 }
 
 /// Two catalog tables with one name can't say which of them a key belongs to.
@@ -304,7 +332,6 @@ fn cold_parent(rows: f64, updates: f64, hot: f64) -> ScanFixture {
             new_page_updates: None,
             fillfactor: None,
             bloat_bytes: None,
-            counter_hours: None,
             planner_rows: None,
             options: Vec::new(),
             partition_expiry: None,
@@ -374,12 +401,32 @@ fn a_quiet_parent_makes_the_finding_less_certain() {
     assert_eq!(quiet(None, Some(0.0), true), None);
     assert_eq!(quiet(Some(0.0), Some(0.0), false), None);
 
-    let confidence = |deletes: f64| {
-        let scan = orders(&PROFILE, 10_000.0).with(|fields| fields.tables[0].deletes = Some(deletes));
+    let confidence = |deletes: Option<f64>| {
+        let scan = orders(&PROFILE, 10_000.0).with(|fields| fields.tables[0].deletes = deletes);
         (found(scan.clone())[0].confidence, judged(scan).1)
     };
-    assert_eq!(confidence(0.0), (Confidence::Low, true));
-    assert_eq!(confidence(1.0), (Confidence::High, false));
+    assert_eq!(confidence(Some(0.0)), (Confidence::Low, true));
+    assert_eq!(confidence(Some(1.0)), (Confidence::High, false));
+    assert_eq!(confidence(None), (Confidence::Low, false), "nobody counted its deletes");
+}
+
+/// A statement that reads the whole table for one key misses the index, whatever the parent does.
+#[test]
+fn a_plan_that_shows_the_missing_index_makes_the_finding_certain() {
+    let confidence = |deletes: Option<f64>, change: fn(&mut PlanNode)| {
+        let plan = read(NodeKind::Scan, change).map(|node| plan_of(ID, node, "app", "orders"));
+        let scan = orders(&PROFILE, 10_000.0).with(|fields| fields.tables[0].deletes = deletes);
+        found(scan.query("q", BY_CUSTOMER, |query| query.plan = plan))[0].confidence
+    };
+    for deletes in [None, Some(0.0)] {
+        assert_eq!(confidence(deletes, |_| {}), Confidence::High);
+        assert_eq!(confidence(deletes, |node| node.table_rows = None), Confidence::Low, "it may keep most rows");
+        let unstated = |node: &mut PlanNode| {
+            node.table_rows = None;
+            node.facts_mut().estimated_rows_unavailable = true;
+        };
+        assert_eq!(confidence(deletes, unstated), Confidence::High, "this engine's plans never say");
+    }
 }
 
 /// With so few parents, one key's rows are too large a part of the child for an index to help reading them.

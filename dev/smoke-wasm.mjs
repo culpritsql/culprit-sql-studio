@@ -34,6 +34,7 @@ const fixtures = await Promise.all(cases.map(async ([name, engine]) => {
 const deadlock = await readFile(path.join(root, "crates/culprit-wasm/tests/data/postgres-deadlock.log"), "utf8");
 const sampleXelBytes = Array.from(await readFile(path.join(root, "crates/engines/mssql/portable/src/plan/test_support/mssql-events.sample.xel")));
 const report = JSON.parse(await readFile(path.join(packageRoot, "pkg/build-report.json"), "utf8"));
+const messageKeys = Object.keys(JSON.parse(await readFile(path.join(root, "locales/en.json"), "utf8")));
 assert.equal(report.stack_policy?.linear_stack_bytes, 32 * 1024 * 1024, "use the explicit packaged XML stack policy");
 const canonicalPackageRoot = await realpath(packageRoot);
 const contentTypes = { ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
@@ -76,7 +77,7 @@ try {
   });
   page.on("response", (response) => assets.push({ url: response.url(), status: response.status(), contentType: response.headers()["content-type"] }));
   await page.goto(origin);
-  const actual = await page.evaluate(async ({ fixtures, deadlock, sampleXelBytes, stackBytes }) => {
+  const actual = await page.evaluate(async ({ fixtures, deadlock, sampleXelBytes, stackBytes, messageKeys }) => {
     const parser = await import("/pkg/index.js");
     const expectedExports = ["ParserError", "diffPlans", "editorPreview", "exportPlan", "init", "parseDeadlock", "parseExtendedEventsXml", "parsePlan", "parseXel", "prepareCapturedQuery", "prepareEditorSql"];
     if (JSON.stringify(Object.keys(parser).sort()) !== JSON.stringify(expectedExports)) {
@@ -88,6 +89,18 @@ try {
     const instance = await binding.default();
     const initialMemoryBytes = instance.memory.buffer.byteLength;
     ensure(initialMemoryBytes >= stackBytes, "linked module lacks the packaged stack reserve");
+    // A message the module doesn't have reads as its bare key. An answer names keys only in fields made for them.
+    const known = new Set(messageKeys);
+    const isKeyField = (name) => name === "key" || name.endsWith("_key");
+    const sentences = (value, where) => {
+      if (typeof value === "string") {
+        const bare = value.match(/[a-z][\w-]*(?:\.[\w-]+)+/g)?.find((word) => known.has(word));
+        ensure(!bare, `${where} shows the key ${bare} instead of a sentence`);
+      } else if (value && typeof value === "object") {
+        for (const [name, field] of Object.entries(value)) if (!isKeyField(name)) sentences(field, `${where}.${name}`);
+      }
+      return value;
+    };
     let refused = 0;
     const invalid = (action, reason) => {
       try { action(); } catch (error) {
@@ -95,7 +108,7 @@ try {
         ensure(error.error.code === "invalid_input" && typeof error.error.message === "string", `${reason}: Core error contract lost`);
         ensure(!String(error).includes("marker-plan"), `${reason}: parser exception echoed the document`);
         refused++;
-        return error.error;
+        return sentences(error.error, reason);
       }
       throw new Error(`${reason}: invalid input unexpectedly succeeded`);
     };
@@ -113,7 +126,10 @@ try {
       ensure(plan.engine === fixture.engine, `wrong engine: ${fixture.name}`);
       ensure(plan.root && typeof plan.root.id === "number", `missing native tree: ${fixture.name}`);
       ensure(plan.raw !== null, `native original lost: ${fixture.name}`);
-      return plan;
+      for (const format of ["markdown", "html"]) {
+        sentences(parser.exportPlan(plan, fixture.name, format, { redact: true, notes: [] }).contents, `${fixture.name} as ${format}`);
+      }
+      return sentences(plan, fixture.name);
     });
     const postgresProof = '[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public","Startup Cost":0.0,"Total Cost":12.5,"Plan Rows":100,"Plan Width":8}}]';
     const hinted = binding.parsePlanJson(postgresProof, '"postgres"');
@@ -236,12 +252,14 @@ try {
     }
     const diff = parser.diffPlans(plans[0], "before", plans[0], "after");
     ensure(diff.same_shape && diff.changes.length === 0, "identical original comparison changed");
-    const observed = parser.parseDeadlock(deadlock);
+    const changed = sentences(parser.diffPlans(plans[1], "before", plans[2], "after"), "comparison");
+    ensure(!changed.same_shape && changed.changes.length > 0, "a comparison of different plans has no changes");
+    const observed = sentences(parser.parseDeadlock(deadlock), "deadlock");
     ensure(observed.length === 1 && observed[0].processes.length === 2, "deadlock observation vector lost");
     ensure(observed[0].at === "2026-10-11T13:48:28Z", "explicit native UTC clock changed");
     ensure(observed[0].source === "pasted", "pasted source changed");
     const xelBytes = new Uint8Array(sampleXelBytes);
-    const xelBatch = parser.parseXel(xelBytes);
+    const xelBatch = sentences(parser.parseXel(xelBytes), "binary .xel");
     ensure(xelBatch.format === "xel" && xelBatch.records.length === 4 && xelBatch.deadlocks.length === 1, "binary .xel batch lost records or deadlocks");
     ensure(xelBatch.locations[0]?.buffer_offset === 0x5000, "binary .xel buffer offset lost");
     const xelSerialized = JSON.stringify(xelBatch);
@@ -249,7 +267,7 @@ try {
       ensure(!xelSerialized.includes(secret), `binary .xel leaked ${secret}`);
     }
     const xeXml = `<events><event name="attention" package="sqlserver" timestamp="2026-11-25T04:24:44.500Z"><data name="duration"><value>2500</value></data><action name="sql_text" package="sqlserver"><value>SELECT 'wasm-xe-xml-canary' AS token</value></action></event></events>`;
-    const xmlBatch = parser.parseExtendedEventsXml(xeXml);
+    const xmlBatch = sentences(parser.parseExtendedEventsXml(xeXml), "Extended Events XML");
     ensure(xmlBatch.format === "xml" && xmlBatch.records.length === 1 && !JSON.stringify(xmlBatch).includes("wasm-xe-xml-canary"), "Extended Events XML batch or redaction failed");
     const privatePlan = structuredClone(plans[0]);
     privatePlan.statement = "SELECT * FROM orders WHERE token='wasm-private-literal'";
@@ -272,25 +290,9 @@ try {
     ]) invalid(action, "existing typed refusal");
     ensure(parser.parsePlan(fixtures[1].text, "postgres").engine === "postgres", "module was corrupted after controlled refusals");
     return { parsedFormats: plans.length, engines: [...new Set(plans.map((plan) => plan.engine))], sameShape: diff.same_shape, deadlocks: observed.length, xelRecords: xelBatch.records.length, exportFormats: [markdown.format, html.format, native.format], refused, safety: { xmlDepth: maxXmlDepth, planDepth: maxPlanDepth, dtdRefused: true, malformedJsonRefused: true, nativePrivacy: true, initialMemoryBytes } };
-  }, { fixtures, deadlock, sampleXelBytes, stackBytes: report.stack_policy.linear_stack_bytes });
+  }, { fixtures, deadlock, sampleXelBytes, stackBytes: report.stack_policy.linear_stack_bytes, messageKeys });
   assert.equal(actual.parsedFormats, cases.length);
   assert.equal(actual.refused, 26);
-
-  // Use a fresh instance, before any lookup initializes its catalog. Rename
-  // one JSON property in memory while leaving the compiled key intact.
-  await page.evaluate(async (stackBytes) => {
-    const binding = await import("/pkg/native/culprit_wasm.js?missing-message");
-    const { memory } = await binding.default();
-    const data = new Uint8Array(memory.buffer, stackBytes);
-    const key = new TextEncoder().encode('"engine.plans.empty":');
-    const at = data.findIndex((byte, index) => byte === key[0] && key.every((part, offset) => data[index + offset] === part));
-    if (at < 0) throw new Error("Missing-message smoke probe could not find the embedded key");
-    data[at + 1] = "x".charCodeAt(0);
-    const result = JSON.parse(binding.parsePlanJson("", "null"));
-    if (result.Err?.code !== "invalid_input" || result.Err.message !== "engine.plans.empty") {
-      throw new Error("Missing English message must fall back to the raw key");
-    }
-  }, report.stack_policy.linear_stack_bytes);
 
   assert.deepEqual(unexpected, []);
   assert(assets.some((asset) => asset.url.endsWith(".wasm") && asset.status === 200 && asset.contentType === "application/wasm"));

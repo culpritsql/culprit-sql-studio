@@ -32,7 +32,7 @@ fn missing_filter_proof_cannot_establish_a_duplicate_index() {
         super::redundant_indexes_in(snapshot, crate::analysis::test_engine_access(snapshot)).len()
     };
     assert_eq!(redundant(&snapshot), 1, "the same retained predicate establishes equivalence");
-    for missing in [culprit_model::REDACTED_PLACEHOLDER, ""] {
+    for missing in [culprit_model::REDACTED_PLACEHOLDER, "", "withheld"] {
         for index in &mut snapshot.indexes {
             index.filter_facts.as_mut().unwrap().fingerprint = missing.into();
         }
@@ -124,10 +124,7 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
 #[test]
 fn orphaned_invalid_postgres_index_is_reported_and_redundant_invalid_index_is_duplicate() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(10.0 * 24.0);
-    for i in &mut s.indexes {
-        i.counters_since = None;
-    }
+    crate::dated_counters::counted_for(&mut s, 240.0);
     let mut invalid = s.indexes.iter().find(|i| i.table == "orders" && !i.is_primary_key).unwrap().clone();
     invalid.name = "orders_abandoned_ccnew".into();
     invalid.columns = vec!["shipping_cents".into()];
@@ -290,7 +287,8 @@ fn yugabyte_absence_needs_every_nodes_counters_and_native_reset_dates() {
     s.indexes[0].size_bytes = Some(1024.0 * 1024.0);
     s.server.started_at = Some("2026-01-01T00:00:00Z".into());
     assert!(unused_index(&s).is_empty(), "an old coordinator does not date index usage");
-    let usage = s.sources.iter_mut().find(|o| o.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap();
+    let usage =
+        s.sources.iter_mut().find(|o| o.source == culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name).unwrap();
     usage.state = culprit_model::coverage::SourceState::Collected;
     usage.reason = None;
     s.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::ObservedMembers));
@@ -304,8 +302,11 @@ fn yugabyte_absence_needs_every_nodes_counters_and_native_reset_dates() {
         None,
         "independent epochs do not supply a common rate denominator"
     );
-    s.sources.iter_mut().find(|o| o.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap().state =
-        culprit_model::coverage::SourceState::Partial;
+    s.sources
+        .iter_mut()
+        .find(|o| o.source == culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name)
+        .unwrap()
+        .state = culprit_model::coverage::SourceState::Partial;
     assert!(unused_index(&s).is_empty(), "a skipped node can contain the missing reads");
 }
 
@@ -326,7 +327,7 @@ fn the_advisor_and_index_findings_measure_the_same_table_and_counter_window() {
     foreign.writes = Some(999.0);
     snapshot.indexes = vec![foreign, local];
     for (hours, daily, has_cost) in [(0.5, None, false), (2.0, None, true), (24.0, Some(157.0), true)] {
-        snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
+        crate::dated_counters::counted_for(&mut snapshot, hours);
         let access = crate::analysis::test_engine_access(&snapshot);
         let observed = super::index_write_cost(&snapshot, access, "shop", "orders");
         let (rate, cost) = IndexWriteCost::advice(observed.as_ref());
@@ -407,7 +408,7 @@ fn widening_bringing_back_and_write_costs_say_what_they_said() {
     };
     s.server.started_at = Some("2026-10-01T12:00:00Z".into());
     s.taken_at = "2026-10-11T12:00:00Z".into();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    crate::dated_counters::counted_for(&mut s, 240.0);
     set(&mut s, 0.0);
     out.push(format!("week none: {:?}", write_cost(&s, &schema, &name)));
     out.push(format!("week none, any: {:?}", write_cost_of(&s, &schema, &name, "any index you add")));
@@ -415,7 +416,7 @@ fn widening_bringing_back_and_write_costs_say_what_they_said() {
     out.push(format!("week some: {:?}", write_cost(&s, &schema, &name)));
     set(&mut s, 1.0);
     out.push(format!("week one: {:?}", write_cost(&s, &schema, &name)));
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(10.0);
+    crate::dated_counters::counted_for(&mut s, 10.0);
     s.server.started_at = Some("2026-10-11T02:00:00Z".into());
     set(&mut s, 0.0);
     out.push(format!("short none: {:?}", write_cost(&s, &schema, &name)));
@@ -424,7 +425,7 @@ fn widening_bringing_back_and_write_costs_say_what_they_said() {
     // performance_schema's counters, reset since the server started: no length is said.
     let mut m: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
     m.server.started_at = Some("2026-10-11T10:00:00Z".into());
-    m.pressure.get_or_insert_with(Default::default).uptime_hours = Some(2.0);
+    crate::dated_counters::counted_for(&mut m, 2.0);
     let t = m.tables.iter_mut().find(|t| t.name == "orders").unwrap();
     (t.inserts, t.updates, t.deletes) = (Some(0.0), Some(0.0), Some(0.0));
     m.indexes.retain(|i| i.table != "orders");
@@ -469,7 +470,7 @@ Postgres 16.0 held: refused: ix_orders_status already has these keys and include
 Postgres 16.0 add: refused: PostgreSQL can't add included columns to ix_orders_status in place; a new index has to be built.
 Postgres 16.0 unique: refused: PostgreSQL can't add included columns to ix_orders_status in place; a new index has to be built.
 Postgres 16.0 clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Postgres 16.0 pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Postgres 16.0 pk: refused: PostgreSQL can't add included columns to ix_orders_status in place; a new index has to be built.
 Postgres 16.0 off: sql: ix_orders_status has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Postgres 16.0 off-held: sql: ix_orders_status has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable; if it was set aside because nothing read it, the queries below now would. | cost: 
 Postgres 16.0 off-pk one: sql: ix_orders_status has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -479,7 +480,7 @@ Postgres 11.4 held: refused: ix_orders_status already has these keys and include
 Postgres 11.4 add: refused: PostgreSQL can't add included columns to ix_orders_status in place; a new index has to be built.
 Postgres 11.4 unique: refused: PostgreSQL can't add included columns to ix_orders_status in place; a new index has to be built.
 Postgres 11.4 clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Postgres 11.4 pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Postgres 11.4 pk: refused: PostgreSQL can't add included columns to ix_orders_status in place; a new index has to be built.
 Postgres 11.4 off: sql: ix_orders_status has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable (this version can't rebuild concurrently: writes to the table wait meanwhile); if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Postgres 11.4 off-held: sql: ix_orders_status has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable (this version can't rebuild concurrently: writes to the table wait meanwhile); if it was set aside because nothing read it, the queries below now would. | cost: 
 Postgres 11.4 off-pk one: sql: ix_orders_status has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable (this version can't rebuild concurrently: writes to the table wait meanwhile); if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -489,7 +490,7 @@ Postgres 10.11.6-MariaDB held: refused: ix_orders_status already has these keys 
 Postgres 10.11.6-MariaDB add: refused: PostgreSQL can't add included columns to ix_orders_status in place; a new index has to be built.
 Postgres 10.11.6-MariaDB unique: refused: PostgreSQL can't add included columns to ix_orders_status in place; a new index has to be built.
 Postgres 10.11.6-MariaDB clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Postgres 10.11.6-MariaDB pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Postgres 10.11.6-MariaDB pk: refused: PostgreSQL can't add included columns to ix_orders_status in place; a new index has to be built.
 Postgres 10.11.6-MariaDB off: sql: ix_orders_status has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable (this version can't rebuild concurrently: writes to the table wait meanwhile); if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Postgres 10.11.6-MariaDB off-held: sql: ix_orders_status has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable (this version can't rebuild concurrently: writes to the table wait meanwhile); if it was set aside because nothing read it, the queries below now would. | cost: 
 Postgres 10.11.6-MariaDB off-pk one: sql: ix_orders_status has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable (this version can't rebuild concurrently: writes to the table wait meanwhile); if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -499,7 +500,7 @@ Yugabyte 16.0 held: refused: ix_orders_status already has these keys and include
 Yugabyte 16.0 add: refused: YSQL cannot add included columns to ix_orders_status in place; build a separate covering index and verify its distributed cost.
 Yugabyte 16.0 unique: refused: YSQL cannot add included columns to ix_orders_status in place; build a separate covering index and verify its distributed cost.
 Yugabyte 16.0 clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Yugabyte 16.0 pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Yugabyte 16.0 pk: refused: YSQL cannot add included columns to ix_orders_status in place; build a separate covering index and verify its distributed cost.
 Yugabyte 16.0 off: sql: ix_orders_status has these keys, but the DocDB index is not valid yet; check backfill progress on every node before repairing a failed build, and let an active backfill finish; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Yugabyte 16.0 off-held: sql: ix_orders_status has these keys, but the DocDB index is not valid yet; check backfill progress on every node before repairing a failed build, and let an active backfill finish; if it was set aside because nothing read it, the queries below now would. | cost: 
 Yugabyte 16.0 off-pk one: sql: ix_orders_status has these keys, but the DocDB index is not valid yet; check backfill progress on every node before repairing a failed build, and let an active backfill finish; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -509,7 +510,7 @@ Yugabyte 11.4 held: refused: ix_orders_status already has these keys and include
 Yugabyte 11.4 add: refused: YSQL cannot add included columns to ix_orders_status in place; build a separate covering index and verify its distributed cost.
 Yugabyte 11.4 unique: refused: YSQL cannot add included columns to ix_orders_status in place; build a separate covering index and verify its distributed cost.
 Yugabyte 11.4 clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Yugabyte 11.4 pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Yugabyte 11.4 pk: refused: YSQL cannot add included columns to ix_orders_status in place; build a separate covering index and verify its distributed cost.
 Yugabyte 11.4 off: sql: ix_orders_status has these keys, but the DocDB index is not valid yet; check backfill progress on every node before repairing a failed build, and let an active backfill finish; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Yugabyte 11.4 off-held: sql: ix_orders_status has these keys, but the DocDB index is not valid yet; check backfill progress on every node before repairing a failed build, and let an active backfill finish; if it was set aside because nothing read it, the queries below now would. | cost: 
 Yugabyte 11.4 off-pk one: sql: ix_orders_status has these keys, but the DocDB index is not valid yet; check backfill progress on every node before repairing a failed build, and let an active backfill finish; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -519,7 +520,7 @@ Yugabyte 10.11.6-MariaDB held: refused: ix_orders_status already has these keys 
 Yugabyte 10.11.6-MariaDB add: refused: YSQL cannot add included columns to ix_orders_status in place; build a separate covering index and verify its distributed cost.
 Yugabyte 10.11.6-MariaDB unique: refused: YSQL cannot add included columns to ix_orders_status in place; build a separate covering index and verify its distributed cost.
 Yugabyte 10.11.6-MariaDB clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Yugabyte 10.11.6-MariaDB pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Yugabyte 10.11.6-MariaDB pk: refused: YSQL cannot add included columns to ix_orders_status in place; build a separate covering index and verify its distributed cost.
 Yugabyte 10.11.6-MariaDB off: sql: ix_orders_status has these keys, but the DocDB index is not valid yet; check backfill progress on every node before repairing a failed build, and let an active backfill finish; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Yugabyte 10.11.6-MariaDB off-held: sql: ix_orders_status has these keys, but the DocDB index is not valid yet; check backfill progress on every node before repairing a failed build, and let an active backfill finish; if it was set aside because nothing read it, the queries below now would. | cost: 
 Yugabyte 10.11.6-MariaDB off-pk one: sql: ix_orders_status has these keys, but the DocDB index is not valid yet; check backfill progress on every node before repairing a failed build, and let an active backfill finish; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -529,7 +530,7 @@ Mysql 16.0 held: refused: ix_orders_status already has these keys and includes t
 Mysql 16.0 add: refused: MySQL has no included columns: an index there holds only its keys.
 Mysql 16.0 unique: refused: MySQL has no included columns: an index there holds only its keys.
 Mysql 16.0 clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Mysql 16.0 pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Mysql 16.0 pk: refused: MySQL has no included columns: an index there holds only its keys.
 Mysql 16.0 off: sql: ix_orders_status has these keys, but it is invisible to the optimizer. Making it visible again is instant; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Mysql 16.0 off-held: sql: ix_orders_status has these keys, but it is invisible to the optimizer. Making it visible again is instant; if it was set aside because nothing read it, the queries below now would. | cost: 
 Mysql 16.0 off-pk one: sql: ix_orders_status has these keys, but it is invisible to the optimizer. Making it visible again is instant; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -539,7 +540,7 @@ Mysql 11.4 held: refused: ix_orders_status already has these keys and includes t
 Mysql 11.4 add: refused: MySQL has no included columns: an index there holds only its keys.
 Mysql 11.4 unique: refused: MySQL has no included columns: an index there holds only its keys.
 Mysql 11.4 clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Mysql 11.4 pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Mysql 11.4 pk: refused: MySQL has no included columns: an index there holds only its keys.
 Mysql 11.4 off: sql: ix_orders_status has these keys, but it is invisible to the optimizer. Making it visible again is instant; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Mysql 11.4 off-held: sql: ix_orders_status has these keys, but it is invisible to the optimizer. Making it visible again is instant; if it was set aside because nothing read it, the queries below now would. | cost: 
 Mysql 11.4 off-pk one: sql: ix_orders_status has these keys, but it is invisible to the optimizer. Making it visible again is instant; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -549,7 +550,7 @@ Mysql 10.11.6-MariaDB held: refused: ix_orders_status already has these keys and
 Mysql 10.11.6-MariaDB add: refused: MariaDB has no included columns: an index there holds only its keys.
 Mysql 10.11.6-MariaDB unique: refused: MariaDB has no included columns: an index there holds only its keys.
 Mysql 10.11.6-MariaDB clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Mysql 10.11.6-MariaDB pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Mysql 10.11.6-MariaDB pk: refused: MariaDB has no included columns: an index there holds only its keys.
 Mysql 10.11.6-MariaDB off: sql: ix_orders_status has these keys, but the optimizer is told to ignore it. Letting it use the index again is instant; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Mysql 10.11.6-MariaDB off-held: sql: ix_orders_status has these keys, but the optimizer is told to ignore it. Letting it use the index again is instant; if it was set aside because nothing read it, the queries below now would. | cost: 
 Mysql 10.11.6-MariaDB off-pk one: sql: ix_orders_status has these keys, but the optimizer is told to ignore it. Letting it use the index again is instant; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -559,7 +560,7 @@ Sqlite 16.0 held: refused: ix_orders_status already has these keys and includes 
 Sqlite 16.0 add: refused: SQLite has no included columns: an index there holds only its keys.
 Sqlite 16.0 unique: refused: SQLite has no included columns: an index there holds only its keys.
 Sqlite 16.0 clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Sqlite 16.0 pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Sqlite 16.0 pk: refused: SQLite has no included columns: an index there holds only its keys.
 Sqlite 16.0 off: sql: ix_orders_status has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Sqlite 16.0 off-held: sql: ix_orders_status has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would. | cost: 
 Sqlite 16.0 off-pk one: sql: ix_orders_status has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -569,7 +570,7 @@ Sqlite 11.4 held: refused: ix_orders_status already has these keys and includes 
 Sqlite 11.4 add: refused: SQLite has no included columns: an index there holds only its keys.
 Sqlite 11.4 unique: refused: SQLite has no included columns: an index there holds only its keys.
 Sqlite 11.4 clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Sqlite 11.4 pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Sqlite 11.4 pk: refused: SQLite has no included columns: an index there holds only its keys.
 Sqlite 11.4 off: sql: ix_orders_status has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Sqlite 11.4 off-held: sql: ix_orders_status has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would. | cost: 
 Sqlite 11.4 off-pk one: sql: ix_orders_status has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
@@ -579,7 +580,7 @@ Sqlite 10.11.6-MariaDB held: refused: ix_orders_status already has these keys an
 Sqlite 10.11.6-MariaDB add: refused: SQLite has no included columns: an index there holds only its keys.
 Sqlite 10.11.6-MariaDB unique: refused: SQLite has no included columns: an index there holds only its keys.
 Sqlite 10.11.6-MariaDB clustered: refused: ix_orders_status is the table's clustered index: it already holds every column, so there is nothing to include in it.
-Sqlite 10.11.6-MariaDB pk: refused: ix_orders_status enforces the primary key, and SQL Server won't change a constraint's index to include columns.
+Sqlite 10.11.6-MariaDB pk: refused: SQLite has no included columns: an index there holds only its keys.
 Sqlite 10.11.6-MariaDB off: sql: ix_orders_status has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 
 Sqlite 10.11.6-MariaDB off-held: sql: ix_orders_status has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would. | cost: 
 Sqlite 10.11.6-MariaDB off-pk one: sql: ix_orders_status has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would. It doesn't include created_at; once it's back, the optimizer says whether it still wants it. | cost: 

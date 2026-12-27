@@ -1,7 +1,10 @@
 //! Scan-only projections: aggregate exact native counters before converting to display numbers.
 use super::{MssqlIndexCounter, MssqlIndexOperations, contention::IndexContention};
+use crate::catalog::projection::MssqlIndexExt;
+use crate::sources::{FORWARDED_FETCHES, INDEX_CONTENTION};
 use MssqlIndexCounter::*;
-use culprit_model::Result;
+use culprit_model::{Result, Source, i18n::Message, message};
+use culprit_protocol::saved_scan::ScanCatalog;
 use std::collections::BTreeMap;
 type TableKey = (String, String);
 type IndexKey = (String, String, String);
@@ -11,7 +14,50 @@ pub struct Summary {
     pub forwarded_complete: bool,
     pub contention_complete: bool,
 }
-pub fn summarize(rows: &[MssqlIndexOperations]) -> Result<Summary> {
+
+/// What one of the two sources says that the counters stand for in a scan.
+pub struct CounterSource {
+    pub source: &'static Source,
+    pub rows: usize,
+    /// Why some of its rows can't be used.
+    pub gap: Option<Message>,
+}
+
+impl Summary {
+    pub fn forwarded_fetches(&self, schema: &str, table: &str) -> Option<f64> {
+        self.forwarded.get(&(schema.to_owned(), table.to_owned())).copied()
+    }
+
+    pub fn contention(&self, schema: &str, table: &str, index: &str) -> Option<&IndexContention> {
+        self.contention.get(&(schema.to_owned(), table.to_owned(), index.to_owned()))
+    }
+
+    /// Write each count to the table or index that it was made on.
+    pub fn record(&self, catalog: &mut dyn ScanCatalog<MssqlIndexExt>) {
+        catalog.each_table(&mut |table| {
+            table.forwarded_fetches = self.forwarded_fetches(&table.schema, &table.name);
+        });
+        catalog.each_index(&mut |index, own| {
+            if let Some(contention) = self.contention(&index.schema, &index.table, &index.name) {
+                own.get_or_insert_default().contention = Some(contention.clone());
+            }
+        });
+    }
+
+    pub fn sources(&self) -> [CounterSource; 2] {
+        [
+            (&FORWARDED_FETCHES, self.forwarded_complete, self.forwarded.len()),
+            (&INDEX_CONTENTION, self.contention_complete, self.contention.len()),
+        ]
+        .map(|(source, complete, rows)| CounterSource {
+            source,
+            rows,
+            gap: (!complete).then(|| message!("provider.mssql.index_operations.partial")),
+        })
+    }
+}
+
+pub fn summarize<'a>(rows: impl IntoIterator<Item = &'a MssqlIndexOperations>) -> Result<Summary> {
     let mut heaps: BTreeMap<TableKey, Vec<&MssqlIndexOperations>> = BTreeMap::new();
     let mut indexes: BTreeMap<IndexKey, Vec<&MssqlIndexOperations>> = BTreeMap::new();
     let mut summary = Summary {

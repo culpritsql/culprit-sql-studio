@@ -1,20 +1,26 @@
 //! The closed MySQL and MariaDB catalog. The host supplies authenticated carrier types.
+pub mod rows;
+pub mod scan;
 mod source;
 
+use culprit_check_kit::incident_limit::{Extent, FailureWeight};
+use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
+use culprit_protocol::StateSnapshotDescription;
 use culprit_protocol::capture_history::RecordedRead;
-use culprit_protocol::{NativeReadContext, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
     galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint},
-    group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
-    jobs::{MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent, ScheduledEventRecord},
+    group_replication::{MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
+    jobs::{MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent},
+    member_log::{GroupMemberLog, MEMBER_LOG_SOURCE},
     metadata_locks::MetadataLockContextDescription,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
     request_work::MysqlCurrentRequestWorkObservation,
     session_memory::{SessionMemoryObservation, SessionMemorySnapshot},
+    source_question::MysqlQuestion,
 };
 
 /// Closed catalog of MySQL and MariaDB facts across live scans, captures, and warehouse storage.
@@ -27,7 +33,10 @@ pub enum MysqlFact<Row, Read, Focus> {
     SessionMemorySnapshot(Box<SessionMemorySnapshot>),
     GroupReplication(RecordedRead<Read>),
     Galera(RecordedRead<Read>),
-    ScheduledEvents { snapshot: Box<MysqlEventsSnapshot<Row>>, read_complete: bool },
+    ScheduledEvents {
+        snapshot: Box<MysqlEventsSnapshot<Row>>,
+        read_complete: bool,
+    },
     ErrorLog(Box<MysqlErrorLogSnapshot>),
     MysqlErrorLog(Box<MysqlErrorLogObservation>),
     MysqlScheduledEvent(Box<MysqlScheduledEvent>),
@@ -35,10 +44,19 @@ pub enum MysqlFact<Row, Read, Focus> {
     MariadbGalera(Box<MariadbGaleraPoint>),
     SessionMemory(Box<SessionMemoryObservation>),
     CurrentRequestWork(Box<MysqlCurrentRequestWorkObservation>),
-    MysqlEventsScope { metadata: Box<MysqlEventsMetadata> },
-    GroupReplicationScope { metadata: Box<MysqlGroupReplicationMetadata> },
-    GaleraScope { metadata: Box<MariadbGaleraMetadata> },
+    MysqlEventsScope {
+        metadata: Box<MysqlEventsMetadata>,
+    },
+    GroupReplicationScope {
+        metadata: Box<MysqlGroupReplicationMetadata>,
+    },
+    GaleraScope {
+        metadata: Box<MariadbGaleraMetadata>,
+    },
     MetadataLockContextScope(Box<MetadataLockContextDescription<Focus>>),
+    /// What a read was asked, if the question alone says it.
+    SourceQuestion(MysqlQuestion),
+    GroupMemberLog(Box<GroupMemberLog>),
 }
 
 #[derive(Serialize)]
@@ -60,9 +78,33 @@ enum PublishedSnapshot<'a, D> {
     },
 }
 
+impl<Row, Read, Focus> From<ClusterHealth> for MysqlFact<Row, Read, Focus> {
+    fn from(health: ClusterHealth) -> Self {
+        Self::ClusterHealth(health)
+    }
+}
+
 impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
+    pub fn failure_weight(&self) -> Option<FailureWeight> {
+        let Self::MysqlErrorLog(row) = self else { return None };
+        row.incident_weight()
+    }
+
+    /// The server's own log names no statement and no client. A statement that didn't get a lock isn't in there at all: only
+    /// its session is told about errors 1205 and 1213.
+    pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
+        let Self::MysqlErrorLog(row) = self else { return None };
+        let at = Some(row.logged_at.as_str());
+        Some(RecordedFailure { position: row.position, at, ..RecordedFailure::default() })
+    }
+
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        if matches!(self, Self::MysqlErrorLog(_)) { Extent::times(1) } else { Extent::default() }
+    }
+
     /// Public coverage deliberately omits the native database, group identity and private replica topology.
-    pub fn published_snapshot<'a, D: Serialize>(
+    pub(crate) fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<D>,
     ) -> Option<impl Serialize + 'a> {
@@ -81,7 +123,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
 
     pub fn bind_jobs(&self, rows: culprit_protocol::scheduler::SchedulerRows<Row>, read_complete: bool) -> Option<Self>
     where
-        Row: ScheduledEventRecord,
+        Row: rows::OwnRow,
     {
         let Self::MysqlEventsScope { metadata } = self else {
             return None;
@@ -102,6 +144,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::SessionMemory(_) => crate::reads::sources::SESSION_MEMORY.name,
             Self::MysqlGroupReplication(point) => point.source(),
             Self::MariadbGalera(point) => point.source(),
+            Self::GroupMemberLog(_) => MEMBER_LOG_SOURCE,
             _ => return Err(crate::invalid()),
         };
         Ok((source, self.sample_key()?))
@@ -115,6 +158,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::MariadbGalera(point) => point.key(),
             Self::SessionMemory(obs) => obs.key(),
             Self::CurrentRequestWork(point) => point.key(),
+            Self::GroupMemberLog(log) => log.key(),
             _ => Err(crate::invalid()),
         }
     }
@@ -123,16 +167,18 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         match self {
             Self::MysqlErrorLog(obs) => obs.redact(),
             Self::CurrentRequestWork(obs) => obs.redact(culprit_mysql_portable::PROFILE.grammar()),
-            // Names, IDs, states, clocks and counts.
+            // Names, addresses of servers, IDs, states, clocks and counts.
             Self::MysqlScheduledEvent(_)
             | Self::MysqlGroupReplication(_)
+            | Self::GroupMemberLog(_)
             | Self::MariadbGalera(_)
             | Self::SessionMemory(_) => {}
             // What a read was asked. The request in it comes from a row that is already in the archive.
             Self::MysqlEventsScope { .. }
             | Self::GroupReplicationScope { .. }
             | Self::GaleraScope { .. }
-            | Self::MetadataLockContextScope(_) => {}
+            | Self::MetadataLockContextScope(_)
+            | Self::SourceQuestion(_) => {}
             // Whole reads belong to a scan. The archive takes their rows one by one.
             Self::ClusterHealth(_)
             | Self::SessionMemorySnapshot(_)
@@ -141,21 +187,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::ScheduledEvents { .. }
             | Self::ErrorLog(_) => {}
         }
-    }
-
-    pub fn jobs_context(&self) -> Option<&NativeReadContext> {
-        match self {
-            Self::ScheduledEvents { snapshot, .. } => Some(&snapshot.context),
-            _ => None,
-        }
-    }
-
-    pub fn is_operational_health(&self) -> bool {
-        matches!(self, Self::ClusterHealth(_))
-    }
-
-    pub fn is_jobs_fact(&self) -> bool {
-        matches!(self, Self::ScheduledEvents { .. })
     }
 
     pub fn native_failure_buffer(
@@ -183,11 +214,28 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
+    pub fn cluster_health(&self) -> Option<&ClusterHealth> {
+        match self {
+            Self::ClusterHealth(health) => Some(health),
+            _ => None,
+        }
+    }
+
     pub fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription<Focus>> {
         match self {
             Self::MetadataLockContextScope(description) => Some(description),
             _ => None,
         }
+    }
+
+    pub fn member_log(&self) -> Option<&GroupMemberLog> {
+        if let Self::GroupMemberLog(log) = self { Some(log) } else { None }
+    }
+
+    /// One row of a group's list.
+    pub fn group_member(&self) -> Option<&MysqlGroupMember> {
+        let Self::MysqlGroupReplication(point) = self else { return None };
+        if let MysqlGroupReplicationPoint::Member(member) = point.as_ref() { Some(member) } else { None }
     }
 
     pub fn current_request_work(&self) -> Option<&MysqlCurrentRequestWorkObservation> {
@@ -198,21 +246,13 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     }
 }
 
-impl<Row: ScheduledEventRecord, Read, Focus> MysqlFact<Row, Read, Focus> {
-    pub fn is_valid_jobs_read(&self) -> bool {
-        match self {
-            Self::ScheduledEvents { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
-            _ => false,
-        }
-    }
-}
-
 impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, Focus> {
     fn sample_scope(&self) -> MeasurementScope {
         match self {
             Self::MysqlErrorLog(_)
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
+            | Self::GroupMemberLog(_)
             | Self::SessionMemory(_) => MeasurementScope::Server,
             _ => MeasurementScope::Database,
         }
@@ -226,11 +266,16 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
             Self::MariadbGalera(point) => source == point.source() && point.is_valid(),
             Self::SessionMemory(obs) => obs.source == source && obs.is_valid(),
             Self::CurrentRequestWork(point) => point.is_valid(),
+            Self::GroupMemberLog(log) => source == MEMBER_LOG_SOURCE && log.is_valid(),
             _ => false,
         }
     }
 
     fn matches_sample_key(&self, key: &str) -> bool {
         self.sample_key().is_ok_and(|expected| expected == key)
+    }
+
+    fn is_named_by_its_read(&self) -> bool {
+        false
     }
 }

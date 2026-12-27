@@ -1,4 +1,4 @@
-use super::fixture::{metadata, row, without_full_text};
+use super::fixture::{row, without_full_text};
 use super::*;
 use crate::catalog::MssqlCatalogAvailability;
 use crate::catalog::tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration};
@@ -17,15 +17,15 @@ async fn cdc_enrollment_preserves_native_nulls_and_uses_the_existing_table_read(
         let mut saved = serde_json::to_value(&original).unwrap();
         saved.as_object_mut().unwrap().remove("tracked_by_cdc");
         assert!(serde_json::from_value::<MssqlTableSnapshot>(saved).is_err());
-        let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![row])]);
+        let mut reader = FakeRead::new(vec![Ok(vec![row])]);
         let tables = application(&mut reader, true).await.unwrap().tables;
         assert_eq!(tables[0].native.tracked_by_cdc, expected);
         assert_eq!(
             tables[0].native.full_text.as_ref().unwrap().availability,
             MssqlCatalogAvailability::PermissionDenied
         );
-        assert_eq!(reader.calls.len(), 2, "enrollment adds no native dispatch");
-        assert!(reader.calls[1].sql.contains("t.is_tracked_by_cdc"));
+        assert_eq!(reader.calls.len(), 1, "enrollment adds no native dispatch");
+        assert!(reader.calls[0].sql.contains("t.is_tracked_by_cdc"));
     }
     for malformed in [Val::Int(2), Val::Text("true".into())] {
         assert!(decode(&replace(&row(), &[("is_tracked_by_cdc", malformed)]), &Layout::new(true)).is_err());
@@ -43,11 +43,9 @@ async fn one_negative_row_count_costs_its_own_table_the_count_and_no_table_its_p
             ],
         )
     };
-    let mut reader =
-        FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![table(1, "5"), table(2, "-5"), table(3, "0")])]);
+    let mut reader = FakeRead::new(vec![Ok(vec![table(1, "5"), table(2, "-5"), table(3, "0")])]);
     let read = application(&mut reader, true).await.unwrap();
     assert_eq!(read.tables.iter().map(|table| table.row.rows).collect::<Vec<_>>(), [Some(5.0), None, Some(0.0)]);
-    assert!(read.complete_scope);
     let mut coverage = culprit_model::Coverage::default();
     coverage.completed(&crate::sources::TABLES, read.tables.len());
     coverage.unread_counts(&crate::sources::TABLES, &read.unread_counts);
@@ -59,10 +57,9 @@ async fn one_negative_row_count_costs_its_own_table_the_count_and_no_table_its_p
     );
 }
 #[tokio::test]
-async fn scan_projection_uses_the_same_exact_native_values_and_declares_limited_metadata() {
-    let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![row()])]);
+async fn scan_projection_uses_the_same_exact_native_values_with_and_without_partition_statistics() {
+    let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
     let result = application(&mut reader, true).await.unwrap();
-    assert!(result.complete_scope);
     assert_eq!(result.tables[0].row.name, "Orders");
     assert_eq!(result.tables[0].row.rows, Some(9_007_199_254_740_993_u64 as f64));
     assert_eq!(result.tables[0].row.total_bytes, Some(81920.0));
@@ -72,13 +69,13 @@ async fn scan_projection_uses_the_same_exact_native_values_and_declares_limited_
     let index = full_text.index.as_ref().unwrap();
     assert_eq!(index.enabled, Some(false));
     assert_eq!(index.last_crawl_completed, Some(true));
-    assert_eq!(reader.calls.len(), 2);
-    assert!(reader.calls[1].sql.contains("sys.dm_db_partition_stats"));
-    let mut limited = FakeRead::new(vec![Ok(vec![metadata(false)]), Ok(vec![row()])]);
-    assert!(!application(&mut limited, false).await.unwrap().complete_scope);
-    assert!(limited.calls[1].sql.contains("au.container_id=p.hobt_id"));
-    assert!(limited.calls[1].sql.contains("au.container_id=p.partition_id"));
-    assert!(!limited.calls[1].sql.contains("sys.dm_db_partition_stats"));
+    assert_eq!(reader.calls.len(), 1);
+    assert!(reader.calls[0].sql.contains("sys.dm_db_partition_stats"));
+    let mut limited = FakeRead::new(vec![Ok(vec![row()])]);
+    assert_eq!(application(&mut limited, false).await.unwrap().tables.len(), 1);
+    assert!(limited.calls[0].sql.contains("au.container_id=p.hobt_id"));
+    assert!(limited.calls[0].sql.contains("au.container_id=p.partition_id"));
+    assert!(!limited.calls[0].sql.contains("sys.dm_db_partition_stats"));
 }
 #[test]
 fn native_nulls_and_unavailable_storage_stay_unknown_and_no_unknown_primary_key_becomes_false() {
@@ -112,16 +109,16 @@ fn native_nulls_and_unavailable_storage_stay_unknown_and_no_unknown_primary_key_
 }
 #[tokio::test]
 async fn failed_or_oversized_table_reads_do_not_retry_or_fall_back_to_table_contents() {
-    let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Err(ReadError::Stopped(CollectionStop::TimedOut))]);
+    let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::TimedOut))]);
     assert!(application(&mut reader, true).await.is_err());
-    assert_eq!(reader.calls.len(), 2);
-    let mut oversized = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![row(); MAX_APPLICATION_TABLES + 1])]);
+    assert_eq!(reader.calls.len(), 1);
+    let mut oversized = FakeRead::new(vec![Ok(vec![row(); MAX_APPLICATION_TABLES + 1])]);
     assert_eq!(
         application(&mut oversized, true).await.err().unwrap().detail,
         Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::RowLimit))
     );
-    assert!(oversized.calls[1].sql.contains("TOP (@P1)"));
-    assert_eq!(oversized.calls[1].limit, MAX_APPLICATION_TABLES + 1);
+    assert!(oversized.calls[0].sql.contains("TOP (@P1)"));
+    assert_eq!(oversized.calls[0].limit, MAX_APPLICATION_TABLES + 1);
 }
 
 #[tokio::test]
@@ -131,16 +128,15 @@ async fn unavailable_full_text_catalogs_preserve_the_same_bounded_table_projecti
         (2, MssqlCatalogAvailability::PermissionDenied),
         (3, MssqlCatalogAvailability::Unknown),
     ] {
-        let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![without_full_text(native)])]);
+        let mut reader = FakeRead::new(vec![Ok(vec![without_full_text(native)])]);
         let result = application(&mut reader, true).await.unwrap();
-        assert!(result.complete_scope);
         let table = &result.tables[0];
         assert_eq!(table.row.total_bytes, Some(81920.0));
         let full_text = table.native.full_text.as_ref().unwrap();
         assert_eq!(full_text.availability, expected);
         assert!(full_text.index.is_none());
-        assert_eq!(reader.calls.len(), 2);
-        assert_eq!(reader.calls[1].limit, MAX_APPLICATION_TABLES + 1);
+        assert_eq!(reader.calls.len(), 1);
+        assert_eq!(reader.calls[0].limit, MAX_APPLICATION_TABLES + 1);
     }
 }
 
@@ -180,11 +176,11 @@ async fn native_table_storage_configuration_survives_the_same_scan_and_stream_de
             assert!(streamed.estimated_rows.is_none());
             assert!(streamed.reserved_bytes.is_none());
         }
-        let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![native])]);
+        let mut reader = FakeRead::new(vec![Ok(vec![native])]);
         let mut scan = application(&mut reader, true).await.unwrap();
         assert_eq!(scan.tables.remove(0).native.storage_configuration, Some(streamed.storage_configuration));
-        assert_eq!(reader.calls.len(), 2);
-        let sql = &reader.calls[1].sql;
+        assert_eq!(reader.calls.len(), 1);
+        let sql = &reader.calls[0].sql;
         assert!(sql.contains("t.is_memory_optimized,t.durability,t.durability_desc"));
         assert!(sql.contains("TOP (@P1)"));
         assert!(!sql.contains("dm_db_xtp"));

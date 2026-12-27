@@ -1,12 +1,22 @@
 //! Source outcomes, capabilities, and absence evidence shared by capture and snapshots.
 
 use serde::{Deserialize, Serialize};
+use std::fmt::Display;
 use ts_rs::TS;
 
 use crate::{
-    Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo, error_detail::CollectionStop,
+    Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo, UtcInstant,
+    error::{DeclaredRight, Held, RefusedAnswer, SourceRefusal},
+    error_detail::CollectionStop,
     ids::SourceId,
 };
+
+mod closed;
+pub(crate) use closed::forget as forget_closed;
+pub use closed::{ClosedSource, ClosedSources, HiddenRows};
+use closed::{Refused, RefusedRight};
+mod query_memory;
+pub use query_memory::{QueryMemoryGap, UnlistedQueryMemory, UnlistedReservations};
 
 pub const CATALOG_SOURCE: &str = "catalog";
 
@@ -23,6 +33,8 @@ pub mod sources {
     pub const PARTITIONS: &str = "partitions";
     pub const STATISTICS: &str = "statistics";
     pub const TABLE_STORAGE: &str = "table storage";
+    /// The rows written to each table, on an engine that counts them apart from the tables.
+    pub const TABLE_WRITES: &str = "table-writes";
     pub const WORKLOAD: &str = "workload";
     pub const QUERY_FAMILIES: &str = "query_families";
     pub const QUERY_WAITS: &str = "query_waits";
@@ -31,6 +43,14 @@ pub mod sources {
     pub const HISTOGRAMS: &str = "histograms";
     pub const SETTINGS: &str = "settings";
     pub const FILE_LATENCY: &str = "file latency";
+    /// Where a scan's record of a file's space goes, by the kind of the file.
+    pub const FILE_CAPACITY: &str = "file_capacity";
+    pub const LOG_CAPACITY: &str = "log_capacity";
+    pub const TEMP_CAPACITY: &str = "temp_capacity";
+    /// The server's processor, memory and I/O over time.
+    pub const RESOURCES: &str = "resources";
+    /// Single counters that a scan reads beside its reports.
+    pub const SIGNALS: &str = "signals";
     pub const DEADLOCKS: &str = "deadlocks";
     pub const SIZES: &str = "sizes";
     pub const CONSTRAINTS: &str = "constraints";
@@ -143,6 +163,8 @@ pub struct Source {
     pub reads: crate::i18n::CatalogKey<'static>,
     /// What the checks get from it: the capabilities a failure locks. Empty for a source that only adds detail.
     pub delivers: &'static [Capability],
+    /// What a login needs to read it, so that a refusal can name it. Empty if every login may read it.
+    pub needs: &'static [DeclaredRight],
 }
 
 impl Source {
@@ -151,30 +173,83 @@ impl Source {
         name: "query log",
         reads: crate::catalog_key!("engine.query_log.source.reads"),
         delivers: &[Capability::QueryLog],
+        needs: &[],
     };
     pub const SHARED_RESOURCE_DETAILS: Self = Self {
         name: "shared-resource-details",
         reads: crate::catalog_key!("provider.shared_resources.details"),
         delivers: &[],
+        needs: &[],
     };
     pub const CURRENT_REQUEST_MEMORY: Self = Self {
         name: "current request memory",
         reads: crate::catalog_key!("provider.request_memory.details"),
         delivers: &[],
+        needs: &[],
     };
     pub fn description(&self) -> String {
         crate::i18n::t(self.reads, &[])
+    }
+
+    fn reads_message(&self) -> crate::i18n::Message {
+        crate::i18n::Message::catalog(self.reads, &[])
+    }
+
+    /// What this login lacks to read it, on a server that the declarations call by one of these names.
+    pub fn closed_message(&self, platforms: &[&str]) -> crate::i18n::Message {
+        Refused { source: *self, right: RefusedRight::Declared(self.needs) }.reason(platforms)
     }
 }
 
 impl Serialize for Source {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut source = serializer.serialize_struct("Source", 3)?;
+        let mut source = serializer.serialize_struct("Source", 4)?;
         source.serialize_field("name", self.name)?;
         source.serialize_field("reads", &self.description())?;
         source.serialize_field("delivers", self.delivers)?;
+        source.serialize_field("needs", &self.needs.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         source.end()
+    }
+}
+
+/// The rows of a read that has a limit. The read asks for one row more than it keeps, so it knows whether there are more.
+#[derive(Debug)]
+pub struct Bounded<T> {
+    rows: Vec<T>,
+    /// How many rows the read kept, whatever a reader makes of them.
+    read: usize,
+    more: bool,
+}
+
+impl<T> Bounded<T> {
+    pub fn of(mut rows: Vec<T>, limit: usize) -> Self {
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        Self { read: rows.len(), rows, more }
+    }
+
+    /// Like [`Self::of`], for rows that say something together, as the columns of a table do. A group that the limit
+    /// cuts is left out: its last rows would be missing without a word.
+    pub fn of_groups(mut rows: Vec<T>, limit: usize, same: impl Fn(&T, &T) -> bool) -> Self {
+        rows.truncate(limit.saturating_add(1));
+        let next = if rows.len() > limit { rows.pop() } else { None };
+        if let Some(next) = &next {
+            while rows.last().is_some_and(|last| same(last, next)) {
+                rows.pop();
+            }
+        }
+        Self { read: rows.len(), rows, more: next.is_some() }
+    }
+
+    /// What a reader makes of the rows. Whether there are more stays as it was read.
+    pub fn read_as<U, E>(self, read: impl FnOnce(Vec<T>) -> Result<Vec<U>, E>) -> Result<Bounded<U>, E> {
+        Ok(Bounded { rows: read(self.rows)?, read: self.read, more: self.more })
+    }
+
+    /// The rows, and whether there are more.
+    pub fn into_parts(self) -> (Vec<T>, bool) {
+        (self.rows, self.more)
     }
 }
 
@@ -185,9 +260,25 @@ pub struct Coverage {
     missing: Vec<MissingCapability>,
     notes: Vec<CollectorNote>,
     sources: Vec<SourceOutcome>,
+    refused: Vec<Refused>,
+    /// The sources that were read although their server may have left out rows without a word, see [`Self::seen_with`].
+    unproven: Vec<Source>,
+    /// What the declarations of the rights call this server.
+    platforms: &'static [&'static str],
 }
 
 impl Coverage {
+    /// A right can have another name on each platform. With this, a refusal names only the one of this server.
+    pub fn on_platforms(mut self, platforms: &'static [&'static str]) -> Self {
+        self.platforms = platforms;
+        self
+    }
+
+    /// What this login couldn't read for want of a right: one entry for each right.
+    pub fn closed(&self) -> Vec<ClosedSources> {
+        closed::grouped(&self.refused, self.platforms)
+    }
+
     /// A requested profile with no native implementation is unavailable, never healthy absence or a failed scan.
     pub fn shared_resource_details_unavailable_in(&mut self, engine_label: &str) {
         self.source_failed(
@@ -221,6 +312,7 @@ impl Coverage {
 
     /// Record a source outcome with its original message for later readers.
     pub fn recorded(&mut self, source: &Source, state: SourceState, reason: impl Into<Option<crate::i18n::Message>>) {
+        self.unproven.extend(closed::unproven(source, state));
         self.record_named(source.name, state, reason.into().map(crate::LocalizedText::from));
     }
 
@@ -247,11 +339,28 @@ impl Coverage {
         merge_outcome(&mut self.sources, outcome);
     }
 
+    /// The checks know a part of what this read measured by another name, and that part ended as the read did.
+    pub fn known_as(&mut self, read: &Source, part: &Source) {
+        if let Some(SourceOutcome { state, reason, .. }) = source_outcome(&self.sources, read.name).cloned() {
+            self.record_named(part.name, state, reason);
+        }
+    }
+
     /// Some objects or measurements could not be read, though the source delivered useful data.
     pub fn partial(&mut self, source: &Source, reason: impl Into<crate::i18n::Message>) {
         let reason = reason.into();
         self.note(source.name, reason.clone());
         self.recorded(source, SourceState::Partial, reason);
+    }
+
+    /// The source delivered useful data, and this error kept the rest of it. `needs` is what a login needs for that rest.
+    pub fn partly_failed(&mut self, source: &Source, error: &Error, needs: &'static [DeclaredRight]) {
+        match RefusedRight::of(needs, error) {
+            Some(right) if right.has_a_name() => {
+                self.source_closed(source, SourceState::Partial, right);
+            }
+            _ => self.partial(source, error.message_source()),
+        }
     }
 
     /// The engine or configuration does not have this source. This is different from an unreadable source.
@@ -270,20 +379,42 @@ impl Coverage {
 
     /// Source outcomes, including successful reads. `finish` retains its original public tuple contract.
     pub fn outcomes(&self) -> Vec<SourceOutcome> {
-        self.sources.clone()
+        let mut outcomes = self.sources.clone();
+        self.name_the_rights(outcomes.iter_mut().filter_map(|outcome| outcome.reason.as_mut()));
+        outcomes
     }
 
-    /// Attach a later collector's evidence and capability changes without losing the main collector's account.
-    pub fn apply_to(self, server: &mut ServerInfo, notes: &mut Vec<CollectorNote>, sources: &mut Vec<SourceOutcome>) {
-        let (have, missing, added_notes, outcomes) = self.into_parts();
+    /// A part of a scan doesn't know its server, so it named the right with all its names.
+    fn name_the_rights<'a>(&self, reasons: impl Iterator<Item = &'a mut LocalizedText>) {
+        let named: Vec<_> =
+            self.refused.iter().map(|refused| (refused.reason(&[]), refused.reason(self.platforms))).collect();
+        for reason in reasons {
+            for (said, then) in named.iter().filter(|(said, then)| said != then) {
+                let known = reason.message();
+                if let Some(now) = known.clone().saying_instead(said, Some(then)).filter(|now| *now != known) {
+                    *reason = now.into();
+                }
+            }
+        }
+    }
+
+    /// Attach a later collector's evidence and capability changes without losing the main collector's account. An owner
+    /// that didn't ask what its login may see gets the same words as one whose server didn't say it.
+    pub fn apply_to(
+        self,
+        server: &mut ServerInfo,
+        notes: &mut Vec<CollectorNote>,
+        sources: &mut Vec<SourceOutcome>,
+        closed: &mut Vec<ClosedSources>,
+    ) {
+        let seen = self.seen_with(|_| Held::NotKnown);
+        closed::merge(closed, seen.closed());
+        let (have, missing, added_notes, outcomes) = seen.into_parts();
         for outcome in outcomes {
             merge_outcome(sources, outcome);
         }
         for capability in have {
-            if !server.has(capability) {
-                server.capabilities.push(capability);
-            }
-            server.missing.retain(|m| m.capability != capability);
+            server.deliver(capability);
         }
         for missing in missing {
             server.capabilities.retain(|c| *c != missing.capability);
@@ -395,8 +526,17 @@ impl Coverage {
 
     /// A successful empty catalog is evidence too; a failed catalog is never an empty one.
     pub fn read_rows<T>(&mut self, source: &Source, result: Result<Vec<T>, Error>) -> Option<Vec<T>> {
+        self.read_bounded(source, result.map(|rows| Bounded { read: rows.len(), rows, more: false }))
+    }
+
+    /// The rows of a read with a limit. If there are more, the source is partial: a row that is missing isn't gone.
+    pub fn read_bounded<T>(&mut self, source: &Source, result: Result<Bounded<T>, Error>) -> Option<Vec<T>> {
         match result {
-            Ok(rows) => {
+            Ok(Bounded { rows, read, more: true }) => {
+                self.partial(source, crate::message!("collection.more_rows", rows = read, source = source.name));
+                Some(rows)
+            }
+            Ok(Bounded { rows, more: false, .. }) => {
                 self.recorded(source, if rows.is_empty() { SourceState::Empty } else { SourceState::Collected }, None);
                 Some(rows)
             }
@@ -414,28 +554,58 @@ impl Coverage {
 
     /// Preserve a permission repair as structured SQL throughout the source failure path.
     pub fn source_failed_with_action(&mut self, source: &Source, error: &Error, action: Option<crate::AdviceSql>) {
-        self.recorded(source, SourceState::Unavailable, error.message_source());
-        self.note(source.name, error.message_source());
-        let reason = if error.code == ErrorCode::PermissionDenied {
-            crate::message!(
-                "model.source.no_permission_to_read",
-                reads = crate::i18n::Message::catalog(source.reads, &[])
-            )
-        } else {
-            crate::message!(
-                "model.source.reading_failed",
-                reads = crate::i18n::Message::catalog(source.reads, &[]),
-                error = error.message_source()
-            )
+        if let Some(right) = RefusedRight::of(source.needs, error) {
+            let reason = self.source_closed(source, SourceState::Unavailable, right);
+            return self.lost_with(source, reason, error.hint_source(), action);
+        }
+        let message = error.message_source();
+        let message = match error.refused_answer().map(RefusedAnswer::message) {
+            // It says more than the stop, which is the same for every column.
+            Some(refused) if message == CollectionStop::InvalidPage.message() => refused,
+            // A reader's own sentence names what it wanted to read.
+            Some(refused) => crate::i18n::Message::paragraph(vec![message, refused]),
+            None => message,
         };
+        self.recorded(source, SourceState::Unavailable, message.clone());
+        self.note(source.name, message.clone());
+        let reason = crate::message!("model.source.reading_failed", reads = source.reads_message(), error = message);
+        self.lost_with(source, reason, error.hint_source(), None);
+    }
+
+    /// The login may not see this part of a source, while the rest of it was read. The source keeps its state.
+    pub fn part_closed(&mut self, part: &Source, action: Option<crate::AdviceSql>) {
+        let reason = self.refuse(part, RefusedRight::Declared(part.needs));
+        self.lost_with(part, reason, None, action);
+    }
+
+    /// The login may not read it. That is said once for each right, so there is no note about this source alone.
+    fn source_closed(&mut self, source: &Source, state: SourceState, right: RefusedRight) -> crate::i18n::Message {
+        let reason = self.refuse(source, right);
+        self.recorded(source, state, reason.clone());
+        reason
+    }
+
+    fn refuse(&mut self, source: &Source, right: RefusedRight) -> crate::i18n::Message {
+        let refused = Refused { source: *source, right };
+        let reason = refused.reason(&[]);
+        self.refused.push(refused);
+        reason
+    }
+
+    fn lost_with(
+        &mut self,
+        source: &Source,
+        reason: crate::i18n::Message,
+        hint: Option<crate::i18n::Message>,
+        action: Option<crate::AdviceSql>,
+    ) {
         for capability in source.delivers {
-            let mut missing = MissingCapability::new(*capability, reason.clone());
-            if let Some(grant) = action.as_ref().filter(|_| error.code == ErrorCode::PermissionDenied) {
-                missing = missing.with_action(grant.clone(), None);
-            } else if let Some(hint) = error.hint_source() {
-                missing = missing.with_fix(hint);
-            }
-            self.lost_capability(missing);
+            let missing = MissingCapability::new(*capability, reason.clone());
+            self.lost_capability(match (&action, &hint) {
+                (Some(grant), _) => missing.with_action(grant.clone(), None),
+                (None, Some(hint)) => missing.with_fix(hint.clone()),
+                (None, None) => missing,
+            });
         }
     }
 
@@ -458,6 +628,11 @@ impl Coverage {
             self.missing_capability(m);
         }
         self.notes.extend(other.notes);
+        self.refused.extend(other.refused);
+        self.unproven.extend(other.unproven);
+        if self.platforms.is_empty() {
+            self.platforms = other.platforms;
+        }
     }
 
     pub fn has(&self, capability: Capability) -> bool {
@@ -471,11 +646,31 @@ impl Coverage {
         (have, missing, notes)
     }
 
+    /// What a person who looks at one moment has to know about its sources: why one of them is missing or incomplete, in
+    /// its own words, and whatever else was noted about it. A scan says the refusals once for each right instead.
+    pub fn problems(self) -> Vec<CollectorNote> {
+        let outcomes = self.outcomes();
+        let reasons = outcomes.iter().filter_map(|outcome| {
+            let reason = source_gap(&outcomes, &[outcome.source.as_str()])?;
+            Some(CollectorNote::recorded(&outcome.source, reason.message()))
+        });
+        let reasons: Vec<_> = reasons.collect();
+        let is_said = |note: &CollectorNote| {
+            let said = note.message.message();
+            reasons.iter().any(|gap| same_source(&gap.collector, &note.collector) && gap.message.message().says(&said))
+        };
+        let others: Vec<_> = self.notes.into_iter().filter(|note| !is_said(note)).collect();
+        reasons.into_iter().chain(others).collect()
+    }
+
     /// The complete snapshot projection, including the outcome of every recorded source.
     pub fn into_parts(mut self) -> (Vec<Capability>, Vec<MissingCapability>, Vec<CollectorNote>, Vec<SourceOutcome>) {
-        self.missing.retain(|m| !self.have.contains(&m.capability));
+        let sources = self.outcomes();
+        let mut missing = std::mem::take(&mut self.missing);
+        missing.retain(|m| !self.have.contains(&m.capability));
+        self.name_the_rights(missing.iter_mut().map(|missing| &mut missing.reason));
         self.have.sort();
-        (self.have, self.missing, self.notes, self.sources)
+        (self.have, missing, self.notes, sources)
     }
 }
 
@@ -554,46 +749,510 @@ impl UnreadCount {
     }
 }
 
-/// The part of a catalog that one capture read. A row is named by the ID of its object, followed by the IDs of what
-/// belongs to the object, such as an index and its partition. Both ends are in the order of these IDs.
+/// An answer whose rows can't be tied to one server process, because the server gave no usable value that
+/// names it. Names only.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct CatalogPart {
-    /// The last row of the capture before. Absent when this one starts at the beginning.
+pub struct UnplacedAnswer {
+    /// The missing value, by the server's own name for it.
+    pub missing: String,
+    /// The product or service tier that the server named. Absent if it named none, or none that can be shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub after: Option<Vec<i32>>,
-    /// The last row of this capture. Absent when it reaches the end.
+    pub product: Option<String>,
+    /// The right that shows the value, if that is what the login lacks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub through: Option<Vec<i32>>,
+    pub right: Option<String>,
 }
 
-impl CatalogPart {
-    /// Whether these IDs can name a row.
-    pub fn names_row(ids: &[i32]) -> bool {
-        (1..=3).contains(&ids.len())
+impl UnplacedAnswer {
+    pub fn new(missing: &str, product: Option<&str>) -> Self {
+        let product = product.filter(|name| crate::redact::is_state_word(name));
+        Self { missing: missing.into(), product: product.map(str::to_owned), right: None }
+    }
+
+    pub fn needs(mut self, right: &str) -> Self {
+        self.right = Some(right.into());
+        self
+    }
+
+    pub fn message(&self) -> crate::i18n::Message {
+        let missing = &self.missing;
+        match (&self.product, &self.right) {
+            (Some(product), Some(right)) => {
+                crate::message!(
+                    "collection.unplaced.product_permission",
+                    product = product,
+                    missing = missing,
+                    permission = right
+                )
+            }
+            (Some(product), None) => {
+                crate::message!("collection.unplaced.product", product = product, missing = missing)
+            }
+            (None, Some(right)) => {
+                crate::message!("collection.unplaced.permission", missing = missing, permission = right)
+            }
+            (None, None) => crate::message!("collection.unplaced.value", missing = missing),
+        }
     }
 
     fn is_valid(&self) -> bool {
-        self.after.iter().chain(&self.through).all(|ids| Self::names_row(ids))
-            && match (&self.after, &self.through) {
-                (Some(after), Some(through)) => after < through,
-                (after, through) => after.is_some() || through.is_some(),
-            }
+        !self.missing.is_empty()
+            && self.product.as_deref().is_none_or(crate::redact::is_state_word)
+            && self.right.as_deref().is_none_or(|right| !right.is_empty())
+    }
+}
+
+/// How many entries of a list one capture read, when it takes the ones that cost the server the most first.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct CostliestPart {
+    #[ts(type = "number")]
+    pub read: u64,
+    #[ts(type = "number")]
+    pub of: u64,
+}
+
+impl CostliestPart {
+    fn message(self, source: &str, at_least: bool) -> crate::i18n::Message {
+        let count = |entries: u64| crate::i18n::MessageValue::Count(entries as f64);
+        let (read, of) = (count(self.read), count(self.of));
+        if at_least {
+            crate::message!("collection.costliest_part.at_least", source = source, read = read, of = of)
+        } else {
+            crate::message!("collection.costliest_part", source = source, read = read, of = of)
+        }
+    }
+}
+
+/// The kinds of failure that one read shows, when the server had more of them than the read has room for. It begins with
+/// those that are frequent enough for an incident.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct FailureKindsPart {
+    #[ts(type = "number")]
+    pub read: u64,
+    #[ts(type = "number")]
+    pub of: u64,
+    /// So many of those left out are frequent enough too.
+    #[ts(type = "number")]
+    pub enough_left_out: u64,
+}
+
+impl FailureKindsPart {
+    fn is_valid(self) -> bool {
+        self.of.checked_sub(self.read).is_some_and(|left_out| left_out > 0 && self.enough_left_out <= left_out)
     }
 
-    fn message(&self, source: &str) -> crate::i18n::Message {
-        let object = |ids: &Option<Vec<i32>>| ids.as_ref().and_then(|ids| ids.first()).map(ToString::to_string);
-        match (object(&self.after), object(&self.through)) {
-            (Some(from), Some(to)) => {
-                crate::message!("collection.catalog_part.middle", source = source, from = from, to = to)
-            }
-            (Some(from), None) => crate::message!("collection.catalog_part.end", source = source, from = from),
-            (None, to) => {
-                crate::message!("collection.catalog_part.start", source = source, to = to.unwrap_or_default())
-            }
+    pub fn message(self, source: &str) -> crate::i18n::Message {
+        let count = |kinds: u64| crate::i18n::MessageValue::Count(kinds as f64);
+        let (read, of) = (count(self.read), count(self.of));
+        let part = crate::message!("collection.failure_kinds", source = source, read = read, of = of);
+        if self.enough_left_out == 0 {
+            return part;
         }
+        let left_out = crate::message!("collection.failure_kinds.enough", kinds = count(self.enough_left_out));
+        crate::i18n::Message::append_paragraph(part, left_out)
+    }
+}
+
+/// The calls that a server counted without saying of which statement, because its list of statements was full.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct CallsWithoutEntry {
+    #[ts(type = "number")]
+    pub calls: u64,
+    /// How many of them came since the read before. Absent if nobody knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub since_read_before: Option<u64>,
+}
+
+impl CallsWithoutEntry {
+    /// Without a new call of this kind, the list has all that has run since the read before.
+    pub fn leaves_something_out(self) -> bool {
+        self.since_read_before != Some(0)
+    }
+
+    fn is_valid(self) -> bool {
+        self.calls > 0 && self.since_read_before.is_none_or(|since| since <= self.calls)
+    }
+
+    fn message(self, source: &str) -> crate::i18n::Message {
+        let count = |calls: u64| crate::i18n::MessageValue::Count(calls as f64);
+        match self.since_read_before {
+            Some(since) => crate::message!(
+                "collection.calls_without_entry.since",
+                source = source,
+                calls = count(self.calls),
+                since = count(since)
+            ),
+            None => crate::message!("collection.calls_without_entry", source = source, calls = count(self.calls)),
+        }
+    }
+}
+
+/// Why a capture that ended in good order doesn't have all rows of a source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourcePart {
+    Costliest(CostliestPart),
+    /// The list of the entries ended at its own row limit, so there are at least this many.
+    CostliestOfMore(CostliestPart),
+    FailureKinds(FailureKindsPart),
+    /// The first rows up to a row limit. The source has more. `of` is how many it has, if the server said so.
+    FirstRows {
+        of: Option<u64>,
+    },
+    /// The first rows up to a limit of bytes. The next one had no room any more.
+    FirstBytes,
+    /// A list of tables, or of what belongs to them, that was read in several parts.
+    Tables(ListedTables),
+    /// One statement read this source together with others and ended at its limit of rows. A row that it left out can
+    /// belong to any of them, so nobody knows whether this source has more.
+    UnknownRest,
+    /// The server had no room left for further statements. The capture can also have only a part of its list.
+    FullList {
+        calls: CallsWithoutEntry,
+        costliest: Option<CostliestPart>,
+    },
+}
+
+/// The other members of a cluster in which each one counts for itself, so that a read knows only the counts of the one that
+/// answered.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct OtherMembers {
+    pub listed: Vec<OtherMember>,
+    /// Whether these are all that the cluster had. Otherwise nobody knows whose counts are missing.
+    pub all_listed: bool,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct OtherMember {
+    /// What people call it.
+    pub name: String,
+    /// The source of the same read when this member answers it.
+    pub source: String,
+}
+
+/// Which tables a list has that was read in several parts, one after the other. The tables can change in between.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub enum ListedTables {
+    /// All that there were at the end. The list also has rows of `gone`, which the server had no longer by then: whoever
+    /// judges it leaves them out. Each is named the way its rows name it. That is a number where the server gives one, and
+    /// otherwise the name, so a table with another name is gone as well, and the list also has it under the new one.
+    Without { gone: Vec<String> },
+    /// Everything about the first `read` of `of` tables. `stopped` says why the read went no further.
+    First {
+        #[ts(type = "number")]
+        read: u64,
+        #[ts(type = "number")]
+        of: u64,
+        stopped: CollectionStop,
+    },
+    /// So many of `of` tables were created, renamed or dropped meanwhile that the parts don't make one list.
+    Changed {
+        #[ts(type = "number")]
+        changed: u64,
+        #[ts(type = "number")]
+        of: u64,
+        /// How many may.
+        #[ts(type = "number")]
+        allowed: u64,
+    },
+}
+
+impl ListedTables {
+    /// Tables whose rows are in the capture and say nothing about the database any more.
+    pub fn gone(&self) -> &[String] {
+        match self {
+            Self::Without { gone } => gone,
+            Self::First { .. } | Self::Changed { .. } => &[],
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Without { gone } => !gone.is_empty() && gone.iter().all(|table| !table.is_empty()),
+            Self::First { read, of, stopped } => {
+                let is_limit = matches!(
+                    stopped,
+                    CollectionStop::TimedOut
+                        | CollectionStop::RowLimit
+                        | CollectionStop::ByteLimit
+                        | CollectionStop::QueryLimit
+                );
+                is_limit && read < of
+            }
+            Self::Changed { changed, allowed, .. } => changed > allowed,
+        }
+    }
+
+    /// None if the list has all that it should.
+    fn message(&self, source: &str) -> Option<crate::i18n::Message> {
+        let count = |tables: u64| crate::i18n::MessageValue::Count(tables as f64);
+        Some(match self {
+            Self::Without { .. } => return None,
+            Self::First { read, of, stopped: CollectionStop::TimedOut } => {
+                crate::message!("collection.tables_in_time", read = count(*read), of = count(*of), source = source)
+            }
+            Self::First { read, of, .. } => {
+                crate::message!("collection.first_tables", read = count(*read), of = count(*of), source = source)
+            }
+            Self::Changed { changed, of, allowed } => crate::message!(
+                "collection.tables_changed",
+                changed = count(*changed),
+                of = count(*of),
+                allowed = count(*allowed),
+                source = source
+            ),
+        })
+    }
+}
+
+impl SourcePart {
+    pub fn leaves_something_out(&self) -> bool {
+        match self {
+            Self::Tables(tables) => tables.gone().is_empty(),
+            Self::Costliest(_)
+            | Self::CostliestOfMore(_)
+            | Self::FailureKinds(_)
+            | Self::FirstRows { .. }
+            | Self::FirstBytes
+            | Self::UnknownRest => true,
+            Self::FullList { calls, costliest } => costliest.is_some() || calls.leaves_something_out(),
+        }
+    }
+}
+
+/// What a read left out of a log that is too long for it. It takes the newest entries first.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub enum UnreadLog {
+    /// The read goes back to this time, and there can be older entries.
+    Before { time: String },
+    /// The newest file is too large for the time of one read, so the read has no entries at all.
+    NewestFile {
+        file: String,
+        #[ts(type = "number")]
+        bytes: u64,
+    },
+}
+
+impl UnreadLog {
+    fn is_valid(&self, records: u32) -> bool {
+        match self {
+            Self::Before { time } => crate::time::canonical_time(time).is_ok(),
+            Self::NewestFile { file, .. } => !file.is_empty() && records == 0,
+        }
+    }
+
+    pub fn message(&self, source: &str) -> crate::i18n::Message {
+        use crate::i18n::MessageValue;
+        match self {
+            Self::Before { time } => {
+                let time = MessageValue::Timestamp(time.clone());
+                crate::message!("collection.unread_log.before", source = source, time = time)
+            }
+            Self::NewestFile { file, bytes } => crate::message!(
+                "collection.unread_log.newest_file",
+                source = source,
+                file = MessageValue::name(file),
+                size = MessageValue::Bytes(*bytes as f64)
+            ),
+        }
+    }
+}
+
+/// A list of locks that a read left alone, so it can't say when a wait for a lock began. The server can hold more locks
+/// than one read may go through, and going through them holds up the other sessions.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct UnreadLockWaits {
+    #[ts(type = "number")]
+    pub possible_locks: u64,
+    #[ts(type = "number")]
+    pub limit: u64,
+}
+
+impl UnreadLockWaits {
+    pub fn message(&self) -> crate::i18n::Message {
+        let count = |locks: u64| crate::i18n::MessageValue::Count(locks as f64);
+        crate::message!(
+            "collection.unread_lock_waits",
+            possible = count(self.possible_locks),
+            limit = count(self.limit)
+        )
+    }
+}
+
+/// What the login lacks where a source, or a part of it, stayed closed to it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub enum MissingRight {
+    Named {
+        /// As the server calls it. One for each kind of platform on which it has another name, with these platforms.
+        rights: Vec<String>,
+    },
+    /// The server refused, and the owner of the read has no right to name for it.
+    NotKnown,
+}
+
+impl MissingRight {
+    fn named(rights: &[impl Display]) -> Self {
+        match rights {
+            [] => Self::NotKnown,
+            rights => Self::Named { rights: rights.iter().map(ToString::to_string).collect() },
+        }
+    }
+
+    /// What the right is called on a server with these names. All its names if nobody said which server it is, or if the
+    /// declaration has none for this one.
+    fn here(rights: &[DeclaredRight], platforms: &[&str]) -> Self {
+        match DeclaredRight::here(rights, platforms) {
+            Some(here) => Self::named(&[here.right]),
+            None => Self::named(rights),
+        }
+    }
+
+    /// One of them is enough. `None` if the right isn't known.
+    pub fn names(&self) -> Option<crate::i18n::MessageValue> {
+        let Self::Named { rights } = self else { return None };
+        Some(crate::i18n::MessageValue::names_or(rights))
+    }
+
+    /// `None` if the right isn't known. Whoever shows the source has words for that.
+    fn message(&self) -> Option<crate::i18n::Message> {
+        match self {
+            Self::Named { rights } => Some(SourceRefusal::MissingRight { rights: rights.clone() }.message()),
+            Self::NotKnown => None,
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Named { rights } => !rights.is_empty() && rights.iter().all(|right| !right.is_empty()),
+            Self::NotKnown => true,
+        }
+    }
+}
+
+/// What kept a source, or a part of it, from being read. A code alone names no right, so carry this instead of the code
+/// from the read to its coverage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceFailure {
+    code: ErrorCode,
+    missing_right: Option<MissingRight>,
+    time_limit_ms: Option<u32>,
+}
+
+impl SourceFailure {
+    /// The owner of the read knows that the login may not see everything. `rights` are those that it declares for this one
+    /// source, not for its whole read, each a `DeclaredRight` or its name.
+    pub fn missing(rights: &[impl Display]) -> Self {
+        let right = Some(MissingRight::named(rights));
+        Self { missing_right: right, ..ErrorCode::PermissionDenied.into() }
+    }
+
+    /// The server ended the statement of this one source at its time limit. The session goes on.
+    pub fn not_in_time(limit: std::time::Duration) -> Self {
+        Self { time_limit_ms: u32::try_from(limit.as_millis()).ok(), ..ErrorCode::Timeout.into() }
+    }
+
+    /// An error that names its right knows better than the declaration of the source. One that isn't about a right gets
+    /// none.
+    pub fn of(error: &Error, rights: &[impl Display]) -> Self {
+        let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
+        match refusal {
+            Some(SourceRefusal::MissingRight { rights }) => {
+                Self { missing_right: Some(MissingRight::Named { rights: rights.clone() }), ..error.code.into() }
+            }
+            None if error.is_about_a_right() => Self::missing(rights),
+            _ => error.code.into(),
+        }
+    }
+
+    /// For an owner that has only the code, and knows that the server refuses this source for want of a right alone.
+    pub fn coded(code: ErrorCode, rights: &[impl Display]) -> Self {
+        if code == ErrorCode::PermissionDenied { Self::missing(rights) } else { code.into() }
+    }
+
+    pub fn code(&self) -> ErrorCode {
+        self.code
+    }
+}
+
+impl From<ErrorCode> for SourceFailure {
+    fn from(code: ErrorCode) -> Self {
+        let missing_right = (code == ErrorCode::PermissionDenied).then_some(MissingRight::NotKnown);
+        Self { code, missing_right, time_limit_ms: None }
+    }
+}
+
+/// Why an extra question of a read has no answer. The rest of the read is complete.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum UnreadAnswer {
+    Stopped(CollectionStop),
+    /// The server is healthy and doesn't answer this question, for example because the login lacks a right.
+    Refused(Box<SourceRefusal>),
+    /// Nobody asked this time, because of how the question ended before. It is asked again from `until` on.
+    Rests {
+        after: Box<UnreadAnswer>,
+        until: UtcInstant,
+    },
+}
+
+impl UnreadAnswer {
+    pub fn because_of(error: &Error) -> Self {
+        let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.clone());
+        refusal.map_or_else(
+            || Self::Stopped(CollectionStop::from_error(error)),
+            |refusal| Self::Refused(Box::new(refusal)),
+        )
+    }
+
+    /// `unknown` says what nobody knows without the answer.
+    fn message(&self, unknown: crate::i18n::Message) -> crate::i18n::Message {
+        crate::i18n::Message::paragraph([unknown].into_iter().chain(self.reasons()).collect())
+    }
+
+    fn reasons(&self) -> impl Iterator<Item = crate::i18n::Message> {
+        let rests = match self {
+            Self::Rests { until, .. } => {
+                let until = crate::i18n::MessageValue::Timestamp(until.as_str().to_owned());
+                Some(crate::message!("collection.question_rests", until = until))
+            }
+            Self::Stopped(_) | Self::Refused(_) => None,
+        };
+        rests.into_iter().chain([self.reason()])
+    }
+
+    fn reason(&self) -> crate::i18n::Message {
+        match self {
+            Self::Stopped(stopped) => stopped.message(),
+            Self::Refused(refusal) => refusal.message(),
+            Self::Rests { after, .. } => after.reason(),
+        }
+    }
+
+    /// A question rests because of an answer, never because of another rest.
+    fn is_valid(&self) -> bool {
+        !matches!(self, Self::Rests { after, .. } if matches!(**after, Self::Rests { .. }))
     }
 }
 
@@ -605,23 +1264,232 @@ pub struct StateSourceCoverage {
     pub records: u32,
     pub complete_scope: bool,
     pub error_code: Option<ErrorCode>,
+    /// Set whenever `error_code` is `PermissionDenied`, also if nobody knows which right it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing_right: Option<MissingRight>,
+    /// How long the statement of this source was allowed to take. Set when it wasn't through by then, so there are no rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub time_limit_ms: Option<u32>,
     pub stopped: Option<CollectionStop>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<UnreadCount>>", optional)]
     pub unread_counts: Vec<UnreadCount>,
-    /// Set when the capture has only a part of a catalog.
+    /// Set when the capture has only the entries that cost the server the most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub part: Option<CatalogPart>,
+    pub costliest: Option<CostliestPart>,
+    /// Set when the capture has only the most frequent kinds of failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failure_kinds: Option<FailureKindsPart>,
+    /// Set when the server's list of statements was full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub calls_without_entry: Option<CallsWithoutEntry>,
+    /// Set when the source answered, but with something that the reader couldn't use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refused: Option<RefusedAnswer>,
+    /// Set when the capture doesn't have the whole log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_log: Option<UnreadLog>,
+    /// Set when sessions wait for a lock and the capture doesn't know since when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_lock_waits: Option<UnreadLockWaits>,
+    /// Set when the source has its rows, but nobody can tell which server process they came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unplaced: Option<UnplacedAnswer>,
+    /// Why nobody knows for whom some of the sessions wait that wait for a lock: one reason for each question without an
+    /// answer. The other rows are complete.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<UnreadAnswer>>", optional)]
+    pub unread_blockers: Vec<UnreadAnswer>,
+    /// Set when the server doesn't show which transactions the sessions have open. The other rows are complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_transactions: Option<UnreadAnswer>,
+    /// Set when requests wait for memory for their queries, and the rows don't show everybody who had it. They are
+    /// complete otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub query_memory: Option<QueryMemoryGap>,
+    /// Set when the read that asks for the SQL of statements ended early. The other rows are complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_texts: Option<UnreadAnswer>,
+    /// Set when the server leaves out rows for a login without this right and says nothing, and nobody knows whether this
+    /// login has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unproven_right: Option<String>,
+    /// Set when the statement that read this source and others ended early, and nobody knows whether this one has more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub unknown_rest: bool,
+    /// When the server that answered was started, by its own clock. Set where a later read has to know whether it's still
+    /// the same process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub server_started_at: Option<UtcInstant>,
+    /// How many rows the source has. Set when the capture has only the first ones and the server counted all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub all_rows: Option<u64>,
+    /// Set when the copy of the database that answered is the only one that takes writes. An engine says it only if there is
+    /// never a second one, so that no other copy took them at that time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub only_writer: bool,
+    /// Set when a list that was read in several parts lacks tables, or has some that were gone at its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tables: Option<ListedTables>,
+    /// Set when the rows have counts that each member of the cluster keeps for itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub other_members: Option<OtherMembers>,
 }
 impl StateSourceCoverage {
-    /// A part of a catalog can't establish that an object doesn't exist.
-    pub fn with_part(mut self, part: Option<CatalogPart>) -> Self {
-        if part.is_some() {
+    /// Many servers only say for how long they have run, so that two reads would calculate two times that are a little
+    /// apart. The start of the second is the same for both.
+    pub fn with_server_start(mut self, at: Option<UtcInstant>) -> Self {
+        self.server_started_at = at.and_then(|at| UtcInstant::from_millis(at.millis().div_euclid(1000) * 1000).ok());
+        self
+    }
+
+    pub fn from_only_writer(self, only_writer: bool) -> Self {
+        Self { only_writer, ..self }
+    }
+
+    /// What the source did deliver stays.
+    pub fn failure(&self) -> Option<SourceFailure> {
+        let (missing_right, time_limit_ms) = (self.missing_right.clone(), self.time_limit_ms);
+        self.error_code.map(|code| SourceFailure { code, missing_right, time_limit_ms })
+    }
+
+    pub fn with_failure(mut self, failure: Option<SourceFailure>) -> Self {
+        self.time_limit_ms = failure.as_ref().and_then(|failure| failure.time_limit_ms);
+        let (code, right) = failure.map(|failure| (failure.code, failure.missing_right)).unzip();
+        (self.error_code, self.missing_right) = (code, right.flatten());
+        self
+    }
+
+    /// The server may have left out rows of this source and said nothing.
+    pub fn without_hidden(mut self, hidden: Option<HiddenRows>) -> Self {
+        let Some(hidden) = hidden.filter(|_| self.state != SourceState::Unavailable) else { return self };
+        (self.state, self.complete_scope) = (SourceState::Partial, false);
+        let told = self.with_unproven_right(hidden.unproven_right());
+        if told.error_code.is_none() { told.with_failure(hidden.failure()) } else { told }
+    }
+
+    /// The rows are complete, only the SQL of some statements isn't there.
+    pub fn with_unread_texts(mut self, unread: Option<UnreadAnswer>) -> Self {
+        self.unread_texts = unread;
+        self
+    }
+
+    /// Every row is there, only what the other members counted isn't.
+    pub fn with_other_members(self, other_members: Option<OtherMembers>) -> Self {
+        Self { other_members, ..self }
+    }
+
+    /// See [`HiddenRows::unproven_right`].
+    pub fn with_unproven_right(mut self, right: Option<&str>) -> Self {
+        self.unproven_right = right.map(str::to_owned);
+        self
+    }
+
+    /// Every session is there, only the start of its wait isn't.
+    pub fn with_unread_lock_waits(mut self, unread: Option<UnreadLockWaits>) -> Self {
+        self.unread_lock_waits = unread;
+        self
+    }
+
+    /// Every session is there, only whom those that wait for a lock wait for isn't.
+    pub fn with_unread_blockers(mut self, unread: impl IntoIterator<Item = UnreadAnswer>) -> Self {
+        self.unread_blockers = unread.into_iter().collect();
+        self
+    }
+
+    /// Every session is there, only which transaction it has open, since when and how much it has written isn't.
+    pub fn with_unread_transactions(mut self, unread: Option<UnreadAnswer>) -> Self {
+        self.unread_transactions = unread;
+        self
+    }
+
+    pub fn unread_blockers_message(&self) -> Option<crate::i18n::Message> {
+        let reasons = self.unread_blockers.iter().flat_map(UnreadAnswer::reasons);
+        let unknown = crate::message!("collection.unread_blockers");
+        (!self.unread_blockers.is_empty())
+            .then(|| crate::i18n::Message::paragraph(std::iter::once(unknown).chain(reasons).collect()))
+    }
+
+    /// Every session is there, only some of those who had the memory for queries aren't among them.
+    pub fn with_query_memory(mut self, gap: Option<QueryMemoryGap>) -> Self {
+        self.query_memory = gap;
+        self
+    }
+
+    pub fn unread_transactions_message(&self) -> Option<crate::i18n::Message> {
+        let unread = self.unread_transactions.as_ref()?;
+        Some(unread.message(crate::message!("collection.unread_transactions")))
+    }
+
+    /// A log that wasn't read to its beginning can't establish that something didn't happen.
+    pub fn with_unread_log(mut self, unread: Option<UnreadLog>) -> Self {
+        if unread.is_some() {
             self.complete_scope = false;
             self.state = SourceState::Partial;
         }
-        self.part = part;
+        self.unread_log = unread;
+        self
+    }
+
+    /// What `error` says about the answer that kept this source from being read.
+    pub fn with_refused_answer(mut self, error: &Error) -> Self {
+        self.refused = error.refused_answer().cloned();
+        self
+    }
+
+    /// A part can't establish that the source doesn't have something.
+    pub fn with_part(mut self, part: Option<SourcePart>) -> Self {
+        if part.as_ref().is_some_and(SourcePart::leaves_something_out) {
+            self.complete_scope = false;
+            self.state = SourceState::Partial;
+        }
+        self.unknown_rest = part == Some(SourcePart::UnknownRest);
+        self.failure_kinds = match part {
+            Some(SourcePart::FailureKinds(part)) => Some(part),
+            _ => None,
+        };
+        (self.all_rows, self.tables) = (None, None);
+        (self.costliest, self.calls_without_entry) = match part {
+            Some(SourcePart::Costliest(part)) => (Some(part), None),
+            Some(SourcePart::CostliestOfMore(part)) => {
+                self.stopped = Some(CollectionStop::RowLimit);
+                (Some(part), None)
+            }
+            Some(SourcePart::FullList { calls, costliest }) => (costliest, Some(calls)),
+            Some(SourcePart::FirstRows { of }) => {
+                self.stopped = Some(CollectionStop::RowLimit);
+                self.all_rows = of;
+                (None, None)
+            }
+            Some(SourcePart::FirstBytes) => {
+                self.stopped = Some(CollectionStop::ByteLimit);
+                (None, None)
+            }
+            Some(SourcePart::Tables(tables)) => {
+                self.tables = Some(tables);
+                (None, None)
+            }
+            Some(SourcePart::FailureKinds(_) | SourcePart::UnknownRest) | None => (None, None),
+        };
         self
     }
 
@@ -640,19 +1508,95 @@ impl StateSourceCoverage {
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
-    /// What the capture lacks although its read ended in good order.
-    fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
-        let part = self.part.as_ref().map(|part| part.message(&self.source));
-        let messages = part.into_iter().chain(self.unread_counts_message()).collect::<Vec<_>>();
+    /// What this source lacks although the capture ended in good order.
+    pub fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
+        let rest = self.unknown_rest.then(|| crate::message!("collection.unknown_rest", source = self.source.as_str()));
+        let costliest = self.costliest.map(|part| part.message(&self.source, self.has_more_than_listed()));
+        let failure_kinds = self.failure_kinds.map(|part| part.message(&self.source));
+        let tables = self.tables.as_ref().and_then(|tables| tables.message(&self.source));
+        let without_entry = self.calls_without_entry.map(|calls| calls.message(&self.source));
+        let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
+        let refused = self.refused.as_ref().map(RefusedAnswer::message);
+        let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
+        let blockers = self.unread_blockers_message();
+        let transactions = self.unread_transactions_message();
+        // The sentence about the costliest already says how many are missing.
+        let memory = self.query_memory.as_ref().filter(|_| self.costliest.is_none());
+        let memory = memory.and_then(|gap| gap.message(None));
+        let texts = self.unread_texts.as_ref();
+        let texts = texts.map(|unread| unread.message(crate::message!("collection.unread_texts")));
+        let unplaced = self.unplaced.as_ref().map(UnplacedAnswer::message);
+        let placed = self.unplaced.as_ref().is_none_or(|answer| answer.right.is_none());
+        // Rows of an unknown server already say which right would show it.
+        let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
+        let unproven =
+            self.unproven_right.as_deref().map(|right| closed::not_proven(right, self.source.as_str().into()));
+        let counts = self.unread_counts_message();
+        let late = self.not_in_time_message();
+        let of_sessions = [waits, blockers, transactions, memory, texts, unplaced];
+        let of_rows =
+            [rest, costliest, failure_kinds, tables, without_entry, log, counts, refused, right, unproven, late];
+        let known = of_rows.into_iter().chain(of_sessions);
+        let messages = known.flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
-    /// A recorded stop is more specific than the generic source error accompanying it.
+    /// Why a limit ended the list before its last row, so that no check judges it. None if it isn't such a list.
+    pub fn cut_message(&self) -> Option<crate::i18n::Message> {
+        let has_first_tables = matches!(self.tables, Some(ListedTables::First { .. }));
+        if self.state != SourceState::Partial || !(self.stopped.is_some() || has_first_tables) {
+            return None;
+        }
+        self.missing_rows_message().or_else(|| self.first_rows_message())
+    }
+
+    /// Whether the list of the entries, from which the costliest were taken, ended at its own limit.
+    pub fn has_more_than_listed(&self) -> bool {
+        self.costliest.is_some() && self.stopped == Some(CollectionStop::RowLimit)
+    }
+
+    /// What a source that ended at a limit of rows or bytes says about the rows that it lacks, unless it knows more about
+    /// them.
+    fn first_rows_message(&self) -> Option<crate::i18n::Message> {
+        if self.costliest.is_some()
+            || self.failure_kinds.is_some()
+            || self.unread_log.is_some()
+            || !self.unread_counts.is_empty()
+        {
+            return None;
+        }
+        let stop = self.stopped.filter(|_| self.state == SourceState::Partial)?;
+        let (source, rows) = (self.source.as_str(), self.records as usize);
+        Some(match (stop, self.all_rows) {
+            (CollectionStop::RowLimit | CollectionStop::ByteLimit, _) if rows == 0 => stop.message(),
+            (CollectionStop::RowLimit | CollectionStop::ByteLimit, Some(all)) => {
+                crate::message!("collection.more_rows_of", rows = rows, all = all as usize, source = source)
+            }
+            (CollectionStop::RowLimit | CollectionStop::ByteLimit, None) => {
+                crate::message!("collection.more_rows", rows = rows, source = source)
+            }
+            _ => return None,
+        })
+    }
+
+    fn not_in_time_message(&self) -> Option<crate::i18n::Message> {
+        let limit = crate::i18n::MessageValue::Duration(f64::from(self.time_limit_ms?));
+        Some(crate::message!("collection.not_in_time", source = self.source.as_str(), limit = limit))
+    }
+
+    /// The refused answer says the most, then the right that somebody can grant. A recorded stop is more specific than the
+    /// error accompanying it.
     pub fn failure_message(
         &self,
         on_error: impl FnOnce(ErrorCode) -> crate::i18n::Message,
     ) -> Option<crate::i18n::Message> {
-        self.stopped.map(CollectionStop::message).or_else(|| self.error_code.map(on_error))
+        let refused = self.refused.as_ref().map(RefusedAnswer::message);
+        let right = || self.missing_right.as_ref().and_then(MissingRight::message);
+        refused
+            .or_else(right)
+            .or_else(|| self.not_in_time_message())
+            .or_else(|| self.stopped.map(CollectionStop::message))
+            .or_else(|| self.error_code.map(on_error))
     }
 
     pub fn source_id(&self) -> crate::Result<SourceId> {
@@ -675,34 +1619,40 @@ impl StateSourceCoverage {
             records,
             complete_scope,
             error_code: None,
+            missing_right: None,
+            time_limit_ms: None,
             stopped: None,
             unread_counts: Vec::new(),
-            part: None,
+            costliest: None,
+            failure_kinds: None,
+            calls_without_entry: None,
+            refused: None,
+            unread_log: None,
+            unread_lock_waits: None,
+            unplaced: None,
+            unread_blockers: Vec::new(),
+            unread_transactions: None,
+            query_memory: None,
+            unread_texts: None,
+            unproven_right: None,
+            unknown_rest: false,
+            server_started_at: None,
+            all_rows: None,
+            only_writer: false,
+            tables: None,
+            other_members: None,
         }
     }
-    pub fn unavailable(source: String, error_code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
-        Self {
-            source,
-            state: SourceState::Unavailable,
-            records: 0,
-            complete_scope: false,
-            error_code: Some(error_code),
-            stopped,
-            unread_counts: Vec::new(),
-            part: None,
-        }
+    /// Without any rows of the source, for a reason that `state` names.
+    fn without_rows(source: String, state: SourceState) -> Self {
+        Self { state, ..Self::observed(source, 0, false) }
+    }
+    pub fn unavailable(source: String, failure: impl Into<SourceFailure>, stopped: Option<CollectionStop>) -> Self {
+        let unread = Self { stopped, ..Self::without_rows(source, SourceState::Unavailable) };
+        unread.with_failure(Some(failure.into()))
     }
     pub fn not_applicable(source: String) -> Self {
-        Self {
-            source,
-            state: SourceState::NotApplicable,
-            records: 0,
-            complete_scope: false,
-            error_code: None,
-            stopped: None,
-            unread_counts: Vec::new(),
-            part: None,
-        }
+        Self::without_rows(source, SourceState::NotApplicable)
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
     /// when the original coverage declares at least one.
@@ -726,7 +1676,43 @@ impl StateSourceCoverage {
             && observed
             && self.records <= 100_000
             && self.unread_counts_are_valid()
-            && self.part.as_ref().is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
+            && self
+                .missing_right
+                .as_ref()
+                .is_none_or(|right| self.error_code == Some(ErrorCode::PermissionDenied) && right.is_valid())
+            && self.unproven_right.as_ref().is_none_or(|right| self.state == SourceState::Partial && !right.is_empty())
+            && self.time_limit_ms.is_none_or(|limit| {
+                limit > 0 && self.state == SourceState::Unavailable && self.error_code == Some(ErrorCode::Timeout)
+            })
+            && self.costliest.is_none_or(|part| {
+                let leaves_out = part.read < part.of || part.read == part.of && self.has_more_than_listed();
+                self.state == SourceState::Partial && leaves_out
+            })
+            && self.failure_kinds.is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
+            && self.calls_without_entry.is_none_or(|calls| {
+                calls.is_valid() && (self.state == SourceState::Partial || !calls.leaves_something_out())
+            })
+            && (self.refused.is_none() || self.state == SourceState::Unavailable)
+            && self
+                .unread_log
+                .as_ref()
+                .is_none_or(|log| self.state == SourceState::Partial && log.is_valid(self.records))
+            && self
+                .unread_lock_waits
+                .as_ref()
+                .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
+            && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
+            && [&self.unread_transactions, &self.unread_texts]
+                .into_iter()
+                .flatten()
+                .chain(&self.unread_blockers)
+                .all(|unread| self.records > 0 && unread.is_valid())
+            && self.query_memory.as_ref().is_none_or(|gap| self.records > 0 && gap.is_valid())
+            && (!self.unknown_rest || self.state == SourceState::Partial)
+            && self.all_rows.is_none_or(|all| self.state == SourceState::Partial && all > self.records.into())
+            && self.tables.as_ref().is_none_or(|tables| {
+                tables.is_valid() && (self.state == SourceState::Partial || !tables.gone().is_empty())
+            })
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -766,7 +1752,10 @@ pub fn read_outcome(coverage: &StateSourceCoverage, rows: usize, read_complete: 
     let mut outcome =
         coverage.state.recorded_outcome(coverage.source_id()?, read_complete && rows == coverage.records as usize);
     if outcome.reason.is_none() {
-        outcome.reason = coverage.missing_rows_message().map(crate::LocalizedText::new);
+        let known = [coverage.first_rows_message(), coverage.missing_rows_message()];
+        let messages = known.into_iter().flatten().collect::<Vec<_>>();
+        outcome.reason =
+            (!messages.is_empty()).then(|| crate::LocalizedText::new(crate::i18n::Message::paragraph(messages)));
     }
     Ok(outcome)
 }
@@ -825,32 +1814,497 @@ mod tests {
         assert!(saved.get("unread_counts").is_none());
     }
 
+    #[test]
+    fn a_source_with_only_its_first_rows_says_so_and_proves_no_absence() {
+        let (many, of, none) = (
+            "Only the first 500 rows of tables were read. There are more.",
+            "Only the first 500 of the 1,200 rows of tables were read. One read takes no more.",
+            "The telemetry source stopped before the read completed.",
+        );
+        for (rows, words, part, stop) in [
+            (500, many, SourcePart::FirstRows { of: None }, CollectionStop::RowLimit),
+            (500, of, SourcePart::FirstRows { of: Some(1_200) }, CollectionStop::RowLimit),
+            (0, none, SourcePart::FirstRows { of: None }, CollectionStop::RowLimit),
+            (0, none, SourcePart::FirstRows { of: Some(1_200) }, CollectionStop::RowLimit),
+            (500, many, SourcePart::FirstBytes, CollectionStop::ByteLimit),
+            (0, none, SourcePart::FirstBytes, CollectionStop::ByteLimit),
+        ] {
+            let first = StateSourceCoverage::observed("tables".into(), rows, true).with_part(Some(part));
+            assert!(first.is_valid() && !first.fully_observed());
+            assert_eq!((first.state, first.stopped), (SourceState::Partial, Some(stop)));
+            let outcome = read_outcome(&first, rows as usize, true).unwrap();
+            assert_eq!(outcome.state, SourceState::Partial);
+            assert_eq!(outcome.reason_text().unwrap(), words);
+            // A right that the login lacks is another reason, and doesn't take the place of this one.
+            let failure = SourceFailure::missing(&["SEE STATE"]);
+            let hidden = SourceRefusal::MissingRight { rights: vec!["SEE STATE".into()] }.message().render();
+            let outcome = read_outcome(&first.with_failure(Some(failure)), rows as usize, true).unwrap();
+            let said = outcome.reason_text().unwrap();
+            assert!(said.contains(words) && said.contains(&*hidden), "{said}");
+        }
+        for all in [499, 500] {
+            let part = Some(SourcePart::FirstRows { of: Some(all) });
+            assert!(!StateSourceCoverage::observed("tables".into(), 500, true).with_part(part).is_valid(), "{all}");
+        }
+        let whole = StateSourceCoverage::collected("tables".into(), 500);
+        assert!(!StateSourceCoverage { all_rows: Some(1_200), ..whole }.is_valid());
+    }
+
+    #[test]
+    fn a_list_in_parts_says_how_far_it_came_and_names_the_tables_that_were_gone_at_its_end() {
+        let list = |tables| {
+            StateSourceCoverage::observed("tables".into(), 500, true).with_part(Some(SourcePart::Tables(tables)))
+        };
+        let first = |read, of, stopped| list(ListedTables::First { read, of, stopped });
+        let said = |list: &StateSourceCoverage| read_outcome(list, 500, true).unwrap().reason_text().map(String::from);
+        for (partial, words) in [
+            (
+                first(500, 1_200, CollectionStop::TimedOut),
+                "tables was read for only 500 of the 1.2K tables, because the time of one read was over.",
+            ),
+            (
+                first(0, 1_200, CollectionStop::RowLimit),
+                "tables was read for only 0 of the 1.2K tables. One read takes no more.",
+            ),
+            (
+                list(ListedTables::Changed { changed: 13, of: 1_200, allowed: 12 }),
+                "While tables was read, 13 of the 1.2K tables were created, renamed or dropped. No check uses a list in \
+                 which more than 12 changed.",
+            ),
+        ] {
+            assert!(partial.is_valid() && !partial.fully_observed());
+            assert_eq!((partial.state, said(&partial).as_deref()), (SourceState::Partial, Some(words)));
+            let whole = StateSourceCoverage { state: SourceState::Collected, complete_scope: true, ..partial };
+            assert!(!whole.is_valid());
+        }
+        let cut = |list: StateSourceCoverage| list.cut_message().map(|message| message.render());
+        assert_eq!(
+            cut(first(500, 1_200, CollectionStop::RowLimit)),
+            said(&first(500, 1_200, CollectionStop::RowLimit))
+        );
+        assert_eq!(cut(list(ListedTables::Changed { changed: 13, of: 1_200, allowed: 12 })), None, "no limit ended it");
+        let rows = StateSourceCoverage::observed("tables".into(), 500, true);
+        assert!(
+            cut(rows.clone().with_part(Some(SourcePart::FirstRows { of: Some(1_200) }))).unwrap().contains("1,200")
+        );
+        assert_eq!(cut(rows), None);
+        let gone = list(ListedTables::Without { gone: vec!["_orders_new".into()] });
+        assert!(gone.is_valid() && gone.fully_observed(), "the list has every table that there was at its end");
+        assert_eq!(said(&gone), None);
+        assert_eq!(gone.tables.unwrap().gone(), ["_orders_new"]);
+        for wrong in [
+            list(ListedTables::Without { gone: vec![] }),
+            first(1_200, 1_200, CollectionStop::TimedOut),
+            first(500, 1_200, CollectionStop::SourceUnavailable),
+            list(ListedTables::Changed { changed: 12, of: 1_200, allowed: 12 }),
+        ] {
+            assert!(!wrong.is_valid(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn a_source_that_a_cut_statement_read_with_others_says_that_nobody_knows_its_rest() {
+        let words = "The statement that read waits reached its row limit and ended early. Nobody knows whether waits has \
+                     more rows.";
+        for rows in [0, 3] {
+            let read =
+                StateSourceCoverage::observed("waits".into(), rows, true).with_part(Some(SourcePart::UnknownRest));
+            assert!(read.is_valid() && !read.fully_observed());
+            assert_eq!((read.state, read.stopped), (SourceState::Partial, None), "it may be whole");
+            let outcome = read_outcome(&read, rows as usize, true).unwrap();
+            assert_eq!((outcome.state, outcome.reason_text().unwrap()), (SourceState::Partial, words));
+            assert_eq!(serde_json::to_value(&read).unwrap()["unknown_rest"], true);
+            let state = if rows == 0 { SourceState::Empty } else { SourceState::Collected };
+            assert!(!StateSourceCoverage { state, complete_scope: true, ..read }.is_valid());
+        }
+        let whole = StateSourceCoverage::collected("waits".into(), 3);
+        assert!(whole.is_valid() && serde_json::to_value(&whole).unwrap().get("unknown_rest").is_none());
+    }
+
+    #[test]
+    fn an_answer_without_its_server_names_the_missing_value_the_product_and_the_right() {
+        let answer = |product| UnplacedAnswer::new("ReplicaID", product);
+        for (answer, words) in [
+            (answer(None), "The server didn't return a usable ReplicaID."),
+            (answer(Some("Shop Tier")), "On Shop Tier, the server didn't return a usable ReplicaID."),
+            (answer(Some("card 4111")), "The server didn't return a usable ReplicaID."),
+            (
+                answer(None).needs("SEE STATE"),
+                "The server didn't return a usable ReplicaID. A login with SEE STATE can see it.",
+            ),
+            (
+                answer(Some("Shop Tier")).needs("SEE STATE"),
+                "On Shop Tier, the server didn't return a usable ReplicaID. A login with SEE STATE can see it.",
+            ),
+        ] {
+            assert_eq!(answer.message().render(), words);
+            let mut coverage = StateSourceCoverage::observed("sessions".into(), 1, false);
+            coverage.unplaced = Some(answer.clone());
+            assert!(coverage.is_valid() && !coverage.fully_observed());
+            assert_eq!(coverage.missing_rows_message().unwrap().render(), words);
+            let complete =
+                StateSourceCoverage { unplaced: Some(answer), ..StateSourceCoverage::collected("sessions".into(), 1) };
+            assert!(!complete.is_valid(), "rows of an unknown server are never all that a question needs");
+        }
+        let nameless = StateSourceCoverage {
+            unplaced: Some(answer(None).needs("")),
+            ..StateSourceCoverage::observed("sessions".into(), 1, false)
+        };
+        assert!(!nameless.is_valid());
+    }
+
+    #[test]
+    fn only_a_refusal_for_want_of_a_right_names_what_the_login_lacks() {
+        use crate::error::{DatabaseFailure, DeclaredRight, FailureClass};
+        const DECLARED: &[DeclaredRight] = &[DeclaredRight::everywhere("SEE STATE")];
+        const NONE: &[DeclaredRight] = &[];
+        let named = |right: &str| Some(MissingRight::Named { rights: vec![right.into()] });
+        let right = |failure| StateSourceCoverage::unavailable("sessions".into(), failure, None).missing_right;
+        let denied = || Error::new(ErrorCode::PermissionDenied, "fixture denied");
+        assert_eq!(right(SourceFailure::of(&denied(), DECLARED)), named("SEE STATE"));
+        // The reader that was refused knows better than the declaration of its source.
+        let exact = SourceRefusal::missing_right(&[DeclaredRight::everywhere("SEE LOCKS")]).into_error();
+        assert_eq!(right(SourceFailure::of(&exact, DECLARED)), named("SEE LOCKS"));
+        // It says that nobody knows the right instead of saying nothing.
+        assert_eq!(right(SourceFailure::of(&denied(), NONE)), Some(MissingRight::NotKnown));
+        assert_eq!(right(ErrorCode::PermissionDenied.into()), Some(MissingRight::NotKnown));
+        let read_only = denied().with_class(FailureClass::Database { kind: DatabaseFailure::Contention, code: None });
+        assert_eq!(right(SourceFailure::of(&read_only, DECLARED)), Some(MissingRight::NotKnown));
+        // Another failure is no question of rights.
+        let slow = Error::new(ErrorCode::Timeout, "fixture timeout");
+        assert_eq!(right(SourceFailure::of(&slow, DECLARED)), None);
+        assert_eq!(right(SourceFailure::coded(ErrorCode::Timeout, DECLARED)), None);
+        assert_eq!(right(SourceFailure::coded(ErrorCode::PermissionDenied, DECLARED)), named("SEE STATE"));
+    }
+
+    #[test]
+    fn a_source_says_which_right_its_reader_lacks_with_rows_and_without() {
+        let hidden = SourceFailure::missing(&["SEE STATE"]);
+        let words = SourceRefusal::MissingRight { rights: vec!["SEE STATE".into()] }.message();
+        let stopped = Some(CollectionStop::SourceUnavailable);
+        let unread = StateSourceCoverage::unavailable("sessions".into(), hidden.clone(), stopped);
+        let partial = StateSourceCoverage::observed("sessions".into(), 1, false).with_failure(Some(hidden.clone()));
+        for source in [&unread, &partial] {
+            assert!(source.is_valid());
+            assert_eq!(source.failure(), Some(hidden.clone()));
+            assert_eq!(source.failure_message(|_| unreachable!()), Some(words.clone()));
+            let saved = serde_json::to_string(source).unwrap();
+            assert_eq!(&serde_json::from_str::<StateSourceCoverage>(&saved).unwrap(), source);
+        }
+        assert_eq!(partial.missing_rows_message().unwrap().render(), words.render());
+        // The words for rows of an unknown server name the same right once.
+        let unplaced = UnplacedAnswer::new("ReplicaID", None).needs("SEE STATE");
+        let twice = StateSourceCoverage { unplaced: Some(unplaced.clone()), ..partial.clone() };
+        assert_eq!(twice.missing_rows_message().unwrap().render(), unplaced.message().render());
+        // Without a name the words for the error stay.
+        let nameless = StateSourceCoverage::unavailable("sessions".into(), ErrorCode::PermissionDenied, None);
+        assert!(nameless.is_valid() && nameless.missing_rows_message().is_none());
+        let on_error = |_| CollectionStop::SourceNotReady.message();
+        assert_eq!(nameless.failure_message(on_error), Some(CollectionStop::SourceNotReady.message()));
+        // A right belongs to a refusal, and it has a name or says that it has none.
+        assert!(!StateSourceCoverage { error_code: Some(ErrorCode::Timeout), ..unread.clone() }.is_valid());
+        assert!(!StateSourceCoverage { error_code: None, ..partial.clone() }.is_valid());
+        for rights in [vec![], vec![String::new()]] {
+            assert!(
+                !StateSourceCoverage { missing_right: Some(MissingRight::Named { rights }), ..unread.clone() }
+                    .is_valid()
+            );
+        }
+        assert!(partial.with_failure(None).missing_right.is_none());
+    }
+
+    #[test]
+    fn a_source_that_took_too_long_says_how_long_it_was_allowed_to_take() {
+        let late = SourceFailure::not_in_time(std::time::Duration::from_millis(900));
+        let source = StateSourceCoverage::unavailable("tables".into(), late.clone(), None);
+        assert!(source.is_valid() && !source.fully_observed());
+        assert_eq!(source.failure(), Some(late));
+        let saved = serde_json::to_string(&source).unwrap();
+        assert_eq!(serde_json::from_str::<StateSourceCoverage>(&saved).unwrap(), source);
+        let outcome = read_outcome(&source, 0, true).unwrap();
+        assert!(outcome.reason_text().unwrap().contains("more than 900 ms for tables"));
+        // Only a source without rows can have been too slow.
+        let state = SourceState::Partial;
+        assert!(!StateSourceCoverage { state, ..source.clone() }.is_valid());
+        assert!(!StateSourceCoverage { error_code: Some(ErrorCode::QueryFailed), ..source.clone() }.is_valid());
+        assert!(source.with_failure(None).time_limit_ms.is_none());
+    }
+
+    #[test]
+    fn a_source_whose_answer_was_refused_says_what_was_wrong_with_it() {
+        use crate::error::{ExpectedValue, FoundValue};
+        let answer = RefusedAnswer::column("log_size", ExpectedValue::WholeNumber, FoundValue::Null);
+        let error = CollectionStop::InvalidPage.error().with_refused_answer(answer.clone());
+        let stopped = Some(CollectionStop::InvalidPage);
+        let plain = StateSourceCoverage::unavailable("replicas".into(), error.code, stopped);
+        let refused = plain.clone().with_refused_answer(&error);
+        assert!(refused.is_valid() && !refused.fully_observed());
+        assert_eq!(refused.failure_message(|_| unreachable!()), Some(answer.message()));
+        let outcome = read_outcome(&refused, 0, true).unwrap();
+        assert_eq!(outcome.reason_text().unwrap(), answer.message().render());
+        assert_eq!(plain.failure_message(|_| unreachable!()), Some(CollectionStop::InvalidPage.message()));
+        // An error without a refused answer adds nothing, and what was refused can't have delivered rows.
+        assert_eq!(plain.clone().with_refused_answer(&CollectionStop::InvalidPage.error()), plain);
+        assert!(serde_json::to_value(&plain).unwrap().get("refused").is_none());
+        for other in [
+            StateSourceCoverage::collected("replicas".into(), 1),
+            StateSourceCoverage::observed("replicas".into(), 0, false),
+            StateSourceCoverage::not_applicable("replicas".into()),
+        ] {
+            assert!(!other.with_refused_answer(&error).is_valid());
+        }
+    }
+
+    #[test]
+    fn a_scan_says_which_column_kept_a_source_from_being_read() {
+        use crate::error::{ExpectedValue, FoundValue};
+        let answer = RefusedAnswer::column("log_size", ExpectedValue::WholeNumber, FoundValue::Null);
+        let plain = CollectionStop::InvalidPage.error();
+        let own = Error::new(ErrorCode::QueryFailed, "The sizes could not be read.");
+        for (error, words) in [
+            (plain.clone(), plain.message_source().render()),
+            (plain.with_refused_answer(answer.clone()), answer.message().render()),
+            (
+                own.with_refused_answer(answer.clone()),
+                format!("The sizes could not be read. {}", answer.message().render()),
+            ),
+        ] {
+            let mut coverage = Coverage::default();
+            coverage.source_failed(&PRIMARY, &error);
+            assert_eq!(coverage.outcomes()[0].reason_text().unwrap(), words);
+            let (_, missing, notes) = coverage.finish();
+            assert_eq!(notes[0].message.text(), words);
+            assert!(missing[0].reason.text().contains(&words));
+        }
+    }
+
+    #[test]
+    fn a_log_that_was_not_read_to_its_beginning_never_establishes_that_nothing_happened() {
+        let before = UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() };
+        let file = UnreadLog::NewestFile { file: "/logs/errors_7.log".into(), bytes: 100 << 20 };
+        for (unread, records, words) in [
+            (
+                &before,
+                0,
+                "errors was read back to 2026-10-11T12:00:00Z. Older entries were left out, so something that happens \
+                 rarely can be missing.",
+            ),
+            (
+                &before,
+                3,
+                "errors was read back to 2026-10-11T12:00:00Z. Older entries were left out, so something that happens \
+                 rarely can be missing.",
+            ),
+            (
+                &file,
+                0,
+                "The newest file of errors, /logs/errors_7.log, is 100 MB. That's too large to read within the time limit, so nothing was read.",
+            ),
+        ] {
+            // Without the log this source would be complete, and with no records it would say that nothing happened.
+            let whole = StateSourceCoverage::collected("errors".into(), records);
+            assert!(whole.fully_observed());
+            assert_eq!(whole.clone().with_unread_log(None), whole);
+            let read = whole.with_unread_log(Some(unread.clone()));
+            assert!(read.is_valid() && !read.fully_observed() && !read.complete_scope);
+            let outcome = read_outcome(&read, records as usize, true).unwrap();
+            assert_eq!(outcome.state, SourceState::Partial);
+            assert_eq!(outcome.reason_text().unwrap(), words);
+            let claimed = StateSourceCoverage { state: SourceState::Empty, complete_scope: true, ..read };
+            assert!(!claimed.is_valid(), "a source can't be complete without the rest of its log");
+        }
+        for (unread, records) in [
+            (file, 1),
+            (UnreadLog::NewestFile { file: String::new(), bytes: 1 }, 0),
+            (UnreadLog::Before { time: "yesterday".into() }, 0),
+        ] {
+            assert!(!StateSourceCoverage::collected("errors".into(), records).with_unread_log(Some(unread)).is_valid());
+        }
+        let whole = serde_json::to_value(StateSourceCoverage::collected("errors".into(), 1)).unwrap();
+        assert!(whole.get("unread_log").is_none());
+    }
+
+    #[test]
+    fn sessions_stay_complete_when_only_their_blockers_were_not_read() {
+        let poll = StateSourceCoverage::collected("sessions".into(), 3);
+        let late = UnreadAnswer::because_of(&CollectionStop::TimedOut.error());
+        let unread = poll.clone().with_unread_blockers(Some(late.clone()));
+        assert!(unread.is_valid() && unread.fully_observed());
+        let outcome = read_outcome(&unread, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Collected);
+        let words = "If a session waits for a lock, it isn't known for whom, because that wasn't read.";
+        assert_eq!(outcome.reason_text().unwrap(), format!("{words} {}", CollectionStop::TimedOut.message().render()));
+        let right = crate::error::DeclaredRight::everywhere("SEE LOCKS");
+        let refused = UnreadAnswer::because_of(&SourceRefusal::missing_right(&[right]).into_error());
+        let named = poll.clone().with_unread_blockers(Some(refused.clone())).missing_rows_message().unwrap().render();
+        assert!(named.starts_with(words) && named.contains("the right SEE LOCKS"), "{named}");
+        let nobody = StateSourceCoverage::collected("sessions".into(), 0);
+        assert!(!nobody.with_unread_blockers(Some(late.clone())).is_valid(), "nobody was there to wait");
+        let until = UtcInstant::parse("2026-01-17T10:05:00Z").unwrap();
+        let rests = |after| UnreadAnswer::Rests { after: Box::new(after), until: until.clone() };
+        let resting = poll.clone().with_unread_blockers(Some(rests(late.clone())));
+        assert!(resting.is_valid() && resting.fully_observed());
+        let asked_again = "Culprit didn't ask this time, because of how the question ended before. \
+                           It asks again from 2026-01-17T10:05:00Z on.";
+        assert_eq!(
+            resting.unread_blockers_message().unwrap().render(),
+            format!("{words} {asked_again} {}", CollectionStop::TimedOut.message().render())
+        );
+        assert!(
+            !poll.clone().with_unread_blockers(Some(rests(rests(late.clone())))).is_valid(),
+            "a rest has one reason"
+        );
+        let both = poll.clone().with_unread_blockers([late, refused]);
+        let said = both.unread_blockers_message().unwrap().render();
+        assert!(
+            both.is_valid() && said.starts_with(&format!("{words} {}", CollectionStop::TimedOut.message().render()))
+        );
+        assert!(said.contains("the right SEE LOCKS") && said.matches(words).count() == 1, "{said}");
+        assert!(serde_json::to_value(poll).unwrap().get("unread_blockers").is_none());
+    }
+
+    #[test]
+    fn sessions_stay_complete_when_only_their_transactions_were_refused() {
+        let poll = StateSourceCoverage::collected("sessions".into(), 3);
+        assert!(poll.unread_transactions_message().is_none());
+        assert!(serde_json::to_value(&poll).unwrap().get("unread_transactions").is_none());
+        let right = crate::error::DeclaredRight::everywhere("SEE TRANSACTIONS");
+        let refused = UnreadAnswer::because_of(&SourceRefusal::missing_right(&[right]).into_error());
+        let unread = poll.with_unread_transactions(Some(refused.clone()));
+        assert!(unread.is_valid() && unread.fully_observed());
+        let outcome = read_outcome(&unread, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Collected);
+        let said = outcome.reason_text().unwrap();
+        assert!(said.starts_with("The server didn't show which transactions the sessions have open"), "{said}");
+        assert!(said.contains("the right SEE TRANSACTIONS"), "{said}");
+        let nobody = StateSourceCoverage::collected("sessions".into(), 0);
+        assert!(!nobody.with_unread_transactions(Some(refused)).is_valid(), "nobody was there to have one");
+    }
+
+    #[test]
+    fn sessions_stay_complete_when_only_the_sql_of_their_statements_was_not_read() {
+        let mut poll = StateSourceCoverage::collected("sessions".into(), 3);
+        assert!(serde_json::to_value(&poll).unwrap().get("unread_texts").is_none());
+        poll.unread_texts = Some(UnreadAnswer::Stopped(CollectionStop::TimedOut));
+        assert!(poll.is_valid() && poll.fully_observed());
+        let outcome = read_outcome(&poll, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Collected);
+        let words = "Some statements are still without their SQL, because it wasn't read.";
+        assert_eq!(outcome.reason_text().unwrap(), format!("{words} {}", CollectionStop::TimedOut.message().render()));
+        poll.records = 0;
+        assert!(!poll.is_valid(), "nobody was there to show a statement");
+    }
+
+    #[test]
+    fn a_server_with_too_many_possible_locks_is_named_and_its_sessions_stay_complete() {
+        let locks = |possible_locks| Some(UnreadLockWaits { possible_locks, limit: 350_000 });
+        let poll = StateSourceCoverage::collected("sessions".into(), 3);
+        let unread = poll.clone().with_unread_lock_waits(locks(640_000));
+        assert!(unread.is_valid() && unread.fully_observed());
+        let outcome = read_outcome(&unread, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Collected);
+        assert_eq!(
+            outcome.reason_text().unwrap(),
+            "The start of the lock waits wasn't read. This server can hold 640K locks, and one read may go through at most 350K of them, so that it doesn't hold up other sessions."
+        );
+        assert!(read_outcome(&poll, 3, true).unwrap().reason.is_none());
+        for (records, possible, valid) in [(3, 350_001, true), (3, 350_000, false), (0, 350_001, false)] {
+            let poll = StateSourceCoverage::collected("sessions".into(), records);
+            assert_eq!(poll.with_unread_lock_waits(locks(possible)).is_valid(), valid, "{records} {possible}");
+        }
+        assert!(serde_json::to_value(poll).unwrap().get("unread_lock_waits").is_none());
+    }
+
     const PRIMARY: Source =
-        Source { name: "Custom stats", reads: "custom statistics", delivers: &[Capability::TableStats] };
+        Source { name: "Custom stats", reads: "custom statistics", delivers: &[Capability::TableStats], needs: &[] };
     const SECONDARY: Source = Source { name: "Custom_stats", ..PRIMARY };
 
     #[test]
-    fn a_part_of_a_catalog_is_never_the_whole_and_says_where_it_starts_and_ends() {
-        let part = |after: &[i32], through: &[i32]| {
-            let ids = |ids: &[i32]| (!ids.is_empty()).then(|| ids.to_vec());
-            Some(CatalogPart { after: ids(after), through: ids(through) })
+    fn a_read_of_the_costliest_entries_says_how_many_there_are() {
+        let read = |read, of| {
+            let part = SourcePart::Costliest(CostliestPart { read, of });
+            StateSourceCoverage::collected("sys.dm_exec_query_stats".into(), 2).with_part(Some(part))
         };
-        let read = |part| StateSourceCoverage::collected("sys.columns".into(), 2).with_part(part);
-        assert_eq!(read(None), StateSourceCoverage::collected("sys.columns".into(), 2));
-        for (after, through, reason) in [
-            (vec![], vec![7, 2], "sys.columns was read only up to object ID 7. "),
-            (vec![-7, 2], vec![7], "sys.columns was read only from object ID -7 to 7. "),
-            (vec![-7], vec![], "sys.columns was read only from object ID -7 on. "),
+        let source = read(2, 4_900);
+        assert!(source.is_valid() && !source.fully_observed());
+        let outcome = read_outcome(&source, 2, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Partial);
+        assert_eq!(
+            outcome.reason_text().unwrap(),
+            "Culprit read 2 of the 4.9K entries of sys.dm_exec_query_stats, beginning with those that cost the most."
+        );
+        assert!(!read(4_900, 4_900).is_valid(), "all of them are no part");
+        assert!(serde_json::to_value(source.with_part(None)).unwrap().get("costliest").is_none());
+    }
+
+    #[test]
+    fn a_read_of_the_most_frequent_failures_says_how_many_kinds_it_left_out() {
+        let read = |read, of, enough_left_out| {
+            let part = SourcePart::FailureKinds(FailureKindsPart { read, of, enough_left_out });
+            StateSourceCoverage::observed("system.query_log.exceptions".into(), 128, false).with_part(Some(part))
+        };
+        let words = "Culprit read 128 of the 300 kinds of failure in system.query_log.exceptions, beginning with those that \
+                     are frequent enough for an incident.";
+        let source = read(128, 300, 0);
+        assert!(source.is_valid() && !source.fully_observed());
+        assert_eq!(read_outcome(&source, 128, true).unwrap().reason_text().unwrap(), words);
+        let outcome = read_outcome(&read(128, 300, 172), 128, true).unwrap();
+        let both = outcome.reason_text().unwrap();
+        let left_out = "172 of those left out are frequent enough for an incident too. None was opened for them.";
+        assert!(both.starts_with(words) && both.ends_with(left_out), "{both}");
+        for impossible in [read(300, 300, 0), read(301, 300, 0), read(128, 300, 173)] {
+            assert!(!impossible.is_valid(), "{impossible:?}");
+        }
+        assert!(serde_json::to_value(source.with_part(None)).unwrap().get("failure_kinds").is_none());
+    }
+
+    #[test]
+    fn a_read_whose_list_of_entries_ended_early_says_that_there_are_at_least_so_many() {
+        let read = |read, of| {
+            let part = SourcePart::CostliestOfMore(CostliestPart { read, of });
+            StateSourceCoverage::collected("sys.dm_exec_query_stats".into(), 2).with_part(Some(part))
+        };
+        let source = read(2, 900);
+        assert!(source.is_valid() && !source.fully_observed() && source.has_more_than_listed());
+        assert_eq!(
+            source.missing_rows_message().unwrap().render(),
+            "Culprit read 2 of at least 900 entries of sys.dm_exec_query_stats, beginning with those that cost the most."
+        );
+        assert!(read(2, 2).is_valid(), "the list itself has left something out");
+        assert!(!read(3, 2).is_valid());
+        let counted = SourcePart::Costliest(CostliestPart { read: 2, of: 900 });
+        let counted = StateSourceCoverage::collected("sys.dm_exec_query_stats".into(), 2).with_part(Some(counted));
+        assert!(!counted.has_more_than_listed());
+    }
+
+    #[test]
+    fn a_full_list_of_statements_lacks_only_the_calls_that_it_has_missed_since_the_read_before() {
+        let read = |calls, since_read_before, costliest| {
+            let calls = CallsWithoutEntry { calls, since_read_before };
+            StateSourceCoverage::collected("digests".into(), 2)
+                .with_part(Some(SourcePart::FullList { calls, costliest }))
+        };
+        let said = |source: &StateSourceCoverage| source.missing_rows_message().unwrap().render();
+        let full = "The list of statements in digests is full. The server has counted 7 calls across all its databases \
+                    without saying of which statement";
+        for (since, complete, text) in [
+            (None, false, format!("{full}.")),
+            (Some(3), false, format!("{full}, 3 of them since the read before.")),
+            (Some(0), true, format!("{full}, 0 of them since the read before.")),
         ] {
-            let source = read(part(&after, &through));
-            assert!(source.is_valid() && !source.fully_observed());
-            let outcome = read_outcome(&source, 2, true).unwrap();
-            assert_eq!(outcome.state, SourceState::Partial);
-            assert!(outcome.reason_text().unwrap().starts_with(reason));
+            let source = read(7, since, None);
+            assert!(source.is_valid());
+            assert_eq!((source.fully_observed(), said(&source)), (complete, text));
         }
-        for (after, through) in [(vec![], vec![]), (vec![7], vec![7]), (vec![7], vec![-7]), (vec![1; 4], vec![])] {
-            assert!(!read(part(&after, &through)).is_valid());
-        }
+        let chosen = Some(CostliestPart { read: 2, of: 9 });
+        let source = read(7, Some(0), chosen);
+        assert!(source.is_valid() && !source.fully_observed());
+        assert!(said(&source).starts_with("Culprit read 2 of the 9 entries of digests"));
+        assert!(!read(0, None, None).is_valid(), "without such a call the list isn't full");
+        assert!(!read(7, Some(8), None).is_valid());
+        let mut hidden = read(7, Some(3), None);
+        (hidden.state, hidden.complete_scope) = (SourceState::Collected, true);
+        assert!(!hidden.is_valid(), "a list that lacks something isn't complete");
     }
 
     #[test]
@@ -859,6 +2313,10 @@ mod tests {
             CollectionStop::TimedOut,
             CollectionStop::CancellationUnconfirmed,
             CollectionStop::SourceNotReady,
+            CollectionStop::ClockMovedBack,
+            CollectionStop::DatabaseUnavailable,
+            CollectionStop::AdmissionExpired,
+            CollectionStop::NoConnection,
             CollectionStop::RowLimit,
         ] {
             let error = stop.error();
@@ -904,6 +2362,17 @@ mod tests {
             serde_json::to_string(&outcomes).unwrap(),
             r#"[{"source":"Custom stats","state":"empty","reason":null}]"#
         );
+    }
+
+    /// SQL Server and ClickHouse only say for how long they have run. Two polls of one process may not differ by that.
+    #[test]
+    fn two_reads_of_one_process_name_the_same_start() {
+        let read = |started: &str| {
+            StateSourceCoverage::collected("sessions".into(), 1).with_server_start(UtcInstant::parse(started).ok())
+        };
+        let first = read("2026-10-01T03:12:07.102Z");
+        assert_eq!(first, read("2026-10-01T03:12:07.988Z"));
+        assert_eq!(first.server_started_at, UtcInstant::parse("2026-10-01T03:12:07Z").ok());
     }
 
     #[test]

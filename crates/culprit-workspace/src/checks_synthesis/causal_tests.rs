@@ -1,10 +1,11 @@
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_model::Counter;
-use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind};
+use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole as Role};
 use culprit_mssql::request_work::memory::ExecutionGrantState;
-use culprit_protocol::ActivityWaitOwner;
+use culprit_protocol::derived_diagnosis::participants::{DerivedActor, DerivedParticipantStatement as Statement};
 
+use super::case_reading::{Ran, TakingPart, judged};
 use crate::capture_fixtures::blocking::BlockingCase;
 use crate::capture_fixtures::grant_output::GrantOutputCase;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
@@ -20,17 +21,12 @@ async fn exact_native_blocking_owner_is_established_while_its_current_sql_remain
         let captured = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         let original = captured.verified_original().unwrap();
         let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-        assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established, "{case:?}");
-        assert_eq!(explanation.culprits.len(), 1);
-        let culprit = &explanation.culprits[0];
-        assert_eq!(culprit.causal_role.as_ref().unwrap().kind, DerivedCausalRoleKind::NativeBlockingOwner);
-        assert!(
-            matches!(&culprit.identity, Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session { id, .. })) if id == "43")
-        );
-        assert!(!culprit.sql.is_available(), "current/last SQL never becomes the statement that acquired the lock");
-        assert!(culprit.is_valid());
-        assert!(explanation.candidates.iter().all(|candidate| candidate.causal_role.is_none()));
-        assert_eq!(explanation.candidates.len(), usize::from(case != BlockingCase::IdleOwner));
+        assert_eq!(judged(&explanation).verdict.status, DerivedAttributionStatus::ActorOnly, "{case:?}");
+        let head = explanation.only(Role::HeadBlocker);
+        assert_eq!(head.session_id().as_deref(), Some("43"));
+        assert!(explanation.blames_no_statement(), "current/last SQL never becomes the statement that took the lock");
+        let runs = head.statements.iter().any(|known| matches!(known, Statement::Current { .. }));
+        assert_eq!(runs, case != BlockingCase::IdleOwner, "{case:?}");
         assert!(!explanation.limitations.is_empty());
     }
 }
@@ -48,8 +44,10 @@ async fn victim_only_unknown_owner_zero_transaction_or_unverified_original_never
         let captured = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         let original = captured.verified_original().unwrap();
         let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-        assert!(explanation.culprits.is_empty(), "{case:?}");
-        assert_ne!(explanation.attribution_status(), DerivedAttributionStatus::Established, "{case:?}");
+        // The server can say that some prepared transaction blocks. That names none of them.
+        let is_known = |actor: &Option<DerivedActor>| actor.as_ref().is_some_and(DerivedActor::is_identified);
+        assert!(explanation.with(Role::HeadBlocker).iter().all(|head| !is_known(&head.actor)), "{case:?}");
+        assert_eq!(judged(&explanation).verdict.status, DerivedAttributionStatus::Unestablished, "{case:?}");
     }
 }
 #[tokio::test]
@@ -70,15 +68,12 @@ async fn native_reported_task_holder_survives_unavailable_sql_without_promoting_
         let fixture = Fixture::new(source, records).await;
         let captured = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let original = captured.verified_original().unwrap();
-        let explanation = explanations::mssql::holders(&original, 0).unwrap();
-        assert_eq!(explanation.culprits.len(), expected, "{case:?}");
-        for culprit in &explanation.culprits {
-            assert_eq!(culprit.causal_role.as_ref().unwrap().kind, DerivedCausalRoleKind::NativeReportedTaskHolder);
-            assert!(culprit.is_valid());
-            assert!(!culprit.sql.is_available());
-            assert!(matches!(culprit.identity, Some(DerivedQueryIdentity::Activity { statement: None, .. })));
-        }
-        assert!(!explanation.limitations.is_empty());
+        // Each of the two looks names whom it found. The case joins them.
+        let case_of_both = judged(&explanations::mssql::holders(&original, 0).unwrap());
+        let holders = case_of_both.with(Role::Holder);
+        assert_eq!(holders.len(), expected, "{case:?}");
+        assert!(holders.iter().all(|holder| matches!(holder.actor, Some(DerivedActor::Activity(_)))));
+        assert!(!case_of_both.explanation.limitations.is_empty());
     }
 }
 #[tokio::test]
@@ -113,26 +108,20 @@ async fn canonical_same_resource_reservation_is_an_explicit_contributor_and_unre
             &roster,
         )
         .unwrap();
-        assert_eq!(explanation.culprits.len(), expected, "{case:?}");
-        for culprit in &explanation.culprits {
-            assert_eq!(
-                culprit.causal_role.as_ref().unwrap().kind,
-                DerivedCausalRoleKind::AdmissionReservationContributor
-            );
-            assert!(culprit.is_valid());
-            assert!(!culprit.sql.is_available());
-            assert_ne!(culprit.evidence, vec![original.reference(waiter).unwrap()]);
-            let Some(DerivedQueryIdentity::Activity { actor, statement: None }) = &culprit.identity else {
-                panic!("a reservation contribution identifies an authenticated request, not the acquiring SQL")
-            };
-            let [receipt] = culprit.evidence.as_slice() else { panic!("one contributing reservation") };
+        let contributors = explanation.with(Role::Contributor);
+        assert_eq!(contributors.len(), expected, "{case:?}");
+        for contributor in contributors {
+            assert!(!contributor.is_responsible(), "a reservation is no proof that its statement made others wait");
+            let Some(DerivedActor::Activity(actor)) = &contributor.actor else { panic!("an authenticated request") };
+            let [seen] = contributor.sightings.as_slice() else { panic!("one contributing reservation") };
+            let receipt = &seen.evidence;
+            assert_ne!(receipt, &original.reference(waiter).unwrap());
             let position = original.records().iter().position(|row| row.row_ordinal() == receipt.row_ordinal).unwrap();
             assert_eq!(receipt, &original.reference(position).unwrap());
             let point = original.records()[position].row().record.operational().unwrap();
             let grant = point.body.execution_grant().unwrap();
             assert_eq!(actor, &grant.request.as_ref().unwrap().key);
         }
-        assert!(explanation.candidates.iter().all(|query| query.causal_role.is_none()));
         assert!(!explanation.limitations.is_empty());
     }
 }
@@ -181,25 +170,18 @@ async fn an_unresolved_grant_statement_keeps_the_same_reservation_actor_without_
         .unwrap();
         let receipt = original.reference(0).unwrap();
         if matches!(granted, Some("0") | None) {
-            assert!(explanation.culprits.is_empty());
-            assert!(explanation.candidates.is_empty(), "{granted:?}");
+            assert!(explanation.participants.is_empty(), "{granted:?}");
             continue;
         }
-        assert_eq!(explanation.culprits.len(), 1);
-        let contributor = &explanation.culprits[0];
-        assert_eq!(contributor.evidence.as_slice(), std::slice::from_ref(&receipt));
-        assert_eq!(
-            contributor.causal_role.as_ref().unwrap().kind,
-            DerivedCausalRoleKind::AdmissionReservationContributor
-        );
-        assert!(!contributor.sql.is_available());
+        let contributor = explanation.only(Role::Contributor);
+        let [seen] = contributor.sightings.as_slice() else { panic!("one reservation") };
+        assert_eq!(seen.evidence, receipt);
         match relationship {
             GrantStatementRelationship::ObservedCurrentStatement => {
-                assert_eq!(explanation.candidates.len(), 1);
-                assert_eq!(explanation.candidates[0].sql, sql);
-                assert_eq!(explanation.candidates[0].evidence, [receipt]);
+                assert!(contributor.is_supported());
+                assert_eq!(contributor.sql(), Some(&sql));
             }
-            GrantStatementRelationship::Unresolved => assert!(explanation.candidates.is_empty()),
+            GrantStatementRelationship::Unresolved => assert!(explanation.blames_no_statement()),
         }
     }
 }

@@ -99,7 +99,7 @@ fn opt_in_spec_matches_error_log_and_scheduled_event_scan_coverage() {
         let budget = crate::jobs::event_budget(&CollectionBudget::default());
         let (capture, event_coverage) =
             crate::reads::acquire::events::collect_from(&mut events, events::target(), &budget, |event, _| {
-                assert!(event.is_valid_read(true));
+                assert!(event.is_valid());
                 Ok(())
             })
             .await;

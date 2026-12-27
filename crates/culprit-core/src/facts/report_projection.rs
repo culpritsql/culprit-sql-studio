@@ -1,50 +1,63 @@
 //! Project report inputs out of the concrete saved evidence union.
 
-use culprit_mssql::operations::transactions::MssqlCleanupHorizon;
-use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
-use culprit_postgres_knowledge::retention::{RetentionCoverage, RetentionObservation};
+use super::{EngineFact, ask};
+use crate::{CommitPipelineFact, Observation};
+use culprit_check_kit::{
+    own_cleanup::OwnCleanup,
+    own_commits::{CommitRow, CommitWords, OwnCommits},
+    own_health::OwnHealth,
+};
+use culprit_model::{Error, Result, locate_error, t, time::ResetMarker};
+use culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal;
+use std::borrow::Cow;
 
-use crate::{Observation, ObservationBody};
-use culprit_model::{Error, Result, locate_error, t};
-
-pub(crate) enum CleanupObservation<'a> {
-    Holder(&'a RetentionObservation),
-    Coverage(&'a RetentionCoverage),
-    Horizon(&'a MssqlCleanupHorizon),
-    VersionStore(&'a culprit_mssql::operations::persistent_versions::MssqlPersistentVersionStore),
-}
-
-impl CleanupObservation<'_> {
-    pub(crate) fn is_empty_horizon(&self) -> bool {
-        matches!(self, Self::Horizon(row) if row.is_empty())
-    }
-}
-
-impl ObservationBody {
-    pub(crate) fn cleanup_observation(&self) -> Option<CleanupObservation<'_>> {
-        self.engine_fact()?.cleanup_observation()
+impl EngineFact {
+    /// What the fact says about the health of its server, in the words of its engine. `None` if it's about something else.
+    pub fn health_text(&self) -> Option<String> {
+        ask!(health, self, |own| own.health_text(), None)
     }
 
-    pub(crate) fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker> {
-        self.engine_fact()?.log_file_reset()
+    /// Both report projections use the same answer. Only a file counter has a reset marker.
+    fn commit_row(&self) -> Option<CommitRow<'_, Self>> {
+        ask!(
+            commits,
+            self,
+            |own| Some(match own.commit_row()? {
+                CommitRow::FileIo(file) => CommitRow::FileIo(file),
+                CommitRow::Own(Cow::Borrowed(row)) if std::ptr::eq(row, own) => CommitRow::Own(Cow::Borrowed(self)),
+                CommitRow::Own(row) => CommitRow::Own(Cow::Owned(row.into_owned().into())),
+            }),
+            None
+        )
     }
 
-    pub(crate) fn statement_event_work(&self) -> Option<&MysqlCurrentRequestWorkObservation> {
-        self.engine_fact()?.statement_event_work()
+    /// The row of the report on commits that this fact is, if its engine puts it there.
+    pub(crate) fn commit_observation(&self, original: CommitPipelineOriginal) -> Option<CommitPipelineFact> {
+        Some(match self.commit_row()? {
+            CommitRow::FileIo(point) => CommitPipelineFact::FileIo { original, point: Box::new(point.clone()) },
+            CommitRow::Own(row) => CommitPipelineFact::Engine { original, fact: row.into_owned() },
+        })
+    }
+
+    /// Since when the server counts the reads and writes of a file with the log in it.
+    pub(crate) fn log_file_reset(&self) -> Option<&ResetMarker> {
+        match self.commit_row()? {
+            CommitRow::FileIo(file) => Some(&file.reset),
+            CommitRow::Own(_) => None,
+        }
+    }
+
+    /// What a row of that report says that only its engine can explain.
+    pub(crate) fn commit_words(&self) -> Option<CommitWords> {
+        ask!(commits, self, |own| own.commit_words(), None)
     }
 }
 
 impl Observation {
-    /// Bind each source-qualified cleanup point before using it in a scan or replayed report.
-    pub(crate) fn cleanup_point(&self) -> Option<CleanupObservation<'_>> {
-        use culprit_mssql::operations::reads::cleanup::CleanupFamily;
-        let point = self.body.cleanup_observation()?;
-        let family = match point {
-            CleanupObservation::Horizon(_) => CleanupFamily::Horizon,
-            CleanupObservation::VersionStore(_) => CleanupFamily::Persistent,
-            CleanupObservation::Holder(_) | CleanupObservation::Coverage(_) => return Some(point),
-        };
-        family.accepts_source(&self.source).then_some(point)
+    /// Whether the report on cleanup also explains an incident that rests on this row.
+    pub(crate) fn has_a_cleanup_incident(&self) -> bool {
+        let Some(fact) = self.body.engine_fact() else { return false };
+        ask!(cleanup, fact, |fact| fact.explains_an_incident(), false)
     }
 
     pub(crate) fn request_work_entry(

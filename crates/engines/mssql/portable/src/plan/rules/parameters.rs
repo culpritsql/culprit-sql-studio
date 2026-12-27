@@ -1,17 +1,111 @@
+use super::access::{AccessMeasurement, differs_materially, serial_executions};
 use super::*;
-use culprit_model::plan::access::{AccessMeasurement, differs_materially, exact_count, serial_executions};
-use culprit_model::plan_facts::PlanParameter;
+use culprit_model::native_counters::is_unrounded_count;
+use culprit_model::plan_facts::{PlanParameter, PlanParameterComparison, PlanParameterIssue};
 use culprit_model::{
-    i18n::{Message, MessageValue},
+    i18n::{Message, MessageValue, recipe},
     message,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod retained;
+pub(super) mod reuse;
 
 pub(super) struct ParameterAccess<'a> {
     parameter: &'a PlanParameter,
     comparison: AccessMeasurement,
+}
+
+const MAX_PARAMETER_EXAMPLES: usize = 4;
+
+/// A native representation difference describes this plan's parameter context, not harmful plan reuse.
+pub(super) fn context(cx: &Cx<'_>) -> Vec<Draft> {
+    let Some(context) = cx.plan.facts.parameter_context.as_ref().filter(|context| context.is_valid()) else {
+        return Vec::new();
+    };
+    if cx.plan.kind != PlanKind::Actual || !cx.nodes.iter().any(|node| node.has_run()) {
+        return Vec::new();
+    }
+    let differences: Vec<_> = context
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.comparison == PlanParameterComparison::DifferentRepresentation)
+        .collect();
+    if differences.is_empty() {
+        return Vec::new();
+    }
+    let examples: Vec<_> =
+        differences.iter().take(MAX_PARAMETER_EXAMPLES).map(|parameter| parameter_label(parameter)).collect();
+    let mut concern = Draft::new(MssqlPlanRule::ParameterContext.id(), InsightArea::Query, 0.0, vec![cx.plan.root.id]);
+    concern.fixed_weight = true;
+    concern.cap = Severity::Low;
+    concern.title = recipe(|| t!("insight.parameter_context.title"));
+    let mut detail = vec![message!(
+        "insight.parameter_context.detail",
+        count = MessageValue::Count(differences.len() as f64),
+        parameters = Message::list(examples)
+    )];
+    if let Some(cached) = context.retrieved_from_cache {
+        detail.push(if cached {
+            message!("insight.parameter_context.cache.used")
+        } else {
+            message!("insight.parameter_context.cache.not_used")
+        });
+    }
+    for parameter in differences.iter().take(MAX_PARAMETER_EXAMPLES) {
+        if let Some(equal) = parameter.integer_values_equal {
+            detail.push(if equal {
+                message!("insight.parameter_context.integer.same", parameter = parameter_label(parameter))
+            } else {
+                message!("insight.parameter_context.integer.different", parameter = parameter_label(parameter))
+            });
+        }
+    }
+    let nodes = access_details(cx, &mut detail);
+    if !nodes.is_empty() {
+        concern.nodes = nodes;
+    }
+    if context.issues.iter().any(|issue| {
+        matches!(
+            issue,
+            PlanParameterIssue::UnsupportedUse
+                | PlanParameterIssue::AmbiguousUse
+                | PlanParameterIssue::UseLimit
+                | PlanParameterIssue::MetadataLimit
+        )
+    }) {
+        detail.push(message!("insight.parameter_context.binding_withheld"));
+    }
+    concern.detail = Message::paragraph(detail);
+    concern.fix = message!("insight.parameter_context.fix");
+    concern.verify = message!("insight.parameter_context.verify");
+    vec![concern]
+}
+
+fn access_details(cx: &Cx<'_>, detail: &mut Vec<Message>) -> Vec<u32> {
+    let accesses = cx
+        .nodes
+        .iter()
+        .filter_map(|node| access_mismatch(cx, node).map(|access| (*node, access)))
+        .take(MAX_PARAMETER_EXAMPLES)
+        .collect::<Vec<_>>();
+    for (node, access) in &accesses {
+        detail.push(message!(
+            "insight.parameter_context.access",
+            operator_id = MessageValue::Digits(node.id.to_string()),
+            parameter = parameter_label(access.parameter)
+        ));
+        detail.push(access.comparison.detail());
+    }
+    accesses.iter().map(|(node, _)| node.id).collect()
+}
+
+/// A step that read far more than expected with a parameter whose value differed from the one the plan was made for.
+pub(super) fn access_mismatch<'a>(cx: &Cx<'a>, node: &PlanNode) -> Option<ParameterAccess<'a>> {
+    let access = bound_access_mismatch(cx, node)?;
+    (access.parameter.comparison == PlanParameterComparison::DifferentRepresentation
+        && access.parameter.integer_values_equal != Some(true))
+    .then_some(access)
 }
 
 /// The use and both native counts belong to this node. This does not explain why its estimate differed.
@@ -31,10 +125,10 @@ fn bound_access_mismatch<'a>(cx: &Cx<'a>, node: &PlanNode) -> Option<ParameterAc
     if !cx.node_ids_unique {
         return None;
     }
-    if !node.facts().access_rows?.actual_total.is_some_and(exact_count) {
+    if !node.facts().access_rows?.actual_total.is_some_and(is_unrounded_count) {
         return None;
     }
-    let comparison = AccessMeasurement::from_node(cx.plan, cx.node_ids_unique, node, cx.ancestors(node))?;
+    let comparison = AccessMeasurement::from_node(cx, node)?;
     comparison.underestimated().then_some(ParameterAccess { parameter, comparison })
 }
 
@@ -79,7 +173,7 @@ pub(super) fn oversized_grant_input<'a>(cx: &Cx<'a>) -> Option<GrantInput<'a>> {
     cx.nodes
         .iter()
         .filter_map(|node| {
-            let comparison = AccessMeasurement::from_node(cx.plan, cx.node_ids_unique, node, cx.ancestors(node))?;
+            let comparison = AccessMeasurement::from_node(cx, node)?;
             (overestimated_complete_input(&comparison) && cx.ancestors(node).any(|parent| parent.id == memory))
                 .then_some(GrantInput { node, comparison })
         })
@@ -113,7 +207,7 @@ impl<'a> LookupWork<'a> {
         access.parameter.integer_values_equal?;
         let (estimated, actual) = access.comparison.output_counts()?;
         let executions = serial_executions(lookup)?;
-        let logical_reads = lookup.runtime.as_ref()?.logical_reads.filter(|reads| exact_count(*reads))?;
+        let logical_reads = lookup.runtime.as_ref()?.logical_reads.filter(|reads| is_unrounded_count(*reads))?;
         if actual < MANY_RUNS
             || actual < MISESTIMATE_FACTOR * estimated.max(1.0)
             || access.comparison.actual_accessed() != actual

@@ -1,19 +1,15 @@
 //! Driver-neutral execution and EXPLAIN contracts. Session owners supply capabilities and wording.
 
 pub use crate::read_sql::{GenericExplain, NativeRow};
-use culprit_model::Result;
+use culprit_model::{Error, Result};
 use culprit_protocol::{
     CollectionStop,
     text_query::{ArrayParameter, QueryRead, Row},
 };
 
 pub mod actions;
+pub mod parts;
 pub mod planner;
-
-pub struct ReadRows<Row> {
-    pub rows: Vec<Row>,
-    pub complete: bool,
-}
 
 /// Without proof of an ordinary role, observation must use the stricter privilege path.
 pub async fn elevated(reader: &mut dyn QueryRead) -> Result<bool> {
@@ -70,9 +66,42 @@ pub fn not_its_own() -> culprit_model::Error {
         .with_hint(message!("provider.pgwire.plans.monitoring_login"))
 }
 
+/// These errors end their session, or say that there was none. The classes 08 and 28 (connection and login) do too.
+/// A canceled statement (57014) counts as well: the driver gives its session up, because the cancel request can arrive late
+/// and would hit the next statement.
+/// <https://www.postgresql.org/docs/18/errcodes-appendix.html>
+const ENDS_THE_SESSION: [&str; 9] = ["25P03", "25P04", "53300", "57014", "57P01", "57P02", "57P03", "57P04", "57P05"];
+
+/// Whether the server answered one statement with this error and takes the next one on the same session.
+pub fn refused_only_this_statement(error: &Error) -> bool {
+    let code = error.diagnostic().and_then(culprit_model::error::ErrorDiagnostic::native_code);
+    code.map(|code| code.to_string()).is_some_and(|code| {
+        !code.starts_with("08") && !code.starts_with("28") && !ENDS_THE_SESSION.contains(&code.as_str())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_costs_one_statement_and_an_ended_session_costs_all() {
+        use culprit_model::{
+            ErrorCode,
+            error::{DatabaseCode, DatabaseFailure},
+        };
+        let answered =
+            |code| Error::database(ErrorCode::QueryFailed, DatabaseFailure::Other, DatabaseCode::sql_state(code));
+        for code in ["42501", "55P03", "42P01", "XX000", "25006", "40001"] {
+            assert!(refused_only_this_statement(&answered(code)), "{code}");
+        }
+        for code in ENDS_THE_SESSION.into_iter().chain(["08006", "28000"]) {
+            assert!(!refused_only_this_statement(&answered(code)), "{code}");
+        }
+        // The server didn't say it.
+        assert!(!refused_only_this_statement(&Error::database(ErrorCode::QueryFailed, DatabaseFailure::Other, None)));
+        assert!(!refused_only_this_statement(&Error::new(ErrorCode::PermissionDenied, "fixture")));
+    }
     #[test]
     fn foreign_owners_are_never_silently_discarded() {
         let owner = |value: Option<&str>| Row::from_fields([("owner".into(), value.map(str::to_owned))]);

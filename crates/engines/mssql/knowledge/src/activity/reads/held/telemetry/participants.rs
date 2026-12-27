@@ -13,16 +13,35 @@ use culprit_model::Result;
 use culprit_protocol::{CollectionBudget, NativeReadContext, activity::ActivityFrame};
 
 const MAX_BASELINE_ROWS: u32 = 500;
-pub const MAX_BASELINE_READER_QUERIES: u32 = 7;
-/// Two local authority checks, activity and current statements, one participant recheck,
-/// and two additional endpoint snapshots for a selected schema-lock victim.
-const MAX_BLOCKING_READER_QUERIES: u32 = 11;
+/// The two proofs of the server take up to three each, and the poll itself asks twice: first who is there, and then for
+/// the details of those that matter most.
+const SESSIONS_QUERIES: u32 = 8;
+/// What a poll sends at most. If somebody waits for the memory of a query, it asks at last in which queues the memory is.
+pub const MAX_POLL_QUERIES: u32 = SESSIONS_QUERIES + 1;
+/// The same for a follow-up about a lock wait. It asks for the load of the server before it asks who is there, and in the
+/// end it looks at the one request again.
+const CLOSURE_QUERIES: u32 = LOAD_QUERIES + SESSIONS_QUERIES + 1;
+const LOAD_QUERIES: u32 = 1;
+/// Two additional endpoint snapshots for a selected schema-lock victim.
+const SCHEMA_LOCK_QUERIES: u32 = 2;
+/// The texts of the chain, who took the lock, and what the locked object is called.
+const CHAIN_QUERIES: u32 = crate::statement_texts::MOST_QUERIES + 2;
+/// If a question that only adds to an answer runs out of time, the driver asks for the state of the session before the
+/// next one.
+pub(super) const AFTER_A_STOP_QUERIES: u32 = 1;
+/// What a follow-up sends at most while the request still waits for a lock on rows or pages: 15, as everybody around it is
+/// asked about in two statements.
+pub const MAX_ROW_LOCK_QUERIES: u32 = CLOSURE_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;
+/// What it sends at most if the request is gone: 14. The poll had named the chain, so its questions are still asked.
+pub const MAX_ENDED_WAIT_QUERIES: u32 = LOAD_QUERIES + SESSIONS_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;
+/// The most of any follow-up is 17, with the two lists of schema locks.
+pub const MAX_BLOCKING_READER_QUERIES: u32 = MAX_ROW_LOCK_QUERIES + SCHEMA_LOCK_QUERIES;
 
 pub fn census_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut bounded = requested.clone();
     bounded.max_snapshot_rows = bounded.max_snapshot_rows.min(MAX_BASELINE_ROWS);
     bounded.page_rows = bounded.page_rows.min(MAX_BASELINE_ROWS);
-    bounded.max_queries = bounded.max_queries.min(MAX_BASELINE_READER_QUERIES);
+    bounded.max_queries = bounded.max_queries.min(MAX_POLL_QUERIES);
     bounded.statement_timeout_ms = bounded.statement_timeout_ms.min(1_000);
     bounded.total_timeout_ms = bounded.total_timeout_ms.min(15_000);
     bounded

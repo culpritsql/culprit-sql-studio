@@ -65,7 +65,7 @@ fn data(count: usize) -> Box<Report> {
         })
         .collect();
     data.snapshot.sources = vec![SourceOutcome {
-        source: culprit_model::SourceId::parse(culprit_core::source_id::QUERY_STORE)
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::query_store::QUERY_STORE.id)
             .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_model::LocalizedText::engine("private-native-error-canary")),
@@ -168,7 +168,9 @@ fn native_null_zero_and_non_applicability_do_not_change_the_original_read_outcom
 #[test]
 fn stale_derived_report_cannot_replace_missing_or_invalid_native_facts() {
     let mut data = data(1);
-    let mut stale = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_mssql::own_reports::page_server_reads::explain(&data.snapshot, &data.snapshot.sources)
+        .unwrap()
+        .unwrap();
     stale.summary = "STALE-PRIVATE-DERIVED-CANARY".into();
     data.put_native_fixture(culprit_core::NativeDetail::PageServerReads(Box::new(stale)));
     let PageServerReadSummary::NativeFragment { statistics, .. } =
@@ -222,7 +224,9 @@ fn unrelated_query_store_gaps_do_not_create_a_page_server_measurement_or_unavail
 #[test]
 fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_authority() {
     let mut data = data(1);
-    let mut stale = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_mssql::own_reports::page_server_reads::explain(&data.snapshot, &data.snapshot.sources)
+        .unwrap()
+        .unwrap();
     stale.definition_read = Some(Box::new(QueryStoreDefinitionRead {
         namespace: QueryStoreDefinitionNamespace::Matched,
         selected_rows: 1,
@@ -262,11 +266,13 @@ fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_au
 #[test]
 fn captured_transport_keeps_the_binders_typed_statement_and_bounded_preview_without_reinterpreting_namespace() {
     let data = data(1);
-    let mut report = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
+    let mut report = culprit_mssql::own_reports::page_server_reads::explain(&data.snapshot, &data.snapshot.sources)
+        .unwrap()
+        .unwrap();
     let read = CapturedReadRef {
         capture: CaptureIdentity { observation_id: "original-bounded-capture".into(), revision: None },
-        manifest_sha256: digest(b"original-manifest"),
-        source_sha256: digest(b"original-source"),
+        manifest_sha256: digest(b"original-manifest").into(),
+        source_sha256: digest(b"original-source").into(),
         streams: vec![CapturedStreamRows { stream: TelemetryStream::QueryRuntime, rows: 1 }],
     };
     report.definition_read = Some(Box::new(QueryStoreDefinitionRead {

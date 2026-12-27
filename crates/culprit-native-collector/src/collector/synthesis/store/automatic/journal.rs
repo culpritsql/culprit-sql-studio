@@ -2,7 +2,7 @@
 
 use super::*;
 pub(super) use crate::collector::outbox::records::queue::{
-    backfill, backlog, complete, failed, install, next, registration, store_plan,
+    Job, backfill, backlog, complete, failed, install, next, nothing_new, registration, store_plan,
 };
 pub(crate) use crate::collector::outbox::records::queue::{before_remove, pending};
 use crate::collector::outbox::records::queue::{eligible, enroll};
@@ -21,7 +21,7 @@ pub(crate) fn committed(
     let source = validated.manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     let original = DiagnosticCaptureRef {
         capture: capture.identity.clone(),
-        manifest_sha256: validated.manifest_sha.clone(),
+        manifest_sha256: validated.manifest_sha.clone().into(),
         source_scope_id: source.captured_range()?.scope_id,
     };
     enroll(tx, &registration.key()?, &original)?;

@@ -1,21 +1,22 @@
 //! One original MariaDB node corpus for all offline consumers, without a provider/native qualification claim.
 use super::{
     CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord, galera_context,
+    TelemetryRecord, replication::reads_a_cluster_member,
 };
 use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::GaleraCase;
 use culprit_model::Counter;
+use culprit_model::ErrorCode;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
-use culprit_model::{ErrorCode, SourceState};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE;
 use culprit_mysql_knowledge::galera::{MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint};
+use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -87,21 +88,12 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
             MARIADB_GALERA_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                culprit_core::facts::MysqlFact::MariadbGalera(Box::new(point)),
+                culprit_mysql_knowledge::facts::MysqlFact::MariadbGalera(Box::new(point)),
             )),
         ))]
     };
     let coverage = if case == GaleraCase::Disabled {
-        StateSourceCoverage {
-            source: MARIADB_GALERA_SOURCE.into(),
-            state: SourceState::NotApplicable,
-            records: 0,
-            complete_scope: false,
-            error_code: None,
-            stopped: None,
-            unread_counts: Vec::new(),
-            part: None,
-        }
+        StateSourceCoverage::not_applicable(MARIADB_GALERA_SOURCE.into())
     } else if absent {
         StateSourceCoverage::unavailable(
             MARIADB_GALERA_SOURCE.into(),
@@ -131,12 +123,12 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
                 records: records.len() as u32,
                 sources: vec![coverage],
             },
-            culprit_core::facts::MysqlFact::GaleraScope {
+            culprit_mysql_knowledge::facts::MysqlFact::GaleraScope {
                 metadata: Box::new(MariadbGaleraMetadata { observed_at: "2020-01-01T00:00:00Z".into(), enabled }),
             },
         ),
     };
-    assert!(galera_context(&description).is_ok());
+    assert!(reads_a_cluster_member(&description));
     for record in &records {
         assert!(
             ExportedRecord::new_in(
@@ -149,4 +141,37 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
         );
     }
     (description, records)
+}
+
+/// What the engine's rule makes of the evidence by itself, without a capture, an archive or a scan.
+pub fn galera_report(source: &CollectionDescription, records: &[TelemetryRecord]) -> GaleraReport {
+    use culprit_core::{ObservationBody, facts::EngineFact};
+    use culprit_mysql_knowledge::{
+        facts::MysqlFact,
+        replication_reports::{MemberRead, MemberRow, galera::explain},
+    };
+    let SourceObservation::Snapshot {
+        snapshot,
+        scope: Some(EngineFact::Mysql(MysqlFact::GaleraScope { metadata })),
+        ..
+    } = &source.observation
+    else {
+        panic!("a read with the scope of its engine")
+    };
+    let rows = records.iter().map(|record| {
+        let TelemetryRecord::Operational(row) = record else { panic!("only rows of the engine") };
+        let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MariadbGalera(point))) = &row.body else {
+            panic!("only rows of the engine")
+        };
+        MemberRow { source: row.source.as_str(), key: &row.key, point: point.as_ref() }
+    });
+    explain(MemberRead {
+        context: source.snapshot_read_context().unwrap(),
+        metadata,
+        sources: &snapshot.sources,
+        native_rows: snapshot.records,
+        observations: &rows.collect::<Vec<_>>(),
+        read_complete: true,
+    })
+    .unwrap()
 }

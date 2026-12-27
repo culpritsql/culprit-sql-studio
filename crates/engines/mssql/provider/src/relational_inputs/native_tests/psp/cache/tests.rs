@@ -36,10 +36,7 @@ fn stopped(error: &culprit_model::Error, reason: CollectionStop) {
 async fn actual_statement_handle_and_context_select_prepared_native_identity_without_a_module_id_guess() {
     let mut reader = FakeRead::new(vec![Ok(vec![point()])]);
     let selected = lookup(&mut reader, database(), &actual(), None).await.unwrap();
-    assert_eq!(
-        selected.identity.key().unwrap(),
-        crate::cached_statements::context(&point()).unwrap().identity.key().unwrap()
-    );
+    assert!(selected.identity.same_statement(&crate::cached_statements::context(&point()).unwrap().identity));
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].limit, LOOKUP_ROWS);
     assert!(reader.calls[0].sql.contains("qs.statement_sql_handle=CONVERT(varbinary(64),@P3,1)"));

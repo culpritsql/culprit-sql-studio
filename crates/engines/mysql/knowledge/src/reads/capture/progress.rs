@@ -9,7 +9,7 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded(requested, MAX_SOURCE_QUERIES)
 }
 pub fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
-    let mut budget = requested.clone();
+    let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
     budget.max_queries = budget.max_queries.min(queries);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(1);
     budget.page_rows = budget.page_rows.min(1);
@@ -145,19 +145,14 @@ async fn capture_from<R: QueryRead>(
     if let Some(current) = &mut point {
         let stage = read_stage(reader, &before, &current.observation.work).await?;
         current.observation.work.stage = stage;
-        if let PlanRead::Live { with_plan } = plan_read
-            && initial.has_qualified_local_owner()
-        {
-            plan = live::plan(
-                reader,
-                (before.connection.flavor, &before.connection.version),
-                host.owner().plan_policy(),
-                session,
-                current,
-                with_plan,
-                budget.max_plan_bytes as usize,
-            )
-            .await?;
+        if let PlanRead::Live { with_plan } = plan_read {
+            let server = (before.connection.flavor, before.connection.version.as_str());
+            plan = if initial.has_qualified_local_owner() {
+                let policy = host.owner().plan_policy();
+                live::plan(reader, server, policy, session, current, with_plan, budget.max_plan_bytes as usize).await?
+            } else {
+                live::of_an_unknown_server(server)
+            };
         }
         let rechecked = native::statement(
             reader,

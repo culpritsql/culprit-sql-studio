@@ -219,12 +219,11 @@ async fn short_unicode_previews_cannot_supply_policy_before_exact_native_definit
     .unwrap();
     let TelemetryRecord::QueryDefinition(hydrated_def) = &hydrated.records()[0].row().record else { panic!() };
     assert_eq!(hydrated_def.sql.recompile_on_execution(), Some(true));
-    let expected_preview = format!("{} …", short_unicode_select());
+    let expected_preview = format!("{} OPTION(RECOMPILE)", short_unicode_select());
     let statement = result.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
     assert!(!statement.preview_truncated);
     assert_eq!(statement.preview.as_deref(), Some(expected_preview.as_str()));
-    assert!(!statement.preview.as_ref().unwrap().contains("OPTION"));
     assert!(
         result.report.entries[0].metrics.iter().any(|metric| metric.is("view.compilation.metric.lifetime_duration"))
     );

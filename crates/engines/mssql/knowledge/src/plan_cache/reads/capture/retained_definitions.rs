@@ -2,13 +2,14 @@ use super::CacheRecipe;
 use crate::plan_cache::reads::retained_definitions;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::plan_capture::PlanInputOrigin;
-use crate::plan_capture::cache::{CacheRead, CacheRow};
-use crate::row::{NativeRow, RowError};
+use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
+use crate::row::{NativeRow, RowError, invalid_data};
 use crate::session::SqlServerSession;
 use crate::sql_parameter::SqlParameter;
 use crate::sql_parameter::limit_parameter;
 use culprit_model::Result;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_mssql_portable::Handle;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::CollectionStop;
 pub struct RetainedPlans;
@@ -51,12 +52,15 @@ impl CacheRecipe for RetainedPlans {
         &self,
         reader: &mut R,
         budget: &CollectionBudget,
-        selected: Option<&CachedStatementContext>,
+        selected: Option<&CacheSelection>,
     ) -> Result<Option<Self::Layout>> {
         Ok(retained_definitions::layout(reader, budget).await?.map(|native| Layout {
             native,
             bindings: Default::default(),
-            selection: selected.cloned(),
+            selection: match selected {
+                Some(CacheSelection::Plan(context)) => Some(context.as_ref().clone()),
+                Some(CacheSelection::Statements(_)) | None => None,
+            },
             engine: reader.engine(),
         }))
     }
@@ -66,9 +70,12 @@ impl CacheRecipe for RetainedPlans {
     fn parameters(&self, layout: &Self::Layout, limit: usize) -> Result<Vec<SqlParameter>> {
         let mut parameters = limit_parameter(limit)?;
         if let Some(context) = &layout.selection {
+            let named = |handle: &Handle| {
+                handle.for_the_server().map(|handle| SqlParameter::Text(handle.into())).ok_or_else(invalid_data)
+            };
             parameters.extend([
-                SqlParameter::Text(context.identity.plan_handle.clone()),
-                SqlParameter::Text(context.identity.sql_handle.clone()),
+                named(&context.identity.plan_handle)?,
+                named(&context.identity.sql_handle)?,
                 SqlParameter::Integer(context.identity.statement_start_bytes.into()),
                 SqlParameter::Integer(context.identity.statement_end_bytes.into()),
             ]);

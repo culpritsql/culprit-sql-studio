@@ -4,6 +4,7 @@ use crate::{
     catalog::SchemaCatalog,
     schema::{Schema, quote},
 };
+use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::semantics::stream_semantics;
 use culprit_evidence::analytical::semantics::{CurrentScope, EligibilityScope};
 use culprit_model::Result;
@@ -64,6 +65,8 @@ fn create_table(schema: &Schema, layout: TableLayout, publication: bool) -> Stri
         .iter()
         .map(|column| format!("{} {}", quote(&column.name), Schema::column_type(column)))
         .collect::<Vec<_>>();
+    let filled = schema.filled_by_the_warehouse().iter();
+    columns.extend(filled.map(|(name, kind)| format!("{} {kind} DEFAULT now64(9, 'UTC')", quote(name))));
     if publication {
         // Only completion rows need a second sort order. Data is looked up by published range IDs through its primary key.
         columns.push("PROJECTION ByResourceTime (SELECT * ORDER BY (ContractId, RecoveryStoreId, ResourceId, CollectedUntil, RangeId))".into());

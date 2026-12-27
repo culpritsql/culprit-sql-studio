@@ -7,7 +7,7 @@ use culprit_model::{
     identity::SharedResourceIdentity,
     plan::{NativeLogLimits, digest},
 };
-use culprit_protocol::{FileFeedPosition, FileFeedRange};
+use culprit_protocol::{FileFeedPosition, FileFeedRange, own_logs::LogPage};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -114,7 +114,7 @@ pub(super) fn read(
     let mut bytes = vec![0; wanted];
     file.read_exact(&mut bytes).map_err(|_| CollectionStop::SourceChanged.error())?;
     let eof = segment.sealed_bytes == Some(offset + wanted as u64);
-    let page = feed.config.decoder.decode(&bytes, eof, limits, &segment.epoch)?;
+    let page = feed.config.decoder.read(&LogPage { bytes: &bytes, limits, last: eof, epoch: &segment.epoch })?;
     if page.bytes == 0 && !bytes.is_empty() {
         let reason = if length - offset > wanted as u64 {
             CollectionStop::ByteLimit

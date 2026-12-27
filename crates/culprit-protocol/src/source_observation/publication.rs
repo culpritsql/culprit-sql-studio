@@ -1,8 +1,8 @@
 //! Warehouse coverage exposes only public fields and opaque links to private original evidence.
 use super::SourceObservation;
 use crate::{
-    ActivityCaptureHeader, ActivitySnapshotDescription, DiagnosticCaptureDescription, DiagnosticCaptureRef,
-    EventHistoryDescription, FocusedSnapshotHeader, QueryHistoryDescription, SampleHistoryDescription,
+    ActivityCaptureHeader, ActivitySnapshotDescription, DatasetFields, DiagnosticCaptureDescription,
+    DiagnosticCaptureRef, EventHistoryDescription, QueryHistoryDescription, SampleHistoryDescription,
     SampleHistoryHeader, SnapshotCaptureHeader, SourceReadHeader, StateSnapshotDescription,
     activity::{ActivityBlockingFocusResult, ActivityLock, RequestPoint, RequestSession},
     derived_diagnosis::DerivedDiagnosisDescription,
@@ -19,9 +19,28 @@ use culprit_model::{
 use serde::Serialize;
 use serde_json::Value;
 
+/// A read whose scope only its engine can publish.
+pub enum ScopedRead<'a, D, Blocking> {
+    Snapshot(&'a StateSnapshotDescription<D>),
+    History(&'a SampleHistoryHeader),
+    Blocking { snapshot: &'a ActivitySnapshotDescription, result: &'a Blocking },
+    Activity { snapshot: &'a ActivitySnapshotDescription, keys: PublishedReadKeys<'a> },
+}
+
+/// What the readers of a publication learn about the scope of a read. Names of servers and of objects stay private.
+pub trait PublishedScope<D, Blocking> {
+    /// `None` if this fact isn't the scope of such a read. Then nothing of the capture is published.
+    fn published_scope(&self, read: ScopedRead<'_, D, Blocking>) -> Result<Option<Value>>;
+}
+
+pub fn published(public: impl Serialize) -> Result<Value> {
+    serde_json::to_value(public)
+        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.serialize"))
+}
+
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-enum PublicObservation<'a, D, Settings, Profile, Blocking> {
+enum PublicObservation<'a, D, Settings, Blocking> {
     CollectorConnectionContext {
         attempt: &'a CaptureIdentity,
         snapshot_sha256: &'a str,
@@ -42,18 +61,15 @@ enum PublicObservation<'a, D, Settings, Profile, Blocking> {
         snapshot: &'a StateSnapshotDescription<D>,
         settings_context: Option<&'a Settings>,
         acquisition_key: String,
-        database_writable: bool,
+        /// `None` if the server has no role, because every node of its cluster writes.
+        database_writable: Option<bool>,
     },
     LocalResourceContext {
         snapshot: &'a StateSnapshotDescription<D>,
         database_writable: bool,
     },
     MaintenanceProgressContext(FocusedRequestContext<'a, D>),
-    CurrentRequestWorkContext {
-        profile: &'a Profile,
-        #[serde(flatten)]
-        context: FocusedRequestContext<'a, D>,
-    },
+    CurrentRequestWorkContext(FocusedRequestContext<'a, D>),
     DiagnosticContext(Value),
     DerivedDiagnosis(&'a DerivedDiagnosisDescription),
     #[serde(untagged)]
@@ -156,22 +172,22 @@ impl SourceReadHeader {
     }
 }
 
-impl<D: Serialize, Settings: Serialize, Profile: Serialize, N: RequestSession, L: ActivityLock, Scope, Fact>
+impl<D, Settings: Serialize, N: RequestSession, L: ActivityLock, Scope, Fact>
     SourceObservation<
-        D,
+        DatasetFields<D>,
         Settings,
-        Profile,
         FocusedRequestResult<RequestPoint<N, L>>,
         ActivityBlockingFocusResult<RequestPoint<N, L>>,
         Scope,
         Fact,
     >
 where
+    DatasetFields<D>: Serialize,
     RequestPoint<N, L>: Serialize,
 {
     /// Project unscoped observations. A native scope must go through its engine's narrower publication policy.
     pub fn published_context(&self) -> Result<impl Serialize + '_> {
-        let projected: PublicObservation<'_, D, Settings, Profile, _> = match self {
+        let projected: PublicObservation<'_, DatasetFields<D>, Settings, _> = match self {
             Self::CollectorConnection(value) => PublicObservation::CollectorConnectionContext {
                 attempt: &value.attempt,
                 snapshot_sha256: &value.snapshot_sha256,
@@ -215,9 +231,7 @@ where
                         "evidence.publication_context.acquisition_serialize"
                     )
                 })?),
-                database_writable: execution.database_writable.ok_or_else(|| {
-                    locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.database_writable")
-                })?,
+                database_writable: execution.database_writable,
             },
             Self::Snapshot {
                 snapshot,
@@ -226,18 +240,21 @@ where
             } => PublicObservation::LocalResourceContext { snapshot, database_writable: *database_writable },
             Self::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                 scope: None,
-            } => PublicObservation::MaintenanceProgressContext(FocusedRequestContext::new(snapshot, result)?),
-            Self::Snapshot {
-                snapshot,
-                header:
-                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(profile), result })),
-                scope: None,
-            } => PublicObservation::CurrentRequestWorkContext {
-                profile,
-                context: FocusedRequestContext::new(snapshot, result)?,
-            },
+            } => {
+                let context = FocusedRequestContext::new(snapshot, result)?;
+                match snapshot.dataset {
+                    DatasetFields::MaintenanceProgress => PublicObservation::MaintenanceProgressContext(context),
+                    DatasetFields::CurrentRequestWork => PublicObservation::CurrentRequestWorkContext(context),
+                    _ => {
+                        return Err(locate_error!(
+                            DeliveryProblem::Integrity.error(),
+                            "evidence.publication_context.request_dataset"
+                        ));
+                    }
+                }
+            }
             Self::DerivedDiagnosis(value) => PublicObservation::DerivedDiagnosis(value),
             Self::Diagnostics(value) => PublicObservation::DiagnosticContext(value.published_context()?),
             Self::PagedSnapshot { .. }

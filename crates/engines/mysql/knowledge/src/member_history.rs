@@ -192,6 +192,13 @@ pub enum ReplicationMemberCondition {
 
 impl ReplicationMemberCondition {
     pub const ALL: [Self; 2] = [Self::WriteConflicts, Self::FlowControl];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::WriteConflicts => "write-conflicts",
+            Self::FlowControl => "flow-control",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -240,6 +247,15 @@ impl ReplicationMemberInterval {
 
     pub fn is_valid(&self) -> bool {
         self.increase().is_some()
+    }
+
+    /// Transactions of this member that lost against another one's.
+    pub fn conflicts(&self) -> Option<u64> {
+        match self.increase()? {
+            MemberImpact::Galera { certification, aborts, .. } => Some(certification.saturating_add(aborts)),
+            MemberImpact::Group { count, .. } => Some(count),
+            MemberImpact::FlowControl { .. } => None,
+        }
     }
 
     pub fn native_source(&self) -> &'static str {

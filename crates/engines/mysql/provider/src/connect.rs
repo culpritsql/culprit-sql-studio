@@ -1,22 +1,26 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Once, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use culprit_model::{
     ConnectionSecurityMode, ConnectionSecuritySpec, Engine, Error, ErrorCode, Result,
     authentication_endpoint::{aws_iam_host_allowed, entra_host_allowed_for_suffixes},
+    error::SourceRefusal,
     i18n::Message,
     t,
 };
+use culprit_mysql_knowledge::activity::ACCESS_DENIED;
+use culprit_mysql_knowledge::reads::capture::recipes::rights;
 #[cfg(test)]
 use culprit_protocol::connection::AuthKind;
 use culprit_protocol::{
-    SourceShutdown,
+    CollectionStop, SourceShutdown,
     connection::{
         ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, resolve_ca_option,
         resolve_raw_mode, transport_error, validate_certificate_options,
     },
 };
+use culprit_read::Connecting;
 use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
 
 /// Marks Culprit's own statements so workload collection leaves them out of the application's history.
@@ -163,6 +167,49 @@ pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
 
 pub use culprit_mysql_knowledge::reads::session::Scope;
 
+/// With `PREFERRED`, that the server has said it has no TLS. The other modes never write or read this.
+///
+/// An attempt to encrypt ends there before the login. The server counts it as a failed connection and can write a warning
+/// into its log, so it isn't tried again for each read. Each connector learns it for itself.
+#[derive(Clone, Default)]
+struct WithoutTls(Arc<Mutex<Option<Said>>>);
+
+#[derive(Clone, Copy)]
+struct Said {
+    at: Instant,
+    /// The number of the last session. A server that restarts begins to count again.
+    session: u32,
+}
+
+/// A server can also get its certificate while it runs.
+const TRY_TLS_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
+
+impl WithoutTls {
+    fn said(&self) -> MutexGuard<'_, Option<Said>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn remember(&self, at: Instant, session: u32) {
+        *self.said() = Some(Said { at, session });
+    }
+
+    fn holds(&self, now: Instant) -> bool {
+        self.said().is_some_and(|said| now.saturating_duration_since(said.at) < TRY_TLS_AGAIN_AFTER)
+    }
+
+    /// Whether the server that said it still runs, judging by the number of a new session.
+    fn is_from_the_same_run(&self, session: u32) -> bool {
+        let mut said = self.said();
+        let same = said.filter(|said| said.session < session);
+        *said = same.map(|said| Said { session, ..said });
+        same.is_some()
+    }
+
+    fn forget(&self) {
+        *self.said() = None;
+    }
+}
+
 pub struct Connector {
     pub(crate) owner: Engine,
     base: OptsBuilder,
@@ -171,15 +218,20 @@ pub struct Connector {
     /// `VERSION()` as the server reports it, read with the flavor on the first session.
     version: OnceLock<String>,
     tls: Tls,
+    without_tls: WithoutTls,
     root_cert: Option<PathBuf>,
     certificate_hint: Option<Message>,
     pub host: String,
     pub port: u16,
     pub database: Option<String>,
     pub(crate) fence: culprit_read::ReadFence,
+    pub(crate) innodb_copy: crate::read::CopyReads,
+    pub(crate) sessions: culprit_read::SessionRecord,
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver>>,
     profile: Option<NativeProfile>,
 }
+// The driver's configuration holds the password in plain text.
+culprit_model::never_implements!(Connector: std::fmt::Debug);
 
 impl culprit_mysql_knowledge::reads::session::SessionHost for Connector {
     type Reader = crate::read::ReadSession;
@@ -287,6 +339,7 @@ impl Connector {
             }
             _ => return Err(spec.auth.unsupported_error()),
         }
+        let innodb_copy = crate::read::CopyReads::of_server(&host, port);
         Ok(Connector {
             owner,
             base,
@@ -294,18 +347,26 @@ impl Connector {
             flavor: OnceLock::new(),
             version: OnceLock::new(),
             tls,
+            without_tls: WithoutTls::default(),
             root_cert: file_ca.map(|(_, path)| PathBuf::from(path)),
             certificate_hint,
             host,
             port,
             database: spec.database.clone().filter(|d| !d.is_empty()),
             fence: culprit_read::ReadFence::default(),
+            innodb_copy,
+            sessions: culprit_read::SessionRecord::default(),
             observation: None,
             profile: None,
         })
     }
 
     pub(crate) fn with_profile(&self, profile: NativeProfile) -> Self {
+        Self { profile: Some(profile), ..self.with_sessions(self.sessions.clone()) }
+    }
+
+    /// The same server and login, with a record of its own for the sessions that it opens.
+    pub(crate) fn with_sessions(&self, sessions: culprit_read::SessionRecord) -> Self {
         Self {
             owner: self.owner,
             base: self.base.clone(),
@@ -313,14 +374,17 @@ impl Connector {
             flavor: OnceLock::new(),
             version: OnceLock::new(),
             tls: self.tls,
+            without_tls: self.without_tls.clone(),
             root_cert: self.root_cert.clone(),
             certificate_hint: self.certificate_hint.clone(),
             host: self.host.clone(),
             port: self.port,
             database: self.database.clone(),
             fence: self.fence.clone(),
+            innodb_copy: self.innodb_copy.clone(),
+            sessions,
             observation: self.observation.clone(),
-            profile: Some(profile),
+            profile: None,
         }
     }
     pub(crate) fn profile(&self) -> Option<&NativeProfile> {
@@ -409,34 +473,60 @@ impl Connector {
         flavor
     }
 
+    /// The driver answers only when the login is done, so nobody knows how far a connection got before that. In any case
+    /// no statement was sent on it: [`Bootstrap`] keeps the driver from sending any, and the settings come later.
+    pub(crate) fn connecting(&self) -> Connecting {
+        Connecting::to(format!("{}:{}", self.host, self.port))
+    }
+
     async fn open_connection(&self, bootstrap: Bootstrap, profile: Option<&NativeProfile>) -> Result<Conn> {
-        let (base, endpoint) = self.dial_options(profile).await?;
-        let base = bootstrap.options(base);
-        check_admission(profile)?;
-        let attempt = self.open(self.tls, &base).await;
-        let result = match attempt {
+        let connecting = self.connecting();
+        if self.tls == Tls::Preferred && self.without_tls.holds(Instant::now()) {
+            let (attempt, endpoint) = self.attempt(Tls::Disabled, bootstrap, profile).await?;
+            match attempt {
+                Ok(connection) if self.without_tls.is_from_the_same_run(connection.id()) => {
+                    return admitted(connection, profile).await;
+                }
+                Ok(connection) => {
+                    let _ = connection.disconnect().await;
+                }
+                Err(error) => {
+                    self.without_tls.forget();
+                    // A server that refuses this login can be one that has TLS by now and insists on it.
+                    if !matches!(error, mysql_async::Error::Server(_)) {
+                        return Err(self.connect_error(endpoint.as_ref(), &connecting, error));
+                    }
+                }
+            }
+        }
+        let (attempt, endpoint) = self.attempt(self.tls, bootstrap, profile).await?;
+        let connection = match attempt {
             // PREFERRED: the server doesn't do TLS at all, or no encrypted session can be agreed (MySQL 5.7 builds on
             // OpenSSL 1.0 only negotiate DHE suites, which rustls doesn't offer). Continue in plaintext like the mysql
             // client does; PREFERRED never verified the certificate, so nothing that was protected is given up.
             Err(e) if self.tls == Tls::Preferred && (no_server_tls(&e) || is_tls_handshake_error(&e)) => {
-                let (base, endpoint) = self.dial_options(profile).await?;
-                check_admission(profile)?;
-                self.open(Tls::Disabled, &bootstrap.options(base))
-                    .await
-                    .map_err(|e| self.connect_error(endpoint.as_ref(), e))
-            }
-            other => other.map_err(|e| self.connect_error(endpoint.as_ref(), e)),
-        };
-        match result {
-            Ok(connection) => match check_admission(profile) {
-                Ok(()) => Ok(connection),
-                Err(error) => {
-                    let _ = connection.disconnect().await;
-                    Err(error)
+                let (attempt, endpoint) = self.attempt(Tls::Disabled, bootstrap, profile).await?;
+                let connection = attempt.map_err(|e| self.connect_error(endpoint.as_ref(), &connecting, e))?;
+                if no_server_tls(&e) {
+                    self.without_tls.remember(Instant::now(), connection.id());
                 }
-            },
-            Err(error) => Err(error),
-        }
+                connection
+            }
+            other => other.map_err(|e| self.connect_error(endpoint.as_ref(), &connecting, e))?,
+        };
+        admitted(connection, profile).await
+    }
+
+    /// One connection, on a route of its own.
+    async fn attempt(
+        &self,
+        tls: Tls,
+        bootstrap: Bootstrap,
+        profile: Option<&NativeProfile>,
+    ) -> Result<(std::result::Result<Conn, mysql_async::Error>, Option<ConnectionEndpoint>)> {
+        let (base, endpoint) = self.dial_options(profile).await?;
+        check_admission(profile)?;
+        Ok((self.open(tls, &bootstrap.options(base)).await, endpoint))
     }
 
     pub(crate) fn source_shutdown(&self) -> SourceShutdown {
@@ -486,8 +576,19 @@ impl Connector {
         }
     }
 
-    fn connect_error(&self, endpoint: Option<&ConnectionEndpoint>, error: mysql_async::Error) -> Error {
-        transport_error(endpoint, self.database_connect_error(error))
+    fn connect_error(
+        &self,
+        endpoint: Option<&ConnectionEndpoint>,
+        connecting: &Connecting,
+        error: mysql_async::Error,
+    ) -> Error {
+        let error = match error {
+            mysql_async::Error::Io(IoError::Io(io)) if io.kind() == std::io::ErrorKind::TimedOut => {
+                connecting.given_up(CollectionStop::TimedOut)
+            }
+            error => self.database_connect_error(error),
+        };
+        transport_error(endpoint, error)
     }
 
     fn database_connect_error(&self, error: mysql_async::Error) -> Error {
@@ -501,11 +602,6 @@ impl Connector {
             return mapped;
         }
         let Some(lower) = said else { return mapped };
-        if lower.contains("timed out") {
-            return mapped
-                .with_message(culprit_model::message!("provider.mysql.connect.timed_out", host = host, port = &port))
-                .with_hint(t!("provider.mysql.connect.timed_out_hint"));
-        }
         if lower.contains("refused") {
             return mapped
                 .with_message(culprit_model::message!(
@@ -533,6 +629,16 @@ impl Connector {
 
 fn check_admission(profile: Option<&NativeProfile>) -> Result<()> {
     profile.map_or(Ok(()), |profile| profile.guard.ensure_active())
+}
+
+async fn admitted(connection: Conn, profile: Option<&NativeProfile>) -> Result<Conn> {
+    match check_admission(profile) {
+        Ok(()) => Ok(connection),
+        Err(error) => {
+            let _ = connection.disconnect().await;
+            Err(error)
+        }
+    }
 }
 
 fn no_server_tls(error: &mysql_async::Error) -> bool {
@@ -588,9 +694,8 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
                     )),
                 ),
                 1049 => (ErrorCode::NotFound, Class::MissingObject, Some(t!("provider.mysql.error.database_hint"))),
-                1792 => {
-                    (ErrorCode::PermissionDenied, Class::Permission, Some(t!("provider.mysql.error.read_only_hint")))
-                }
+                // The session forbids it, whatever rights the login has.
+                1792 => (ErrorCode::PermissionDenied, Class::Other, Some(t!("provider.mysql.error.read_only_hint"))),
                 1205 | 3024 | 1969 => {
                     (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mysql.error.timeout_hint")))
                 }
@@ -606,6 +711,12 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
                 Some(culprit_model::error::DatabaseCode::Number(server.code.into())),
             )
             .attach_native_detail(server.message);
+            // The login may have every right that a read declares, and still not be let into this database.
+            let error = if server.code == 1044 {
+                error.with_refusal(SourceRefusal::missing_right(rights::DATABASE_ACCESS))
+            } else {
+                error
+            };
             match hint {
                 Some(hint) => error.with_hint(hint),
                 None => error,
@@ -652,6 +763,18 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
     }
 }
 
+/// The answer to a statement on a session that the server has let in. "Access denied" isn't about the password there: MySQL
+/// says it if somebody asks for the plan of another login's statement.
+pub fn map_statement_error(error: mysql_async::Error) -> Error {
+    let refused = matches!(&error, mysql_async::Error::Server(server) if u32::from(server.code) == ACCESS_DENIED);
+    let mut error = map_error(error);
+    if refused {
+        error.code = ErrorCode::PermissionDenied;
+        error.hint = None;
+    }
+    error
+}
+
 /// A prepared explain can ask for parameters before the driver dispatches it.
 pub(crate) fn map_explain_error(error: mysql_async::Error) -> Error {
     if matches!(error, mysql_async::Error::Driver(DriverError::StmtParamsMismatch { .. })) {
@@ -660,7 +783,7 @@ pub(crate) fn map_explain_error(error: mysql_async::Error) -> Error {
             .with_hint(culprit_model::message!("provider.mysql.explain.parameters_hint"))
             .attach_native_detail(error.to_string());
     }
-    map_error(error)
+    map_statement_error(error)
 }
 
 pub(crate) const READ_ONLY_TRANSACTION: u16 = 1792;
@@ -668,6 +791,7 @@ pub(crate) const READ_ONLY_TRANSACTION: u16 = 1792;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{interruptions::Behavior, scripted_server::Server};
     use culprit_mysql_knowledge::ID;
 
     #[test]
@@ -855,6 +979,74 @@ mod tests {
         }
     }
 
+    fn local(server: &Server, mode: &str) -> Connector {
+        let options = [("ssl-mode".to_owned(), mode.to_owned())].into();
+        Connector::new(&ConnectionSpec { host: "127.0.0.1".into(), port: Some(server.port), options, ..spec() })
+            .unwrap()
+    }
+
+    /// How many clients the server saw while this one opened a connection, and whether it got one.
+    async fn dials(server: &Server, connector: &Connector) -> (u32, bool) {
+        let before = server.connections();
+        let opened = connector.connect_unconfigured().await;
+        let opened = match opened {
+            Ok(connection) => connection.disconnect().await.is_ok(),
+            Err(_) => false,
+        };
+        (server.connections() - before, opened)
+    }
+
+    /// The server counts each attempt that ends before the login as a failed connection.
+    #[tokio::test]
+    async fn a_server_without_tls_is_asked_for_it_once_where_plain_text_is_allowed_and_never_gets_it_elsewhere() {
+        let server = Server::start(Behavior::Answer).await;
+        let preferred = local(&server, "PREFERRED");
+        assert_eq!(dials(&server, &preferred).await, (2, true), "one that asks for TLS, and one without it");
+        assert_eq!(dials(&server, &preferred.with_sessions(preferred.sessions.clone())).await, (1, true));
+
+        let disabled = local(&server, "DISABLED");
+        assert_eq!(dials(&server, &disabled).await, (1, true));
+        assert!(!disabled.without_tls.holds(Instant::now()));
+        for mode in ["REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY"] {
+            let encrypted = local(&server, mode);
+            for _ in 0..2 {
+                assert_eq!(dials(&server, &encrypted).await, (1, false), "{mode} never opens a plain connection");
+                assert!(!encrypted.without_tls.holds(Instant::now()), "{mode} remembers nothing");
+            }
+            // Not even when somebody else had written it down.
+            encrypted.without_tls.remember(Instant::now(), 0);
+            assert_eq!(dials(&server, &encrypted).await, (1, false), "{mode} doesn't read it either");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_restarted_and_a_new_connector_are_asked_for_tls_at_once() {
+        let server = Server::start(Behavior::Answer).await;
+        let connector = local(&server, "PREFERRED");
+        for expected in [2, 1, 1] {
+            assert_eq!(dials(&server, &connector).await, (expected, true));
+        }
+        server.count_sessions_from_the_start();
+        assert_eq!(dials(&server, &connector).await, (3, true), "a plain one shows it, then as the first time");
+        assert_eq!(dials(&server, &connector).await, (1, true));
+        assert_eq!(dials(&server, &local(&server, "PREFERRED")).await, (2, true));
+    }
+
+    #[test]
+    fn a_server_that_had_no_tls_is_asked_again_after_an_hour_or_a_restart() {
+        let (without_tls, at) = (WithoutTls::default(), Instant::now());
+        assert!(!without_tls.holds(at) && !without_tls.is_from_the_same_run(1));
+        without_tls.clone().remember(at, 7);
+        assert!(without_tls.holds(at + TRY_TLS_AGAIN_AFTER - Duration::from_secs(1)));
+        assert!(!without_tls.holds(at + TRY_TLS_AGAIN_AFTER));
+        assert!(without_tls.is_from_the_same_run(8) && without_tls.is_from_the_same_run(9));
+        assert!(!without_tls.is_from_the_same_run(8), "each session has a higher number than the one before");
+        assert!(!without_tls.holds(at));
+        without_tls.remember(at, 7);
+        without_tls.forget();
+        assert!(!without_tls.holds(at));
+    }
+
     #[test]
     fn ssl_modes_follow_mysql_names() {
         let roster = crate::DRIVER.roster();
@@ -933,6 +1125,8 @@ mod tests {
             mysql_async::Error::Server(mysql_async::ServerError { code, message: "m".into(), state: "HY000".into() })
         };
         assert_eq!(map_error(server(1045)).code, ErrorCode::AuthFailed);
+        let refused = map_statement_error(server(1045));
+        assert_eq!((refused.code, refused.hint), (ErrorCode::PermissionDenied, None), "the login itself is fine");
         assert_eq!(map_error(server(1142)).code, ErrorCode::PermissionDenied);
         assert_eq!(map_error(server(3024)).code, ErrorCode::Timeout);
         assert_eq!(map_error(server(1049)).code, ErrorCode::NotFound);
@@ -1011,14 +1205,13 @@ mod tests {
         );
 
         let connector = Connector::new(&spec()).unwrap();
-        assert_eq!(
-            said(connector.database_connect_error(io(std::io::ErrorKind::TimedOut, "connection timed out"))),
-            (
-                ErrorCode::Timeout,
-                "Timed out connecting to db.example.com:3306".into(),
-                Some("Check the host, the port, and any firewall or VPN in between.".into())
-            )
-        );
+        let late = io(std::io::ErrorKind::TimedOut, "connection timed out");
+        let late = connector.connect_error(None, &connector.connecting(), late);
+        assert_eq!(CollectionStop::from_error(&late), CollectionStop::NoConnection);
+        let (code, message, hint) = said(late);
+        assert_eq!(code, ErrorCode::ConnectionFailed);
+        assert!(message.starts_with("db.example.com:3306 didn't accept a connection within "), "{message}");
+        assert!(hint.unwrap().contains("too busy or too full to answer"));
         assert_eq!(
             said(connector.database_connect_error(io(std::io::ErrorKind::ConnectionRefused, "Connection refused"))),
             (
@@ -1082,6 +1275,14 @@ mod tests {
                 )
             );
         }
+        let named = |code| {
+            let error = culprit_read::name_missing_right(server(code), rights::EVERY_SESSION);
+            error.diagnostic().unwrap().refusal.clone()
+        };
+        assert_eq!(named(1142), Some(SourceRefusal::missing_right(rights::EVERY_SESSION)));
+        let closed = SourceRefusal::missing_right(rights::DATABASE_ACCESS);
+        assert_eq!(named(1044), Some(closed), "the login isn't let into the database");
+        assert_eq!(named(1792), None, "no right of the login lets a read-only session write");
         assert_eq!(hint(1049).as_deref(), Some("Check the database name."));
         assert_eq!(hint(1792).as_deref(), Some("Culprit's sessions are read-only; this statement would write."));
         for code in [1205, 3024, 1969] {

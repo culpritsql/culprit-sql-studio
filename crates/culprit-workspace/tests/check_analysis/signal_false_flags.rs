@@ -1,9 +1,10 @@
 //! Signals that used to raise false flags, through the whole pipeline: each test is one claim a finding made that the
 //! engine's numbers didn't support, and what Culprit says now.
 
+use culprit_check_kit::test_support::counted_for;
 use culprit_core::{Finding, Pressure, QueryCosts, Report, SnapshotDraft as Snapshot, WaitStat};
 use culprit_model::{
-    FileKind, Severity,
+    CounterStart, FileKind, Severity,
     catalog::{ColumnInfo, ConstraintIssue, ConstraintKind, Setting},
     resources::{FileIo, Replica, ReplicaRole, Signal, SignalUnit},
     waits::SignalScope,
@@ -30,10 +31,7 @@ fn of<'a>(report: &'a Report, check: &str) -> Vec<&'a Finding> {
 }
 
 fn pressure(s: &mut Snapshot) -> &mut Pressure {
-    s.pressure.get_or_insert_with(|| Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), ..Default::default() },
-        ..Default::default()
-    })
+    s.pressure.get_or_insert_default()
 }
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
@@ -316,9 +314,9 @@ fn updated(s: &mut Snapshot, table: &str, updates: f64, counter_hours: Option<f6
     t.storage = Some(culprit_model::catalog::TableStorage {
         hot_updates: Some(0.0),
         fillfactor: Some(100.0),
-        counter_hours,
         ..Default::default()
     });
+    t.counted_from = counter_hours.and_then(|hours| counted_for(hours, &s.taken_at, CounterStart::StatisticsReset));
 }
 
 // PostgreSQL 15+ leaves stats_reset empty until the first reset and the counters outlive restarts: no rate then, and
@@ -359,6 +357,7 @@ fn churn(engine: &str, rate: f64, setup: impl FnOnce(&mut Snapshot)) -> Report {
     let mut s = fixture(engine);
     pressure(&mut s).signals =
         vec![Signal::new("new-connections", "New connections", rate, SignalUnit::PerSecond, SignalScope::SinceStartup)];
+    culprit_core::dated_counters::counted_for(&mut s, 72.0);
     setup(&mut s);
     {
         let snapshot = s;
@@ -962,7 +961,7 @@ fn an_explicit_recompile_hint_is_the_planning_time_fix() {
     super::record_compilation_policy(&s.server.engine, query);
     assert_eq!(query.recompile_on_execution, Some(true));
     let c = query.costs.as_mut().unwrap();
-    c.native = Some(culprit_core::NativeQueryCosts::Mssql(culprit_mssql::query_store::compilation::CompileHistory {
+    c.native = Some(culprit_core::NativeQueryCosts::from(culprit_mssql::query_store::compilation::CompileHistory {
         count: 300.0,
         total_ms: 6900.0,
         within_window: true,
@@ -1654,7 +1653,7 @@ fn log_advice_drops_an_index_only_where_one_is_unread() {
     .clone()
     .unwrap();
     assert!(!fix.summary.contains("nobody reads"), "{}", fix.summary);
-    s.pressure.get_or_insert_with(Pressure::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     let mut idle = s.indexes.iter().find(|i| i.name == "events_customer_idx").expect("an index on events").clone();
     idle.name = "events_idle_idx".into();
     idle.columns = vec!["kind".into()];

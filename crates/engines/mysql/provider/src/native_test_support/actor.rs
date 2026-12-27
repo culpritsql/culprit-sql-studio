@@ -39,7 +39,7 @@ impl Actor {
         let mut actor = Self {
             id: client.id(),
             queries: 0,
-            accounting: Accounting::new(CollectionBudget::default()),
+            accounting: Accounting::new(CollectionBudget::default(), Default::default()),
             client: Some(client),
             control: Some(control),
             task: None,
@@ -61,7 +61,10 @@ impl Actor {
             || id != self.id
             || readonly != 0
             || instrumented != 1
-            || !crate::native_profile::supported(crate::connect::Flavor::of_version(&version), &version)
+            || !culprit_mysql_knowledge::reads::capture::profile::supported(
+                crate::connect::Flavor::of_version(&version),
+                &version,
+            )
         {
             self.uncertain = true;
             return Err(CollectionStop::SourceChanged.error());
@@ -149,6 +152,17 @@ impl Actor {
         let result = completed.result.map_err(map_error);
         self.uncertain = result.is_err();
         result
+    }
+    /// Go as a client goes whose connection breaks. Nothing ends its transaction.
+    pub async fn leave(mut self) -> Result<()> {
+        self.require_idle()?;
+        for connection in [self.client.take(), self.control.take()].into_iter().flatten() {
+            tokio::time::timeout(CONTROL_TIMEOUT, connection.disconnect())
+                .await
+                .map_err(|_| unknown())?
+                .map_err(map_error)?;
+        }
+        Ok(())
     }
     pub async fn retire(&mut self) -> bool {
         let settled = self.stop_original().await;

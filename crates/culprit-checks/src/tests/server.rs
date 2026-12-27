@@ -1,10 +1,10 @@
 use culprit_check_kit::{
     Contributed,
-    connection_churn::ConnectionChurnRule,
+    connection_churn::{AcceptedConnections, ConnectionChurnRule},
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
     test_support::profile::PROFILE,
     test_support::{ScanFixture, assert_reports, findings, severity},
-    worker_queue::WorkerQueue,
+    worker_queue::{WorkerPressureWords, WorkerQueue},
 };
 use culprit_model::{
     FileKind, Fix, MeasurementScope, Severity,
@@ -28,7 +28,7 @@ use crate::{
     sequence_capacity::{CapacityEvidence, SequenceCapacityDiagnosis},
     slow_storage::SlowStorageDiagnosis,
     untrusted_constraint::UntrustedConstraintDiagnosis,
-    worker_pressure::{WordsPolicy, WorkerPressureDiagnosis},
+    worker_pressure::WorkerPressureDiagnosis,
 };
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -37,6 +37,9 @@ const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 static CHURN: ConnectionChurnRule = ConnectionChurnRule {
     reported_from: |_| Some(10.0),
     kept_open: |evidence| evidence.session_length().is_some_and(|seconds| seconds >= 60.0),
+    accepted: |&AcceptedConnections { period, rate }| {
+        t!("check.connection_churn.accepted.postgres", period = period, rate = rate)
+    },
     explain: |_| t!("check.connection_churn.detail.postgres"),
     fix: |_, _| Fix { summary: t!("check.connection_churn.fix.postgres"), sql: None, cost: None },
 };
@@ -46,8 +49,8 @@ static OWNER: EngineAnalysisPolicy =
 /// New connections a second, each session lasting `seconds`.
 fn connections(rate: f64, seconds: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
-        .signal(signal_id::NEW_CONNECTIONS, rate, SignalUnit::PerSecond)
-        .signal(signal_id::SESSION_LENGTH, seconds, SignalUnit::Seconds)
+        .total(signal_id::NEW_CONNECTIONS, rate, SignalUnit::PerSecond)
+        .total(signal_id::SESSION_LENGTH, seconds, SignalUnit::Seconds)
         .admit()
         .with_policies(AnalysisPolicies::new([&OWNER]).unwrap());
     findings(&fixture, &ConnectionChurnDiagnosis::bind(None))
@@ -134,9 +137,9 @@ fn reads_of(count: f64, average_ms: f64, change: impl FnOnce(&mut FileIo)) -> Ve
 fn connection_limit(used: f64, peak: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .signal(signal_id::CONNECTIONS, used, SignalUnit::Percent)
-        .signal(signal_id::MAX_USED_CONNECTIONS, peak, SignalUnit::Percent)
+        .total(signal_id::MAX_USED_CONNECTIONS, peak, SignalUnit::Percent)
         .admit();
-    findings(&fixture, &WorkerPressureDiagnosis::bind(None, WordsPolicy::NEUTRAL))
+    findings(&fixture, &WorkerPressureDiagnosis::bind(None, WorkerPressureWords::default()))
 }
 
 /// `graphs` deadlocks dated within the report's `hours`.
@@ -200,7 +203,7 @@ fn server_checks_report() {
     );
     assert_reports("sequence-capacity:int32-pk:app.events.id", Severity::High, integer_key(500_000_000.0));
     assert_reports(
-        "slow-storage:39590c41a19c94685345002a0efebf8e473e9555c53daf8959a71647daa0c41b",
+        "slow-storage:ad2d20a90a042d7c079333745042113514a9903184b8c0c4d0c7001d2093cb87",
         Severity::Medium,
         reads(30_000.0, 20.0),
     );
@@ -264,7 +267,7 @@ fn server_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(deadlocks(10, 241.0)), Some(Medium));
     assert_eq!(severity(deadlocks(3, 720.0)), Some(Medium));
     assert_eq!(severity(deadlocks(3, 721.0)), Some(Low));
-    // A bare counter needs a known start and ten a day.
+    // A bare counter needs three, one in ten days, and for more than Low a known start and ten a day.
     let counted = |count, since: Option<&str>| {
         severity(deadlock_report(|report| {
             report.counted = Some(count);
@@ -272,7 +275,11 @@ fn server_checks_change_their_mind_at_the_stated_values() {
             report.note = Some(culprit_model::message!("evidence.deadlocks.limited_history").into());
         }))
     };
-    assert_eq!(counted(0.0, Some(ScanFixture::WINDOW_START)), None);
+    assert_eq!(counted(2.0, Some(ScanFixture::WINDOW_START)), None);
+    assert_eq!(counted(3.0, Some(ScanFixture::WINDOW_START)), Some(Low));
+    assert_eq!(counted(10.0, Some("2026-07-03T12:00:00Z")), Some(Low), "in 100 days");
+    assert_eq!(counted(10.0, Some("2026-07-02T12:00:00Z")), None, "in 101 days");
+    assert_eq!((counted(2.0, None), counted(3.0, None)), (None, Some(Low)), "nobody knows since when");
     assert_eq!(counted(99.0, Some(ScanFixture::WINDOW_START)), Some(Low));
     assert_eq!(counted(100.0, Some(ScanFixture::WINDOW_START)), Some(Medium));
     assert_eq!(counted(100.0, None), Some(Low));
@@ -323,13 +330,14 @@ fn a_worker_queue_is_told_by_what_was_seen() {
         let seen = WorkerQueue {
             waiting,
             total,
+            hours: Some(24.0),
             per_hour: total,
             history: total.is_some(),
             severity: Severity::Medium,
             confidence: Confidence::High,
         };
         let queue = fixture.contributed(seen);
-        findings(&fixture, &WorkerPressureDiagnosis::bind(Some(queue), WordsPolicy::NEUTRAL)).remove(0)
+        findings(&fixture, &WorkerPressureDiagnosis::bind(Some(queue), WorkerPressureWords::default())).remove(0)
     };
     let waiting = t!("check.worker_pressure.summary.waiting", n = 3, count = format::count(3.0));
     let both = queue(3.0, Some(60_000.0));

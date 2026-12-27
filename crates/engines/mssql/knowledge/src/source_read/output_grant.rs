@@ -9,9 +9,7 @@ use culprit_model::{
     Counter, Result, SourceState, StateSourceCoverage, engine_access::EngineAccess, waits::WaitMechanism,
 };
 use culprit_mssql_portable::reports::memory::OutputGrantRetentionReport;
-use culprit_protocol::derived_diagnosis::{
-    CachedStatementEvidence, DerivedIncidentQuery, explanation::IncidentExplanation,
-};
+use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
@@ -154,14 +152,14 @@ impl OutputGrantRetentionAnswer {
         ))
     }
 
-    pub fn retained_explanation<N: RequestSession + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
+    pub fn retained_explanation<N: RequestSession, L: ActivityLock>(
         &self,
         request: &ActivityRequestFocus<RequestPoint<N, L>>,
         coverage: &StateSourceCoverage,
         complete: bool,
         grants: &[Grant<'_, N, L>],
         engine: EngineAccess,
-    ) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
+    ) -> Result<IncidentExplanation> {
         let report = self.explain(request, coverage, complete, grants, engine)?;
         incident::output_wait(report, grants)
     }

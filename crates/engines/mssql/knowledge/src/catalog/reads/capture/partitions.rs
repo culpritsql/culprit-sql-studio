@@ -1,6 +1,7 @@
 use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use crate::catalog::reads::partitions;
+use crate::catalog::sql::CatalogWindow;
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -14,8 +15,8 @@ impl CatalogRecipe for Partitions {
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
         Ok((MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize), reader.engine()))
     }
-    fn query(&self, (maximum_bytes, _): &Self::Layout) -> String {
-        partitions::select_sql(partitions::Selection::AllIndexes, *maximum_bytes)
+    fn query(&self, (maximum_bytes, _): &Self::Layout, window: CatalogWindow) -> String {
+        partitions::select_sql(partitions::Selection::AllIndexes(window), *maximum_bytes)
     }
     fn decode(&self, row: &NativeRow, (maximum_bytes, engine): &Self::Layout) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::Partition(Box::new(

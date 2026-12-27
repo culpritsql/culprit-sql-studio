@@ -108,7 +108,7 @@ async fn family_is_exported_with_the_original_child_definition_without_parent_ru
     assert!(!text.contains("private-value"));
     assert_eq!(reader.query_count(), 14, "existing pressure, length and payload reads contain all family metadata");
     let payload = &reader.read.session().calls[13];
-    assert!(payload.sql.contains("v.query_variant_query_id=ids.id"));
+    assert!(payload.sql.contains("f.query_variant_query_id=ids.id"));
     assert!(!payload.sql.contains("query_store_runtime_stats"));
     assert_eq!(payload.parameters[0], Parameter::Integer(3));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -130,6 +130,31 @@ async fn unsupported_and_unverified_visibility_remain_distinct_and_do_not_query_
         ));
         assert!(!reader.read.session().calls[13].sql.contains("sys.query_store_query_variant"));
         assert_eq!(reader.query_count(), 14);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// Query Store can remove the parent or its dispatcher plan first. The variant stays, and nobody knows its family.
+#[tokio::test]
+async fn a_variant_without_its_parent_or_its_dispatcher_plan_is_a_query_without_a_known_family() {
+    let parent =
+        ["parent_context_settings_id", "parent_object_id", "parent_query_hash", "parent_query_initial_compile_at"];
+    let dispatcher = [
+        "dispatcher_query_id",
+        "dispatcher_definition_plan_id",
+        "dispatcher_plan_hash",
+        "dispatcher_plan_initial_compile_at",
+    ];
+    for gone in [parent, dispatcher] {
+        let row = replace(&variant_definition_row("SELECT 1"), &gone.map(|name| (name, Val::Null)));
+        let (mut reader, _) = referenced_reader(row, 1).await;
+        let HistoryPage::Page { records, .. } =
+            reader.read_page(TelemetryStream::QueryDefinitions, None).await.unwrap()
+        else {
+            panic!("the hour stays")
+        };
+        let [HistoryRow::Definition(StoredDefinition::Query(query))] = records.as_slice() else { panic!("one query") };
+        assert!(query.variant_family.is_none() && query.sql.is_available());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

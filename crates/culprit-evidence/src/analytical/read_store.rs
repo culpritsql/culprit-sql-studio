@@ -1,7 +1,7 @@
 //! Read-only native warehouse operations, shared by delivery proofs and captured-evidence investigation.
 use super::{
     ProjectionCatalog,
-    evidence::{FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceQuery},
+    evidence::{FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceQuery, WindowPartsQuery},
 };
 use crate::delivery::{contract::Contract, recovery::RangeProof};
 use async_trait::async_trait;
@@ -52,12 +52,32 @@ pub trait AnalyticalReadStore: Send + Sync {
     ) -> Result<AnalyticalReadPage> {
         Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
     }
-    /// One row with one number: the query-history intervals in the window of which no published analysis has a read as
-    /// its input. A hint that an answer can be incomplete, never evidence.
-    async fn unanalyzed_intervals(
+    /// Which analyses answer the window of the request, the worst case first: `RangeId`, `Cases`, `Analyses`, `Unread`,
+    /// `CasesUntil` and `CasesHere`. A hint about what to read, never evidence.
+    async fn window_analyses(
         &self,
         _contract: &Contract,
         _request: &PublishedResourceQuery,
+        _byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
+    }
+    /// How much of the window of the request has arrived, in one row: `Unanalyzed`, `Captures`, the time of the
+    /// newest data (or an empty text) and `History`. A hint that an answer can be incomplete, never evidence.
+    async fn window_arrival(
+        &self,
+        _contract: &Contract,
+        _request: &PublishedResourceQuery,
+        _byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
+    }
+    /// The `RangeId` of each capture that an answer about the window can take besides the query histories, in the order in
+    /// which they are worth reading, and one more than `MAX_WINDOW_PARTS` if there are more. A hint, never evidence.
+    async fn window_parts(
+        &self,
+        _contract: &Contract,
+        _request: &WindowPartsQuery,
         _byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
         Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
@@ -126,13 +146,29 @@ impl<T: BoundReadback> AnalyticalReadStore for T {
     ) -> Result<AnalyticalReadPage> {
         self.readback().resource_candidates(contract, request, byte_limit).await
     }
-    async fn unanalyzed_intervals(
+    async fn window_analyses(
         &self,
         contract: &Contract,
         request: &PublishedResourceQuery,
         byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
-        self.readback().unanalyzed_intervals(contract, request, byte_limit).await
+        self.readback().window_analyses(contract, request, byte_limit).await
+    }
+    async fn window_arrival(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.readback().window_arrival(contract, request, byte_limit).await
+    }
+    async fn window_parts(
+        &self,
+        contract: &Contract,
+        request: &WindowPartsQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.readback().window_parts(contract, request, byte_limit).await
     }
     async fn incident_candidates(
         &self,

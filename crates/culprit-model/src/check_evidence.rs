@@ -11,6 +11,8 @@ pub const PLAN_VARIANT_MIN_RUNS: f64 = 5.0;
 #[derive(Clone, Debug)]
 pub enum CheckEvidence {
     Available,
+    /// As `Available`, from numbers of a whole server. The text says so, and how long they were counted.
+    OfWholeServer(LocalizedText),
     Unavailable(LocalizedText),
     Insufficient(LocalizedText),
     /// These statements were assessed, while other statements lack the required measurements.
@@ -38,6 +40,9 @@ pub enum CheckStatus {
 }
 
 impl CheckStatus {
+    pub const ALL: [Self; 5] =
+        [Self::Findings, Self::Assessed, Self::Unavailable, Self::InsufficientEvidence, Self::NotApplicable];
+
     /// Whether a finding that a check in this state doesn't list isn't there. A `limited` check gave a reason why it
     /// saw only part of its evidence: what it lists counts, what it doesn't list may still be there.
     pub fn shows_absence(self, limited: bool) -> bool {
@@ -55,7 +60,8 @@ pub struct CheckAssessment {
     pub check: crate::CheckId,
     pub title: String,
     pub status: CheckStatus,
-    /// Our sentence, with an engine's message inside it when a read failed.
+    /// Our sentence, with an engine's message inside it when a read failed. A check that was assessed has one if it
+    /// didn't only look at this database: what its answer is about, and for how long.
     pub reason: Option<LocalizedText>,
     /// The findings that the reason is about. Empty: all of this check's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -69,6 +75,11 @@ pub struct CheckAssessment {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<crate::FindingId>>", optional)]
     pub unlisted: Vec<crate::FindingId>,
+    /// What the check measured of things that can become full. Whoever keeps the hours of a database saves it for later
+    /// analyses. It isn't part of a report.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub limits: Vec<crate::outlook::LimitReading>,
 }
 
 impl CheckAssessment {
@@ -127,6 +138,7 @@ mod tests {
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
+            limits: Vec::new(),
         };
         let list = [
             item("a", CheckStatus::Assessed, None),
@@ -150,6 +162,7 @@ mod tests {
             reason_about: ids.iter().map(|id| crate::FindingId::parse(id).unwrap()).collect(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
+            limits: Vec::new(),
         };
         assert!(about(&[]).doubts("a:1"));
         assert!(about(&["a:1", "a:2"]).doubts("a:2"));
@@ -166,6 +179,7 @@ mod tests {
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: ids.iter().map(|id| crate::FindingId::parse(id).unwrap()).collect(),
+            limits: Vec::new(),
         };
         assert_eq!(unlisted_findings(&[unlisted(&[]), unlisted(&[])]), None);
         let said = |more: usize| Some(crate::t!("model.findings.unlisted", n = more, count = more.to_string()));

@@ -131,6 +131,9 @@ async fn cancellation_during_baseline_never_admits_the_first_original_source_dis
     }
     #[async_trait::async_trait]
     impl SqlServerSession for CancellingObserver {
+        fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+            culprit_protocol::recipes::ReadUse::EVERYTHING
+        }
         fn engine(&self) -> culprit_model::Engine {
             crate::conn::standalone_owner()
         }

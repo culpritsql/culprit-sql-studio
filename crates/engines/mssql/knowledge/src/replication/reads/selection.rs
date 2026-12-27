@@ -2,7 +2,7 @@
 use super::*;
 use crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
 use crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE;
-use culprit_model::{Error, ErrorCode, StateSourceCoverage};
+use culprit_model::{Error, ErrorCode, ErrorDetail, SourceFailure, StateSourceCoverage, coverage::UnreadCount};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -17,14 +17,38 @@ pub struct SelectedRead {
 }
 
 pub enum Part {
-    Observed { selection: Selection, facts: Vec<OwnedSample>, complete: bool, limited: bool },
-    Unavailable { selection: Selection, error: Error },
-    NotApplicable { selection: Selection },
+    Observed {
+        selection: Selection,
+        facts: Vec<OwnedSample>,
+        /// The numbers that couldn't be read. Their rows are among the facts without them.
+        unread: Vec<UnreadCount>,
+        complete: bool,
+        limited: bool,
+    },
+    Unavailable {
+        selection: Selection,
+        error: Error,
+    },
+    NotApplicable {
+        selection: Selection,
+    },
 }
 
 impl Part {
-    pub(super) fn observed(selection: Selection, facts: Vec<OwnedSample>) -> Self {
-        Self::Observed { selection, complete: scope_complete(selection, &facts), facts, limited: false }
+    pub(super) fn observed(selection: Selection, facts: Vec<OwnedSample>, unread: Vec<UnreadCount>) -> Self {
+        Self::Observed { selection, complete: scope_complete(selection, &facts), facts, unread, limited: false }
+    }
+
+    /// An answer that can't be used costs only the family that gave it. Its statement has completed, so the session
+    /// can go on. Every other failure ends the whole read, and above all another owner does.
+    pub(super) fn of_family(
+        selection: Selection,
+        read: Result<(Self, Option<String>)>,
+    ) -> Result<(Self, Option<String>)> {
+        match read {
+            Err(error) if error.refused_answer().is_some() => Ok((Self::Unavailable { selection, error }, None)),
+            read => read,
+        }
     }
 
     pub fn record_scan_failure(&self, coverage: &mut Coverage) {
@@ -76,7 +100,7 @@ impl SelectedRead {
     pub fn into_records(
         self,
         qualified: bool,
-        qualification_error: Option<ErrorCode>,
+        qualification_error: Option<SourceFailure>,
     ) -> (Vec<ReplicationPoint>, Vec<StateSourceCoverage>) {
         self.into_observations(ReadAuthority::Native { qualified, qualification_error })
     }
@@ -91,19 +115,22 @@ impl SelectedRead {
         let mut sources = Vec::new();
         for part in self.parts {
             match part {
-                Part::Observed { selection, facts, complete, limited } => {
+                Part::Observed { selection, facts, unread, complete, limited } => {
                     let source = selection.source();
-                    let (qualified, qualification_error) = match authority {
+                    let (qualified, qualification_error) = match &authority {
                         ReadAuthority::Collector => (true, None),
-                        ReadAuthority::Native { qualified, qualification_error } => (qualified, qualification_error),
+                        ReadAuthority::Native { qualified, qualification_error } => {
+                            (*qualified, qualification_error.clone())
+                        }
                     };
                     let mut coverage =
-                        StateSourceCoverage::observed(source.into(), facts.len() as u32, complete && qualified);
+                        StateSourceCoverage::observed(source.into(), facts.len() as u32, complete && qualified)
+                            .with_unread_counts(unread);
                     if limited {
                         coverage.stopped = Some(CollectionStop::RowLimit);
                     }
                     if !qualified {
-                        coverage.error_code = qualification_error;
+                        coverage = coverage.with_failure(qualification_error);
                     }
                     sources.push(coverage);
                     records.extend(facts.into_iter().map(|fact| ReplicationPoint { source: source.into(), fact }));
@@ -112,7 +139,16 @@ impl SelectedRead {
                     sources.push(StateSourceCoverage::not_applicable(selection.source().into()));
                 }
                 Part::Unavailable { selection, error } => {
-                    sources.push(StateSourceCoverage::unavailable(selection.source().into(), error.code, None))
+                    let stopped = match error.detail {
+                        Some(ErrorDetail::CollectionStopped(reason)) => Some(reason),
+                        _ => None,
+                    };
+                    let source = StateSourceCoverage::unavailable(
+                        selection.source().into(),
+                        SourceFailure::of(&error, crate::rights::STATE),
+                        stopped,
+                    );
+                    sources.push(source.with_refused_answer(&error));
                 }
             }
         }
@@ -120,9 +156,8 @@ impl SelectedRead {
     }
 }
 
-#[derive(Clone, Copy)]
 enum ReadAuthority {
-    Native { qualified: bool, qualification_error: Option<ErrorCode> },
+    Native { qualified: bool, qualification_error: Option<SourceFailure> },
     Collector,
 }
 
@@ -133,7 +168,8 @@ pub async fn read_selected<R: SqlServerSession>(reader: &mut R, edition: i64, li
         if remaining == 0 {
             return Err(CollectionStop::RowLimit.error());
         }
-        let part = read(reader, edition, *selection, remaining).await?;
+        let read = read_for_scope(reader, edition, *selection, remaining, false).await;
+        let (part, _) = Part::of_family(*selection, read)?;
         if let Part::Observed { facts, .. } = &part {
             remaining -= facts.len();
         }

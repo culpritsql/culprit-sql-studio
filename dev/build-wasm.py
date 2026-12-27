@@ -21,7 +21,7 @@ PACKAGE = INPUTS.path("wasm", "package")
 OUTPUT = PACKAGE / "pkg"
 BINDINGS = INPUTS.path("ui", "bindings")
 THIRD_PARTY_NOTICES = ROOT / "target/licenses/THIRD-PARTY-LICENSES.txt"
-BROWSER_OPT_LEVEL = "s"
+BROWSER_OPT_LEVEL = "z"
 PACKAGED_WASM_STACK_BYTES = 32 * 1024 * 1024
 SAVED_PLAN_STACK_BYTES = int((INPUTS.path("wasm", "stack_policy")).read_text()) * 1024 * 1024
 MODEL_ROOTS = ("Plan", "PlanDiff", "Deadlock", "Engine", "ExportFile", "ExportFormat", "ExportOptions", "PlanFormat", "PlanRule", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error", "TablePreviewOptions", "PreparedEditorSql", "CapturedEditorQuery", "EditorPreview")
@@ -121,7 +121,7 @@ def build(bindgen: str) -> None:
     run("node", str(INPUTS.node_modules / "typescript/bin/tsc"), "--project", str(PACKAGE / "tsconfig.json"))
     publish_engine_types(OUTPUT)
     run("node", str(INPUTS.node_modules / "typescript/bin/tsc"), "--project", str(PACKAGE / "tsconfig.contract.json"))
-    report = {"target": "wasm32-unknown-unknown", "profile": "release", "opt_level": BROWSER_OPT_LEVEL, "stack_policy": {"linear_stack_bytes": PACKAGED_WASM_STACK_BYTES, "scope": "final wasm crate only", "vm_call_stack": "requires actual browser acceptance"}, "tools": available, "cargo_lock_sha256": digest(INPUTS.path("cargo", "lock")), "models": models, "compression": {"gzip_level":9,"brotli_quality":11}, "artifacts": sizes(), "native_or_database_work": False}
+    report = {"target": "wasm32-unknown-unknown", "profile": "release", "opt_level": BROWSER_OPT_LEVEL, "stack_policy": {"linear_stack_bytes": PACKAGED_WASM_STACK_BYTES, "scope": "final wasm crate only", "vm_call_stack": "requires actual browser acceptance"}, "tools": available, "cargo_lock_sha256": digest(INPUTS.path("cargo", "lock")), "models": models, "catalog": {name: digest(INPUTS.path("catalog", name)) for name in INPUTS.groups["catalog"]}, "compression": {"gzip_level":9,"brotli_quality":11}, "artifacts": sizes(), "native_or_database_work": False}
     (OUTPUT / "build-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({"package": str(PACKAGE), "models": len(models), "artifacts": report["artifacts"]}, indent=2))
 

@@ -3,7 +3,7 @@
 use super::*;
 use culprit_core::PlanHistory;
 use culprit_evidence::original_projection::analysis::apply_executable_fix_policy;
-use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, LimitedPart};
 use culprit_model::workload::PlanHistoryKind;
 
 #[test]
@@ -68,6 +68,6 @@ fn missing_prerequisites_withhold_current_and_retained_plan_sql_after_native_ann
         assert_eq!(insight.fix, original_fix);
         assert_eq!(insight.verify, original_verify);
     }
-    assert!(limitations.iter().any(|limit| limit.record_id.as_deref() == Some(query.id.as_str())
+    assert!(limitations.iter().any(|limit| limit.about == Some(LimitedPart::Query(query.id.clone()))
         && limit.reason == CollectedAnalysisLimit::ExecutableFixPrerequisitesUnknown));
 }

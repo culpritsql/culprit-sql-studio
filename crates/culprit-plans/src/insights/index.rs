@@ -23,7 +23,7 @@ pub(super) fn scan_filter_text(cx: &Cx, n: &PlanNode) -> Option<String> {
     n.predicate.clone().or_else(|| cx.parent(n).filter(|p| p.op == "Filter").and_then(|f| f.predicate.clone()))
 }
 
-pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
+pub(super) fn scan_filter(cx: &Cx) -> Vec<InsightDraft> {
     let hinted: Vec<String> = cx
         .plan
         .index_hints
@@ -71,10 +71,10 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         if cols.is_empty() {
             continue;
         }
-        let read = rows_read(n);
+        let read = n.rows_read_or_out();
         let kept = read * filter_keeps(cx, n).unwrap_or(1.0);
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
-        let mut d = Draft::new(PortablePlanRule::ScanFilter.id(), InsightArea::Index, impact, vec![n.id]);
+        let mut d = InsightDraft::new(PortablePlanRule::ScanFilter.id(), InsightArea::Index, impact, vec![n.id]);
         d.title = recipe(|| {
             t!(
                 "insight.scan_filter.title",
@@ -183,20 +183,13 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
                 );
             }
         }
-        if let Some(input) = relational_input_kind(n) {
-            let advice = statistics::relational_input_advice_message(input, &leaf);
-            d.fix = advice;
-            d.fix_sql = None;
-            d.verify = message!("insight.relational_input.verify");
-        } else {
-            d.verify = message!("insight.scan_filter.verify", table = &leaf);
-        }
+        d.verify = message!("insight.scan_filter.verify", table = &leaf);
         out.push(d);
     }
     out
 }
 
-pub(super) fn big_sort(cx: &Cx) -> Vec<Draft> {
+pub(super) fn big_sort(cx: &Cx) -> Vec<InsightDraft> {
     let mut out = Vec::new();
     // An actual plan with operator timings says what the sort took; its cost share was estimated for the rows the
     // optimizer expected, which can be many times the rows it sorted.
@@ -212,7 +205,7 @@ pub(super) fn big_sort(cx: &Cx) -> Vec<Draft> {
         if n.act_rows.is_none() && cx.guessed.contains(&n.id) {
             continue;
         }
-        let rows = n.children.first().map_or(rows_out(n), rows_out).max(rows_out(n));
+        let rows = n.children.first().map_or(n.rows_out(), PlanNode::rows_out).max(n.rows_out());
         let share = match &measured {
             Some(times) if total_ms > 0.0 => times.get(&n.id).map_or(0.0, |ms| (ms / total_ms).min(1.0)),
             _ => cx.share(n),
@@ -220,7 +213,7 @@ pub(super) fn big_sort(cx: &Cx) -> Vec<Draft> {
         if share < 0.2 || rows < 50_000.0 {
             continue;
         }
-        let mut d = Draft::new(PortablePlanRule::BigSort.id(), InsightArea::Index, share, vec![n.id]);
+        let mut d = InsightDraft::new(PortablePlanRule::BigSort.id(), InsightArea::Index, share, vec![n.id]);
         d.title = if cx.states_share(&[n.id]) {
             recipe(|| {
                 t!(

@@ -3,7 +3,7 @@
 use super::admission::without_sample;
 pub use crate::resources::instance::pressure::InstancePressurePoint;
 use crate::resources::instance::pressure::instance_pressure_sql;
-use crate::session::{ReadError, ReadResult, SqlServerSession};
+use crate::session::{ReadResult, SqlServerSession};
 use culprit_model::MeasurementScope::Server;
 use culprit_protocol::CollectionStop;
 
@@ -19,7 +19,8 @@ pub async fn read_instance_pressure<R: SqlServerSession>(reader: &mut R) -> Read
 }
 /// The source owner chooses the instance profile and retains shutdown; pressure inspection grants no source rights.
 pub async fn admit_instance_resources<R: SqlServerSession>(reader: &mut R) -> ReadResult<()> {
-    read_instance_pressure(reader).await?.admit().map_err(ReadError::Source)
+    let point = read_instance_pressure(reader).await?;
+    point.check(reader.declared_use()).report_to(reader)
 }
 
 #[cfg(test)]

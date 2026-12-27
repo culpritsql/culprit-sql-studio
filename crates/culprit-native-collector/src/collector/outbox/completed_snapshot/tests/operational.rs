@@ -39,12 +39,12 @@ async fn read(fixture: &LocalCaptureFixture) -> Result<CompletedSnapshot> {
 }
 
 #[tokio::test]
-async fn replaying_verified_schedulers_selects_only_the_admitted_engine_once() {
+async fn replaying_verified_schedulers_asks_only_the_engine_that_declared_the_read() {
     use crate::capture_fixtures::instance_resources::schedulers::{
         SchedulerCase, instance_resource_scheduler_evidence,
     };
-    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
-    use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
+    use crate::capture_fixtures::own_reports::instance_resources::{ANALYSIS, only};
+    use culprit_core::LocalSnapshotReport;
     use culprit_model::lookup_observer::observe_policy;
 
     let (source, rows) = instance_resource_scheduler_evidence(SchedulerCase::Exact);
@@ -52,15 +52,14 @@ async fn replaying_verified_schedulers_selects_only_the_admitted_engine_once() {
     let owner = roster.require(&source.target.engine()).unwrap();
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let verified = read(&fixture).await.unwrap().into_operational_read().unwrap();
-    let kind = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::InstanceResources);
     let (result, _, native, _) = observe_policy(|| {
-        culprit_core::retained_synthesis::operational_reports::explain_in(kind, &verified, owner, &roster)
+        culprit_core::retained_synthesis::operational_reports::explain_in(ANALYSIS, &verified, owner, &roster)
     });
-    let LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(report)) = result.unwrap() else {
+    let LocalSnapshotReport::Engine(report) = result.unwrap() else {
         panic!("expected a SQL Server instance report");
     };
-    assert_eq!(report.schedulers.unwrap().native_rows, Some(2));
-    assert_eq!(native, 1);
+    assert_eq!(only(&report).schedulers.as_ref().unwrap().native_rows, Some(2));
+    assert_eq!(native, 0, "the declared read brings its report, so nobody looks for an engine by its ID");
 }
 
 #[tokio::test]
@@ -92,7 +91,7 @@ async fn operational_conversion_keeps_all_original_rows_shared_scope_clocks_and_
         serde_json::to_value(expected_rows).unwrap()
     );
     assert_eq!(retained.captured_references().unwrap(), references);
-    assert_eq!(retained.source_coverage(culprit_core::source_id::MEMORY_CLERKS).unwrap().records, 2);
+    assert_eq!(retained.source_coverage(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).unwrap().records, 2);
     let unrelated = retained.source_coverage("independent-native-counters").unwrap();
     assert_eq!(unrelated.records, 1);
     assert_eq!(unrelated.state, SourceState::Collected);
@@ -405,7 +404,7 @@ async fn read_at_route(
         let read =
             delivery.completed_resource_samples_for_route_until(route, attempt, budget, cancellation, deadline).await?;
         let bytes = read.bytes_read();
-        let samples = read.into_managed_instance_read()?;
+        let samples = read.into_history_read()?;
         assert!(samples.is_valid());
         Ok((samples.origin.capture, bytes))
     }
@@ -433,7 +432,7 @@ async fn scoped_attempts_require_both_saved_generation_and_original_seal_for_sna
             assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
         }
         let mut substituted = attempt.clone();
-        substituted.manifest_sha256 = Some(digest(b"another manifest"));
+        substituted.manifest_sha256 = Some(digest(b"another manifest").into());
         let error = read_at_route(&fixture, route, &substituted, budget, &cancellation).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         let insufficient = CompletedCaptureBudget { max_bytes: budget.max_bytes - 1, ..budget };

@@ -47,6 +47,7 @@ fn require_owner(context: &Context, target: &MssqlColumnstoreTarget) -> Result<S
     if !columnstore_rowgroups::available(version, ReadRoute::Selected) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
+    context.require_server()?;
     if !context.is_qualified()
         || !context.source_partition()?.is_qualified()
         || context.connection_generation().is_none_or(|generation| generation == 0)

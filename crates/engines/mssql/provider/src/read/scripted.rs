@@ -1,5 +1,8 @@
 //! Supply one held native reader to a test provider. Only its query results cross this boundary.
-use super::{NativeRead, NativeStreamRead, Output, Parameter, ReadError, ReadOutcome, ReadResult, ReadSession};
+use super::{
+    AnswerLimits, NativeRead, NativeStreamRead, Output, Parameter, ReadBatch, ReadError, ReadOutcome, ReadResult,
+    ReadSession, Results,
+};
 use crate::{MssqlProvider, value::Rec};
 use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
@@ -8,7 +11,15 @@ use culprit_mssql_knowledge::session::{
     scripted::{FakeRead, Held, refused_only_this_statement, traced::ReadTrace},
 };
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
+use culprit_read::ReadTaskOutcome;
 use std::sync::{Arc, Mutex, atomic::Ordering};
+
+/// What a script is asked, with the limit of each result.
+#[derive(Clone, Copy)]
+pub(super) enum Question<'a> {
+    Statement(usize),
+    Batch(&'a [usize]),
+}
 
 enum Reader {
     Query(Box<dyn NativeRead + Sync>),
@@ -16,10 +27,19 @@ enum Reader {
 }
 
 impl Reader {
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
-        match self {
-            Self::Query(reader) => reader.query(sql, parameters, limit).await,
-            Self::Stream(reader) => reader.query(sql, parameters, limit).await,
+    async fn answer(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        question: Question<'_>,
+    ) -> ReadResult<Vec<Vec<Rec>>> {
+        let session: &mut (dyn SqlServerSession + Sync) = match self {
+            Self::Query(reader) => reader.as_mut(),
+            Self::Stream(reader) => reader.as_mut(),
+        };
+        match question {
+            Question::Statement(limit) => session.query(sql, parameters, limit).await.map(|rows| vec![rows]),
+            Question::Batch(limits) => session.query_results(sql, parameters, limits).await,
         }
     }
 
@@ -40,6 +60,8 @@ impl Reader {
 
 pub type ScanReply = (std::result::Result<Vec<NativeRow>, ReadError>, Option<SourceShutdown>);
 pub type ScanHandler = Arc<dyn Fn(&str, &[Parameter], usize) -> ScanReply + Send + Sync>;
+type BatchReply = (ReadResult<Vec<Vec<NativeRow>>>, Option<SourceShutdown>);
+pub type BatchHandler = Arc<dyn Fn(&str, &[Parameter], &[usize]) -> BatchReply + Send + Sync>;
 
 pub fn provider(
     host: &str,
@@ -67,6 +89,16 @@ pub fn provider_in_environment(
 }
 
 pub fn scan_provider(host: &str, port: u16, handler: ScanHandler) -> Result<MssqlProvider> {
+    let single = move |sql: &str, parameters: &[Parameter], limits: &[usize]| {
+        let [limit] = limits else { return (Err(ReadError::Stopped(CollectionStop::InvalidPage)), None) };
+        let (reply, shutdown) = handler(sql, parameters, *limit);
+        (reply.map(|rows| vec![rows]), shutdown)
+    };
+    batch_provider(host, port, Arc::new(single))
+}
+
+/// A script handles one dispatch at a time, including statements with several results.
+pub fn batch_provider(host: &str, port: u16, handler: BatchHandler) -> Result<MssqlProvider> {
     install_slot(host, port, Environment::Development, Slot(SlotKind::Scan(handler)))
 }
 
@@ -102,7 +134,7 @@ fn install_slot(host: &str, port: u16, environment: Environment, slot: Slot) -> 
 
 enum SlotKind {
     Single(Mutex<Option<Reader>>),
-    Scan(ScanHandler),
+    Scan(BatchHandler),
 }
 
 pub(crate) struct Slot(SlotKind);
@@ -113,37 +145,63 @@ impl Slot {
     }
 
     pub(super) fn claim(&self) -> Session {
+        // A server that answers by what it is asked is measured like a real one.
+        let measured = matches!(self.0, SlotKind::Scan(_));
         let reader = match &self.0 {
             SlotKind::Single(slot) => slot.lock().unwrap().take(),
-            SlotKind::Scan(handler) => Some(Reader::Query(Box::new(RoutedRead {
-                handler: handler.clone(),
-                queries: 0,
-                shutdown: SourceShutdown::Quiescent,
-                held: Held::new(1),
-            }))),
+            SlotKind::Scan(handler) => Some(Reader::Stream(Box::new(RoutedRead::new(handler.clone())))),
         };
-        Session { reader, retired_reader: None, active: None, active_generation: None, pending: false, shutdown: None }
+        Session {
+            reader,
+            measured,
+            retired_reader: None,
+            active: None,
+            active_generation: None,
+            pending: false,
+            shutdown: None,
+        }
     }
 }
 
 struct RoutedRead {
-    handler: ScanHandler,
+    handler: BatchHandler,
     queries: u32,
     shutdown: SourceShutdown,
     held: Held,
+    /// The answer to a statement whose rows are read as they arrive. They all arrive at once.
+    streamed: Vec<Rec>,
+}
+
+impl RoutedRead {
+    fn new(handler: BatchHandler) -> Self {
+        Self { handler, queries: 0, shutdown: SourceShutdown::Quiescent, held: Held::new(1), streamed: vec![] }
+    }
 }
 
 #[async_trait::async_trait]
 impl SqlServerSession for RoutedRead {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
 
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
+        let [rows] = culprit_mssql_knowledge::session::results(self, sql, parameters, [row_limit]).await?;
+        Ok(rows)
+    }
+
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<Rec>>> {
         self.queries += 1;
         self.held.before_query(None)?;
-        let (result, shutdown) = (self.handler)(sql, &parameters, row_limit);
-        self.held.after_query(&result);
+        let (result, shutdown) = (self.handler)(sql, &parameters, row_limits);
+        self.held.after_query(&result, None);
         if shutdown == Some(SourceShutdown::Unconfirmed) {
             self.shutdown = SourceShutdown::Unconfirmed;
         }
@@ -165,10 +223,23 @@ impl SqlServerSession for RoutedRead {
 
 impl NativeRead for RoutedRead {}
 
-type ScriptedActive = tokio::task::JoinHandle<(Reader, ReadResult<Vec<Rec>>)>;
+#[async_trait::async_trait]
+impl NativeStreamRead for RoutedRead {
+    async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<()> {
+        self.streamed = self.query(sql, parameters, row_limit).await?;
+        Ok(())
+    }
+
+    async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
+        Ok(ReadBatch { rows: std::mem::take(&mut self.streamed), complete: true })
+    }
+}
+
+type ScriptedActive = tokio::task::JoinHandle<(Reader, ReadResult<Results>)>;
 
 pub(super) struct Session {
     reader: Option<Reader>,
+    measured: bool,
     retired_reader: Option<Reader>,
     active: Option<ScriptedActive>,
     active_generation: Option<u64>,
@@ -238,28 +309,51 @@ impl ReadSession {
         &mut self,
         sql: &str,
         parameters: Vec<Parameter>,
-        limit: usize,
-    ) -> ReadResult<Vec<Rec>> {
+        question: Question<'_>,
+    ) -> ReadResult<Vec<Vec<Rec>>> {
         self.script.as_ref().unwrap().ready()?;
         let timeout = self.admit()?;
         let script = self.script.as_mut().unwrap();
         script.pending = true;
-        let result = tokio::time::timeout(timeout, script.reader.as_mut().unwrap().query(sql, parameters, limit))
-            .await
-            .map_err(|_| ReadError::Stopped(CollectionStop::TimedOut))?;
-        script.pending = false;
-        if script.generation().is_none() {
+        let template = if script.measured { self.metrics.begin(sql) } else { None };
+        let started = std::time::Instant::now();
+        let answer =
+            tokio::time::timeout(timeout, script.reader.as_mut().unwrap().answer(sql, parameters, question)).await;
+        script.pending = answer.is_err();
+        let result = answer.unwrap_or(Err(ReadError::Stopped(CollectionStop::TimedOut)));
+        if let Some(template) = &template {
+            let progress = crate::read_metrics::Progress::default();
+            let outcome = match &result {
+                Ok(results) => {
+                    results.iter().flatten().for_each(|_| progress.row_arrived());
+                    progress.drained.store(true, Ordering::Relaxed);
+                    Default::default()
+                }
+                Err(ReadError::Stopped(reason)) => ReadTaskOutcome::stopped(*reason),
+                Err(ReadError::Source(_)) => ReadTaskOutcome { failed: true, ..Default::default() },
+            };
+            self.metrics.finish(Some(template), started.elapsed(), &progress, &outcome);
+        }
+        if !script.pending && script.generation().is_none() {
             self.session_ended(&result);
         }
-        let rows = result?;
-        let mut budget = culprit_protocol::ReadBudget::new(limit, self.budget.page_bytes as usize);
-        for row in &rows {
-            budget
-                .row_started()
-                .and_then(|_| budget.charge_values(row.value_bytes()))
-                .map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
+        let results = result?;
+        let limits = match &question {
+            Question::Statement(limit) => std::slice::from_ref(limit),
+            Question::Batch(limits) => *limits,
+        };
+        if results.len() != limits.len() {
+            return Err(ReadError::Stopped(CollectionStop::InvalidPage));
         }
-        Ok(rows)
+        let mut budget = AnswerLimits::of_batch(limits, self.budget.page_bytes);
+        for rows in &results {
+            budget.begin_result()?;
+            for row in rows {
+                budget.row_started()?;
+                budget.charge_values(row.value_bytes())?;
+            }
+        }
+        Ok(results)
     }
 
     pub(super) fn start_scripted_stream(
@@ -297,7 +391,7 @@ impl ReadSession {
         Ok((owner, generation))
     }
 
-    pub(super) async fn finish_scripted_active(&mut self) -> ReadResult<Vec<Rec>> {
+    pub(super) async fn finish_scripted_active(&mut self) -> ReadResult<Results> {
         let handle = self.script.as_mut().unwrap().active.as_mut().expect("the scripted session owns its stream task");
         let joined = handle.await;
         let script = self.script.as_mut().unwrap();
@@ -333,7 +427,7 @@ async fn read_scripted_owned(
     cancelled: tokio::sync::oneshot::Receiver<()>,
     metrics: crate::read_metrics::Metrics,
     template: Option<String>,
-) -> (Reader, ReadResult<Vec<Rec>>) {
+) -> (Reader, ReadResult<Results>) {
     let started = std::time::Instant::now();
     let progress = Arc::new(crate::read_metrics::Progress::default());
     let retention = query.output.retention_control();
@@ -351,7 +445,7 @@ async fn read_scripted_owned(
     };
     let mut accounting = crate::read_metrics::requested(&outcome);
     let result = match outcome {
-        ReadOutcome::Completed(rows) => Ok(rows),
+        ReadOutcome::Completed(answer) => Ok(answer),
         ReadOutcome::QuiescentStop(reason) => Err(ReadError::Stopped(reason)),
         ReadOutcome::Refused(error) => Err(ReadError::Source(error)),
         ReadOutcome::NeedsAttention(error) if progress.drained.load(Ordering::Relaxed) => Err(error),
@@ -370,7 +464,7 @@ async fn read_scripted(
     reader: &mut Reader,
     request: ScriptedStreamQuery,
     progress: Arc<crate::read_metrics::Progress>,
-) -> ReadResult<Vec<Rec>> {
+) -> ReadResult<Results> {
     let ScriptedStreamQuery { sql, parameters, row_limit, byte_limit, mut output, admission, profile: _ } = request;
     let Reader::Stream(stream) = reader else {
         return Err(ReadError::Stopped(CollectionStop::InvalidPage));
@@ -430,6 +524,27 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_routed_batch_keeps_empty_results_and_shuts_down_after_a_late_error() {
+        let handler: BatchHandler = Arc::new(|_, _, limits| match limits {
+            [3, 1] => (Ok(vec![vec![], vec![text_row("second")]]), None),
+            [1, 1] => (Err(ReadError::Stopped(CollectionStop::TimedOut)), Some(SourceShutdown::Unconfirmed)),
+            _ => panic!("unexpected batch limits {limits:?}"),
+        });
+        let mut reader = RoutedRead::new(handler);
+        let [first, second] =
+            culprit_mssql_knowledge::session::results(&mut reader, "/* culprit */ SELECT 1; SELECT 2", vec![], [3, 1])
+                .await
+                .unwrap();
+        assert!(first.is_empty());
+        assert_eq!(second.len(), 1);
+        assert_eq!(reader.queries(), 1);
+        let failed = reader.query_results("/* culprit */ SELECT 1; SELECT 2", vec![], &[1, 1]).await;
+        assert_eq!(stop_of(failed), CollectionStop::TimedOut);
+        assert_eq!(reader.queries(), 2);
+        assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+    }
+
     struct ToggleApproval(Arc<AtomicBool>);
     impl NativeProfileApproval for ToggleApproval {
         fn approval_is_active(&self) -> bool {
@@ -447,6 +562,9 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SqlServerSession for DelayedStream {
+        fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+            culprit_protocol::recipes::ReadUse::EVERYTHING
+        }
         fn engine(&self) -> culprit_model::Engine {
             crate::conn::standalone_owner()
         }

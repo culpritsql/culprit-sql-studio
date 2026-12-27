@@ -1,20 +1,30 @@
 use super::{Allocation, LogSamples, Point, allocation_before, bracket, owner_matches, unique_nearest};
 use crate::{
     activity::MssqlActivityPoint,
-    operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
+    facts::{MssqlFact, snapshot::FactIn},
+    operations::{
+        reads::cleanup::CleanupFamily,
+        transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
+    },
     test_support::{
         activity::{ActivitySource, frame, idle, receipts, session},
+        host::NoRow,
         page_waits::{reference, request},
     },
 };
+use culprit_check_kit::own_commits::{LogSizeRead, OwnLogGrowth};
 use culprit_model::identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{
-    ActivityKey, Counter, NativeActivityIdentity, StateSourceCoverage,
+    ActivityKey, Counter, MeasurementScope, NativeActivityIdentity, Result, SourceContinuity, StateSourceCoverage,
     identity::{CaptureIdentity, CaptureRevision},
     time::parse_utc_instant,
 };
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
-use culprit_protocol::{DiagnosticCaptureRef, NativeRecordIdentity, reports::commit_pipeline::CommitPipelineIncrease};
+use culprit_protocol::{
+    CollectionTarget, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
+    NativeRecordIdentity, ObservedSample, ObservedSourceId, SourcePartition,
+    reports::commit_pipeline::CommitPipelineIncrease,
+    saved_report::{Kept, OwnRead, ReadBody, ReadRow},
+};
 
 #[test]
 fn a_tie_at_the_nearest_boundary_never_exposes_an_older_point() {
@@ -56,7 +66,7 @@ fn capture(name: &str) -> DiagnosticCaptureRef {
             }),
         },
         source_scope_id: "1".repeat(64),
-        manifest_sha256: "a".repeat(64),
+        manifest_sha256: "a".repeat(64).into(),
     };
     assert!(capture.is_valid());
     capture
@@ -145,6 +155,58 @@ impl Written {
     }
 }
 
+type Own = FactIn<NoRow>;
+
+/// One capture of the open transactions, with the receipt of its row.
+struct Cleanup {
+    original: DiagnosticCaptureRef,
+    receipt: DiagnosticEvidenceRef,
+    context: NativeReadContext,
+    source: ObservedSourceId,
+    key: String,
+    fact: Own,
+}
+
+impl Cleanup {
+    fn new(position: u32, written: &Written, role: Option<bool>) -> Self {
+        let key = position.to_string();
+        let at = format!("2020-01-01T{}Z", written.1);
+        let native_key = NativeRecordIdentity::Operational { source: "cleanup".into(), key: key.clone() };
+        Self {
+            original: capture(&format!("read-{position}")),
+            receipt: reference(native_key, position),
+            context: NativeReadContext {
+                observed_from: at.clone(),
+                observed_until: at,
+                database_writable: role,
+                ..context()
+            },
+            source: ObservedSourceId::new("cleanup"),
+            key,
+            fact: MssqlFact::MssqlCleanupHorizon(written.horizon()),
+        }
+    }
+
+    fn read<'a>(&'a self, coverage: &'a StateSourceCoverage, kept: Kept<'a>) -> LogSizeRead<'a, Own> {
+        let sample = ObservedSample::plain(&self.source, &self.key, MeasurementScope::Database);
+        let read = OwnRead {
+            context: self.context.clone(),
+            source: "cleanup",
+            capture: &self.original,
+            dataset: DatasetFields::Cleanup,
+            execution: None,
+            continuity: &SourceContinuity::Unverified,
+            scope: None,
+            sources: vec![coverage],
+            declared: std::slice::from_ref(coverage),
+            records: 1,
+            rows: vec![ReadRow { sample, body: ReadBody::Own(&self.fact) }],
+            kept,
+        };
+        LogSizeRead { read, context: &self.context, receipts: vec![&self.receipt] }
+    }
+}
+
 /// Whose log grew around noon and by how much, with the session that this read of the primary shows idle in it.
 fn growth(
     reads: &[Written],
@@ -154,36 +216,58 @@ fn growth(
     rows: &[MssqlActivityPoint],
     complete: bool,
 ) -> Vec<(String, String, Option<ActivityKey>)> {
-    let key = |position| NativeRecordIdentity::Operational { source: "cleanup".into(), key: format!("{position}") };
-    let originals: Vec<_> = reads
-        .iter()
-        .zip(0..)
-        .map(|(read, position)| {
-            let at = format!("2020-01-01T{}Z", read.1);
-            let context = NativeReadContext {
-                observed_from: at.clone(),
-                observed_until: at,
-                database_writable: role,
-                ..context()
-            };
-            (capture(&format!("read-{position}")), reference(key(position), position), context, read.horizon())
-        })
-        .collect();
+    let captures: Vec<_> = (0..).zip(reads).map(|(position, read)| Cleanup::new(position, read, role)).collect();
+    let sizes: Vec<_> = captures.iter().map(|capture| capture.read(coverage, Kept::Everything)).collect();
     let mut samples = LogSamples::new(&primary(), "2020-01-01T12:00:00Z").unwrap();
-    for (original, reference, context, horizon) in &originals {
-        samples.capture(original, context, true).unwrap().cleanup(reference, coverage, horizon);
-    }
+    sizes.iter().for_each(|size| samples.observe(size).unwrap());
     let receipts = receipts(source, rows);
-    samples
-        .increases(&frame(source, rows, &receipts, complete))
-        .unwrap()
-        .map(|increase| match increase {
-            CommitPipelineIncrease::TransactionLogBytes { session, bytes, actor, .. } => {
-                (session.id, bytes, actor.map(|producer| producer.actor))
-            }
-            CommitPipelineIncrease::CatalogLogAllocationBytes { .. } => panic!("no file was read"),
-        })
-        .collect()
+    named(samples.increases(&frame(source, rows, &receipts, complete)).unwrap())
+}
+
+fn named(increases: impl IntoIterator<Item = CommitPipelineIncrease>) -> Vec<(String, String, Option<ActivityKey>)> {
+    let name = |increase| match increase {
+        CommitPipelineIncrease::TransactionLogBytes { session, bytes, actor, .. } => {
+            (session.id, bytes, actor.map(|producer| producer.actor))
+        }
+        CommitPipelineIncrease::CatalogLogAllocationBytes { .. } => panic!("no file was read"),
+    };
+    increases.into_iter().map(name).collect()
+}
+
+/// What the engine answers about the two reads of one transaction, before and after the poll.
+fn answered(change: impl FnOnce(&mut Cleanup), kept: Kept<'_>) -> Result<usize> {
+    let mut before = Cleanup::new(0, &Written("42", "11:59:30", 100), Some(true));
+    let after = Cleanup::new(1, &Written("42", "12:00:30", 400), Some(true));
+    change(&mut before);
+    let covered = |capture: &Cleanup| StateSourceCoverage::collected(capture.source.as_str().into(), 1);
+    let coverage = [covered(&before), covered(&after)];
+    let sizes = [before.read(&coverage[0], kept), after.read(&coverage[1], Kept::Everything)];
+    let source = ActivitySource::read(&primary(), "2020-01-01T12:00:10Z", 0);
+    let receipts = receipts(&source, &[]);
+    Own::log_growth(&frame(&source, &[], &receipts, true), &sizes).map(|found| named(found).len())
+}
+
+#[test]
+fn only_whole_captures_of_the_same_database_say_how_much_the_log_grew() {
+    assert_eq!(answered(|_| (), Kept::Everything).unwrap(), 1);
+    assert_eq!(answered(|_| (), Kept::Unproven).unwrap(), 0, "a row can be missing");
+    let restarted = |capture: &mut Cleanup| {
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut capture.context.partition else { panic!() };
+        *epoch = Some("another process".into());
+    };
+    assert_eq!(answered(restarted, Kept::Everything).unwrap(), 0);
+}
+
+#[test]
+fn a_transaction_without_a_receipt_makes_the_capture_a_broken_one() {
+    assert!(answered(|capture| capture.key = "another row".into(), Kept::Everything).is_err());
+}
+
+#[test]
+fn a_read_of_something_else_never_measures_the_log_of_a_transaction() {
+    let version_store = CleanupFamily::Persistent.source().name;
+    let renamed = |capture: &mut Cleanup| capture.source = ObservedSourceId::new(version_store);
+    assert_eq!(answered(renamed, Kept::Everything).unwrap(), 0);
 }
 
 fn collected() -> StateSourceCoverage {

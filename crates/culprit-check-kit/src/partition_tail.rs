@@ -1,6 +1,5 @@
 //! End-of-range policy for engines that declare catalog partition bounds.
-use crate::Words;
-use crate::{ListedCheck, SharedCheck};
+use crate::{ListedCheck, SharedFinding, Words};
 use culprit_model::catalog::{PartitionExpiryFacts, TableStat};
 use culprit_model::time::{parse_clock, seconds};
 use culprit_model::{CheckId, Fix, Severity, format, t};
@@ -10,8 +9,8 @@ use std::sync::LazyLock;
 const EXPIRY_WINDOW_DAYS: f64 = 7.0;
 const URGENT_WITHIN_DAYS: f64 = 2.0;
 
-/// The stable family for catalog space and partition findings, shared by checks that identify an expiring tail.
-pub static TABLE_CAPACITY_FAMILY: LazyLock<CheckId> = LazyLock::new(|| SharedCheck::TableBloat.id());
+/// The name that every finding about a table's space or its last partition starts with, whichever check reports it.
+pub static TABLE_CAPACITY_FAMILY: LazyLock<CheckId> = LazyLock::new(|| SharedFinding::TableSpace.id());
 
 /// A range-partitioned table whose last partition ends within a week, or ended within one, with no DEFAULT or MAXVALUE
 /// partition to catch what comes after.
@@ -26,17 +25,19 @@ pub struct ExpiringPartition {
     pub severity: Severity,
 }
 
-/// Native catalog layout and the diagnosis that owns its capacity finding.
+/// How an engine's catalog names the bounds of its partitions, and which check reports the last one.
 #[derive(Clone, Copy)]
 pub enum PartitionPolicy {
+    /// The shared check for sequences and keys that run out.
     SequenceCapacity(PartitionBounds),
-    TableBloat(PartitionBounds),
+    /// A check of the engine's own.
+    OwnCheck(PartitionBounds),
 }
 
 impl PartitionPolicy {
     pub fn bounds(self) -> PartitionBounds {
         match self {
-            Self::SequenceCapacity(bounds) | Self::TableBloat(bounds) => bounds,
+            Self::SequenceCapacity(bounds) | Self::OwnCheck(bounds) => bounds,
         }
     }
 }
@@ -205,27 +206,26 @@ pub fn expiring_partition_words(e: &ExpiringPartition) -> Words {
     let mut words = Words::default();
     if days_remaining > 0.0 {
         words.title = t!(
-            "check.table_bloat.partition.title.ends",
+            "check.partition_tail.title.ends",
             parent = parent_short,
             part = last_part,
             date = bound_date,
             days = format::days(days_remaining)
         );
-        words.impact_label = t!("check.table_bloat.partition.impact.ends", days = format::days(days_remaining));
+        words.impact_label = t!("check.partition_tail.impact.ends", days = format::days(days_remaining));
     } else {
         words.title =
-            t!("check.table_bloat.partition.title.ended", parent = parent_short, part = last_part, date = bound_date);
-        words.impact_label = t!("check.table_bloat.partition.impact.ended", date = bound_date);
+            t!("check.partition_tail.title.ended", parent = parent_short, part = last_part, date = bound_date);
+        words.impact_label = t!("check.partition_tail.impact.ended", date = bound_date);
     }
     words.summary =
-        t!("check.table_bloat.partition.summary", parent = parent, n = parts, part = last_part, bound = bound_literal);
-    words.metric_labels =
-        vec![t!("check.table_bloat.partition.metric.partitions"), t!("check.table_bloat.partition.metric.days")];
+        t!("check.partition_tail.summary", parent = parent, n = parts, part = last_part, bound = bound_literal);
+    words.metric_labels = vec![t!("check.partition_tail.metric.partitions"), t!("check.partition_tail.metric.days")];
     words.fix = Some(Fix {
-        summary: t!("check.table_bloat.partition.fix", parent = parent, bound = bound_literal),
+        summary: t!("check.partition_tail.fix", parent = parent, bound = bound_literal),
         sql: None,
-        cost: Some(t!("check.table_bloat.partition.fix_cost")),
+        cost: Some(t!("check.partition_tail.fix_cost")),
     });
-    words.verify = vec![t!("check.table_bloat.partition.verify", parent = parent)];
+    words.verify = vec![t!("check.partition_tail.verify", parent = parent)];
     words
 }

@@ -3,6 +3,7 @@ use culprit_model::Counter;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_mssql::plan_cache::memory::{CacheEntryStatement, CacheKeyAttribute, MssqlCacheEntryMemory};
+use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::SourcePartition;
 
 mod comparison;
@@ -40,7 +41,7 @@ fn observation(plan: &str, options: Option<&str>) -> crate::Observation {
         cache_keys: vec![CacheKeyAttribute {
             name: "set_options".into(),
             native_type: Some("int".into()),
-            value: options.map(str::to_owned),
+            value: options.map(Into::into),
         }],
         statements: vec![
             CacheEntryStatement {
@@ -82,6 +83,18 @@ fn native(row: &mut crate::Observation) -> &mut MssqlCacheEntryMemory {
     entry
 }
 
+/// Make these the entries of one read. Without their handles they look the same, so the reader numbers their statements.
+fn number(rows: &mut [crate::Observation]) {
+    let mut twins = Twins::default();
+    for row in rows {
+        let entry = native(row);
+        for statement in &mut entry.statements {
+            twins.number(&mut statement.context.identity).unwrap();
+        }
+        row.key = entry.key().unwrap();
+    }
+}
+
 #[test]
 fn a_multi_statement_entry_has_one_exact_footprint_and_lookup_count_without_borrowed_runtime() {
     let row = observation("0x0102", Some("251"));
@@ -115,9 +128,10 @@ fn a_multi_statement_entry_has_one_exact_footprint_and_lookup_count_without_borr
 
 #[test]
 fn known_native_cache_key_differences_explain_distinct_contexts_without_declaring_waste() {
-    let left = observation("0x0102", Some("251"));
-    let right = observation("0x0506", Some("252"));
-    let report = explain(&context(), &[&right, &left], None).unwrap();
+    let mut rows = [observation("0x0102", Some("251")), observation("0x0506", Some("252"))];
+    number(&mut rows);
+    let [left, right] = &rows;
+    let report = explain(&context(), &[right, left], None).unwrap();
     assert_eq!(report.entries.len(), 2);
     assert_eq!(report.context_differences.len(), 1);
     assert_eq!(report.context_differences[0].attributes, ["set_options"]);
@@ -138,13 +152,16 @@ fn a_hash_match_unknown_native_key_or_unknown_owner_never_establishes_the_same_c
     }
     unrelated.key = native(&mut unrelated).key().unwrap();
     assert!(explain(&context(), &[&left, &unrelated], None).unwrap().context_differences.is_empty());
-    let unknown = observation("0x0506", None);
-    let report = explain(&context(), &[&left, &unknown], None).unwrap();
+    let mut rows = [observation("0x0102", Some("251")), observation("0x0506", None)];
+    number(&mut rows);
+    let report = explain(&context(), &rows.each_ref(), None).unwrap();
     assert!(report.context_differences.is_empty());
     assert!(report.limitations.contains(&t!("view.cache_entry_memory.limit.keys")));
     let mut unqualified = context();
     unqualified.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
-    let report = explain(&unqualified, &[&left, &observation("0x0506", Some("252"))], None).unwrap();
+    let mut rows = [left, observation("0x0506", Some("252"))];
+    number(&mut rows);
+    let report = explain(&unqualified, &rows.each_ref(), None).unwrap();
     assert_eq!(report.entries.len(), 2, "raw points remain visible");
     assert!(report.context_differences.is_empty());
     assert!(report.limitations.contains(&t!("view.cache_entry_memory.limit.owner")));

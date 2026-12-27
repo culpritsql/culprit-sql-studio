@@ -2,14 +2,14 @@
 
 use culprit_check_kit::{
     MetricEvidence, MetricValue, Wording, Words,
-    plan_warnings::{NativeWarning, NativeWarnings, WarningAuthority},
+    plan_warnings::{NativeWarning, NativeWarnings, WarnedPlan, WarningAuthority},
 };
 use culprit_model::{
-    Fix, MetricKey,
+    Digest, Fix, MetricKey,
     catalog::{StatisticsInfo, TableStat},
     finding::Confidence,
     format, key,
-    plan::{PlanInsight, PlanWarning, PortablePlan},
+    plan::{PlanInsight, PlanWarning},
     t,
 };
 use culprit_mssql_portable::{
@@ -21,15 +21,8 @@ use culprit_mssql_portable::{
 };
 use std::sync::Arc;
 
-pub fn read(
-    plan: &PortablePlan,
-    query_id: &str,
-    query_text: &str,
-    parameters: Option<&str>,
-    insights: &[PlanInsight],
-    statistics: &[StatisticsInfo],
-    tables: &[TableStat],
-) -> NativeWarnings {
+pub fn read(warned: &WarnedPlan<'_>) -> NativeWarnings {
+    let WarnedPlan { plan, statement, parameters, insights, statistics, tables } = *warned;
     let conversion =
         conversion_evidence(plan, &PLAN_POLICY).filter(ConversionEvidence::has_native_warning).map(|evidence| {
             let conversion = Conversion {
@@ -41,7 +34,7 @@ pub fn read(
                 parameters: parameters.map(str::to_owned),
                 advice: MismatchAdvice::from_evidence(&evidence),
             };
-            let subject_key = conversion.subject_key(query_id, query_text);
+            let subject_key = conversion.subject_key(statement);
             let warning: Arc<dyn NativeWarning> = Arc::new(ConvertedColumn { conversion, subject_key });
             (evidence.node().map(|node| node.id), warning)
         });
@@ -202,12 +195,12 @@ struct Conversion {
 }
 
 impl Conversion {
-    fn subject_key(&self, query_id: &str, query_text: &str) -> Option<String> {
+    /// Everybody sees the ID of a finding, so it covers no text of a query. Somebody could try values until it fits.
+    fn subject_key(&self, query_id: &str) -> Option<String> {
+        let id = |id: Result<Digest, _>| id.expect("the parts of a conversion are only strings").into_string();
         Some(match &self.advice {
             MismatchAdvice::TableValuedParameter { input, column, target } => {
-                let identity = serde_json::to_vec(&(query_id, query_text, input, column, target))
-                    .expect("the conversion identity contains only strings");
-                format!("implicit-conversion:tvp:{}", culprit_model::plan::digest(&identity))
+                format!("implicit-conversion:tvp:{}", id(Digest::id(&(query_id, input, column, target))))
             }
             MismatchAdvice::TableValuedParameterCounterpart {
                 input,
@@ -216,10 +209,8 @@ impl Conversion {
                 target,
                 ..
             } => {
-                let identity =
-                    serde_json::to_vec(&(query_id, query_text, input, input_reference, column_reference, target))
-                        .expect("the comparison identity contains only native strings");
-                format!("implicit-conversion:tvp-counterpart:{}", culprit_model::plan::digest(&identity))
+                let parts = (query_id, input, input_reference, column_reference, target);
+                format!("implicit-conversion:tvp-counterpart:{}", id(Digest::id(&parts)))
             }
             MismatchAdvice::ColumnTypes => format!("implicit-conversion:{}", self.column.as_ref()?),
         })

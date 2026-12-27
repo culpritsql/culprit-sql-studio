@@ -1,11 +1,8 @@
-//! PostgreSQL and TimescaleDB telemetry observations, error intervals, and transaction metadata.
+//! What the shared records make of PostgreSQL's own facts.
 
-mod postgres_error_interval;
-#[cfg(test)]
 #[path = "retention/tests.rs"]
 mod retention_tests;
-pub(in crate::telemetry) mod transaction_metadata;
-
-pub use transaction_metadata::{
-    PostgresSubtransactionCache, PostgresTransactionMetadata, transaction_metadata_fits_source,
-};
+pub(in crate::telemetry) mod transaction_metadata {
+    pub(in crate::telemetry) mod tests;
+    mod xmin_tests;
+}

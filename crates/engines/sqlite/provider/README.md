@@ -13,7 +13,7 @@ Read a SQLite database file's schema, settings and plans for Culprit.
 
 ## How it fits
 
-`SqliteProvider` returns the file scan, selected rows, and estimated plan to the [SQLite Workspace binding](../../../culprit-workspace/src/registry/sqlite.rs). The binding composes the report input, registers recipes and pages the settled rows. SQLite Knowledge declares each read and interprets its native values.
+`SqliteProvider` returns the file scan, selected rows, and estimated plan to the [SQLite host package](../host/src/lib.rs). That package composes the report input, declares the recipes and pages the settled rows. SQLite Knowledge declares each read and interprets its native values.
 
 ## Main entry points
 

@@ -45,6 +45,15 @@ fn a_table_keeps_its_own_storage_options_through_the_table_read() {
     assert_eq!(options(None), None);
 }
 
+/// It is -1 for a partitioned table that somebody analyzed. No size is negative, so this one table made the collector
+/// refuse the whole read, and the database had no tables in its archive.
+#[test]
+fn a_size_from_the_catalog_never_takes_the_page_count_of_a_table_as_it_is() {
+    let sql = table_query(180_000, SizeRead::CatalogEstimate, None);
+    assert_eq!(sql.matches("c.relpages").count(), 3, "{sql}");
+    assert_eq!(sql.matches("greatest(c.relpages, 0)").count(), 3, "{sql}");
+}
+
 #[test]
 fn native_json_oid_preserves_exact_positive_32_bit_string_identity() {
     for oid in ["1", "42", "4294967295"] {
@@ -79,4 +88,62 @@ fn native_json_oid_refuses_other_json_types_zero_overflow_and_noncanonical_text(
             "{oid}"
         );
     }
+}
+
+/// Whoever adds up the days without a read has to know when the counter started and what it can't see.
+#[test]
+fn a_saved_index_says_since_when_its_scans_count_and_whether_its_table_has_children() {
+    let sql = crate::catalog_scan::index_query(170_000, false, None);
+    assert!(sql.contains("AS counted_since") && sql.contains("t.relhassubclass AS table_has_children"));
+    let read = |counted_since: Option<&str>| {
+        let row = Row::from_fields(
+            [
+                ("index_oid", Some("24580")),
+                ("table_oid", Some("24576")),
+                ("schema_name", Some("public")),
+                ("table_name", Some("events")),
+                ("index_name", Some("by_day")),
+                ("has_predicate", Some("f")),
+                ("table_has_children", Some("f")),
+                ("idx_scan", Some("0")),
+                ("counted_since", counted_since),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.map(str::to_owned))),
+        );
+        let index = indexes::decode(row, Some("16384"), crate::reads::fixture_owner().grammar()).unwrap().native;
+        assert_eq!(index.catalog.properties["table_has_children"], "f");
+        index.counters.counters.into_iter().find(|counter| counter.key == "idx_scan").unwrap().reset
+    };
+    let start = "2026-05-01T00:00:00Z";
+    assert_eq!(read(Some(start)), culprit_model::ResetMarker::At(start.into()));
+    assert_eq!(read(None), culprit_model::ResetMarker::Unknown);
+}
+
+/// The live scan and the saved capture ask the same question, and the answer stays with the index.
+#[test]
+fn an_index_that_isnt_valid_keeps_what_the_server_knew_about_its_build() {
+    let read = |valid: &str, build: Option<&str>| {
+        let row = Row::from_fields(
+            [
+                ("index_oid", Some("24580")),
+                ("table_oid", Some("24576")),
+                ("schema_name", Some("public")),
+                ("table_name", Some("events")),
+                ("index_name", Some("by_day")),
+                ("has_predicate", Some("f")),
+                ("indisready", Some("t")),
+                ("native_valid", Some(valid)),
+                ("build", build),
+                ("idx_scan", Some("0")),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.map(str::to_owned))),
+        );
+        let read = indexes::decode(row, None, crate::reads::fixture_owner().grammar()).unwrap();
+        assert_eq!(read.native.catalog.properties.get("build").map(String::as_str), build);
+        (read.portable.is_disabled, read.portable.is_unfinished(), read.portable.reads)
+    };
+    assert_eq!(read("t", None), (false, false, Some(0.0)));
+    assert_eq!(read("f", Some("left")), (true, false, Some(0.0)));
+    assert_eq!(read("f", Some("running")), (false, true, None));
+    assert_eq!(read("f", None), (true, true, None));
 }

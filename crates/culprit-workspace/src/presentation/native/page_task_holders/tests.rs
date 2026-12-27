@@ -53,7 +53,7 @@ fn separate_native_endpoints_keep_their_own_task_request_generations_clocks_and_
     assert!(
         text.find(report.entries[0].title.as_str()).unwrap() < text.find(report.entries[1].title.as_str()).unwrap()
     );
-    assert!(text.contains(&report.original_page.record_id));
+    assert!(text.contains(&report.original_page.place()));
     assert!(text.contains(report.summary.as_str()));
     for entry in &report.entries {
         let task = entry.task.as_ref().unwrap();

@@ -109,7 +109,8 @@ pub fn index_dates(
     IndexDates { created_at_latest, counters_since }
 }
 
-fn later(a: Option<String>, b: Option<&str>) -> Option<String> {
+/// The later of two times, or the one that is known.
+pub fn later(a: Option<String>, b: Option<&str>) -> Option<String> {
     match (a, b) {
         (Some(a), Some(b)) => Some(if epoch(&a).unwrap_or(0.0) >= epoch(b).unwrap_or(0.0) { a } else { b.to_owned() }),
         (a, b) => a.or_else(|| b.map(str::to_owned)),

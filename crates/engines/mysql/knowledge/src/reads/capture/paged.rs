@@ -1,20 +1,31 @@
 //! Every paged native source is selected and decoded from the same declaration.
-use super::profile::CaptureHost;
+use super::{profile::CaptureHost, recipes::rights};
 use crate::{
+    digest_history::DigestList,
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::{
         Flavor,
         native::{self, metadata::Metadata},
-        session::{QueryRead, Rec, Value},
+        session::{QUERIES_WITH_VALUES, QueryRead, Rec, SESSION_SETUP_QUERIES, Value, statement_limit},
         variables::VariableSet,
     },
 };
-use culprit_model::{Error, ErrorCode, Result};
-use culprit_protocol::{CollectionBudget, SnapshotScope};
+use culprit_check_kit::statement_changes::listed_within;
+use culprit_model::{ErrorCode, Result, coverage::HiddenRows, error::DeclaredRight};
+use culprit_protocol::{
+    CollectionBudget, SnapshotScope,
+    list_parts::{ListLimits, SlowStatement},
+};
+use std::{sync::Arc, time::Duration};
 
 mod context;
+mod digests;
+mod joined;
+use digests::DigestRead;
+pub use digests::EarlierDigests;
 pub(super) mod statements;
 mod streams;
+mod table_list;
 use streams::NativeStreams;
 
 #[cfg(test)]
@@ -46,6 +57,11 @@ impl MysqlSnapshotKind {
             Self::Operational => native::operational::ALL.iter().copied().map(Recipe::Operational).collect(),
         }
     }
+
+    /// Every source that the read asks, whether or not a server has it.
+    pub(crate) fn sources(self) -> Vec<&'static str> {
+        self.recipes().iter().map(|recipe| recipe.source()).collect()
+    }
 }
 
 impl MysqlPagedHeader {
@@ -69,13 +85,13 @@ impl MysqlPagedHeader {
         self.settings.as_ref()
     }
 
-    /// A profiled settings read has a local execution witness, but the
-    /// configuration remains database-scoped. Digests and channels belong
+    /// A guarded read of the settings or of a catalog names the server that answered, but it is
+    /// about the whole database. Digests and channels belong
     /// to the exact observed member only when that owner was available.
     pub fn partition(&self) -> culprit_protocol::SourcePartition {
         use culprit_protocol::SourcePartition;
         match (self.kind, self.execution()) {
-            (MysqlSnapshotKind::Settings, _) | (_, None) => SourcePartition::Target,
+            (MysqlSnapshotKind::Settings | MysqlSnapshotKind::Catalog(_), _) | (_, None) => SourcePartition::Target,
             (_, Some(execution)) => execution.partition.clone(),
         }
     }
@@ -106,9 +122,10 @@ impl Recipe {
                 true
             }
             (Self::Operational(kind), MysqlSnapshotRow::Operational(set)) => kind.owns(set, Some(database)),
-            (Self::Statements, MysqlSnapshotRow::StatementCounters(sample)) => {
-                crate::digest_history::matches_schema(&sample.identity, database)
+            (Self::Statements, MysqlSnapshotRow::StatementCounters(block)) => {
+                block.samples.iter().all(|sample| crate::digest_history::matches_schema(&sample.identity, database))
             }
+            (Self::Statements, MysqlSnapshotRow::StatementPopulation(_)) => true,
             (Self::Definitions, MysqlSnapshotRow::StatementDefinition(definition)) => {
                 crate::digest_history::matches_schema(&definition.identity, database)
             }
@@ -127,6 +144,18 @@ impl Recipe {
             Self::Operational(kind) => kind.source(),
         }
     }
+    /// How many digests a read lists. Up to a hundred statements of the counters share a record.
+    fn places(self, budget: &CollectionBudget) -> u32 {
+        if self == Self::Statements { listed_within(budget) } else { budget.max_snapshot_rows }
+    }
+    /// The most rows that the server sends for a list that doesn't choose its digests.
+    fn row_limit(self, budget: &CollectionBudget) -> usize {
+        let saved = budget.max_snapshot_rows as usize + 1;
+        if let Self::Catalog(kind) = self { kind.native_rows(saved) } else { saved }
+    }
+    fn list_in_parts(self) -> Option<native::catalog::Kind> {
+        if let Self::Catalog(kind) = self { kind.is_read_in_parts().then_some(kind) } else { None }
+    }
     fn reads_digests(self) -> bool {
         matches!(self, Self::Statements | Self::Definitions)
     }
@@ -134,45 +163,59 @@ impl Recipe {
         self,
         flavor: Flavor,
         version: &str,
-        layout: Option<&native::statements::Layout>,
+        digests: Option<(&native::statements::Layout, &DigestList, u32)>,
         budget: &CollectionBudget,
     ) -> Result<String> {
         match self {
             Self::Settings => native::settings::query(flavor),
             Self::Replication => Ok(native::replication::query(flavor, version).into()),
-            Self::Catalog(kind) => Ok(kind.query(flavor, version, budget.max_snapshot_rows as usize + 1)),
-            Self::Operational(kind) => Ok(kind.query(flavor, version, budget.max_snapshot_rows as usize + 1)),
-            Self::Statements | Self::Definitions => layout.ok_or_else(native::invalid)?.query(
-                matches!(self, Self::Definitions),
-                budget.max_snapshot_rows as usize + 1,
-                budget.max_sql_bytes as usize,
-            ),
+            Self::Catalog(kind) => Ok(kind.query(flavor, version, self.row_limit(budget))),
+            Self::Operational(kind) => Ok(kind.query(flavor, version, self.row_limit(budget))),
+            Self::Statements => {
+                let (layout, list, limit) = digests.ok_or_else(native::invalid)?;
+                layout.counters_query(list, limit)
+            }
+            Self::Definitions => {
+                let (layout, list, limit) = digests.ok_or_else(native::invalid)?;
+                layout.definitions_query(list, limit, budget.max_sql_bytes as usize)
+            }
         }
     }
     fn decode(
         self,
         row: &Rec,
         meta: &Metadata,
-        layout: Option<&native::statements::Layout>,
         budget: &CollectionBudget,
         grammar: &culprit_model::GrammarProfile,
     ) -> Result<MysqlSnapshotRow> {
         let database = &meta.connection.database_name;
         let flavor = meta.connection.flavor;
         match self {
-            Self::Catalog(kind) => {
-                native::catalog::retained(kind, row, database).map(|row| MysqlSnapshotRow::Catalog(kind, row))
-            }
+            // An index has several rows, see `NativeStreams::objects`.
+            Self::Catalog(_) => Err(native::invalid()),
             Self::Replication => native::replication::channel(row, flavor).map(MysqlSnapshotRow::Replication),
             Self::Operational(kind) => {
                 kind.decode(row, database, flavor, meta.member.as_ref()).map(MysqlSnapshotRow::Operational)
             }
-            Self::Statements => native::statements::counters(row, layout.ok_or_else(native::invalid)?, database)
-                .map(Box::new)
-                .map(MysqlSnapshotRow::StatementCounters),
+            // These rows share a record, see `DigestRead::counters`.
+            Self::Statements => Err(native::invalid()),
             Self::Definitions => native::statements::definition(row, database, budget.max_sql_bytes as usize, grammar)
                 .map(MysqlSnapshotRow::StatementDefinition),
             Self::Settings => native::settings::decode(row, flavor).map(MysqlSnapshotRow::Setting),
+        }
+    }
+
+    /// What a login needs for this one source.
+    fn rights(self) -> &'static [DeclaredRight] {
+        match self {
+            Self::Operational(kind) => kind.rights(),
+            Self::Settings => rights::OPEN,
+            Self::Statements | Self::Definitions => rights::INSTRUMENTS,
+            Self::Replication => rights::REPLICATION,
+            Self::Catalog(native::catalog::Kind::Triggers) => rights::TRIGGERS,
+            Self::Catalog(native::catalog::Kind::Objects) => rights::ROUTINES,
+            Self::Catalog(native::catalog::Kind::ForeignKeys) => rights::FOREIGN_KEYS,
+            Self::Catalog(_) => rights::TABLES,
         }
     }
 
@@ -181,8 +224,10 @@ impl Recipe {
             && code == ErrorCode::PermissionDenied
     }
 
-    fn complete_scope(self, meta: &Metadata) -> bool {
-        !matches!(self, Self::Catalog(_)) || meta.database_wide
+    /// How long the read takes depends on how many objects there are. The digests need several statements about one moment,
+    /// so without one of them they say nothing.
+    fn can_be_too_slow(self) -> bool {
+        matches!(self, Self::Catalog(_) | Self::Operational(_))
     }
 
     /// MySQL has kept column histograms since 8.0. A read that asks for them reads the other sources without them.
@@ -198,15 +243,11 @@ impl Recipe {
             SnapshotScope::NotApplicable { source }
         } else if matches!(self, Self::Operational(kind) if kind.requires_instrumentation() && !meta.connection.performance_schema)
         {
-            SnapshotScope::Unavailable { source, error_code: ErrorCode::Unsupported }
+            SnapshotScope::Unavailable { source, failure: ErrorCode::Unsupported.into() }
         } else {
-            SnapshotScope::Available {
-                source,
-                complete: self.complete_scope(meta),
-                error_code: None,
-                unread_counts: Vec::new(),
-                part: None,
-            }
+            let platforms = meta.connection.flavor.platforms();
+            let hidden = HiddenRows::of(self.rights(), platforms, |right| meta.grants.held(right));
+            SnapshotScope::complete(source).without_hidden(hidden)
         }
     }
 }
@@ -215,6 +256,8 @@ pub struct Statement {
     pub sql: String,
     pub parameters: Vec<Value>,
     pub row_limit: usize,
+    /// How long the server rests before it.
+    pub pause: Duration,
 }
 
 /// Observations, layout and budget stay together for the entire paged read. The driver owns the stream.
@@ -222,10 +265,49 @@ pub struct PagedRead {
     kind: MysqlSnapshotKind,
     declared: std::sync::Arc<[Recipe]>,
     metadata: Option<Metadata>,
+    /// Only a read of the catalog asks for them.
     generation: Option<u64>,
     streams: Option<NativeStreams>,
     layout: Option<native::statements::Layout>,
+    digests: Option<DigestRead>,
+    /// Only a read of the statement counters looks at it.
+    earlier: Option<Arc<EarlierDigests>>,
     budget: CollectionBudget,
+}
+
+/// The session's setup, and at both ends which server answers. A list that left too little for the last one would lose
+/// everything that it has read.
+const CONTEXT_QUERIES: u32 =
+    SESSION_SETUP_QUERIES + native::metadata::MOST_IDENTITY_QUERIES + native::metadata::CLOSING_IDENTITY_QUERIES;
+
+/// The tables or the indexes of a schema, in parts if there are many. A database with more than this keeps the first ones
+/// by name, and the capture says how many there are.
+///
+/// On MySQL 8.0 and 8.4 and MariaDB 10.6 to 11.8, each list of 2,000 tables with 8,000 columns of indexes took up to 0.1 s
+/// of CPU. With 20,000 tables MySQL needed 0.3 to 1.4 s. MariaDB opens each table for its part of the list and needed 4 to
+/// 8 s, in parts of at most 0.54 s.
+const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
+    page_rows: 250,
+    page_bytes: 4 * 1024 * 1024,
+    total_bytes: 128 * 1024 * 1024,
+    max_queries: CONTEXT_QUERIES + 110 * QUERIES_WITH_VALUES,
+    statement_timeout_ms: 1000,
+    total_timeout_ms: 15_000,
+    ..CollectionBudget::upper_limits()
+};
+
+fn list_limits(budget: &CollectionBudget) -> ListLimits {
+    ListLimits {
+        statement: statement_limit(budget),
+        read: Duration::from_millis(budget.total_timeout_ms.into()),
+        statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / QUERIES_WITH_VALUES,
+        rows: budget.max_snapshot_rows as usize,
+        slow_statement: SlowStatement::EndsTheList,
+    }
+}
+
+pub(super) fn catalog_budget(requested: &CollectionBudget) -> CollectionBudget {
+    requested.intersection(&CATALOG_LIMIT)
 }
 
 impl PagedRead {
@@ -237,8 +319,22 @@ impl PagedRead {
             generation: None,
             streams: None,
             layout: None,
+            digests: None,
+            earlier: None,
             budget: budget.clone(),
         }
+    }
+
+    /// The last complete read of the same provider.
+    pub fn after(mut self, earlier: Option<Arc<EarlierDigests>>) -> Self {
+        self.earlier = earlier;
+        self
+    }
+
+    /// What the next read of the counters compares itself with. The caller asks once this read is complete and its server
+    /// is still the same.
+    pub fn remembered(&mut self) -> Option<Arc<EarlierDigests>> {
+        self.digests.take()?.remembered(self.metadata.take()?).map(Arc::new)
     }
 
     fn metadata(&self) -> Result<&Metadata> {
@@ -259,12 +355,11 @@ impl PagedRead {
             return Err(native::invalid());
         }
         let execution = self.bind_owner(&meta, profile, opening, reader.connection_generation())?;
-        if self.declared.iter().any(|recipe| recipe.reads_digests()) {
-            if !meta.connection.performance_schema {
-                return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-            }
+        if let Some(&recipe) = self.declared.iter().find(|recipe| recipe.reads_digests()) {
+            meta.connection.require_performance_schema()?;
             let layout = self.read_layout(reader).await?;
             layout.require()?;
+            self.digests = Some(self.open_digests(reader, recipe, &meta, &layout).await?);
             self.layout = Some(layout);
         }
         host.check_profile()?;
@@ -274,7 +369,7 @@ impl PagedRead {
             observed_from: meta.connection.at.clone(),
             recipes: self.declared.clone(),
             execution: execution.map(Box::new),
-            settings: profile.map(|_| MysqlSettingsFrame::from(&meta)),
+            settings: self.settings_frame(profile, &meta),
         };
         self.metadata = Some(meta);
         Ok(header)
@@ -287,13 +382,20 @@ impl PagedRead {
     fn statement(&self, recipe: Recipe) -> Result<Statement> {
         self.require_selected(recipe)?;
         let meta = self.metadata()?;
-        let scoped = recipe.reads_digests()
-            || matches!(recipe, Recipe::Catalog(_))
-            || matches!(recipe, Recipe::Operational(kind) if kind.database_scoped());
+        let digests = self.layout.as_ref().zip(self.digests.as_ref());
+        let digests = digests.map(|(layout, read)| (layout, read.list(), read.row_limit()));
+        let schema = &meta.connection.database_name;
+        let sql = recipe.query(meta.connection.flavor, &meta.connection.version, digests, &self.budget)?;
         Ok(Statement {
-            sql: recipe.query(meta.connection.flavor, &meta.connection.version, self.layout.as_ref(), &self.budget)?,
-            parameters: if scoped { native::statements::parameters(&meta.connection.database_name) } else { vec![] },
-            row_limit: self.budget.max_snapshot_rows as usize + 1,
+            parameters: match recipe {
+                Recipe::Catalog(_) => crate::catalog::schema_parameters(&sql, schema),
+                Recipe::Statements | Recipe::Definitions => native::statements::parameters(schema),
+                Recipe::Operational(kind) if kind.database_scoped() => native::statements::parameters(schema),
+                Recipe::Operational(_) | Recipe::Settings | Recipe::Replication => vec![],
+            },
+            sql,
+            row_limit: digests.map_or(recipe.row_limit(&self.budget), |(_, _, limit)| limit as usize),
+            pause: Duration::ZERO,
         })
     }
 }

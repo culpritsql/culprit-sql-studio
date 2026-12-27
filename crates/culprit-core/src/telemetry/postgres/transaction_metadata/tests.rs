@@ -1,11 +1,15 @@
-use super::PostgresSubtransactionCache;
-use crate::telemetry::{ActivitySessionContext, SessionNativeContext};
+use crate::telemetry::{ActivityObservation, ActivitySessionContext, SessionNativeContext};
 use culprit_model::Counter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
-use culprit_postgres_knowledge::transaction_metadata::{PostgresSlruCounters, PostgresSlruKind};
-pub(in crate::telemetry) fn cache(count: Option<u32>, overflow: Option<bool>) -> PostgresSubtransactionCache {
+use culprit_postgres_knowledge::transaction_metadata::{
+    PostgresSlruCounters, PostgresSlruKind, PostgresSubtransactionCache,
+};
+pub(in crate::telemetry) fn cache(
+    count: Option<u32>,
+    overflow: Option<bool>,
+) -> PostgresSubtransactionCache<ActivityObservation> {
     let mut actor = crate::telemetry::activity::tests::request("42");
     actor.key.session.generation = "2020-01-01T10:00:00.000000Z".into();
     actor.key.request =
@@ -24,6 +28,7 @@ pub(in crate::telemetry) fn cache(count: Option<u32>, overflow: Option<bool>) ->
             database_oid: Some("42".into()),
             database_name: Some("db".into()),
             backend_type: Some("client backend".into()),
+            ..Default::default()
         }))),
     }));
     PostgresSubtransactionCache {
@@ -99,9 +104,11 @@ fn cumulative_native_counter_text_keeps_maximum_null_and_independent_reset_witho
 #[test]
 fn new_nullable_fields_require_presence_without_discarding_a_native_null() {
     let mut json = serde_json::to_value(cache(None, None)).unwrap();
-    assert!(serde_json::from_value::<PostgresSubtransactionCache>(json.clone()).unwrap().is_valid());
+    assert!(
+        serde_json::from_value::<PostgresSubtransactionCache<ActivityObservation>>(json.clone()).unwrap().is_valid()
+    );
     json.as_object_mut().unwrap().remove("overflowed");
-    assert!(serde_json::from_value::<PostgresSubtransactionCache>(json).is_err());
+    assert!(serde_json::from_value::<PostgresSubtransactionCache<ActivityObservation>>(json).is_err());
     let mut json = serde_json::to_value(slru()).unwrap();
     json["stats_reset"] = serde_json::Value::Null;
     assert!(serde_json::from_value::<PostgresSlruCounters>(json.clone()).unwrap().is_valid());

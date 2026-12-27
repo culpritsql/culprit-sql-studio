@@ -59,6 +59,7 @@ fn fields(object: MssqlAgentObject) -> &'static [(&'static str, i64)] {
         MssqlAgentObject::Services => &[("servicename", 231), ("status", 56), ("last_startup_time", 43)],
     }
 }
+/// In no order: with a sort and without loop joins SQL Server reserves 2.7 MB for it.
 pub fn query(major: u32) -> String {
     let permission = if major >= 16 { "VIEW SERVER SECURITY STATE" } else { "VIEW SERVER STATE" };
     let rows = OBJECTS
@@ -83,7 +84,7 @@ pub fn query(major: u32) -> String {
   AND msdb_columns.object_id=OBJECT_ID(wanted.object_name) AND msdb_columns.name=wanted.column_name
  LEFT JOIN sys.all_columns local_columns ON wanted.kind=5
   AND local_columns.object_id=OBJECT_ID(wanted.object_name) AND local_columns.name=wanted.column_name
- ORDER BY wanted.kind,wanted.column_name"#
+ OPTION(MAXDOP 1,LOOP JOIN)"#
     )
 }
 pub async fn read<R: SqlServerSession>(io: &mut R, edition: u32, major: u32) -> Result<MssqlAgentJobsMetadata> {
@@ -97,7 +98,7 @@ pub async fn read<R: SqlServerSession>(io: &mut R, edition: u32, major: u32) -> 
     let mut identifiers = BTreeMap::new();
     let mut sysadmin = None;
     for row in &rows {
-        let kind = crate::row::narrow::<usize>(integer(row, "kind")?)?;
+        let kind = crate::row::code::<usize>(row, "kind")?;
         let object = *OBJECTS.get(kind).ok_or_else(invalid_data)?;
         let privileged = optional_integer(row, "is_sysadmin")?;
         if sysadmin.is_some_and(|value| value != privileged) {
@@ -105,10 +106,7 @@ pub async fn read<R: SqlServerSession>(io: &mut R, edition: u32, major: u32) -> 
         }
         sysadmin = Some(privileged);
         let access = access(row, object)?;
-        let object_id = crate::row::optional_signed_integer(row, "object_id")?
-            .map(crate::row::narrow::<i32>)
-            .transpose()?
-            .map(|value| value.to_string());
+        let object_id = crate::row::optional_code::<i32>(row, "object_id")?.map(|value| value.to_string());
         if identifiers.insert(kind, object_id.clone()).is_some_and(|previous| previous != object_id) {
             return Err(invalid_data());
         }

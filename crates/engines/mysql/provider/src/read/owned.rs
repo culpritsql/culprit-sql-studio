@@ -1,9 +1,11 @@
 use super::*;
 use crate::{
     cancellation,
-    connect::{Flavor, SESSION_SETUP, Session, map_error},
+    connect::{Flavor, SESSION_SETUP, Session, map_statement_error},
 };
-use culprit_read::ReadWork;
+use culprit_mysql_knowledge::{lost_read, reads::innodb_copy};
+use culprit_protocol::lost_read::{RecordedSession, SessionJournal, StatementKind as SentKind};
+use culprit_read::{Connecting, ConnectionStep, ReadWork};
 use mysql_async::{QueryResult, prelude::Protocol};
 use std::{
     future::{Future, poll_fn},
@@ -32,6 +34,8 @@ pub(super) struct Task<O> {
     pub scope: Scope,
     pub operation: O,
     pub accounting: Accounting,
+    /// Its caller has a copy, and knows from it whether anything was sent.
+    pub connecting: Connecting,
 }
 #[async_trait::async_trait]
 pub(super) trait Operation: Send + Sync {
@@ -69,6 +73,14 @@ impl<O: Operation> Task<O> {
             None => self.acquire(&work, &mut cancellation, &mut shutdown).await,
         };
         let mut peer = match peer {
+            Ok(peer) if !self.connecting.reached(ConnectionStep::SettingUp) => {
+                if let Some(journal) = self.connector.sessions.journal().filter(|_| !peer.initialized) {
+                    journal.nothing_sent().await;
+                }
+                peer.close().await;
+                work.complete(shutdown);
+                return Reply { peer: None, result: Err(CollectionStop::Cancelled.error()), shutdown };
+            }
             Ok(peer) => peer,
             Err(error) => {
                 work.complete(shutdown);
@@ -85,11 +97,18 @@ impl<O: Operation> Task<O> {
             shutdown: &mut shutdown,
             interrupted: &mut interrupted,
             profile: self.connector.profile().map(|profile| &profile.guard),
+            innodb_copy: &self.connector.innodb_copy,
+            recorded: self.connector.sessions.journal().zip(peer.recorded.clone()),
         };
         let result = async {
             if !peer.initialized {
                 initialize(&mut peer.client, &self.connector, self.scope, self.operation.person_started(), &mut phase)
                     .await?;
+                if let Some(journal) = self.connector.sessions.journal() {
+                    peer.recorded = name_of(&mut peer.client, &self.connector, &mut phase).await?;
+                    journal.opened(peer.recorded.clone()).await?;
+                    phase.recorded = Some(journal).zip(peer.recorded.clone());
+                }
                 peer.initialized = true;
             }
             self.operation.execute(&mut peer.client, &mut phase, &self.connector).await
@@ -150,28 +169,34 @@ impl<O: Operation> Task<O> {
         cancellation: &mut oneshot::Receiver<()>,
         shutdown: &mut SourceShutdown,
     ) -> Result<Peer> {
-        // Both raw connections perform handshake only. Every SQL setup statement below is an owned phase.
+        // Both raw connections perform handshake only, so giving them up leaves no statement behind and closes their
+        // sockets. Every SQL setup statement below is an owned phase.
         // The control route remains owned even if a caller disappears during original-response retirement.
+        let timeout = self.accounting.remaining()?;
+        let journal = self.connector.sessions.journal();
+        if let Some(journal) = &journal {
+            journal.opening().await?;
+        }
+        let connecting = &self.connecting;
         let connect = async {
             let client = self.connect(false, work).await?;
+            // No read runs on this one, so nobody has to ask about it later.
             let control = self.connect(true, work).await?;
-            Ok(Peer { client, control, initialized: false })
+            Ok(Peer { client, control, initialized: false, recorded: None })
         };
-        let timeout = self.accounting.remaining()?;
-        tokio::select! {
+        let result = tokio::select! {
             biased;
-            _ = cancellation => {
-                *shutdown = SourceShutdown::Unconfirmed;
-                Err(CollectionStop::CancellationUnconfirmed.error())
-            }
-            result = tokio::time::timeout(timeout, connect) => match result {
-                Ok(result) => result,
-                Err(_) => {
-                    *shutdown = SourceShutdown::Unconfirmed;
-                    Err(CollectionStop::CancellationUnconfirmed.error())
-                }
+            _ = cancellation => Err(connecting.given_up(CollectionStop::Cancelled)),
+            result = self.accounting.time.limit(timeout, connect) =>
+                result.unwrap_or_else(|| Err(connecting.given_up(CollectionStop::TimedOut))),
+        };
+        if result.is_err() {
+            *shutdown = connecting.shutdown();
+            if let Some(journal) = &journal {
+                journal.nothing_sent().await;
             }
         }
+        result
     }
 }
 
@@ -195,6 +220,9 @@ pub(super) struct Phase<'a> {
     shutdown: &'a mut SourceShutdown,
     interrupted: &'a mut bool,
     profile: Option<&'a culprit_read::NativeProfileGuard>,
+    innodb_copy: &'a CopyReads,
+    /// Who the connection is, for an operation that writes that down.
+    recorded: Option<(Arc<dyn SessionJournal>, RecordedSession)>,
 }
 impl Phase<'_> {
     /// The same connection and shutdown state under another time limit.
@@ -208,6 +236,15 @@ impl Phase<'_> {
             shutdown: self.shutdown,
             interrupted: self.interrupted,
             profile: self.profile,
+            innodb_copy: self.innodb_copy,
+            recorded: self.recorded.clone(),
+        }
+    }
+    /// The record says what is sent before it is sent.
+    async fn sending(&self, kind: SentKind) -> Result<()> {
+        match &self.recorded {
+            Some((journal, session)) => journal.sending(session, kind).await,
+            None => Ok(()),
         }
     }
     async fn optional_setup(&mut self, client: &mut Conn, sql: String) -> Result<()> {
@@ -236,6 +273,7 @@ impl Phase<'_> {
         self.accounting.admit()?;
         let timeout = self.accounting.remaining()?;
         let template = self.accounting.metrics.begin(sql);
+        let _reading = innodb_copy::is_read_by(sql).then(|| self.innodb_copy.reading());
         let started_at = std::time::Instant::now();
         let started = AtomicBool::new(false);
         tokio::pin!(work);
@@ -256,7 +294,8 @@ impl Phase<'_> {
                 if !cancellation::response_completed(&result) {
                     *self.shutdown = SourceShutdown::Unconfirmed;
                 }
-                let result = confirm_shutdown(*self.shutdown, result.map_err(map_error).and_then(|result| result));
+                let result =
+                    confirm_shutdown(*self.shutdown, result.map_err(map_statement_error).and_then(|result| result));
                 // A limit can be signalled during this same final poll, before a later protocol error returns.
                 let mut outcome = limits.try_recv().ok().map(ReadTaskOutcome::stopped).unwrap_or_default();
                 outcome.failed = result.is_err();
@@ -320,6 +359,7 @@ impl Phase<'_> {
         )
     }
     async fn prepare(&mut self, client: &mut Conn, request: &Request) -> Result<mysql_async::Statement> {
+        self.sending(SentKind::Prepare).await?;
         let sql = self.tagged(request);
         let progress = ReadProgress::default();
         let (_, receiver) = mpsc::channel(1);
@@ -333,6 +373,7 @@ impl Phase<'_> {
         request: &Request,
         output: RowOutput<Rec>,
     ) -> Result<Vec<Rec>> {
+        self.sending(lost_read::kind(&request.sql)).await?;
         let retention = output.retention_control();
         let progress = ReadProgress::default();
         let (limits, receiver) = mpsc::channel(1);
@@ -344,6 +385,7 @@ impl Phase<'_> {
     }
     async fn rows(&mut self, client: &mut Conn, request: &Request, output: RowOutput<Rec>) -> Result<Vec<Rec>> {
         if request.parameters.is_empty() && !request.prepared {
+            self.sending(lost_read::kind(&request.sql)).await?;
             let retention = output.retention_control();
             let sql = self.tagged(request);
             let progress = ReadProgress::default();
@@ -429,6 +471,8 @@ impl Operation for Statement {
         let progress = ReadProgress::default();
         let (_, limits) = mpsc::channel(1);
         let sql = format!("{} {}", phase.marker, self.sql);
+        // A preview got another limit above, and a change on MariaDB none.
+        phase.sending(SentKind::Unlimited).await?;
         let mut result = phase
             .with_accounting(&accounting)
             .run(
@@ -477,6 +521,9 @@ impl<F: FnOnce(&Connector) -> Result<String> + Send + Sync> Operation for Explai
     }
 }
 
+// The version, the autocommit, each `SESSION_SETUP` and the time limit. A read's declared limit counts them too.
+const _: () = assert!(3 + SESSION_SETUP.len() as u32 == culprit_mysql_knowledge::reads::session::SESSION_SETUP_QUERIES);
+
 async fn initialize(
     client: &mut Conn,
     connector: &Connector,
@@ -506,14 +553,13 @@ async fn initialize(
             phase.optional_setup(client, statement.into()).await?;
         }
     }
-    let setting = crate::connect::session_timeout_sql(
-        flavor,
-        Duration::from_millis(phase.accounting.budget.statement_timeout_ms.into()),
-    );
+    let budget = &phase.accounting.budget;
     if person_started {
-        phase.optional_setup(client, setting).await?;
+        let limit = Duration::from_millis(budget.statement_timeout_ms.into());
+        phase.optional_setup(client, crate::connect::session_timeout_sql(flavor, limit)).await?;
     } else {
-        phase.setup(client, setting).await?;
+        let limit = culprit_mysql_knowledge::reads::session::statement_limit(budget);
+        phase.setup(client, crate::connect::session_timeout_sql(flavor, limit)).await?;
     }
     if let (Scope::Database, Some(database)) = (scope, &connector.database)
         && let Ok(quoted) = culprit_mysql_portable::PROFILE.grammar().quote_strict(database)
@@ -521,6 +567,24 @@ async fn initialize(
         phase.setup(client, format!("USE {quoted}")).await?;
     }
     Ok(())
+}
+
+/// `None` if the server doesn't say who the connection is. It can still be read on, but nobody can ask about it later.
+async fn name_of(client: &mut Conn, connector: &Connector, phase: &mut Phase<'_>) -> Result<Option<RecordedSession>> {
+    let accounting = phase.accounting.aside();
+    let request = Request {
+        sql: lost_read::identify(connector.flavor(), connector.version().unwrap_or_default()),
+        parameters: vec![],
+        row_limit: 1,
+        byte_limit: 4096,
+        prepared: false,
+    };
+    let mut phase = phase.with_accounting(&accounting);
+    match phase.rows(client, &request, RowOutput::buffered()).await {
+        Ok(rows) => Ok(lost_read::session(&rows, phase.connection_id, connector.flavor())),
+        Err(error) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) async fn drain<P: Protocol>(

@@ -2,11 +2,10 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
     FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    activity_observation, bind_postgres_maintenance, fixture, original_source,
+    activity_observation, fixture, original_source,
 };
 use crate::capture_fixtures::Recovery;
 #[cfg(test)]
-use culprit_core::telemetry::FocusedSnapshotHeader;
 #[cfg(test)]
 use culprit_core::telemetry::SnapshotCaptureHeader;
 use culprit_model::Counter;
@@ -152,7 +151,7 @@ fn evidence(
         partition: original.partition.clone(),
         source: native_source.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::maintenance_progress(
+        observation: SourceObservation::focused_request(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: POINT_AT.into(),
@@ -180,7 +179,11 @@ fn evidence(
             })
             .is_ok()
     );
-    let record = TelemetryRecord::Operational(bind_postgres_maintenance(point, native_source).unwrap());
+    let record = TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+        native_source,
+        point.key().unwrap(),
+        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
+    ));
     ExportedRecord::new_in(
         &source,
         &fixture().0.capture,
@@ -246,8 +249,8 @@ fn original_focus(source: &CollectionDescription, name: &str, command: Maintenan
 #[cfg(test)]
 mod tests {
     use super::{
-        CollectionTarget, ExportedRecord, FocusedSnapshotHeader, SnapshotCaptureHeader, SourceObservation,
-        TelemetryRecord, evidence_cases, fixture,
+        CollectionTarget, ExportedRecord, SnapshotCaptureHeader, SourceObservation, TelemetryRecord, evidence_cases,
+        fixture,
     };
     use culprit_model::identity::NativeIdentity;
     use culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand;
@@ -273,8 +276,7 @@ mod tests {
                 }
                 "role" => {
                     let SourceObservation::Snapshot {
-                        header:
-                            Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
+                        header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                         scope: None,
                         ..
                     } = &mut source.observation
@@ -290,7 +292,7 @@ mod tests {
                 "header" => {
                     let SourceObservation::Snapshot {
                         snapshot,
-                        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, .. })),
+                        header: Some(SnapshotCaptureHeader::FocusedRequest { .. }),
                         scope: None,
                     } = &mut source.observation
                     else {
@@ -301,7 +303,7 @@ mod tests {
                 _ => {
                     let TelemetryRecord::Operational(row) = &mut record else { panic!() };
                     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                        culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
                     )) = &mut row.body
                     else {
                         panic!()

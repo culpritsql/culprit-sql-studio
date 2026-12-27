@@ -6,6 +6,8 @@ const EXAMPLE: &str = include_str!("../../../../../deploy/collector/config.examp
 const MANIFEST: &str = include_str!("../../../../../deploy/collector/kubernetes.yaml");
 const CHART: &str = include_str!("../../../../../deploy/helm/culprit-collector/values.yaml");
 
+const STATEFUL_SET: &str = include_str!("../../../../../deploy/helm/culprit-collector/templates/statefulset.yaml");
+
 /// The one value that a YAML file gives this name.
 fn value<'a>(yaml: &'a str, name: &str) -> &'a str {
     let values: Vec<_> = yaml.lines().filter_map(|line| line.trim().strip_prefix(name)?.strip_prefix(": ")).collect();
@@ -25,6 +27,14 @@ fn the_shipped_files_hold_as_many_captures_as_the_library_and_agree_with_each_ot
         for (name, shipped) in section {
             assert_eq!(value(CHART, name), shipped.to_string(), "{name}");
         }
+    }
+}
+
+/// A start that is refused has nowhere else to say why, because its state directory can't be used.
+#[test]
+fn a_pod_shows_the_error_that_ended_its_collector() {
+    for file in [MANIFEST, STATEFUL_SET] {
+        assert_eq!(value(file, "terminationMessagePolicy"), "FallbackToLogsOnError");
     }
 }
 

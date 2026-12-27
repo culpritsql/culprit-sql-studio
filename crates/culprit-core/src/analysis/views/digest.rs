@@ -2,7 +2,10 @@
 
 use std::borrow::Cow;
 
-use crate::{Finding, NativeDigest, Report, ResolvedReport};
+use crate::{
+    Finding, Report, ResolvedReport,
+    engines::place::{EnginePlace, engine_of},
+};
 use culprit_checks::views::digest::{
     self as portable, DigestBaseline, DigestComposeInput, DigestFindingInput, DigestWorkload,
 };
@@ -89,17 +92,20 @@ impl<'a> DigestView<'a> {
         &self.findings
     }
 
-    fn native(&self) -> &dyn NativeDigest {
-        crate::native_spec(self.source.snapshot().engine()).digest()
+    /// `None` is an engine that has nothing of its own to add.
+    fn owner(&self) -> Option<&'static dyn EnginePlace> {
+        engine_of(&self.source.snapshot().engine().id())
     }
 
-    fn inputs(&self, native: &dyn NativeDigest) -> impl Iterator<Item = DigestFindingInput<'_, crate::FindingFacts>> {
+    fn inputs(&self) -> impl Iterator<Item = DigestFindingInput<'_, crate::FindingFacts>> {
+        let owner = self.owner();
         self.source.wire().findings.iter().zip(self.findings()).map(move |(raw, display)| DigestFindingInput {
             evidence: &raw.base,
             display_title: &display.title,
             display_impact: &display.impact.label,
-            event_count: native.event_count(&raw.facts, &raw.metrics),
+            event_count: owner.and_then(|owner| owner.event_count(&raw.base)),
             plan_baseline: raw.facts.plan_baseline.as_ref(),
+            recorded_work: culprit_checks::cause::recorded_work(&raw.facts),
         })
     }
 
@@ -109,18 +115,17 @@ impl<'a> DigestView<'a> {
         top: usize,
         top_queries: usize,
     ) -> culprit_model::error::Result<Digest> {
-        let native = self.native();
         // A comparable prior scan has the same database and engine as this admitted report.
         let baseline = previous
             .filter(|p| p.source.wire().snapshot.report_comparison(&self.source.wire().snapshot).allows_comparison())
             .map(|p| {
                 DigestBaseline::from_scan(
                     culprit_model::identity::ScanReference::of(&p.source.wire().snapshot),
-                    p.inputs(native),
+                    p.inputs(),
                     &p.source.wire().assessments,
                 )
             });
-        build(self, native, baseline, top, top_queries)
+        build(self, baseline, top, top_queries)
     }
 
     pub fn since(&self, previous: &Digest, top: usize, top_queries: usize) -> culprit_model::error::Result<Digest> {
@@ -129,13 +134,12 @@ impl<'a> DigestView<'a> {
             .digest_comparison(previous)
             .allows_comparison()
             .then(|| DigestBaseline::published(previous));
-        build(self, self.native(), baseline, top, top_queries)
+        build(self, baseline, top, top_queries)
     }
 }
 
 fn build(
     view: &DigestView<'_>,
-    native: &dyn NativeDigest,
     baseline: Option<DigestBaseline<'_, crate::FindingFacts>>,
     top: usize,
     top_queries: usize,
@@ -146,14 +150,18 @@ fn build(
     if view.shared {
         advice.share_sentences(culprit_model::disclosure::SqlDisclosure::redacted(view.source.snapshot().engine()));
     }
-    let finding_inputs: Vec<_> = view.inputs(native).collect();
+    let owner = view.owner();
+    let finding_inputs: Vec<_> = view.inputs().collect();
     let previous_at = baseline.as_ref().and_then(DigestBaseline::observed_at);
     let paired = view.snapshot.checked_pair()?;
     let top_queries = heaviest_queries(view, &finding_inputs, top_queries)?;
-    let indexes =
-        native.indexes(&report.snapshot, &paired.base().fields().indexes, &report.findings).unwrap_or_default();
+    let indexes = owner
+        .map(|owner| owner.digest_indexes(&report.snapshot, &paired.base().fields().indexes, &report.findings))
+        .unwrap_or_default();
     let index_advice = portable::compose_index_advice(advice, indexes.creates, indexes.drops, top);
     let deadlocks = deadlocks(view, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, profile);
+
+    let events_since = owner.map(|owner| owner.events_since(&report.snapshot));
 
     Ok(portable::compose(
         DigestComposeInput {
@@ -169,7 +177,7 @@ fn build(
             top,
         },
         |finding| absence_assessed(report, finding),
-        native.event_comparer(&report.snapshot),
+        |finding, prior, previous| events_since.as_ref()?(finding, prior, previous),
     ))
 }
 
@@ -358,7 +366,9 @@ mod tests {
                 let digest = crate::analysis::digest_in(&source, None, 1, 0).unwrap();
                 let [item] = digest.findings.as_slice() else { panic!("expected the recorded finding") };
                 let raw = &report.findings[0];
-                assert_eq!(crate::native_spec(owner).digest().event_count(&raw.facts, &raw.metrics), item.count);
+                let counted =
+                    crate::engines::place::engine_of(&owner.id()).and_then(|owner| owner.event_count(&raw.base));
+                assert_eq!(counted, item.count);
                 item.count
             };
             let supported = owner.id() == culprit_portable_roster::engine_ids::MSSQL;
@@ -369,21 +379,22 @@ mod tests {
     }
 
     #[test]
-    fn native_digest_withholds_sql_server_counts_for_an_unregistered_profile() {
+    fn a_profile_that_no_engine_registered_has_no_counts_even_if_it_copies_one_that_has() {
         static OTHER: culprit_model::EngineId = culprit_model::EngineId::from_static("other-digest-owner");
         let builtins = culprit_portable_roster::builtin_roster();
         let sql = builtins.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let profile = Box::leak(Box::new(culprit_model::Profile { id: &OTHER, ..*sql.spec() }));
         let roster = culprit_model::Roster::new([&*profile], &[]).unwrap();
-        let other = crate::native_spec(roster.require(&OTHER).unwrap());
         let recorded = with_escalations(report(), 7.0);
-        let event = recorded.findings.last().unwrap();
-        assert_eq!(crate::native_spec(sql).digest().event_count(&event.facts, &event.metrics), Some(7.0));
-        assert_eq!(other.digest().event_count(&event.facts, &event.metrics), None);
+        let count = |owner: culprit_model::Engine| {
+            crate::engines::place::engine_of(&owner.id())?.event_count(&recorded.findings.last().unwrap().base)
+        };
+        assert_eq!(count(sql), Some(7.0));
+        assert_eq!(count(roster.require(&OTHER).unwrap()), None);
     }
 
     #[test]
-    fn native_digest_resolves_one_capability_across_both_scans() {
+    fn a_digest_looks_up_no_engine_beside_its_advice_and_its_snapshot() {
         use culprit_model::lookup_observer::observe;
         let roster = culprit_portable_roster::builtin_roster();
         let selected = with_escalations(report(), 7.0);
@@ -391,14 +402,13 @@ mod tests {
         earlier.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
         let current = crate::ResolvedReport::resolve(&selected, &roster).unwrap();
         let previous = crate::ResolvedReport::resolve(&earlier, &roster).unwrap();
-        // Account for policy use by the advisor and snapshot validation independently of the digest hooks.
         let (_, _, supporting_lookups) = observe(|| {
             crate::analysis::index_advice_in(&current);
             selected.snapshot.checked_pair().unwrap();
         });
         let (digest, _, lookups) = observe(|| crate::analysis::digest_in(&current, Some(&previous), 10, 0).unwrap());
         assert!(digest.since.is_some());
-        assert_eq!(lookups, supporting_lookups + 1);
+        assert_eq!(lookups, supporting_lookups);
     }
 
     #[test]
@@ -567,12 +577,11 @@ mod tests {
         current.snapshot.mssql_mut().unwrap().escalations_before =
             current.snapshot.index_baselines_from(&previous.snapshot).escalations;
         {
-            let roster = culprit_portable_roster::builtin_roster();
-            let owner = crate::native_spec(roster.require(&current.snapshot.server.engine).unwrap());
-            let comparer = owner.digest().event_comparer(&current.snapshot);
+            let owner = crate::engines::place::engine_of(&current.snapshot.server.engine).unwrap();
+            let events_since = owner.events_since(&current.snapshot);
             let prior = culprit_model::identity::ScanReference::of(&previous.snapshot);
             assert_eq!(
-                comparer(&current.findings.last().unwrap().base, &previous.findings.last().unwrap().base, &prior),
+                events_since(&current.findings.last().unwrap().base, &previous.findings.last().unwrap().base, &prior),
                 Some(3.0)
             );
         }
@@ -789,11 +798,9 @@ mod tests {
         .expect("advice");
         let azure = d.create.iter().find(|c| c.source == "azure").expect("Azure's recommendation");
         {
-            let roster = culprit_portable_roster::builtin_roster();
-            let owner = crate::native_spec(roster.require(&report.snapshot.server.engine).unwrap());
+            let owner = crate::engines::place::engine_of(&report.snapshot.server.engine).unwrap();
             let paired = report.snapshot.checked_pair().unwrap();
-            let indexes =
-                owner.digest().indexes(&report.snapshot, &paired.base().fields().indexes, &report.findings).unwrap();
+            let indexes = owner.digest_indexes(&report.snapshot, &paired.base().fields().indexes, &report.findings);
             assert_eq!(indexes.creates.as_slice(), std::slice::from_ref(azure));
             assert!(indexes.drops.is_empty());
         }
@@ -831,9 +838,12 @@ mod tests {
         let paired = report.snapshot.checked_pair().unwrap();
         let linked = report.findings.iter_mut().find(|f| Some(f.id.as_str()) == native.finding.as_deref()).unwrap();
         linked.inactive = true;
-        let (creates, drops) =
+        let indexes =
             recommendation.digest_indexes(&paired.base().fields().indexes, report.findings.iter().map(|f| &f.base));
-        assert!(creates.is_empty() && drops.is_empty(), "inactive findings cannot authorize native recommendations");
+        assert!(
+            indexes.creates.is_empty() && indexes.drops.is_empty(),
+            "inactive findings cannot authorize native recommendations"
+        );
     }
 
     fn deadlock(at: &str, pattern: &str, objects: &[&str]) -> culprit_model::deadlock::Deadlock {
@@ -1125,6 +1135,7 @@ mod tests {
                 reason_about: Vec::new(),
                 assessed_queries: Vec::new(),
                 unlisted: Vec::new(),
+                limits: Vec::new(),
             },
             culprit_model::check_evidence::CheckAssessment {
                 check: culprit_model::CheckId::from_static("team:policy"),
@@ -1134,6 +1145,7 @@ mod tests {
                 reason_about: Vec::new(),
                 assessed_queries: Vec::new(),
                 unlisted: Vec::new(),
+                limits: Vec::new(),
             },
         ];
         assert!(

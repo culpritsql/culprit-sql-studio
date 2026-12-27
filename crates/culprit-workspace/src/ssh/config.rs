@@ -94,7 +94,7 @@ pub(super) fn jump(destination: &str, port: Option<u16>) -> Result<Jump<'_>> {
 /// including through `%h` / `%r` expansion in a trusted ProxyCommand configuration.
 pub(crate) fn normalize_in(mut ssh: SshConfig, profile: &Profile) -> Result<SshConfig> {
     if !profile.abilities().sessions {
-        return Err(Error::invalid(t!("engine.ssh.file_database")));
+        return Err(Error::invalid(t!("engine.ssh.file_database", engine = profile.label())));
     }
     if !profile.connect().ssh {
         return Err(Error::invalid(t!("engine.ssh.unsupported", engine = profile.label())));

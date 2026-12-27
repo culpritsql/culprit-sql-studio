@@ -41,6 +41,25 @@ fn finding(scan: ScanFixture) -> Finding {
     found.remove(0)
 }
 
+/// When an index of a scan was created.
+fn ago(days: f64) -> String {
+    let taken_at = culprit_check_kit::settings::parse_epoch_seconds(ScanFixture::TAKEN_AT).unwrap();
+    format::iso_from_epoch(taken_at - days * 86_400.0)
+}
+
+/// Nobody has read these indexes since they were created. One is younger than a week, and one has no size.
+#[test]
+fn what_is_unknown_about_two_tables_hides_nothing_about_a_third() {
+    let tables = [("orders", 6.0, Some(GB)), ("items", 30.0, None), ("events", 30.0, Some(GB))];
+    let scan = tables.into_iter().fold(ScanFixture::of(&PROFILE), |scan, (table, days, size)| {
+        scan.table(table, |_| {}).index(table, "ix_day", &["day"], |index| {
+            (index.reads, index.unread_days, index.size_bytes) = (Some(0.0), Some(days), size);
+            index.created_at_latest = Some(ago(days));
+        })
+    });
+    assert_eq!(finding(scan).id, "unused-index:app.events");
+}
+
 /// Large, or kept up by many writes: either makes it worse.
 #[test]
 fn an_unread_index_is_worse_when_it_is_large_or_often_written() {
@@ -64,7 +83,10 @@ fn an_unread_index_is_worse_when_it_is_large_or_often_written() {
 #[test]
 fn an_index_unread_on_some_servers_is_one_to_look_into() {
     let on = |scope, second: bool| {
-        let huge = |index: &mut IndexStat| (index.size_bytes, index.writes) = (Some(10.0 * GB), Some(1.0e9));
+        let huge = |index: &mut IndexStat| {
+            (index.size_bytes, index.writes) = (Some(10.0 * GB), Some(1.0e9));
+            index.created_at_latest = Some(ago(40.0));
+        };
         let scan = one(&WRITES_INDEXES, huge);
         let scan = if second { unread(scan, "ix_b", |_| {}) } else { scan }.admit();
         let mut found = findings_prepared(&scan, |fixture| {
@@ -124,6 +146,36 @@ fn writes_are_said_of_what_was_counted() {
     assert!(metric(&PROFILE, Some(5.0)).contains(&of_table));
 }
 
+/// The time between the last capture and a restart isn't in the days, and the writes started over with the counters.
+#[test]
+fn days_that_a_collector_added_up_are_said_with_what_they_leave_out() {
+    let counted = |days: Option<f64>| {
+        let scan = one(&WRITES_INDEXES, |index| (index.unread_days, index.writes) = (days, Some(5_000_000.0)));
+        let scan = unread(scan, "ix_b", |index| index.unread_days = days.map(|days| days + 3.0)).admit();
+        let mut found = findings_prepared(&scan, |fixture| {
+            let catalog = catalog_counted_on(fixture, IndexUsageScope::ConnectedMember, 30.0);
+            run(fixture, &CatalogCheck::bind(catalog, CatalogRule::Unused))
+        });
+        assert_eq!(found.len(), 1);
+        found.remove(0)
+    };
+    let added_up = counted(Some(8.9));
+    let summary = &added_up.summary;
+    assert!(summary.contains(" on this server in the 8 days that were counted"), "{summary}");
+    assert!(summary.ends_with(" If you have replicas, check them too before you drop them."), "{summary}");
+    assert_eq!(added_up.severity, Severity::Low);
+    let metric = |key: &str| added_up.metrics.iter().find(|metric| metric.key == key).map(|metric| metric.value);
+    assert_eq!(metric("common.metric.counting_for"), Some(8.9), "the index with the fewest days decides");
+    let caveat = t!("check.unused_index.caveat.added_up");
+    assert!(added_up.caveats.contains(&caveat) && added_up.caveats.contains(&t!("check.unused_index.caveat.restarts")));
+
+    let of_a_scan = counted(None);
+    assert!(!of_a_scan.caveats.contains(&caveat));
+    let of_writes = t!("check.unused_index.metric.table_writes");
+    let says_writes = |finding: &Finding| finding.metrics.iter().any(|metric| metric.label == of_writes);
+    assert!(says_writes(&of_a_scan) && !says_writes(&added_up));
+}
+
 /// An index can't have gone unread for longer than it exists.
 #[test]
 fn a_young_index_says_since_when_it_exists() {
@@ -132,8 +184,6 @@ fn a_young_index_says_since_when_it_exists() {
         let finding = finding(scan);
         finding.metrics.iter().find(|metric| metric.key == "common.metric.counting_for").unwrap().value
     };
-    let taken_at = culprit_check_kit::settings::parse_epoch_seconds(ScanFixture::TAKEN_AT).unwrap();
-    let ago = |days: f64| format::iso_from_epoch(taken_at - days * 86_400.0);
     assert_eq!(since(&ago(8.0)), 8.0);
     assert_eq!(since(&ago(10.0)), 10.0);
     assert_eq!(since(&ago(400.0)), 10.0, "the counters cover ten days");
@@ -145,6 +195,12 @@ fn a_foreign_key_and_the_definitions_come_with_the_advice() {
     let plain = caveats(|scan| scan);
     assert_eq!(caveats(|scan| scan.foreign_key("orders", "ix_a_key", "customers", |_| {})), plain + 1);
     assert_eq!(caveats(|scan| scan.foreign_key("orders", "other", "customers", |_| {})), plain);
+    assert_eq!(
+        caveats(|scan| scan.source(sources::FOREIGN_KEYS, SourceState::Partial)),
+        plain + 1,
+        "a key can be missing"
+    );
+    assert_eq!(caveats(|scan| scan.source(sources::FOREIGN_KEYS, SourceState::Unavailable)), plain + 1);
     let defined = |scan: ScanFixture| {
         scan.with(|fields| fields.indexes[0].definition = Some("CREATE INDEX ix_a ON app.orders (a)".into()))
     };

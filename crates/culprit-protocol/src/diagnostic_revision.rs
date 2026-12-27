@@ -1,12 +1,14 @@
 //! Immutable diagnostic history. The episode owns native eligibility while this module
 //! owns sequence, event installation, original receipts and the stable revision digest.
-use crate::{DiagnosticAncestryReference, DiagnosticEvidenceRef, capture_digest, invalid_page};
+use crate::{DiagnosticAncestryReference, DiagnosticEvidenceRef, capture_id, invalid_page};
 use culprit_model::{Result, UtcInstant, error_detail::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod focused_result;
 pub use focused_result::FocusResult;
+mod kept_answers;
+pub use kept_answers::{AnsweredPart, AnsweredSession, KeptAnswer, MAX_KEPT_ANSWERS, NewAnswer};
 mod focus;
 pub use focus::{FocusIntent, FocusPlan, FocusedCheckpoint};
 mod baseline;
@@ -21,23 +23,50 @@ pub use investigations::{
     primary_investigation_progress, question_stage_key, record_investigation_attempt,
 };
 mod incident;
-pub use incident::{IncidentRecovery, NativeIncident};
+pub use incident::{AfterRestart, IncidentRecovery, NativeIncident, OldMoment};
 mod original;
 pub use original::{OriginalAcquisition, RecoveryInventory};
 mod report;
 pub use report::{DiagnosticReport, NativeAnswer};
 mod groups;
-pub use groups::{OriginalGroups, OriginalSpan, OriginalState};
+pub use groups::{Comparison, GroupExtent, GroupReport, OriginalGroups, OriginalSpan, OriginalState};
 mod history;
 pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,
+    episode_id,
+};
+mod moments;
+pub use moments::{EarlierMoments, Moment, MomentTime, Moments};
+mod not_followed;
+pub use not_followed::{EarlierIncident, HOURS_TO_NAME_THE_EARLIER, NotFollowed};
+mod published;
+pub use published::{
+    InputPositions, PublishedAdmission, PublishedEpisode, PublishedExecution, PublishedInvestigation, PublishedLineage,
+    PublishedQuestion, PublishedQuestionState, PublishedRevision, ReusedContext, WithheldPart,
+};
+mod recorded;
+pub use recorded::Recorded;
+mod runs;
+pub use runs::{FailedWork, GoodRun, WorkRow};
+mod told;
+pub use told::Told;
+mod unseen_end;
+pub use unseen_end::{Miss, ReadLacks, UnseenEnd};
+mod recurrence;
+pub(crate) use recurrence::are_valid;
+pub use recurrence::{
+    EndedStatement, HOURS_TO_COME_BACK, MAX_ENDED_STATEMENTS, Recurrence, StatementPause, StatementRecurrence,
 };
 
 pub struct DiagnosticCommit<Episode, Intent, Focuses = ()> {
+    /// In the order of [`DiagnosticUpdate`](crate::collector_diagnostics::DiagnosticUpdate).
     pub revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     pub checkpoint: crate::DiagnosticCheckpoint<Episode>,
-    pub refusal: Option<crate::DiagnosisRefusal>,
+    /// What the input didn't change, and why.
+    pub refusals: Vec<crate::DiagnosisRefusal>,
     pub focuses: Focuses,
+    /// What the poll saw below the limits of an incident. It explains the hour later, and isn't a part of the step.
+    pub short_waits: Vec<crate::blocking::ShortWait>,
 }
 
 impl<Episode, Intent, Focuses> DiagnosticCommit<Episode, Intent, Focuses> {
@@ -47,8 +76,8 @@ impl<Episode, Intent, Focuses> DiagnosticCommit<Episode, Intent, Focuses> {
     }
 
     fn with<Other>(self, focuses: Other) -> DiagnosticCommit<Episode, Intent, Other> {
-        let Self { revisions, checkpoint, refusal, .. } = self;
-        DiagnosticCommit { revisions, checkpoint, refusal, focuses }
+        let Self { revisions, checkpoint, refusals, short_waits, .. } = self;
+        DiagnosticCommit { revisions, checkpoint, refusals, focuses, short_waits }
     }
 }
 
@@ -64,28 +93,33 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
     pub fn publish(
         target: &crate::CollectionTarget,
         input: &crate::DiagnosticCaptureRef,
+        watch: Option<crate::blocking::PollWatch>,
+        ended: Vec<EndedStatement>,
+        recorded: Vec<Recorded>,
         mut episodes: Vec<Episode>,
         revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     ) -> Result<Self>
     where
         Episode: RevisionEpisode,
     {
-        if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
-            crate::collector_diagnostics::forget_oldest_uncertain(&mut episodes);
-        }
-        if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
-            return Err(DeliveryProblem::Capacity.error());
+        while episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
+            if !crate::collector_diagnostics::forget_oldest(&mut episodes) {
+                return Err(culprit_model::locate_error!(DeliveryProblem::Capacity.error(), "diagnostic.commit.count"));
+            }
         }
         let checkpoint = crate::DiagnosticCheckpoint {
             controller_version: Episode::CONTROLLER_VERSION,
             target: target.clone(),
             input: input.clone(),
+            watch,
+            ended,
+            recorded,
             episodes,
         };
         if !checkpoint.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        Ok(Self { revisions, checkpoint, refusal: None, focuses: () })
+        Ok(Self { revisions, checkpoint, refusals: Vec::new(), focuses: (), short_waits: Vec::new() })
     }
 }
 
@@ -162,6 +196,7 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
         if self.controller_version == 0
             || self.inputs.len() > Episode::MAX_INPUTS
             || self.previous_revision != self.episode.history().revision.previous()
+            || !self.episode.history().told.is_valid(self.episode.history().revision)
             || !self.episode.is_valid()
             || !self.event_is_consistent()
             || !self.expected_id().is_ok_and(|expected| expected == self.id)
@@ -174,7 +209,7 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
     }
 
     pub fn expected_id(&self) -> Result<String> {
-        capture_digest(&(
+        capture_id(&(
             "diagnostic-revision-v1",
             self.controller_version,
             &self.episode,
@@ -236,9 +271,9 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
             if before == &next {
                 return Ok(None);
             }
-            let number =
-                before.history().revision.checked_next().ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
-            next.history_mut().revision = number;
+            if !next.history_mut().come_after(before.history(), investigation.as_deref()) {
+                return Err(culprit_model::locate_error!(invalid_page()));
+            }
         }
         let mut walk = RevisionEvidence::default();
         walk.visit_episode(&next, investigation.as_deref())

@@ -32,13 +32,12 @@ impl RequestSession for SessionNativeContext {
     }
 
     fn waits_between_statements(engine: &culprit_model::EngineId) -> bool {
-        crate::engines::native_spec_for_id(engine).requests().waits_between_statements()
+        crate::own_policies(engine).requests.is_some_and(|policy| policy.waits_between_statements)
     }
 }
 
 /// The host supplies the owner when inspecting a row read back from heterogeneous storage.
 pub trait CapturedActivity {
-    fn has_session_generation_authority_for_engine(&self, engine: &culprit_model::EngineId) -> bool;
     fn conditions_for_engine(
         &self,
         policy: &ActivityPolicy,
@@ -59,12 +58,6 @@ impl CapturedActivity for ActivityObservation {
             return false;
         }
         culprit_protocol::activity::ActivitySession::has_session_generation_authority(&self.session_context, &self.key)
-    }
-
-    /// Resolve a built-in engine ID's declared generation rule; unknown engines and engines with no rule refuse.
-    fn has_session_generation_authority_for_engine(&self, engine: &culprit_model::EngineId) -> bool {
-        SessionNativeContext::profile_for_engine(engine)
-            .is_some_and(|profile| self.has_session_generation_authority_for_profile(profile))
     }
 
     #[cfg(test)]

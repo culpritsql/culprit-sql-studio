@@ -3,7 +3,6 @@ use super::{
     CollectionDescription, ExportedRecord, RowReceipt, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord, TuningFact, TuningObservation,
 };
-use culprit_core::source_id;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_model::{
@@ -29,7 +28,7 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
     let mut records = Vec::new();
     for scope in scopes {
         records.push(TelemetryRecord::Tuning(TuningObservation {
-            source: source_id::FORCED_PLANS.into(),
+            source: culprit_mssql::read_sources::query_store::FORCED_PLANS.id.into(),
             fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
                     plan_scope: scope.clone(),
@@ -44,7 +43,7 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
             )),
         }));
         records.push(TelemetryRecord::Tuning(TuningObservation {
-            source: source_id::TUNING_RECOMMENDATIONS.into(),
+            source: culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id.into(),
             fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlTuningRecommendation(Box::new(NativeTuningRecommendation {
                     plan_scope: scope,
@@ -100,9 +99,12 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
             observed_from: "2020-01-01T06:00:00Z".into(),
             observed_until: "2020-01-01T06:00:01Z".into(),
             records: records.len() as u32,
-            sources: [source_id::FORCED_PLANS, source_id::TUNING_RECOMMENDATIONS]
-                .map(|source| StateSourceCoverage::observed(source.into(), 4, false))
-                .to_vec(),
+            sources: [
+                culprit_mssql::read_sources::query_store::FORCED_PLANS.id,
+                culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id,
+            ]
+            .map(|source| StateSourceCoverage::observed(source.into(), 4, false))
+            .to_vec(),
         }),
     };
     (source, records)
@@ -218,10 +220,10 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
         snapshot.observed_from = "2020-01-01T11:59:00Z".into();
         snapshot.observed_until = "2020-01-01T11:59:01Z".into();
         snapshot.sources = [
-            source_id::FORCED_PLANS,
-            source_id::TUNING_RECOMMENDATIONS,
+            culprit_mssql::read_sources::query_store::FORCED_PLANS.id,
+            culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id,
             culprit_mssql::read_sources::query_store::TUNING_OPTIONS.id,
-            source_id::QUERY_HINTS,
+            culprit_mssql::read_sources::query_store::QUERY_HINTS.id,
         ]
         .into_iter()
         .map(|source| {
@@ -277,7 +279,7 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
         )),
     }));
     records.push(TelemetryRecord::Tuning(TuningObservation {
-        source: source_id::QUERY_HINTS.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_HINTS.id.into(),
         fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
                 query_id: "3".into(),
@@ -334,22 +336,26 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = records.len() as u32;
     snapshot.sources = [
-        source_id::FORCED_PLANS,
-        source_id::TUNING_RECOMMENDATIONS,
+        culprit_mssql::read_sources::query_store::FORCED_PLANS.id,
+        culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id,
         culprit_mssql::read_sources::query_store::TUNING_OPTIONS.id,
-        source_id::QUERY_HINTS,
+        culprit_mssql::read_sources::query_store::QUERY_HINTS.id,
     ]
     .into_iter()
     .map(|source| {
-        if case == TuningCase::UnavailableSource && source == source_id::FORCED_PLANS {
+        if case == TuningCase::UnavailableSource && source == culprit_mssql::read_sources::query_store::FORCED_PLANS.id
+        {
             return StateSourceCoverage::unavailable(source.into(), culprit_model::ErrorCode::PermissionDenied, None);
         }
         let count = records
             .iter()
             .filter(|record| matches!(record, TelemetryRecord::Tuning(row) if row.source == source))
             .count() as u32;
-        let complete = case != TuningCase::UnavailableDefinitions
-            || !matches!(source, source_id::TUNING_RECOMMENDATIONS | source_id::QUERY_HINTS);
+        let definitions = [
+            culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id,
+            culprit_mssql::read_sources::query_store::QUERY_HINTS.id,
+        ];
+        let complete = case != TuningCase::UnavailableDefinitions || !definitions.contains(&source);
         StateSourceCoverage::observed(source.into(), count, complete)
     })
     .collect();

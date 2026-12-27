@@ -1,5 +1,5 @@
 use super::*;
-use crate::plan::test_support::deadlocks::{KEY_LOOKUP_XDL, event};
+use crate::plan::test_support::deadlocks::{KEY_LOOKUP_XDL, event, whole_graph};
 use culprit_model::deadlock::DeadlockPattern;
 
 #[test]
@@ -39,6 +39,38 @@ fn a_shared_deadlock_shows_the_names_of_its_objects_and_procedures() {
     assert_eq!(graph.processes[0].procedure.as_deref(), Some("[sales].[shop].[find.item]"));
     assert_eq!(graph.resources[0].object.as_deref(), Some("[sales].[shop].[order.lines]"));
     assert_eq!(graph.resources[1].object.as_deref(), Some("sales..orders"));
+}
+
+/// Query Store finds the statement by its hash. A text that isn't the statement's own says so.
+#[test]
+fn a_deadlock_keeps_the_hash_of_the_statement_that_waited_and_says_if_its_text_is_only_the_batch() {
+    let frame = |text: &str| {
+        format!(r#"<frame procname="unknown" queryhash="0xef52b103e8b9b8ca" sqlhandle="0x020a">{text}</frame>"#)
+    };
+    let caller = r#"<frame procname="adhoc" queryhash="0x01">EXECUTE dbo.close_days</frame>"#;
+    let sent = "<inputbuf>SET NOCOUNT ON; UPDATE dbo.stock_days SET open = 0</inputbuf>";
+    for (stack, text, is_only_batch) in [
+        (frame("UPDATE dbo.stock_days SET open = 0"), "UPDATE dbo.stock_days SET open = 0", false),
+        (frame("\nunknown    "), "SET NOCOUNT ON; UPDATE dbo.stock_days SET open = 0", true),
+        (frame("unknown") + caller, "EXECUTE dbo.close_days", true),
+    ] {
+        let process = format!(r#"<process id="p"><executionStack>{stack}</executionStack>{sent}</process>"#);
+        let xml = format!("<deadlock><process-list>{process}</process-list></deadlock>");
+        let graph = parse_deadlock_xml(&xml, "pasted").unwrap().remove(0);
+        let [process] = graph.processes.as_slice() else { panic!("{graph:?}") };
+        let hash = process.query_hash.unwrap().to_string();
+        assert_eq!(hash, "EF52B103E8B9B8CA", "as Query Store writes it");
+        assert_eq!((process.statement.as_deref(), process.is_only_batch), (Some(text), is_only_batch), "{stack}");
+    }
+    // Zeros are how the server says that it knows none. A pasted graph can have anything there.
+    for unknown in ["0x0000000000000000", "0xef52", "hash;Pwd=SECRET1"] {
+        let xml = format!(
+            r#"<deadlock><process-list><process id="p"><executionStack>
+            <frame queryhash="{unknown}">unknown</frame></executionStack></process></process-list></deadlock>"#
+        );
+        let graph = parse_deadlock_xml(&xml, "pasted").unwrap().remove(0);
+        assert_eq!((graph.processes[0].query_hash, graph.processes[0].is_only_batch), (None, false), "{unknown}");
+    }
 }
 
 /// A graph prints names without their quotes.
@@ -154,4 +186,49 @@ fn a_claimed_deadlock_requires_a_graph_while_unrelated_events_can_be_empty() {
         parse_deadlock_xml(&partial, "system_health").is_err(),
         "a malformed claimed graph cannot yield a successful partial set"
     );
+}
+
+fn id(xml: &str) -> String {
+    let [graph] = <[_; 1]>::try_from(parse_deadlock_xml(xml, "pasted").unwrap()).unwrap();
+    graph.id
+}
+
+/// Management Studio saves the graph without its event, so the event's time can't be part of the ID.
+#[test]
+fn a_saved_graph_has_the_id_of_its_event() {
+    let graph = whole_graph("8194443284a0");
+    let saved = id(&graph);
+    assert_eq!(id(&format!("<deadlock-list>{graph}</deadlock-list>")), saved);
+    for (name, at) in [
+        ("xml_deadlock_report", "2026-10-11T12:05:01.123Z"),
+        ("database_xml_deadlock_report", "2026-10-11T12:05:01.1234567Z"),
+    ] {
+        let event = format!(r#"<event name="{name}" timestamp="{at}"><data><value>{graph}</value></data></event>"#);
+        assert_eq!(id(&event), saved, "{name}");
+    }
+    let mut shared = parse_deadlock_xml(&graph, "pasted").unwrap().remove(0);
+    redact(&mut shared);
+    assert_eq!(shared.id, saved);
+}
+
+/// Everybody may see the ID, so nobody can try values on it.
+#[test]
+fn deadlocks_that_only_a_value_tells_apart_have_one_id() {
+    assert_eq!(id(&whole_graph("8194443284a0")), id(&whole_graph("61a06abd401c")));
+}
+
+#[test]
+fn another_deadlock_of_the_same_sessions_has_its_own_id() {
+    let graph = whole_graph("8194443284a0");
+    let original = id(&graph);
+    for (was, is) in [
+        (r#"xactid="6615""#, r#"xactid="6616""#),
+        (r#"lasttranstarted="2026-10-11T12:04:58.070""#, r#"lasttranstarted="2026-10-11T12:04:58.073""#),
+        (r#"waittime="1891""#, r#"waittime="1892""#),
+        (r#"<victimProcess id="process6007a5c28"/>"#, r#"<victimProcess id="process6007a4478"/>"#),
+        (r#"id="lock60a4f5b80""#, r#"id="lock60a4f5b81""#),
+    ] {
+        assert!(graph.contains(was), "{was}");
+        assert_ne!(id(&graph.replace(was, is)), original, "{was}");
+    }
 }

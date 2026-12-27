@@ -36,14 +36,17 @@ pub use display::{DisplayReport, display};
 pub fn displayed_detail<'a>(wire: &'a serde_json::Value, family: &str, id: &str) -> Option<&'a serde_json::Value> {
     assert!(wire.get(id).is_none(), "unexpected legacy {id} field");
     let sections = wire["sections"].as_array().expect("typed report section list");
-    let mut matching =
-        sections.iter().filter(|section| section["header"]["id"] == id || section["detail"]["kind"] == id);
+    // An engine's own report says first whose it is.
+    let report = |section: &'a serde_json::Value| {
+        if section["kind"] == "engine" { &section["detail"]["report"] } else { &section["detail"] }
+    };
+    let mut matching = sections.iter().filter(|section| section["header"]["id"] == id || report(section)["kind"] == id);
     let section = matching.next()?;
     assert!(matching.next().is_none(), "duplicate {id} section");
     assert_eq!(section["kind"], family);
     assert_eq!(section["header"]["id"], id);
-    assert_eq!(section["detail"]["kind"], id);
-    Some(section["detail"].get("body").expect("tagged section body"))
+    assert_eq!(report(section)["kind"], id);
+    Some(report(section).get("body").expect("tagged section body"))
 }
 
 /// Only private sidecars carry a route hint. Replay still checks the report itself.
@@ -273,14 +276,42 @@ fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
     private_fs::read_regular_bounded(path, MAX_REPORT_BYTES)
 }
 
-pub(crate) fn read_report_bytes(path: &Path) -> Result<Vec<u8>> {
-    read_file(path).map_err(|error| {
-        let code = match error.kind() {
-            std::io::ErrorKind::NotFound => culprit_model::error::ErrorCode::NotFound,
-            _ => culprit_model::error::ErrorCode::InvalidInput,
-        };
-        Error::file(code, path, &error)
-    })
+/// One file that somebody saved. It can be the copy of a reader without the originals. The names that are withheld in it
+/// belong to this file, so nobody gets its content without saying so.
+pub(crate) struct SavedFile {
+    bytes: Vec<u8>,
+    copy: culprit_model::SavedCopy,
+}
+
+impl SavedFile {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        let bytes = read_file(path).map_err(|error| {
+            let code = match error.kind() {
+                std::io::ErrorKind::NotFound => culprit_model::error::ErrorCode::NotFound,
+                _ => culprit_model::error::ErrorCode::InvalidInput,
+            };
+            Error::file(code, path, &error)
+        })?;
+        Ok(Self { copy: culprit_model::SavedCopy::of(&bytes), bytes })
+    }
+
+    pub(crate) fn read<R>(&self, read: impl FnOnce(&[u8]) -> R) -> R {
+        self.copy.read(|| read(&self.bytes))
+    }
+
+    /// Its JSON, for a reader that looks at it before it decodes it.
+    fn document(&self, path: &Path) -> Result<SavedDocument> {
+        let value =
+            crate::json::read_unique(&self.bytes).map_err(|error| malformed_report(path, &self.bytes, &error))?;
+        Ok(SavedDocument { value, copy: self.copy })
+    }
+}
+
+/// The JSON of a [`SavedFile`].
+#[derive(Debug)]
+pub(crate) struct SavedDocument {
+    pub(crate) value: serde_json::Value,
+    copy: culprit_model::SavedCopy,
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -333,14 +364,9 @@ fn is_report_file(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")).is_some_and(valid_report_id)
 }
 
-/// Snapshot ids of every saved report, oldest first.
-pub(crate) fn report_ids(dir: &Path) -> Vec<String> {
-    try_report_ids(dir).unwrap_or_default()
-}
-
-/// A missing directory is normal before the first scan. A failed enumeration
-/// cannot establish that a requested timeline is empty.
-pub(crate) fn try_report_ids(dir: &Path) -> Result<Vec<String>> {
+/// Snapshot ids of every saved report, oldest first. A missing directory is normal before the first scan. One that
+/// can't be read doesn't show that there is no report.
+pub(crate) fn report_ids(dir: &Path) -> Result<Vec<String>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -395,8 +421,16 @@ pub(crate) fn id_epoch(id: &str) -> Option<f64> {
     Some(locator_time(id)?.timestamp() as f64)
 }
 
-pub fn latest_summary(dir: &Path, window_minutes: Option<u32>) -> Option<ReportSummary> {
-    read_summary(&summary_path(dir, window_minutes))
+/// When a scan was taken, as its ID says it.
+pub(crate) fn id_instant(id: &str) -> Option<String> {
+    Some(locator_time(id)?.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
+}
+
+/// The newest scan, or the newest with a window. `None` when there is none, or when another version saved it. A file
+/// that is there and can't be read is an error, because it doesn't show that nothing was scanned.
+pub fn latest_summary(dir: &Path, window_minutes: Option<u32>) -> Result<Option<ReportSummary>> {
+    let path = summary_path(dir, window_minutes);
+    history::present(&path, history::summary(&path))
 }
 
 pub(crate) fn latest_selected_summary(
@@ -423,28 +457,25 @@ pub(crate) fn latest_plan_summary(directory: &Path) -> Result<Option<ReportSumma
     Ok(Some(summary))
 }
 
-/// A summary this version wrote, of a report it reads; `None` for one another version left behind.
-fn read_summary(path: &Path) -> Option<ReportSummary> {
-    history::summary(path).ok()
-}
-
 /// The most recent report, or the most recent one taken with a given window (in minutes).
 pub fn latest(dir: &Path, window_minutes: Option<u32>) -> Result<Option<Report>> {
-    let Some(summary) = latest_summary(dir, window_minutes) else {
+    let Some(summary) = latest_summary(dir, window_minutes)? else {
         return Ok(None);
     };
     load(&report_path(dir, &summary.id)?).map(Some)
 }
 
 pub fn load(path: &Path) -> Result<Report> {
-    let bytes = read_report_bytes(path)?;
-    storage::decode(&bytes).map_err(|e| {
-        // `latest.json` is the one-line summary of the newest scan, not the scan itself.
-        if serde_json::from_slice::<ReportSummary>(&bytes).is_ok() {
-            return invalid_file(culprit_model::message!("engine.reports.summary", file = path.display().to_string()))
-                .with_hint(culprit_model::message!("engine.reports.summary_hint"));
-        }
-        not_a_report(path, e)
+    SavedFile::open(path)?.read(|bytes| {
+        storage::decode(bytes).map_err(|e| {
+            // `latest.json` is the one-line summary of the newest scan, not the scan itself.
+            if serde_json::from_slice::<ReportSummary>(bytes).is_ok() {
+                let file = path.display().to_string();
+                return invalid_file(culprit_model::message!("engine.reports.summary", file = file))
+                    .with_hint(culprit_model::message!("engine.reports.summary_hint"));
+            }
+            not_a_report(path, e)
+        })
     })
 }
 
@@ -480,6 +511,7 @@ impl CounterBaselineSnapshot {
             runtime_populations: None,
             identity: self.identity,
             sources: Vec::new(),
+            closed: Vec::new(),
             format: self.format,
             id: self.id,
             connection: self.connection,
@@ -575,8 +607,7 @@ fn read_saved_snapshot(
     roster: Option<&Roster>,
     comparison: Option<(&crate::PlanComparisonSource, Option<&EngineId>)>,
 ) -> Result<culprit_core::SnapshotDraft> {
-    let bytes = read_report_bytes(path)?;
-    decode_saved_snapshot(path, &bytes, roster, comparison)
+    SavedFile::open(path)?.read(|bytes| decode_saved_snapshot(path, bytes, roster, comparison))
 }
 
 fn decode_saved_snapshot(
@@ -672,6 +703,11 @@ fn invalid_file(message: culprit_model::i18n::Message) -> Error {
     Error::invalid(message).with_class(FailureClass::Io { kind: IoFailure::Corrupt, code: None })
 }
 
+fn unreadable_summary(path: &Path) -> Error {
+    invalid_file(culprit_model::message!("engine.reports.unreadable_summary", file = path.display().to_string()))
+        .with_hint(culprit_model::message!("engine.reports.unreadable_summary_hint"))
+}
+
 fn not_a_report(path: &Path, why: culprit_model::i18n::Message) -> Error {
     invalid_file(culprit_model::message!("engine.reports.not_a_report", file = path.display().to_string(), why = why))
 }
@@ -690,8 +726,7 @@ pub(crate) fn malformed_report(path: &Path, bytes: &[u8], error: &serde_json::Er
 fn load_snapshot_and_recorded_changes(
     path: &Path,
 ) -> Result<(culprit_core::SnapshotDraft, Vec<culprit_core::ChangeEvent>)> {
-    let bytes = read_report_bytes(path)?;
-    decode_snapshot_and_recorded_changes(path, &bytes)
+    SavedFile::open(path)?.read(|bytes| decode_snapshot_and_recorded_changes(path, bytes))
 }
 
 #[cfg(test)]
@@ -719,13 +754,11 @@ pub(crate) fn load_timeline_scan(
     path: &Path,
     roster: &Roster,
 ) -> Result<(culprit_core::SnapshotDraft, crate::analysis::Input, Vec<culprit_core::ChangeEvent>)> {
-    let bytes = read_report_bytes(path)?;
-    storage::preflight_history_plans(path, &bytes, roster, None)?;
-    let scan = culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot_bytes(path, &bytes))?;
+    let file = SavedFile::open(path)?;
+    let scan = file.read(|bytes| decode_saved_snapshot(path, bytes, Some(roster), None))?;
     #[cfg(test)]
     HISTORY_FULL_DECODES.with(|count| count.set(count.get() + 1));
-    let mut input =
-        decode_analysis_input(path, analysis_json(path, &bytes)?, Some(roster), storage::ReplayPurpose::Analyze)?;
+    let mut input = decode_analysis_input(path, file.document(path)?, Some(roster), storage::ReplayPurpose::Analyze)?;
     admit_history(&scan, roster)?;
     input.admit_history_inputs(roster)?;
     input.validate_retained_binding()?;
@@ -770,20 +803,19 @@ fn load_saved_input_for(
 
 /// Read and reject malformed or ambiguous JSON before any roster lookup. A paired reader can decode both
 /// selected files before admitting either owner, without reopening a possibly changed file.
-pub(crate) fn read_saved_document(path: &Path) -> Result<serde_json::Value> {
-    let bytes = read_report_bytes(path)?;
-    analysis_json(path, &bytes)
+pub(crate) fn read_saved_document(path: &Path) -> Result<SavedDocument> {
+    SavedFile::open(path)?.document(path)
 }
 
 pub(crate) fn decode_saved_document(
     path: &Path,
-    value: serde_json::Value,
+    document: SavedDocument,
     row: Option<&crate::store::StoredConnection>,
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
 ) -> Result<crate::analysis::Input> {
-    check_report_owner(value.get(storage::OWNER_KEY), row, || EngineRefusal::InvalidSource.into())?;
-    let input = decode_analysis_input(path, value, roster, purpose)?;
+    check_report_owner(document.value.get(storage::OWNER_KEY), row, || EngineRefusal::InvalidSource.into())?;
+    let input = decode_analysis_input(path, document, roster, purpose)?;
     require_saved_owner(&input.snapshot, row)?;
     Ok(input)
 }
@@ -807,8 +839,7 @@ fn read_analysis_input(
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
 ) -> Result<crate::analysis::Input> {
-    let bytes = read_report_bytes(path)?;
-    decode_analysis_input(path, analysis_json(path, &bytes)?, roster, purpose)
+    decode_analysis_input(path, read_saved_document(path)?, roster, purpose)
 }
 
 pub(crate) use storage::{DeferredCollection, ReplayPurpose};
@@ -820,11 +851,10 @@ pub(crate) fn load_route_input(
     roster: &Roster,
     purpose: ReplayPurpose,
 ) -> Result<(crate::analysis::Input, Option<DeferredCollection>)> {
-    let bytes = read_report_bytes(path)?;
-    let mut value = analysis_json(path, &bytes)?;
-    let owner = value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
+    let mut document = read_saved_document(path)?;
+    let owner = document.value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
     check_report_owner(owner.as_ref(), Some(&route.stored), || crate::reporting::report_route_denied(&route.name))?;
-    let (input, collected) = decode_replay_input(path, value, Some(roster), purpose)?;
+    let (input, collected) = decode_replay_input(path, document, Some(roster), purpose)?;
     if input.snapshot.id != selected_id || !input.snapshot.identity_names_this_database() {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
@@ -860,30 +890,28 @@ pub(crate) fn attach_selected_collection(
     Ok(())
 }
 
-fn analysis_json(path: &Path, bytes: &[u8]) -> Result<serde_json::Value> {
-    crate::json::read_unique(bytes).map_err(|error| malformed_report(path, bytes, &error))
-}
-
 fn decode_analysis_input(
     path: &Path,
-    value: serde_json::Value,
+    document: SavedDocument,
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
 ) -> Result<crate::analysis::Input> {
-    decode_replay_input(path, value, roster, purpose).map(|(input, _)| input)
+    decode_replay_input(path, document, roster, purpose).map(|(input, _)| input)
 }
 
 fn decode_replay_input(
     path: &Path,
-    value: serde_json::Value,
+    document: SavedDocument,
     roster: Option<&Roster>,
     purpose: ReplayPurpose,
 ) -> Result<(crate::analysis::Input, Option<DeferredCollection>)> {
     use storage::SavedInputError;
+    let value = &document.value;
     if value.get("snapshot").is_some() && value.get("findings").is_some() && value.get("summary").is_some() {
-        return storage::replay_input(value, roster, purpose).map_err(|error| saved_report_error(path, error));
+        return storage::replay_input(document, roster, purpose).map_err(|error| saved_report_error(path, error));
     }
-    let snapshot = storage::read_snapshot(value, roster).map_err(|error| match error {
+    let SavedDocument { value, copy } = document;
+    let snapshot = copy.read(|| storage::read_snapshot(value, roster)).map_err(|error| match error {
         SavedInputError::Decode(reason) => not_a_snapshot(path, reason),
         SavedInputError::Plan(error) => error,
     })?;
@@ -902,21 +930,39 @@ pub fn validate_analysis_file(path: &Path) -> Result<()> {
     load_analysis_input(path).map(drop)
 }
 
-pub fn list(dir: &Path) -> Result<Vec<ReportSummary>> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(Vec::new());
-    };
-    let mut out: Vec<ReportSummary> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| is_report_file(p))
-        .filter_map(|p| {
-            let id = p.file_stem()?.to_str()?;
-            read_summary(&p.with_extension("summary.json")).filter(|s| s.id == id)
-        })
-        .collect();
-    out.sort_by_cached_key(|summary| std::cmp::Reverse(scan_time(&summary.taken_at, Some(&summary.id))));
-    Ok(out)
+/// The saved scans of a connection, newest first, as their summaries tell them.
+#[derive(Clone, Debug, Default)]
+pub struct SavedReports {
+    pub reports: Vec<ReportSummary>,
+    /// Saved scans without a summary that can be read. They are there, and the list can't say what they found.
+    pub unlisted: Vec<String>,
+}
+
+impl SavedReports {
+    /// The newest scan of the whole workload. When its summary can't be read an older one never takes its place.
+    pub(crate) fn newest(&self, dir: &Path) -> Result<Option<&ReportSummary>> {
+        let listed = self.reports.iter().find(|summary| summary.workload_population.is_none());
+        match self.unlisted.iter().rev().find(|id| !id.contains("-population-")) {
+            Some(id) if listed.is_none_or(|summary| locator_time(id) > locator_time(&summary.id)) => {
+                Err(unreadable_summary(&report_path(dir, id)?.with_extension("summary.json")))
+            }
+            _ => Ok(listed),
+        }
+    }
+}
+
+pub fn list(dir: &Path) -> Result<SavedReports> {
+    let mut saved = SavedReports::default();
+    for id in report_ids(dir)? {
+        match history::summary(&report_path(dir, &id)?.with_extension("summary.json")) {
+            Ok(summary) if summary.id == id => saved.reports.push(summary),
+            // Another version saved it.
+            Err(history::ReadFailure::Incompatible) => {}
+            Ok(_) | Err(_) => saved.unlisted.push(id),
+        }
+    }
+    saved.reports.sort_by_cached_key(|summary| std::cmp::Reverse(scan_time(&summary.taken_at, Some(&summary.id))));
+    Ok(saved)
 }
 
 #[cfg(test)]
@@ -933,10 +979,10 @@ mod tests {
         let target = home.path().join("target");
         fs::write(&target, b"{}").unwrap();
         std::os::unix::fs::symlink(&target, &report).unwrap();
-        assert!(read_report_bytes(&report).is_err());
+        assert!(SavedFile::open(&report).is_err());
         fs::remove_file(&report).unwrap();
         fs::File::create(&report).unwrap().set_len(MAX_REPORT_BYTES + 1).unwrap();
-        let error = read_report_bytes(&report).unwrap_err();
+        let error = SavedFile::open(&report).err().unwrap();
         assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert!(!serde_json::to_string(&error).unwrap().contains("CANARY_REPORT_3a5e"));
     }
@@ -1117,18 +1163,18 @@ mod tests {
         let visibility = culprit_model::message!("provider.yugabyte.terminations.role_visibility", role = "42");
         let resources_source = culprit_model::message!("provider.yugabyte.resources.source");
         let tracker_name = culprit_model::message!("provider.yugabyte.resources.root_tracker");
-        let activity = culprit_core::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+        let activity = culprit_yugabyte_knowledge::evidence::scan::activity_history_mut(&mut snapshot).unwrap();
         activity.period.source.set(activity_source.clone());
         activity.period.notes = vec![
             culprit_model::LocalizedText::engine("raw native context"),
             weights.clone().into(),
             culprit_model::LocalizedText::engine("raw trailing note"),
         ];
-        culprit_core::facts::yugabyte::termination_history_mut(&mut snapshot)
+        culprit_yugabyte_knowledge::evidence::scan::termination_history_mut(&mut snapshot)
             .unwrap()
             .visibility
             .set(visibility.clone());
-        let resources = culprit_core::facts::yugabyte::node_resources_mut(&mut snapshot).unwrap();
+        let resources = culprit_yugabyte_knowledge::evidence::scan::node_resources_mut(&mut snapshot).unwrap();
         resources.source.set(resources_source.clone());
         resources.nodes[0].process_memory.as_mut().unwrap().name.set(tracker_name.clone());
         scope("fr", || {
@@ -1168,17 +1214,20 @@ mod tests {
                     workload.queries.iter().find(|q| q.id == query_id).unwrap().plan_history.as_ref().unwrap();
                 assert_eq!(history.source.text(), history_source.render());
                 assert_eq!(history.note.text(), history_note.render());
-                let activity = culprit_core::facts::yugabyte::activity_history(&restored).unwrap();
+                let activity = culprit_yugabyte_knowledge::evidence::scan::activity_history(&restored).unwrap();
                 assert_eq!(activity.period.source.text(), activity_source.render());
                 assert_eq!(
                     activity.period.notes.iter().map(culprit_model::LocalizedText::text).collect::<Vec<_>>(),
                     vec!["raw native context", weights.render().as_str(), "raw trailing note"]
                 );
                 assert_eq!(
-                    culprit_core::facts::yugabyte::termination_history(&restored).unwrap().visibility.text(),
+                    culprit_yugabyte_knowledge::evidence::scan::termination_history(&restored)
+                        .unwrap()
+                        .visibility
+                        .text(),
                     visibility.render()
                 );
-                let resources = culprit_core::facts::yugabyte::node_resources(&restored).unwrap();
+                let resources = culprit_yugabyte_knowledge::evidence::scan::node_resources(&restored).unwrap();
                 assert_eq!(resources.source.text(), resources_source.render());
                 assert_eq!(resources.nodes[0].process_memory.as_ref().unwrap().name.text(), tracker_name.render());
             });
@@ -1205,7 +1254,7 @@ mod tests {
             scope(language, || {
                 let expected =
                     culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap().summary;
-                let summary = latest_summary(&dir, None).unwrap();
+                let summary = latest_summary(&dir, None).unwrap().unwrap();
                 assert_eq!(summary.headline, expected.headline);
                 assert_eq!(summary.takeaway, expected.takeaway);
                 assert_eq!(summary.opportunities, expected.opportunities);
@@ -1254,7 +1303,7 @@ mod tests {
         });
         for language in ["en", "fr", "de"] {
             scope(language, || {
-                let summary = latest_summary(&dir, None).unwrap();
+                let summary = latest_summary(&dir, None).unwrap().unwrap();
                 assert_eq!(
                     summary.no_workload,
                     Some(culprit_model::t!("provider.postgres.capability.statements.not_installed"))
@@ -1304,8 +1353,8 @@ mod tests {
             save(&dir, &report).unwrap();
             assert_eq!(latest_selected_summary(&dir, Some(60), Some(population)).unwrap().unwrap().id, id);
         }
-        assert_eq!(latest_summary(&dir, None).unwrap().id, default.snapshot.id);
-        assert_eq!(latest_summary(&dir, Some(60)).unwrap().id, default.snapshot.id);
+        assert_eq!(latest_summary(&dir, None).unwrap().unwrap().id, default.snapshot.id);
+        assert_eq!(latest_summary(&dir, Some(60)).unwrap().unwrap().id, default.snapshot.id);
         assert_eq!(latest_selected_summary(&dir, Some(60), Some(&first)).unwrap().unwrap().id, "20261101T110000.000Z");
         assert!(latest_selected_summary(&dir, Some(360), Some(&first)).unwrap().is_none());
         assert!(
@@ -1359,8 +1408,8 @@ mod tests {
         for window in [None, Some(60)] {
             assert_eq!(latest_selected_summary(root.path(), window, Some(&population)).unwrap().unwrap().id, newer_id);
         }
-        assert!(latest_summary(root.path(), None).is_none());
-        assert_eq!(list(root.path()).unwrap().len(), 2);
+        assert!(latest_summary(root.path(), None).unwrap().is_none());
+        assert_eq!(list(root.path()).unwrap().reports.len(), 2);
     }
 
     /// A connection scanned by another version keeps that version's files: its reports aren't read, so they are passed
@@ -1371,7 +1420,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let report = fixture_report("20261021T100000.000Z", 60);
         save(&dir, &report).unwrap();
-        assert_eq!(latest_summary(&dir, None).map(|s| s.format), Some(culprit_core::SNAPSHOT_FORMAT));
+        assert_eq!(latest_summary(&dir, None).unwrap().map(|s| s.format), Some(culprit_core::SNAPSHOT_FORMAT));
         let summaries = [
             dir.join("latest.json"),
             dir.join("latest-1h.json"),
@@ -1382,15 +1431,71 @@ mod tests {
             older.as_object_mut().unwrap().remove("format");
             fs::write(path, serde_json::to_vec(&older).unwrap()).unwrap();
         }
-        assert!(latest_summary(&dir, None).is_none());
-        assert!(latest_summary(&dir, Some(60)).is_none());
-        assert!(list(&dir).unwrap().is_empty());
+        assert!(latest_summary(&dir, None).unwrap().is_none());
+        assert!(latest_summary(&dir, Some(60)).unwrap().is_none());
+        let saved = list(&dir).unwrap();
+        assert!(saved.reports.is_empty() && saved.unlisted.is_empty());
         assert!(latest(&dir, None).unwrap().is_none());
         // The next scan this version saves is the latest again.
         save(&dir, &fixture_report("20261021T110000.000Z", 60)).unwrap();
-        assert_eq!(latest_summary(&dir, Some(60)).map(|s| s.id), Some("20261021T110000.000Z".to_string()));
-        assert_eq!(list(&dir).unwrap().len(), 1);
+        assert_eq!(latest_summary(&dir, Some(60)).unwrap().map(|s| s.id), Some("20261021T110000.000Z".to_string()));
+        assert_eq!(list(&dir).unwrap().reports.len(), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_summary_that_cannot_be_read_never_looks_like_a_connection_without_scans() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("reports");
+        assert!(list(&dir).unwrap().reports.is_empty());
+        assert!(latest_summary(&dir, None).unwrap().is_none());
+        let ids = ["20261021T100000.000Z", "20261021T110000.000Z", "20261021T120000.000Z", "20261021T130000.000Z"];
+        for id in ids {
+            save(&dir, &fixture_report(id, 60)).unwrap();
+        }
+        fs::write(dir.join(format!("{}.summary.json", ids[1])), "{").unwrap();
+        fs::remove_file(dir.join(format!("{}.summary.json", ids[2]))).unwrap();
+        fs::copy(dir.join("latest.json"), dir.join(format!("{}.summary.json", ids[0]))).unwrap();
+        let saved = list(&dir).unwrap();
+        assert_eq!(saved.reports.iter().map(|summary| summary.id.as_str()).collect::<Vec<_>>(), [ids[3]]);
+        assert_eq!(saved.unlisted, ids[..3], "one summary tells about another scan, one is damaged, one is gone");
+
+        for (file, window) in [("latest.json", None), ("latest-1h.json", Some(60))] {
+            let file = dir.join(file);
+            fs::write(&file, "{").unwrap();
+            for error in [
+                latest_summary(&dir, window).unwrap_err(),
+                latest(&dir, window).unwrap_err(),
+                latest_selected_summary(&dir, window, None).unwrap_err(),
+            ] {
+                let said = format!("{} can't be read, so Culprit can't tell which scan is the latest.", file.display());
+                assert_eq!(error.message, said);
+                assert_eq!(error.hint.as_deref(), Some("Scan the connection again. The new scan is then the latest."));
+            }
+        }
+        save(&dir, &fixture_report("20261021T140000.000Z", 60)).unwrap();
+        for window in [None, Some(60)] {
+            assert_eq!(latest_summary(&dir, window).unwrap().unwrap().id, "20261021T140000.000Z");
+        }
+
+        // An older scan never stands in for the newest one.
+        assert_eq!(list(&dir).unwrap().newest(&dir).unwrap().unwrap().id, "20261021T140000.000Z");
+        let summary = dir.join("20261021T140000.000Z.summary.json");
+        fs::write(&summary, "{").unwrap();
+        let error = list(&dir).unwrap().newest(&dir).map(|newest| newest.unwrap().id.clone()).unwrap_err();
+        assert!(error.message.starts_with(&summary.display().to_string()), "{}", error.message);
+        let only = SavedReports { reports: Vec::new(), unlisted: vec!["imported".into()] };
+        assert!(only.newest(&dir).is_err());
+        // A scan of one execution group isn't the whole workload.
+        let group = format!("20261021T140000.000Z-population-{}", culprit_model::plan::digest(b"group"));
+        let only = SavedReports { reports: Vec::new(), unlisted: vec![group] };
+        assert!(only.newest(&dir).unwrap().is_none());
+
+        // A folder that can't be read is an error too.
+        let file = home.path().join("file");
+        fs::write(&file, "").unwrap();
+        assert!(report_ids(&file).is_err());
+        assert!(list(&file).is_err());
     }
 
     #[test]
@@ -1399,18 +1504,20 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let report = fixture_report("20261021T100000.000Z", 60);
         save(&dir, &report).unwrap();
-        assert_eq!(report_ids(&dir), vec![report.snapshot.id.clone()]);
+        assert_eq!(report_ids(&dir).unwrap(), vec![report.snapshot.id.clone()]);
         let path = dir.join(format!("{}.json", report.snapshot.id));
-        let header = list(&dir).unwrap();
+        let header = list(&dir).unwrap().reports;
         assert_eq!(header[0].window_minutes, Some(60));
         // The report itself isn't read for its row.
         let mut value = serde_json::to_value(display(&report)).unwrap();
         value["findings"] = serde_json::json!("Not a typed finding array");
         fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
-        assert_eq!(list(&dir).unwrap()[0].id, header[0].id);
+        assert_eq!(list(&dir).unwrap().reports[0].id, header[0].id);
         // Without its summary, a report has no row.
         fs::remove_file(dir.join(format!("{}.summary.json", report.snapshot.id))).unwrap();
-        assert!(list(&dir).unwrap().is_empty());
+        let saved = list(&dir).unwrap();
+        assert!(saved.reports.is_empty());
+        assert_eq!(saved.unlisted, std::slice::from_ref(&report.snapshot.id));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1449,7 +1556,7 @@ mod tests {
 
             let file = dir.join("latest.json");
             fs::write(&file, serde_json::to_vec(&pointer).unwrap()).unwrap();
-            assert!(latest_summary(&dir, None).is_none());
+            assert!(latest_summary(&dir, None).is_err());
             assert!(latest_plan_summary(&dir).is_err());
             fs::remove_file(file).unwrap();
         }
@@ -1491,7 +1598,7 @@ mod tests {
         save(&dir, &report).unwrap();
         fs::write(dir.join("marks.json"), b"{}").unwrap();
         fs::write(dir.join("cloud.json"), b"{}").unwrap();
-        assert_eq!(report_ids(&dir), vec![report.snapshot.id.clone()]);
+        assert_eq!(report_ids(&dir).unwrap(), vec![report.snapshot.id.clone()]);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1613,7 +1720,7 @@ mod tests {
         save(&dir, &fixture_report("20261013T083000Z", 360)).unwrap();
         assert_eq!(id(None), "20261013T090000Z");
         assert_eq!(id(Some(360)), "20261013T090000Z");
-        let summary = latest_summary(&dir, Some(360)).expect("6h summary");
+        let summary = latest_summary(&dir, Some(360)).unwrap().expect("6h summary");
         assert_eq!(summary.window_minutes, Some(360));
         fs::remove_dir_all(&dir).ok();
     }
@@ -1639,7 +1746,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let assert_latest = |expected: &str| {
             for window in [None, Some(60)] {
-                assert_eq!(latest_summary(&dir, window).unwrap().id, expected);
+                assert_eq!(latest_summary(&dir, window).unwrap().unwrap().id, expected);
                 assert_eq!(latest(&dir, window).unwrap().unwrap().snapshot.id, expected);
             }
         };
@@ -1648,8 +1755,8 @@ mod tests {
         save(&dir, &fixture_report("20261021T100000.500Z", 60)).unwrap();
         save(&dir, &fixture_report("20261021T100000.250Z", 60)).unwrap();
         assert_latest("20261021T100000.500Z");
-        assert_eq!(report_ids(&dir), ["20261021T100000Z", "20261021T100000.250Z", "20261021T100000.500Z"]);
-        assert_eq!(list(&dir).unwrap()[0].id, "20261021T100000.500Z");
+        assert_eq!(report_ids(&dir).unwrap(), ["20261021T100000Z", "20261021T100000.250Z", "20261021T100000.500Z"]);
+        assert_eq!(list(&dir).unwrap().reports[0].id, "20261021T100000.500Z");
 
         let mut newer = fixture_report("release-10", 60);
         newer.snapshot.taken_at = "2026-10-21T12:00:01+02:00".into();

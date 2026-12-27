@@ -22,7 +22,7 @@ pub enum InnodbWait {
 }
 
 impl InnodbWait {
-    fn metric(self) -> &'static str {
+    pub(crate) fn metric(self) -> &'static str {
         match self {
             Self::RedoLogBuffer => "log_waits",
             Self::FreeBufferPage => "buffer_pool_wait_free",

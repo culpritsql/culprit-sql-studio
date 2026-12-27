@@ -22,18 +22,36 @@ pub struct MetadataQueueCascade<Resource> {
     pub holders: Vec<MetadataQueueHolder>,
     pub affected: Vec<MetadataQueueAffected>,
 }
+impl<Resource> MetadataQueueCascade<Resource> {
+    fn map_resource<Host>(self, host: impl Fn(Resource) -> Host) -> MetadataQueueCascade<Host> {
+        let Self { key, observed_at, resource, object_label, gatekeeper, requested_mode, holders, affected } = self;
+        let resource = host(resource);
+        MetadataQueueCascade { key, observed_at, resource, object_label, gatekeeper, requested_mode, holders, affected }
+    }
+}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub struct MetadataQueueEvidence<Resource, Candidate> {
+pub struct MetadataQueueEvidence<Resource> {
     pub status: MetadataQueueStatus,
-    pub candidates: Vec<Candidate>,
+    /// Who may stand in the queue, from an engine that lists its locks and doesn't say who waits for whom.
+    pub candidates: Vec<Resource>,
     pub cascades: Vec<MetadataQueueCascade<Resource>>,
     pub issues: Vec<MetadataQueueIssue>,
 }
 
-impl<Resource, Candidate> MetadataQueueEvidence<Resource, Candidate> {
+impl<Resource> MetadataQueueEvidence<Resource> {
+    /// The same evidence, with its resources in the form that the host keeps for all engines.
+    pub fn map_resource<Host>(self, host: impl Fn(Resource) -> Host) -> MetadataQueueEvidence<Host> {
+        MetadataQueueEvidence {
+            status: self.status,
+            candidates: self.candidates.into_iter().map(&host).collect(),
+            cascades: self.cascades.into_iter().map(|case| case.map_resource(&host)).collect(),
+            issues: self.issues,
+        }
+    }
+
     pub fn affecting<'a>(
         &'a self,
         waiter: &'a ActivityKey,
@@ -57,6 +75,39 @@ pub struct QueuePoint<Resource> {
     pub blockers_complete: bool,
     pub blockers: Vec<QueueEdge>,
 }
+impl<Resource> QueuePoint<Resource> {
+    /// The same point, with its resource in the form that the host keeps for all engines.
+    pub fn map_resource<Host>(self, host: impl FnOnce(Resource) -> Host) -> QueuePoint<Host> {
+        let Self {
+            observed_at,
+            object_label,
+            settled_at,
+            participant_matches,
+            unavailable_issue,
+            resource,
+            requested_mode,
+            snapshot_rows,
+            snapshot_limit,
+            snapshot_complete,
+            blockers_complete,
+            blockers,
+        } = self;
+        QueuePoint {
+            observed_at,
+            object_label,
+            settled_at,
+            participant_matches,
+            unavailable_issue,
+            resource: resource.map(host),
+            requested_mode,
+            snapshot_rows,
+            snapshot_limit,
+            snapshot_complete,
+            blockers_complete,
+            blockers,
+        }
+    }
+}
 /// Each edge reports the native owner and the modes the engine judged to conflict.
 pub struct QueueEdge {
     pub actor: Option<ActivityKey>,
@@ -68,6 +119,8 @@ pub struct QueueEdge {
 
 /// The engine supplies eligibility and exact native mode conflicts for its lock format.
 pub trait QueueLock: ActivityLock {
+    /// What the lock protects, or whatever else the engine can say about the queue in front of it.
     type Resource: Clone + Eq + Serialize;
+    /// The lock's place in a queue. `None` if the engine records no queue for it.
     fn queue_point(&self) -> Option<QueuePoint<Self::Resource>>;
 }

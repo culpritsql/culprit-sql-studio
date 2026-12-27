@@ -4,32 +4,52 @@
 mod bindings;
 
 pub use check_list::YugabyteCheck;
+pub use culprit_yugabyte_portable::ID;
 pub use family_knowledge as family;
 pub mod activity;
 pub mod analysis_policy;
 mod check_list;
-pub mod cluster_waits;
-pub mod dashboard;
+mod dashboard;
 pub mod diagnostic_incident;
 pub mod docdb;
 pub mod evidence;
 pub mod evidence_rules;
 pub mod hints;
 pub mod maintenance_progress;
+#[cfg(test)]
+mod operational_fixture;
+mod own_answers;
+pub mod own_catalog;
+pub mod own_checks;
+mod own_commits;
+mod own_incidents;
+mod own_machines;
+pub mod own_policies;
+pub mod own_reports;
+pub mod own_rows;
+mod own_saved_catalog;
+pub mod own_scans;
+mod own_waits;
+mod questions;
 pub mod reads;
+pub mod recorded_statement;
+mod request_policy;
 pub mod retries;
 pub mod retry_check;
+mod saved_nodes;
 pub mod schema;
 pub mod settings;
 pub mod sql_lint;
 pub mod statement_metrics;
+pub mod statement_report;
 pub mod statements;
+pub mod terminated_queries;
 pub mod wait_policy;
 
-use culprit_model::{Source, catalog_key};
+use culprit_model::{Source, catalog_key, error::DeclaredRight};
 
 macro_rules! reads {
-    ($($kind:ident($row:ty) => ($name:literal, $description:expr, $capabilities:expr)),+ $(,)?) => {
+    ($($kind:ident($row:ty) => ($name:literal, $description:expr, $capabilities:expr, $needs:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
         #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
         #[serde(rename_all = "kebab-case")]
@@ -46,20 +66,23 @@ macro_rules! reads {
 
             pub const fn source(self) -> Source {
                 match self {
-                    $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities }),+
+                    $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities, needs: $needs }),+
                 }
             }
         }
     };
 }
 
+/// The CPU and the memory of the hosts.
+const CLUSTER: &[DeclaredRight] = &[DeclaredRight::everywhere("yb_db_admin")];
+
 reads! {
-    CounterEpochs(docdb::CounterEpoch) => ("docdb-counter-epochs", catalog_key!("provider.yugabyte.source.epochs"), &[]),
-    IndexUsage(docdb::IndexUsage) => ("docdb-index-usage", catalog_key!("provider.yugabyte.source.index_usage"), &[culprit_model::Capability::IndexUsage]),
-    PlanHistory(docdb::PlanHistoryRow) => ("docdb-plan-history", catalog_key!("provider.yugabyte.source.plan_history"), &[]),
-    ActivityHistory(docdb::ActivityRow) => ("docdb-activity-history", catalog_key!("provider.yugabyte.source.activity_history"), &[]),
-    Terminations(docdb::TerminationRow) => ("docdb-terminations", catalog_key!("provider.yugabyte.source.terminations"), &[]),
-    NodeResources(docdb::NodeResourceRow) => ("docdb-node-resources", catalog_key!("provider.yugabyte.source.node_resources"), &[]),
+    CounterEpochs(docdb::CounterEpoch) => ("docdb-counter-epochs", catalog_key!("provider.yugabyte.source.epochs"), &[], family::rights::OPEN),
+    IndexUsage(docdb::IndexUsage) => ("docdb-index-usage", catalog_key!("provider.yugabyte.source.index_usage"), &[culprit_model::Capability::IndexUsage], family::rights::OPEN),
+    PlanHistory(docdb::PlanHistoryRow) => ("docdb-plan-history", catalog_key!("provider.yugabyte.source.plan_history"), &[], family::rights::ALL_STATS),
+    ActivityHistory(docdb::ActivityRow) => ("docdb-activity-history", catalog_key!("provider.yugabyte.source.activity_history"), &[], family::rights::ALL_STATS),
+    Terminations(docdb::TerminationRow) => ("docdb-terminations", catalog_key!("provider.yugabyte.source.terminations"), &[], family::rights::ALL_STATS),
+    NodeResources(docdb::NodeResourceRow) => ("docdb-node-resources", catalog_key!("provider.yugabyte.source.node_resources"), &[], CLUSTER),
 }
 
 pub fn sources() -> impl Iterator<Item = Source> {
@@ -102,5 +125,6 @@ pub mod interactive;
 
 pub mod operational;
 pub mod storage_wait;
+pub mod who;
 
 pub mod scan_sources;

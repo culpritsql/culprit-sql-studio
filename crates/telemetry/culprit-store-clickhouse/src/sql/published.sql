@@ -1,10 +1,12 @@
 CREATE VIEW IF NOT EXISTS $VIEW AS
-WITH Observations AS (
-    SELECT DISTINCT $COLUMNS FROM CulpritPublishedRangesV1
-    WHERE $RANGES
+WITH Stored AS (
+    SELECT $COLUMNS FROM CulpritPublishedRangesV1
+    WHERE $ARCHIVE
         AND SchemaDigest='$SCHEMA'
         AND CollectedUntil>=$SINCE AND CollectedUntil<={asof:DateTime64(9, 'UTC')}
-), Unambiguous AS (
-    SELECT RangeId FROM Observations GROUP BY RangeId HAVING count()=1
 )
-SELECT $COLUMNS FROM Observations WHERE RangeId IN (SELECT RangeId FROM Unambiguous)
+SELECT $COLUMNS FROM Stored WHERE $CHOSEN AND RangeId NOT IN (
+    SELECT RangeId FROM (
+        SELECT DISTINCT $COLUMNS FROM Stored WHERE RangeId IN (SELECT RangeId FROM Stored GROUP BY RangeId HAVING count()>1)
+    ) GROUP BY RangeId HAVING count()>1
+)

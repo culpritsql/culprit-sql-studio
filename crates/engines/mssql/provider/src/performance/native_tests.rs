@@ -202,7 +202,7 @@ async fn settle(reader: &mut MeasuredRead) -> Settlement {
     settlement
 }
 
-fn error_receipt(result: &Result<PerformanceRead>) -> Value {
+fn error_receipt<Read>(result: &Result<Read>) -> Value {
     result
         .as_ref()
         .err()

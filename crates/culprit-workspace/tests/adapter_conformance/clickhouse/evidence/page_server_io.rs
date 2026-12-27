@@ -3,10 +3,7 @@ use crate::capture_fixtures::object_definitions::page_server_io::{PageServerIoCa
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
 use culprit_model::Counter;
-use culprit_model::{
-    error_detail::DeliveryProblem,
-    plan::{DefinitionPayload, digest},
-};
+use culprit_model::plan::{DefinitionPayload, digest};
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
@@ -63,7 +60,6 @@ async fn page_server_statement_scope_and_native_body_tampering_fail_before_recov
     let fixture = Fixture::new_for_stream(source.clone(), records.clone(), TelemetryStream::ObjectDefinitions).await;
     let schema = fixture.catalog.get(TelemetryStream::ObjectDefinitions).unwrap();
     let details = schema.columns().iter().position(|column| column.name == "Details").unwrap();
-    let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     for (column, pointer, value) in [
         ("Details", "/context/identity/plan_generation", json!("99")),
@@ -83,14 +79,7 @@ async fn page_server_statement_scope_and_native_body_tampering_fail_before_recov
             let index = schema.columns().iter().position(|field| field.name == column).unwrap();
             rows[0][index] = value;
         }
-        fixture.replies(vec![rows]);
-        let error = read(&fixture, true).await.unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{column}{pointer}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 
@@ -106,12 +95,7 @@ async fn missing_warehouse_membership_or_unverified_tail_never_supplies_remote_p
     assert!(missing.records().is_empty());
     assert_eq!(missing.gaps()[0].reason, EvidenceGapReason::MissingRows);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens);
-    for fault in [Fault::Corrupt, Fault::Truncate, Fault::LateError] {
-        *fixture.recovery.fault.lock().unwrap() = fault;
-        fixture.replies(vec![fixture.rows.clone()]);
-        assert!(read(&fixture, true).await.is_err());
-    }
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, 3);
+    assert_broken_originals_give_nothing(&fixture, FAMILY).await;
 }
 
 fn retained(record: &TelemetryRecord) -> &MssqlRetainedPlanDefinition {

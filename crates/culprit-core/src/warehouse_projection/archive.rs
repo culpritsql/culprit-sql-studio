@@ -1,19 +1,20 @@
 //! Native binding of archive replay. No reader, transport or credentials enter these projections.
-use super::telemetry::{self, OperationalWindows};
+use super::telemetry::{self, RecordedWindows};
 use super::{BuiltinWarehouseProjection, BuiltinWarehouseReplies};
 use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, DerivedIncident, WindowPublishedAnalysis,
     WindowTelemetry,
-    analysis::Pipeline,
+    analysis::{Pipeline, views::incident_history::published_links},
     evidence::EvidenceCapture,
-    retained_synthesis::{collected_evidence::analyze_window_with_in, incident_history},
+    retained_synthesis::{ChecksSynthesizer, collected_evidence::analyze_window_with_in, incident_history},
     telemetry::{
-        CollectionDescription, DiagnosticRevision, ExportedRecord, NativeRange, TelemetryCollection, TelemetryRecord,
+        CollectionDescription, NativeRange, TelemetryCollection, TelemetryRecord, publication::PublishedRevision,
     },
 };
-use culprit_checks::views::incident_history::{HistoryRevision, explain};
-use culprit_evidence::reader_contract::archive::{
-    ArchiveDomain, ArchiveSource, ArchivedRow, RetainedPlan, WindowReport,
+use culprit_checks::views::incident_history::{matches_recorded_entry, recorded};
+use culprit_evidence::{
+    analytical::ranked_answers::AnalysisRules,
+    reader_contract::archive::{ArchiveDomain, ArchiveSource, ArchivedRow, RetainedPlan, WindowReport},
 };
 use culprit_model::{Engine, Result, Roster, error_detail::DeliveryProblem, t};
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -46,7 +47,6 @@ impl ArchiveDomain for NativeRange {
     type Incident = DerivedIncident;
     type Finding = DerivedFinding;
     type Change = DerivedChange;
-    type Revision = DiagnosticRevision;
     type Publication = WindowPublishedAnalysis;
     type Analysis = CollectedQueryWindowAnalysis;
     type Limitation = WarehouseAnalysisLimitations;
@@ -54,7 +54,7 @@ impl ArchiveDomain for NativeRange {
     type Plan = Plan;
     type Replies = BuiltinWarehouseReplies;
     type Pipeline = Pipeline;
-    type Qualified = OperationalWindows;
+    type Qualified = RecordedWindows;
 
     fn pipeline() -> Self::Pipeline {
         Pipeline::builtin()
@@ -69,35 +69,35 @@ impl ArchiveDomain for NativeRange {
         }
     }
 
-    fn bind_revision<'a>(
+    fn bind_revision(
         source: &CollectionDescription,
         original: &DiagnosticEvidenceRef,
-        row: &'a ExportedRecord,
+        copy: &PublishedRevision,
         entry: &IncidentHistoryEntry,
         description: &DerivedDiagnosisDescription,
-    ) -> Result<&'a DiagnosticRevision> {
-        let canonical =
-            incident_history::bind_original(source, &original.capture_ref(), &[(row, original.row_ordinal)], false)?;
-        let revision = canonical.resolve(original)?;
-        let item = HistoryRevision { revision, original: Some(original) };
-        if !item.matches_recorded_entry(entry, description)? {
+    ) -> Result<()> {
+        let is_in_capture = original.row_ordinal < incident_history::qualified_header(source)?.records;
+        let links = published_links(copy);
+        if !is_in_capture || !matches_recorded_entry(copy, original, links, entry, description)? {
             return Err(DeliveryProblem::Integrity.error());
         }
-        Ok(revision)
+        Ok(())
     }
 
-    fn ancestry(revision: &DiagnosticRevision) -> Result<Vec<DiagnosticAncestryReference<'_>>> {
-        revision.referenced_evidence()
+    fn current_rules() -> AnalysisRules {
+        ChecksSynthesizer::builtin_rules()
+    }
+
+    fn ancestry(copy: &PublishedRevision) -> Result<Vec<DiagnosticAncestryReference<'_>>> {
+        copy.referenced_evidence()
     }
 
     fn history<'a>(
-        revisions: impl Iterator<Item = (&'a DiagnosticRevision, &'a DiagnosticEvidenceRef)>,
+        entries: impl ExactSizeIterator<Item = &'a IncidentHistoryEntry>,
+        provenance: IncidentHistoryProvenance,
         complete: bool,
     ) -> Result<IncidentHistoryReport> {
-        let selected = revisions
-            .map(|(revision, reference)| HistoryRevision { revision, original: Some(reference) })
-            .collect::<Vec<_>>();
-        explain(&selected, IncidentHistoryProvenance::AuthenticatedCapture, complete)
+        recorded(entries, provenance, complete)
     }
 
     fn definitions(row: &TelemetryRecord) -> impl Iterator<Item = DefinitionReference<'_>> {
@@ -117,8 +117,12 @@ impl ArchiveDomain for NativeRange {
         Ok(RetainedPlan::Parsed(Box::new(plan)))
     }
 
+    fn tells_of(source: &CollectionDescription) -> bool {
+        telemetry::tells_of(source, &BuiltinWarehouseProjection)
+    }
+
     fn qualify(captures: &[&EvidenceCapture], check: &dyn Fn() -> Result<()>) -> Result<Self::Qualified> {
-        telemetry::qualify_operational_windows(captures, check)
+        telemetry::recorded_windows(captures, check)
     }
     fn workload(
         captures: &[&EvidenceCapture],
@@ -136,9 +140,10 @@ impl ArchiveDomain for NativeRange {
         captures: &[&EvidenceCapture],
         qualified: Self::Qualified,
         roster: &Roster,
+        gaps: &mut Vec<culprit_protocol::WarehouseWindowGap>,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Option<Self::Telemetry>> {
-        telemetry::project(captures, qualified, roster, &BuiltinWarehouseProjection, check)
+        telemetry::project(captures, qualified, roster, &BuiltinWarehouseProjection, gaps, check)
     }
     fn prepare_window(report: &mut WindowReport<Self>) {
         crate::prepare_window_report_for_reader(report);

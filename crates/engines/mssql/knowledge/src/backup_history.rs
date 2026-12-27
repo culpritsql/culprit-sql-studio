@@ -5,10 +5,12 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     EngineId, Error, ErrorCode, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result, SharedResourceKind,
-    SourceState, StateSourceCoverage, UtcInstant,
+    SourceState, StateSourceCoverage, UtcInstant, posture::UpkeepReading,
 };
 use culprit_mssql_portable::ID;
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, NativeReadContext, SourcePartition, own_rows::HostRow, saved_report::OwnRead,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,6 +18,11 @@ use crate::{
     AzureDatabaseAuthority, LocalDatabaseAuthority, SqlServerVersion,
     authority::{changed, invalid, native_datetime, native_guid, native_id, ordered},
     declared_read::{ReadRoute, ScanPolicy},
+    facts::{
+        MssqlFact,
+        selected::{SelectedRead, lent_read, selected_read},
+        snapshot::{FactIn, OwnSource},
+    },
 };
 
 mod decode;
@@ -493,6 +500,20 @@ fn native_decimal(value: &str, max_digits: usize) -> bool {
 pub type BackupHistoryReport =
     culprit_mssql_portable::reports::backup::BackupHistoryReport<culprit_protocol::NativeReadContext>;
 
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.backup_history.title"));
+
+pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<BackupHistoryReport> {
+    lent_read(read, |original| {
+        let SelectedRead::BackupHistory(original) = original else { return invalid() };
+        let points = read.rows.iter().map(|row| match row.own()? {
+            MssqlFact::MssqlBackupHistory(point) => Ok((row.sample.key, point.as_ref())),
+            _ => invalid(),
+        });
+        original.explain(points, read.is_complete())
+    })
+}
+
 /// A complete read of retained backup metadata is still a bounded history.
 pub fn source_outcome(report: &BackupHistoryReport) -> Result<culprit_model::SourceOutcome> {
     let coverage = &report.source;
@@ -541,10 +562,10 @@ impl FullBackup<'_> {
         }
     }
 
-    pub fn record(&self, posture: &mut culprit_model::PostureSnapshot) {
+    pub fn reading(&self) -> UpkeepReading {
         match *self {
-            Self::Recorded { days, .. } => posture.last_full_backup_days = Some(days),
-            Self::NotRecorded { database_days } => posture.days_without_full_backup = Some(database_days),
+            Self::Recorded { days, .. } => UpkeepReading::LastFullBackup { days },
+            Self::NotRecorded { database_days } => UpkeepReading::NoFullBackup { database_days },
         }
     }
 }
@@ -591,6 +612,15 @@ pub fn last_full_backup(report: &BackupHistoryReport) -> Option<FullBackup<'_>> 
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+
+/// Where and when a capture read the backups.
+pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
+    let SelectedRead::BackupHistory(read) = selected_read(source)? else {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    Ok(read.into_context())
+}
+
 #[cfg(test)]
 mod tests;
 

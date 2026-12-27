@@ -15,11 +15,11 @@ pub(super) async fn observe<R: QueryRead>(
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<Observation> {
     let root_sql = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / 8);
-    let root = participants::root(reader, meta, focus, true, root_sql, grammar).await?;
+    let root = participants::root(reader, meta, focus, root_sql, grammar).await?;
     let state = participants::request_state(&root, focus);
     if state != BlockingRequestState::SameStatement {
         return Ok(Observation {
-            frame: participants::Frame { rows: vec![], at: root.at, limited: root.limited },
+            frame: participants::Frame { rows: vec![], ..root },
             binding: if state == BlockingRequestState::Missing {
                 FocusedRequestBinding::ParticipantMissing
             } else {
@@ -28,6 +28,9 @@ pub(super) async fn observe<R: QueryRead>(
             membership: FocusedRequestMembership::NotObserved,
             request_end: BlockingRequestState::NotRead,
             status: BlockingClosureStatus::NotRead,
+            unnamed: None,
+            gap: None,
+            gap_of_locks: None,
         });
     }
     // One guard row and one native lookahead are inside the unchanged caller/native response-row ceiling.
@@ -35,7 +38,10 @@ pub(super) async fn observe<R: QueryRead>(
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
+    let record = edges::Record::of(true, &root, grammar);
+    // Each look at the tickets is a read of its own beside those of a plain question.
+    let (first_kept, last_kept) = (KEPT_AT_THE_FIRST_LOOK + 2 * ONE_READ, KEPT_AT_THE_SECOND_LOOK + ONE_READ);
+    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, record, first_kept).await?;
     let first_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
     let mut selected = before.participants(focus, budget.max_snapshot_rows)?;
     let mut ids = selected.ids.into_iter().collect::<BTreeSet<_>>();
@@ -50,36 +56,21 @@ pub(super) async fn observe<R: QueryRead>(
         ids.insert(id);
     }
     let ids = ids.into_iter().collect::<Vec<_>>();
-    // Bound combined current SQL, not only each field. Sleeping/completed previous SQL stays uncollected.
-    let context_sql = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / (8 * ids.len().max(1)));
-    let first = participants::selected_with_statements(reader, meta, &ids, context_sql, grammar).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
+    let first = participants::selected(reader, meta, &ids, &first_tickets.at).await?;
+    let rosters = edges::read_again(reader, meta, focus, budget.max_snapshot_rows, record, before, last_kept).await?;
     let last_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
-    let end = participants::selected_with_statements(reader, meta, &ids, context_sql, grammar).await?;
+    let end = participants::selected(reader, meta, &ids, &last_tickets.at).await?;
     ordered(&root.at, &first_tickets.at)?;
     ordered(&first_tickets.at, &first.at)?;
     ordered(&first.at, &last_tickets.at)?;
     ordered(&last_tickets.at, &end.at)?;
     let point = point(meta, focus, &first, &end, &first_tickets, &last_tickets, selected.limited)?;
     let request_end = participants::request_state(&end, focus);
-    let (mut frame, status) = edges::correlate(
-        root,
-        first.clone(),
-        &end,
-        edges::RosterPair { before, after },
-        selected.limited,
-        focus,
-        budget.max_snapshot_rows,
-    )?;
-    for row in &mut frame.rows {
-        if row.key != *focus.actor
-            && let Some(current) = first.rows.iter().find(|current| current.key == row.key)
-            && end.rows.iter().any(|last| same_actor(current, last))
-        {
-            row.statement = current.statement.clone();
-            row.statement_maintenance = current.statement_maintenance;
-        }
-    }
+    let unnamed = unnamed([&rosters.before, &rosters.after], [&root, &end], focus);
+    let (mut frame, status) =
+        edges::correlate(root, first.clone(), &end, rosters, selected.limited, focus, budget.max_snapshot_rows)?;
+    // Whoever stays in the answer is asked for a text, also if the one that waited has gone on.
+    frame.statements.clone_from(&first.statements);
     for actor in &first.rows {
         if actor.key.session == focus.actor.session && actor.key != *focus.actor {
             continue;
@@ -89,29 +80,29 @@ pub(super) async fn observe<R: QueryRead>(
         }
     }
     let original = frame.rows.iter_mut().find(|row| row.key == *focus.actor).ok_or_else(native::invalid)?;
-    let wait = original.wait.as_mut().ok_or_else(native::invalid)?;
-    let resources = wait.resources.get_or_insert_with(Vec::new);
+    let resources = edges::wait_of(original).resources.get_or_insert_with(Vec::new);
     if resources.len() >= MAX_ACTIVITY_LOCK_RESOURCES {
         return Err(CollectionStop::RowLimit.error());
     }
     resources.push(LockWait {
-        session: original.key.session.id.clone(),
+        session: focus.actor.session.id.clone(),
         mode: None,
         resource: Some("METADATA".into()),
         object: None,
         index: None,
         native: Some(Box::new(point)),
     });
+    let gap = participants::missing_transactions([&first, &end], &frame);
     Ok(Observation {
         frame,
         binding: FocusedRequestBinding::Matched,
         membership: FocusedRequestMembership::Observed,
         request_end,
         status,
+        unnamed,
+        gap,
+        gap_of_locks: None,
     })
-}
-fn same_actor(first: &MysqlActivityPoint, last: &MysqlActivityPoint) -> bool {
-    first.key == last.key && first.statement_identity == last.statement_identity && first.idle == last.idle
 }
 fn lock_actor(row: &MysqlActivityPoint) -> LockActor<'_> {
     LockActor { key: &row.key, statement: row.statement_identity.as_ref(), idle: row.idle }

@@ -1,6 +1,11 @@
 //! Native capture populations carried by the host's snapshot dataset tag.
+use crate::facts::MysqlFact;
 use culprit_model::{Result, SharedResourceKind};
-use culprit_protocol::{CollectionStop, CollectionSubject, RetainedPointFamily, TelemetryStream};
+use culprit_protocol::{
+    CollectionStop, CollectionSubject, OperationalWindowRead, RetainedPointFamily, TelemetryStream,
+    own_datasets::{OwnDatasets, ReadHeader},
+    source_observation::CollectionSource,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -15,36 +20,73 @@ pub enum MysqlCaptureDataset {
     RuntimeDistributions,
     Galera,
     SessionMemory,
+    /// What a server logged about one member of its group.
+    GroupMemberLog,
 }
-impl MysqlCaptureDataset {
-    pub fn streams(self) -> &'static [TelemetryStream] {
+
+impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
+    fn streams(_: MysqlCaptureDataset) -> &'static [TelemetryStream] {
         &[TelemetryStream::OperationalSamples]
     }
 
-    pub fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()> {
-        match self {
-            Self::Galera | Self::GroupReplication if !matches!(subject, CollectionSubject::Shared {resource} if resource.kind == SharedResourceKind::Instance) => {
+    fn validate_plain_subject(dataset: MysqlCaptureDataset, subject: &CollectionSubject) -> Result<()> {
+        match dataset {
+            MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication
+                if !matches!(subject, CollectionSubject::Shared { resource }
+                    if resource.kind == SharedResourceKind::Instance) =>
+            {
+                Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+            }
+            MysqlCaptureDataset::GroupMemberLog => {
                 Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
             }
             _ => Ok(()),
         }
     }
 
-    pub fn partition_verdict(self) -> Option<bool> {
-        match self {
-            Self::GroupReplication | Self::Galera => Some(false),
-            Self::RuntimeDistributions | Self::SessionMemory => None,
+    /// The log is read only about a member that somebody misses.
+    fn permits_plain_capture(dataset: MysqlCaptureDataset) -> bool {
+        dataset != MysqlCaptureDataset::GroupMemberLog
+    }
+
+    fn retained_point_family(dataset: MysqlCaptureDataset) -> Option<RetainedPointFamily> {
+        match dataset {
+            MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => {
+                Some(RetainedPointFamily::ReplicationGroup)
+            }
+            MysqlCaptureDataset::RuntimeDistributions
+            | MysqlCaptureDataset::SessionMemory
+            | MysqlCaptureDataset::GroupMemberLog => None,
         }
     }
 
-    pub fn retained_point_family(self) -> Option<RetainedPointFamily> {
-        match self {
-            Self::GroupReplication | Self::Galera => Some(RetainedPointFamily::ReplicationGroup),
-            _ => None,
-        }
+    fn admits_incident_original(dataset: MysqlCaptureDataset) -> bool {
+        matches!(dataset, MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)
     }
 
-    pub fn admits_incident_original(self) -> bool {
-        matches!(self, Self::Galera | Self::GroupReplication)
+    fn window_read(_: MysqlCaptureDataset) -> Option<OperationalWindowRead> {
+        None
+    }
+
+    fn names_spilled_statements(_: MysqlCaptureDataset) -> bool {
+        false
+    }
+
+    fn holds_cached_statements(_: MysqlCaptureDataset) -> bool {
+        false
+    }
+
+    /// Reads of a group or a cluster record which member answered, and the answer about the log records its question. One
+    /// that recorded nothing has no place.
+    fn place_fits<Host: From<MysqlCaptureDataset> + PartialEq>(
+        dataset: MysqlCaptureDataset,
+        _: &impl CollectionSource,
+        read: ReadHeader<'_, Host>,
+    ) -> Option<bool> {
+        match dataset {
+            MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => Some(false),
+            MysqlCaptureDataset::GroupMemberLog => read.is_bare.then_some(false),
+            MysqlCaptureDataset::RuntimeDistributions | MysqlCaptureDataset::SessionMemory => None,
+        }
     }
 }

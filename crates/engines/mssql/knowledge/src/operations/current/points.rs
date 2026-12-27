@@ -2,11 +2,15 @@
 //! Loss of a retained body never turns the declared native population into an empty read.
 use crate::{
     authority::invalid,
-    facts::{MssqlFact, snapshot::SnapshotSample},
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, SnapshotSample},
+    },
 };
 use culprit_model::{Result, SourceState, StateSourceCoverage};
 use culprit_protocol::{
     DatasetFields, NativeReadContext, StateSnapshotDescription, captured_snapshot::OperationalSource,
+    own_rows::HostRow, saved_report::OwnRead,
 };
 
 pub trait CurrentPoint: Sized {
@@ -33,8 +37,7 @@ pub trait CurrentPoint: Sized {
             .is_ok_and(|context| Self::valid_population(Some(&context), coverage, Some(self), true))
     }
 
-    /// Ignore sibling measurements, but never let a duplicate or a row from another family
-    /// take the selected source's place. The read determines whether its body may be absent.
+    /// The point in a read of several sources. The read determines whether its body may be absent.
     fn recorded<'row, Request: 'row, Source, Row>(
         source: &Source,
         rows: impl IntoIterator<Item = &'row Row>,
@@ -45,13 +48,20 @@ pub trait CurrentPoint: Sized {
         Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row>> + 'row,
     {
         let Some(coverage) = source.operational_header().and_then(Self::coverage) else { return invalid() };
-        let mut selected = rows.into_iter().filter(|row| row.sample_identity().source.as_str() == Self::SOURCE);
-        let Some(row) = selected.next() else { return Ok((coverage.clone(), None)) };
-        if selected.next().is_some() || !row.is_valid() {
-            return invalid();
-        }
-        let Some(point) = row.native_fact().and_then(Self::select) else { return invalid() };
-        Ok((coverage.clone(), Some(point.clone())))
+        let rows = rows.into_iter().filter(|row| row.sample_identity().source.as_str() == Self::SOURCE);
+        let points = rows.map(|row| row.native_fact().filter(|_| row.is_valid()).and_then(Self::select));
+        Ok((coverage.clone(), at_most_one(points)?))
+    }
+
+    /// The point in a saved capture that its host has already checked, and how the read of its source ended. The report
+    /// is about this source only.
+    fn lent<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<(StateSourceCoverage, Option<Self>)>
+    where
+        Self: Clone,
+    {
+        let [coverage] = read.sources[..] else { return invalid() };
+        let point = at_most_one(read.rows.iter().map(|row| row.own().ok().and_then(Self::select)))?;
+        Ok((coverage.clone(), point))
     }
 
     fn valid_population(
@@ -68,5 +78,16 @@ pub trait CurrentPoint: Sized {
             && retained <= coverage.records
             && (!read_complete || retained == coverage.records)
             && point.is_none_or(|point| point.matches_read(context, coverage))
+    }
+}
+
+/// A second row, or one that isn't such a point, never takes the source's place.
+fn at_most_one<'row, Point: Clone + 'row>(
+    mut points: impl Iterator<Item = Option<&'row Point>>,
+) -> Result<Option<Point>> {
+    match (points.next(), points.next()) {
+        (None, _) => Ok(None),
+        (Some(Some(point)), None) => Ok(Some(point.clone())),
+        _ => invalid(),
     }
 }

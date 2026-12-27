@@ -17,7 +17,7 @@ fn typed_complete_rows_are_required_even_with_http_success() {
     );
     let problem = |bytes: &[u8]| parse(bytes, &columns(), 1, MAX_RESPONSE_BYTES).err().unwrap().detail;
     let changed = json!({"meta":[{"name":"Exact","type":"Float64"}],"data":[[1]],"rows":1});
-    let changed_table = Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema));
+    let changed_table = Some(ErrorDetail::Delivery(DeliveryProblem::OtherColumns));
     assert_eq!(problem(&serde_json::to_vec(&changed).unwrap()), changed_table);
     let more = json!({"meta":[{"name":"Exact","type":"String"}],"data":[["1"],["2"]],"rows":2});
     let too_many = Some(ErrorDetail::Delivery(DeliveryProblem::Capacity));

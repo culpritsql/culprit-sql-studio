@@ -28,8 +28,8 @@ fn redact_holder(holder: &mut RetentionObservation) {
 impl RetentionSnapshot {
     /// Refuse malformed reads on both sides of the projection. Native identity equality
     /// and the selected database must still describe the admitted cleanup population.
-    pub fn redact_for_sharing(mut self, selected: &str) -> Result<Self> {
-        if !self.is_valid() || !self.holders.iter().all(|holder| holder.fits_database_capture(selected)) {
+    pub(crate) fn share_for_database(&mut self, database: &str) -> Result<()> {
+        if !self.is_valid() || !self.holders.iter().all(|holder| holder.fits_database_capture(database)) {
             return Err(CollectionStop::InvalidPage.error());
         }
         for holder in &mut self.holders {
@@ -37,6 +37,6 @@ impl RetentionSnapshot {
         }
         hide_secrets(self.sources.iter_mut().map(|source| &mut source.source));
         hide_secrets(&mut self.coverage.native_sources);
-        self.is_valid().then_some(self).ok_or_else(|| CollectionStop::InvalidPage.error())
+        self.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
 }

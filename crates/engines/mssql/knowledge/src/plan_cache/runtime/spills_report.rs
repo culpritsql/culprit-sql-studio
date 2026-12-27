@@ -10,6 +10,7 @@ use culprit_model::{
     t,
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::reports::statements::StatementProof;
 use culprit_protocol::NativeReadContext;
 
 use super::{CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime};
@@ -37,10 +38,11 @@ pub use culprit_mssql_portable::reports::statements::{CompletedSpillState, Compl
 pub type CompletedSpillReference =
     culprit_mssql_portable::reports::statements::CompletedSpillReference<culprit_protocol::DiagnosticEvidenceRef>;
 
-fn position_key(position: &CompletedSpillReference) -> &str {
+/// A captured row has its place. A digest that is withheld from some readers can't order them.
+fn position_key(position: &CompletedSpillReference) -> (&str, u32) {
     match position {
-        CompletedSpillReference::NativeRead { observation_key, .. } => observation_key,
-        CompletedSpillReference::Captured { reference } => &reference.record_id,
+        CompletedSpillReference::NativeRead { observation_key, .. } => (observation_key, 0),
+        CompletedSpillReference::Captured { reference } => ("", reference.row_ordinal),
     }
 }
 
@@ -67,7 +69,7 @@ struct CompletedSpillRenderInput<'a> {
     definition_read_complete: Option<bool>,
 }
 
-type DefinitionIndex<'a> = BTreeMap<(u32, String), (&'a MssqlCachedPayload, &'a CompletedSpillReference)>;
+type DefinitionIndex<'a> = BTreeMap<(u32, StatementProof), (&'a MssqlCachedPayload, &'a CompletedSpillReference)>;
 
 struct Binding {
     state: CompletedSpillStatementBinding,
@@ -86,7 +88,7 @@ impl Binding {
 fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillReport> {
     let mut index: DefinitionIndex<'_> = BTreeMap::new();
     for row in input.definitions {
-        let key = (row.context.database_id, row.context.identity.key().map_err(|_| locate_error!(invalid()))?);
+        let key = (row.context.database_id, row.context.identity.proof().map_err(|_| locate_error!(invalid()))?);
         if index.insert(key, (row.statement, row.reference)).is_some() {
             return Err(locate_error!(invalid()));
         }
@@ -160,7 +162,7 @@ fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillReport> 
             verify: t!("view.completed_spills.verify"),
         });
     }
-    entries.sort_by(|left, right| position_key(&left.observation).cmp(position_key(&right.observation)));
+    entries.sort_by(|left, right| position_key(&left.observation).cmp(&position_key(&right.observation)));
     let mut limitations = vec![
         t!("view.completed_spills.limit.population"),
         t!("view.completed_spills.limit.cause"),
@@ -254,7 +256,7 @@ fn bind(
     if !sample.measured() || !sample.context.identity.has_sql_handle() {
         return Ok(Binding::unavailable(CompletedSpillStatementBinding::SourceUnverified));
     }
-    let key = (sample.context.database_id, sample.context.identity.key().map_err(|_| locate_error!(invalid()))?);
+    let key = (sample.context.database_id, sample.context.identity.proof().map_err(|_| locate_error!(invalid()))?);
     let Some((definition, reference)) = index.get(&key) else {
         return Ok(Binding::unavailable(CompletedSpillStatementBinding::DefinitionNotObserved));
     };
@@ -332,6 +334,7 @@ mod tests {
             context: CachedStatementContext {
                 database_id: 5,
                 identity: CachedStatementIdentity {
+                    twin: 0,
                     plan_handle: "0x01".into(),
                     sql_handle: "0x02".into(),
                     statement_start_bytes: 0,

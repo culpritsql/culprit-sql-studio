@@ -1,7 +1,7 @@
 //! Server identity, capabilities, posture and probe queries owned by PostgreSQL Knowledge.
 use crate::family::{MIN_GENERIC_VERSION, QuotedRelation, elevated_sql, iso_seconds};
 use crate::row_helpers::{flag, number, opt_text, string};
-use culprit_model::i18n::Message;
+use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::{Capability, Engine, MissingCapability, Platform, Profile, ServerInfo};
 use culprit_protocol::NativeRow;
 
@@ -30,6 +30,13 @@ pub fn actual_plan(statement: &str) -> String {
 }
 
 pub const VERSION_SQL: &str = "SELECT version() AS build";
+/// Names a primary over a restart, for a lost read: the cluster, and the timeline that it writes. Two servers can't run on
+/// one data directory, and a promoted standby starts a timeline of its own. A server in recovery has no name, because its
+/// primary and the other standbys have the same cluster and timeline. Aurora has none either: its instances share one
+/// storage, and nothing documents a new timeline after a failover. Every login may read this, unless somebody revoked it.
+pub const SAME_SERVER: &str = "CASE WHEN pg_catalog.pg_is_in_recovery() OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc WHERE proname OPERATOR(pg_catalog.=) 'aurora_version') THEN NULL \
+     ELSE pg_catalog.concat((pg_catalog.pg_control_system()).system_identifier,':',\
+     pg_catalog.substr(pg_catalog.pg_walfile_name(pg_catalog.pg_current_wal_lsn()),1,8)) END";
 pub const DATABASE_FROZEN_XID_AGE_SQL: &str =
     "SELECT age(datfrozenxid) AS age FROM pg_database WHERE datname = current_database()";
 
@@ -195,12 +202,12 @@ impl Probe {
             let create = if self.can_create_extension {
                 culprit_model::message!(
                     "provider.postgres.capability.statements.create",
-                    sql = CREATE_STATEMENTS_EXTENSION
+                    sql = MessageValue::word(CREATE_STATEMENTS_EXTENSION)
                 )
             } else {
                 culprit_model::message!(
                     "provider.postgres.capability.statements.create_as_admin",
-                    sql = CREATE_STATEMENTS_EXTENSION
+                    sql = MessageValue::word(CREATE_STATEMENTS_EXTENSION)
                 )
             };
             return Message::paragraph(vec![
@@ -214,7 +221,7 @@ impl Probe {
         self.platform.and_then(|platform| preload_advice(platform, self.owner.spec())).unwrap_or_else(|| {
             culprit_model::message!(
                 "provider.postgres.capability.statements.restart",
-                sql = CREATE_STATEMENTS_EXTENSION
+                sql = MessageValue::word(CREATE_STATEMENTS_EXTENSION)
             )
         })
     }
@@ -578,6 +585,17 @@ mod tests {
                 )
             );
             assert!(advice.render().contains("CREATE EXTENSION"));
+        }
+    }
+
+    #[test]
+    fn a_shared_copy_keeps_the_statement_that_creates_the_extension() {
+        let mut connection = probe(StatementsAccess::NotInstalled);
+        for (preloaded, can_create_extension) in [(true, true), (true, false), (false, true)] {
+            (connection.preloaded, connection.can_create_extension) = (Some(preloaded), can_create_extension);
+            let fix = connection.statements_fix();
+            assert!(fix.render().contains(CREATE_STATEMENTS_EXTENSION));
+            assert_eq!(fix.shared(connection.owner.spec().grammar()).unwrap().render(), fix.render());
         }
     }
 

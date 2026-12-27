@@ -20,7 +20,7 @@ use culprit_model::{
 use super::{OwnerFacts, PostgresPlanRule};
 
 pub(super) static HOOKS: PlanContributions<OwnerFacts> =
-    PlanContributions { compare_runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
+    PlanContributions { runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
 
 fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<PlanInsight>) -> Result<()> {
     if input.plan.engine != crate::ID || input.policy.id() != crate::ID {
@@ -56,10 +56,6 @@ fn display_relation((catalog, schema, table): RelationKey<'_>, grammar: &culprit
         .join(".")
 }
 
-fn rows_out(node: &PlanNode) -> f64 {
-    node.act_rows.unwrap_or_else(|| node.est_rows_total())
-}
-
 fn partition_filtering(
     plan: &PortablePlan,
     nodes: &[&PlanNode],
@@ -85,8 +81,8 @@ fn partition_filtering(
             let partitions =
                 nodes.iter().filter_map(|node| node.names.relation.as_ref().map(relation_key)).collect::<BTreeSet<_>>();
             let count = partitions.len();
-            let returned: f64 = nodes.iter().map(|node| rows_out(node)).sum();
-            let read: f64 = nodes.iter().map(|node| node.rows_read_total().unwrap_or_else(|| rows_out(node))).sum();
+            let returned: f64 = nodes.iter().map(|node| node.rows_out()).sum();
+            let read: f64 = nodes.iter().map(|node| node.rows_read_or_out()).sum();
             if count < 16 || read < 100_000.0 || returned / read.max(1.0) > INDEX_KEEPS_AT_MOST {
                 return None;
             }
@@ -133,7 +129,7 @@ fn table_label(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> Stri
 fn heap_fetches(input: &ContributionInput<'_>, nodes: &[&PlanNode]) -> Option<InsightDraft> {
     let (node, fetches) = nodes.iter().copied().find_map(|node| {
         let fetches = node.facts.heap_fetches?;
-        (node.kind == NodeKind::Seek && fetches >= 1_000.0 && fetches >= 0.1 * rows_out(node))
+        (node.kind == NodeKind::Seek && fetches >= 1_000.0 && fetches >= 0.1 * node.rows_out())
             .then_some((node, fetches))
     })?;
     let mut draft = InsightDraft::new(
@@ -300,6 +296,24 @@ mod tests {
     use super::*;
     use culprit_model::plan::PlanViewContext;
     use serde_json::json;
+
+    #[test]
+    fn heap_fetches_need_both_a_large_count_and_a_material_share_of_a_seek() {
+        let context = PlanViewContext { measurement: None, runs: None, insights: None };
+        let warned = |kind, fetches, rows| {
+            let data = json!({"Plan":{
+                "Node Type":kind, "Relation Name":"orders", "Heap Fetches":fetches,
+                "Actual Rows":rows, "Actual Loops":1
+            }});
+            let plan = super::super::from_value(&data, PlanKind::Actual, None, None).unwrap().plan;
+            let input = ContributionInput { plan: &plan, policy: &crate::PLAN_POLICY, context: &context };
+            heap_fetches(&input, &[&plan.root]).is_some()
+        };
+        assert!(warned("Index Only Scan", 1_000, 10_000));
+        assert!(!warned("Index Only Scan", 999, 1_000));
+        assert!(!warned("Index Only Scan", 1_000, 10_001));
+        assert!(!warned("Seq Scan", 1_000, 1_000));
+    }
 
     #[test]
     fn all_five_owner_rules_follow_typed_evidence_after_removing_display_fields() {

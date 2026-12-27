@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem, resources::DataIoAccounting};
+use culprit_model::{coverage::StateSourceCoverage, resources::DataIoAccounting};
 use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::TelemetryStream;
@@ -53,10 +53,10 @@ async fn real_capture_seal_restart_commit_and_projection_readback_preserve_accou
                 assert_eq!(point.reset, culprit_model::time::ResetMarker::Unknown);
                 assert_eq!(
                     point.mechanism,
-                    culprit_core::native_spec(
-                        culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
+                    culprit_core::own_policies(
+                        &culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().id()
                     )
-                    .wait_rules()
+                    .wait_rules
                     .mechanism(&point.wait_type)
                 );
             }
@@ -76,7 +76,6 @@ async fn changed_accounting_mechanism_exact_value_scope_or_null_projection_fails
         };
         let family = if resource { EvidenceFamily::ResourceSamples } else { EvidenceFamily::WaitCounterSamples };
         let fixture = collected(source, records).await;
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let schema = fixture.catalog.get(family.stream()).unwrap();
         let index = |name: &str| schema.columns().iter().position(|column| column.name == name).unwrap();
         let mut rows = fixture.rows.clone();
@@ -85,10 +84,10 @@ async fn changed_accounting_mechanism_exact_value_scope_or_null_projection_fails
             "mechanism" => {
                 rows[0][index("WaitMechanism")] = json!(
                     serde_json::to_string(
-                        &culprit_core::native_spec(
-                            culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
+                        &culprit_core::own_policies(
+                            &culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().id()
                         )
-                        .wait_rules()
+                        .wait_rules
                         .mechanism("RBIO_RG_REPLICA")
                     )
                     .unwrap()
@@ -101,18 +100,7 @@ async fn changed_accounting_mechanism_exact_value_scope_or_null_projection_fails
             "scope" => rows[0][index("MeasurementScope")] = json!("server"),
             _ => unreachable!(),
         }
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, &[family], EvidenceReadBudget::default(), Some(fixture.recovery.as_ref()))
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{mutation}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[family], &rows).await;
     }
 }
 
@@ -139,7 +127,7 @@ async fn missing_wait_body_preserves_original_native_counts_and_bounds_as_an_exp
             row.clone()
         })
         .collect();
-    let read = capture.source().wait_counter_snapshot(rows, capture.is_read_complete()).unwrap();
+    let read = capture.source().wait_counters(rows, capture.is_read_complete()).unwrap();
     assert!(!read.read_complete);
     assert_eq!(read.sources, source.observation.snapshot().unwrap().sources);
     assert_eq!(read.sources[0].records, records.len() as u32);
@@ -211,7 +199,6 @@ async fn changed_role_presence_identity_or_dimensions_fail_original_resource_pro
     for mutation in ["role", "role-presence", "member", "metrics"] {
         let (source, records) = crate::capture_fixtures::resource_io::resource_role_evidence_cases().remove(1);
         let fixture = collected(source.clone(), records.clone()).await;
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let schema = fixture.catalog.get(TelemetryStream::ResourceSamples).unwrap();
         let index = |name: &str| schema.columns().iter().position(|column| column.name == name).unwrap();
         let mut rows = fixture.rows.clone();
@@ -236,23 +223,7 @@ async fn changed_role_presence_identity_or_dimensions_fail_original_resource_pro
             }
             _ => unreachable!(),
         }
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[EvidenceFamily::ResourceSamples],
-                EvidenceReadBudget::default(),
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{mutation}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::ResourceSamples], &rows).await;
     }
 }
 
@@ -304,7 +275,7 @@ async fn exact_wait_carriers_preserve_all_native_rows_and_independent_visibility
                 row.clone()
             })
             .collect();
-        let read = capture.source().wait_counter_snapshot(rows, capture.is_read_complete()).unwrap();
+        let read = capture.source().wait_counters(rows, capture.is_read_complete()).unwrap();
         assert!(culprit_core::telemetry::checked_wait_counters(&read, &source.target.engine()).is_some());
         assert_eq!(read.sources, source.observation.snapshot().unwrap().sources);
         assert_eq!(read.observations.len(), records.len());

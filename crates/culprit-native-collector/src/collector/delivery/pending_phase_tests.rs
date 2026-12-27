@@ -83,7 +83,7 @@ fn another_controller_version_cannot_acknowledge_the_current_native_obligation()
             culprit_core::evidence::settled_diagnostic_parent(&other_version.manifest().source),
         )
         .unwrap();
-    assert!(pending.diagnostic_input_pending(&reference).unwrap());
+    assert!(pending.diagnostic_input_pending(&native.manifest().contract, &reference).unwrap());
     pending.retire(1);
     assert_eq!(pending.diagnostic_page(None, 1, &store, 2).unwrap().0, [native.manifest().range_id.clone()]);
     pending
@@ -99,6 +99,6 @@ fn another_controller_version_cannot_acknowledge_the_current_native_obligation()
             culprit_core::evidence::settled_diagnostic_parent(&current.manifest().source),
         )
         .unwrap();
-    assert!(!pending.diagnostic_input_pending(&reference).unwrap());
+    assert!(!pending.diagnostic_input_pending(&native.manifest().contract, &reference).unwrap());
     assert!(pending.diagnostic_page(None, 1, &store, 3).unwrap().0.is_empty());
 }

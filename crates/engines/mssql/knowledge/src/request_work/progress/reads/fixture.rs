@@ -50,6 +50,7 @@ pub fn request() -> NativeRow {
         ("statement_text", Val::Text("SELECT id FROM orders".into())),
         ("live_plan", Val::Text(XML.into())),
         ("cached_plan", Val::Text(XML.into())),
+        ("being_changed", Val::Bool(false)),
     ])
 }
 

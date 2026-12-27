@@ -29,10 +29,14 @@ impl super::CaptureStore {
         let Some(recorded) = read_manifest(&self.root, &self.journal, &capture)? else {
             return Ok(receipt);
         };
-        if recorded.intent_key.as_deref() != investigation.map(|owner| owner.intent_key.as_str()) {
+        let is_the_question = match (&recorded.manifest.investigation, investigation) {
+            (Some(recorded), Some(asked)) => recorded.is_of(&asked.intent),
+            (recorded, asked) => recorded.is_none() && asked.is_none(),
+        };
+        if !is_the_question {
             return Err(locate_error!(integrity()));
         }
-        receipt.manifest_sha256 = Some(recorded.sha256);
+        receipt.manifest_sha256 = Some(recorded.sha256.into());
         Ok(receipt)
     }
 }
@@ -52,7 +56,6 @@ pub(super) fn inspect_manifest(root: &Path, observation_id: &str) -> Result<Opti
 pub(super) struct RecordedManifest {
     pub manifest: CollectionManifest,
     pub sha256: String,
-    pub intent_key: Option<String>,
     pub sealed: bool,
 }
 
@@ -86,6 +89,9 @@ pub(super) fn read_manifest_observed(
     }
     let Some((sealed, bytes)) = artifacts::manifest_observed(&directory, observer)? else {
         if sealed_sha.is_some() {
+            if capture.state == OutboxCaptureState::Evicting {
+                artifacts::check_result(capture)?;
+            }
             return Err(locate_error!(integrity()));
         }
         validate_initial_manifest_absence(&directory)?;
@@ -99,17 +105,15 @@ pub(super) fn read_manifest_observed(
     if let Some(source) = &manifest.description {
         source.matches_request(&capture.request).map_err(|mismatch| integrity().with_diagnostic_from(&mismatch))?;
     }
-    let intent_key = manifest
-        .investigation_intent()
-        .map_err(|_| locate_error!(integrity()))?
-        .map(|intent| intent.key())
-        .transpose()
-        .map_err(|_| locate_error!(integrity()))?;
+    if manifest.investigation_intent().map_err(|_| locate_error!(integrity()))?.is_some_and(|intent| !intent.is_valid())
+    {
+        return Err(locate_error!(integrity()));
+    }
     let sha = digest(&bytes);
     if sealed_sha.as_ref().is_some_and(|sealed| sealed != &sha) {
         return Err(locate_error!(integrity()));
     }
-    Ok(Some(RecordedManifest { manifest, sha256: sha, intent_key, sealed: sealed_sha.is_some() }))
+    Ok(Some(RecordedManifest { manifest, sha256: sha, sealed: sealed_sha.is_some() }))
 }
 
 fn validate_initial_manifest_absence(directory: &std::path::Path) -> Result<()> {

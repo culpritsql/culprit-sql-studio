@@ -1,8 +1,10 @@
 //! An explicit local capture attachment reuses the ordinary scan owner and performs no additional native read.
 mod mssql;
-mod mysql;
 
-use super::CapturedScanEvidence;
+use super::{
+    CapturedScanEvidence,
+    captured::{admit_history, completed_own},
+};
 use crate::{PopulationReports, Workspace};
 use culprit_core::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, telemetry::SnapshotDataset};
 use culprit_model::{error::Result, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
@@ -35,17 +37,35 @@ impl CompletedCaptureAnalysis {
         };
         match self.analysis {
             LocalCaptureAnalysisKind::Mssql(kind) => mssql::attachment(kind, dataset),
-            LocalCaptureAnalysisKind::Mysql(kind) => mysql::attachment(kind, dataset),
+            LocalCaptureAnalysisKind::Engine(kind) if kind.history().is_some() => {
+                Ok(Attachment::ResourceSamples(Box::new(move |capture, owner| {
+                    let bytes = capture.bytes_read();
+                    let read = Box::new(capture.into_history_read()?);
+                    Ok(CompletedOriginal {
+                        rows: read.observations.len(),
+                        bytes,
+                        evidence: admit_history(kind, read, owner)?,
+                    })
+                })))
+            }
+            LocalCaptureAnalysisKind::Engine(kind) => {
+                let dataset = dataset.ok_or_else(unsupported)?;
+                kind.keep(dataset).ok_or_else(unsupported)?;
+                let decode = Box::new(move |capture, owner| completed_own(kind, capture, owner));
+                Ok(Attachment::Snapshot { dataset, decode })
+            }
             _ => Err(unsupported()),
         }
     }
 }
 
+type DecodeHistory =
+    Box<dyn FnOnce(CompletedResourceSamples, culprit_model::Engine) -> Result<CompletedOriginal> + Send>;
 type Decode = Box<dyn FnOnce(CompletedSnapshot, culprit_model::Engine) -> Result<CapturedScanEvidence> + Send>;
 
 enum Attachment {
     Snapshot { dataset: SnapshotDataset, decode: Decode },
-    ResourceSamples(fn(CompletedResourceSamples, culprit_model::Engine) -> Result<CompletedOriginal>),
+    ResourceSamples(DecodeHistory),
 }
 fn unsupported() -> culprit_model::error::Error {
     culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error()

@@ -1,23 +1,26 @@
 //! Existing fleet admission owns targeted work; offline evidence never grants native authority by itself.
 
-use culprit_model::{ErrorCode, error_detail::CollectionStop};
-use culprit_protocol::{CollectionStatus, CollectionSubject, RefusedFollowup, SourceWorkState};
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionStatus, CollectionSubject, RefusedFollowup};
 mod evidence;
 mod execution;
 mod planning;
 mod queue;
 mod refusals;
+mod round_time;
 mod routes;
+mod unreached;
 
 pub(crate) use culprit_collector::diagnostics::FOCUSED_COOLDOWN_SECONDS;
 pub(super) use execution::failed;
 pub(super) use planning::MAX_PRIMARY_STAGES_PER_EPISODE;
 pub(super) use queue::QueueOwners;
+pub(super) use round_time::RoundTime;
 pub(super) use routes::RouteBindings;
 #[cfg(test)]
 mod tests;
 
-use super::{FleetJournal, admission_state::FocusedJob, schedule::Job, scheduler::Outcome, work::WorkResult};
+use super::{FleetJournal, admission_state::FocusedJob, schedule::Job, work::WorkResult};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
@@ -46,12 +49,8 @@ impl Investigations {
         self.bindings.invalidate(target);
     }
 
-    pub fn planning_time(&self) -> std::time::Duration {
-        planning::PLANNING_TIME
-    }
-
-    /// Only the source itself can say that a login lacks a right. A refusal before the read was sent doesn't count, and
-    /// neither does a failed login or a busy server.
+    /// An answer proves the route up to its own time, so what it raises can be asked at once. A refusal that the next
+    /// incidents would get too is remembered, and the event says how long the follow-up rests.
     pub async fn completed_focus(
         &mut self,
         journal: &FleetJournal,
@@ -59,20 +58,23 @@ impl Investigations {
         result: &mut WorkResult,
         now: std::time::Duration,
     ) -> Result<()> {
-        let refused = result.event.error_code == Some(ErrorCode::PermissionDenied)
-            && matches!(result.outcome, Outcome::FocusedRetry { source_work: SourceWorkState::Quiescent, .. });
-        if !refused {
-            return Ok(());
+        if let (CollectionStatus::Complete, Some(source)) = (&result.event.status, &result.source) {
+            self.bindings.answered(&job.target, source);
+            self.bindings.refusals.forget(&job.family);
         }
-        self.bindings.remember_refusal(job, now);
-        let question = journal.focused_intent(&job.key).await?.map(|intent| intent.focus);
-        let missing_right = match question {
-            Some(DiagnosticFocus::SourceRead { focus }) => focus.question.missing_right(),
-            _ => None,
+        let Some(issue) = refusals::lasting(result) else { return Ok(()) };
+        let lacks_permission = issue.lacks_permission();
+        let rest_hours = (refusals::rest(&issue).as_secs() / 3600) as u32;
+        let is_new = self.bindings.remember_refusal(job, issue, now);
+        let missing_right = if lacks_permission {
+            journal.focused_intent(&job.key).await?.and_then(|intent| intent.focus.missing_right())
+        } else {
+            None
         };
         result.event.refused_followup = Some(RefusedFollowup {
-            rest_hours: (refusals::REST.as_secs() / 3600) as u32,
+            rest_hours,
             missing_right: missing_right.map(|right| right.render()),
+            repeated: !is_new,
         });
         Ok(())
     }
@@ -87,14 +89,16 @@ impl Investigations {
         if !is_baseline(job) {
             return Ok(());
         }
-        // A poll replaces what the last one knew, so a failed one leaves no route. Any other read says nothing about the
-        // route, unless it went over a different one.
+        // A finished poll replaces what the last one knew. Any other read says nothing about the route, unless it went
+        // over a different one.
         let bound = self.bindings.get(&job.target);
         let went_another_way = bound.zip(route).is_some_and(|(bound, route)| bound.revision != route);
-        if finds_route(job) || went_another_way {
+        let ended =
+            finds_route(&job.subject, &job.schedule.collection) && !bound.is_some_and(|bound| bound.outlasts(result));
+        if ended || went_another_way {
             self.bindings.invalidate(&job.target);
         }
-        if shared_owner_baseline(job)
+        if shared_owner_baseline(&job.subject, &job.schedule.collection)
             && result.event.status == CollectionStatus::Complete
             && let (Some(capture), Some(source), Some(revision)) = (&result.event.capture, &result.source, route)
             && let Some((owner, verified, _)) = outbox.diagnostic_owner(capture).await?
@@ -103,9 +107,9 @@ impl Investigations {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             self.bindings.observe_shared(&job.target, source, owner, revision)?;
-        }
-        if (matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
+        } else if (matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
             || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection()))
+            && !self.has_operational_read(&job.target)
             && result.event.status == CollectionStatus::Complete
             && let (Some(source), Some(revision)) = (&result.source, route)
             && RouteBindings::accepts_source(source)
@@ -114,18 +118,28 @@ impl Investigations {
         }
         Ok(())
     }
+
+    /// The operational read of a whole server finds the way for the incidents of all its databases, so no other read of
+    /// that server takes its place, not even before the first one. Where nobody plans it, as for a MySQL group, the other
+    /// reads find the way for the incidents of the server itself.
+    fn has_operational_read(&self, target: &str) -> bool {
+        self.targets.iter().filter(|planned| planned.id == target).any(|planned| {
+            planned.schedules.iter().any(|schedule| shared_owner_baseline(&planned.subject, &schedule.collection))
+        })
+    }
 }
 
 pub(super) fn is_baseline(job: &Job) -> bool {
-    finds_route(job) || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection())
+    finds_route(&job.subject, &job.schedule.collection)
+        || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection())
 }
 
 /// The read that every other question about a target depends on.
-fn finds_route(job: &Job) -> bool {
-    matches!(job.schedule.collection, ScheduledCollection::Activity { .. }) || shared_owner_baseline(job)
+fn finds_route(subject: &CollectionSubject, collection: &ScheduledCollection) -> bool {
+    matches!(collection, ScheduledCollection::Activity { .. }) || shared_owner_baseline(subject, collection)
 }
 
-fn shared_owner_baseline(job: &Job) -> bool {
-    matches!(job.subject, CollectionSubject::Shared { .. })
-        && matches!(job.schedule.collection, ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational })
+fn shared_owner_baseline(subject: &CollectionSubject, collection: &ScheduledCollection) -> bool {
+    matches!(subject, CollectionSubject::Shared { .. })
+        && matches!(collection, ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational })
 }

@@ -6,6 +6,7 @@ use super::{
     CacheEntryRetainedChange, Entry, Metric, MssqlCacheEntryMemory, Result, SourceOutcome, SourceState, entry_words,
     format, invalid, key, known_keys, same_cache_keys_except, same_native_statement, set_options, t,
 };
+use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
 
 pub(super) fn compare(
     previous: &CacheEntryPopulation<'_>,
@@ -129,8 +130,8 @@ fn retained_entries<'a>(before: &[Entry<'a>], after: &[Entry<'a>]) -> Result<Vec
 }
 
 fn same_incarnation(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory) -> bool {
-    left.plan_handle.eq_ignore_ascii_case(&right.plan_handle)
-        && left.sql_handle.eq_ignore_ascii_case(&right.sql_handle)
+    left.plan_handle.is_same(&right.plan_handle)
+        && left.sql_handle.is_same(&right.sql_handle)
         && left.cache_object_type == right.cache_object_type
         && left.object_type == right.object_type
         && set_options::same_original_selection(left, right)
@@ -139,8 +140,15 @@ fn same_incarnation(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory)
                 && right
                     .statements
                     .iter()
-                    .any(|right| right.statement == left.statement && right.context == left.context)
+                    .any(|right| right.statement == left.statement && same_context(&left.context, &right.context))
         })
+}
+
+/// The number of a statement counts the ones before it in its read that look like it. It changes when one of those leaves
+/// the cache.
+fn same_context(left: &CachedStatementContext, right: &CachedStatementContext) -> bool {
+    let identity = CachedStatementIdentity { twin: left.identity.twin, ..right.identity.clone() };
+    *left == CachedStatementContext { identity, ..right.clone() }
 }
 
 fn selected_bytes(entries: &[Entry<'_>]) -> Result<String> {
@@ -157,9 +165,9 @@ fn additional_contexts(
     after: &[Entry<'_>],
     anchors: &[Retained<'_>],
 ) -> Vec<CacheEntryContextDifference> {
-    after
-        .iter()
-        .filter_map(|(current_key, current)| {
+    (1..)
+        .zip(after)
+        .filter_map(|(number, (current_key, current))| {
             if before.iter().any(|(_, previous)| {
                 same_incarnation(previous, current)
                     || same_native_statement(previous, current)
@@ -169,15 +177,17 @@ fn additional_contexts(
             }) {
                 return None;
             }
+            // The reader sees both entries in the list of the later read, with its sizes.
             let (anchor, difference) = anchors.iter().find_map(|anchor| {
-                if !set_options::same_original_selection(anchor.before.1, current) {
+                if !set_options::same_original_selection(anchor.after.1, current) {
                     return None;
                 }
-                set_options::select(anchor.before.1, current).map(|difference| (anchor.before, difference))
+                set_options::select(anchor.after.1, current).map(|difference| (anchor, difference))
             })?;
-            let (explanation, investigation) = difference.render();
+            let anchor_number = after.iter().position(|(key, _)| *key == anchor.after.0)? + 1;
+            let (explanation, investigation) = difference.render([anchor_number, number]);
             Some(CacheEntryContextDifference {
-                left_observation_key: anchor.0.to_owned(),
+                left_observation_key: anchor.before.0.to_owned(),
                 right_observation_key: (*current_key).to_owned(),
                 attributes: vec!["set_options".into()],
                 explanation: format!("{} {}", t!("view.cache_entry_memory.comparison.additional"), explanation),
@@ -204,7 +214,6 @@ fn render_retained(entry: Retained<'_>) -> CacheEntryRetainedChange {
         ],
         explanation: t!(
             "view.cache_entry_memory.comparison.retained",
-            plan_handle = &after.1.plan_handle,
             before_bytes = format::digits(before.1.size_bytes.into()),
             after_bytes = format::digits(after.1.size_bytes.into()),
             lookups = format::digits(lookup_delta.to_string())

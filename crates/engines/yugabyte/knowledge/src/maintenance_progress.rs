@@ -21,10 +21,6 @@ pub fn limitation() -> String {
     t!("view.maintenance_progress.limit.ysql")
 }
 
-pub(crate) fn commit_context() -> ReportText {
-    crate::family::maintenance_commit_context()
-}
-
 fn explain_work(progress: &YsqlIndexBuildProgress) -> (ReportText, Vec<Metric>) {
     let labels = [
         (key!("view.maintenance_progress.metric.ysql_done"), progress.tuples_done),
@@ -36,9 +32,13 @@ fn explain_work(progress: &YsqlIndexBuildProgress) -> (ReportText, Vec<Metric>) 
     )
 }
 
+use crate::evidence::YugabyteFact;
 use crate::family::maintenance_progress::{ProgressPoint, QualifiedProgress};
-use culprit_model::{ActivityKey, NativeIdentity, Result};
-use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
+use culprit_model::{ActivityKey, Error, NativeIdentity, Result, locate_error};
+use culprit_protocol::{
+    maintenance_progress::{OwnProgress, ProgressSources},
+    reports::maintenance_progress_report::MaintenanceProgressEntry,
+};
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
 pub struct YsqlMaintenanceProgressObservation {
@@ -90,7 +90,10 @@ impl YsqlMaintenanceProgressObservation {
         self.point().index_reference()
     }
 
-    pub fn entry<Wait>(&self) -> Result<MaintenanceProgressEntry<MaintenanceCommand, Wait>> {
+    pub fn entry<Command, Wait>(&self) -> Result<MaintenanceProgressEntry<Command, Wait>>
+    where
+        Command: From<MaintenanceCommand>,
+    {
         self.qualified()?.entry(explain_work(&self.progress), None)
     }
 }
@@ -105,13 +108,28 @@ use crate::{
 use culprit_model::{NativeActivityIdentity, time::canonical_time};
 use culprit_protocol::{CollectionStop, NativeRow};
 
-pub const SOURCES: crate::family::maintenance_progress::ProgressSources =
-    crate::family::maintenance_progress::ProgressSources {
-        owner: culprit_yugabyte_portable::ID,
+/// It only shows index builds, and says nothing about what one of them waits for.
+impl<Read, Command: From<MaintenanceCommand>, Wait> OwnProgress<Command, Wait> for YugabyteFact<Read> {
+    const SOURCES: &'static ProgressSources = &ProgressSources {
         route: crate::reads::progress::SOURCE,
         views: &[INDEX_PROGRESS_SOURCE],
         empty: INDEX_PROGRESS_SOURCE,
     };
+
+    fn progress_entry(&self, limitations: &mut Vec<String>) -> Result<MaintenanceProgressEntry<Command, Wait>> {
+        let row = self
+            .maintenance_point()
+            .ok_or_else(|| locate_error!(Error::invalid(culprit_model::t!("view.maintenance_progress.invalid"))))?;
+        let entry = row.entry()?;
+        Self::collect_maintenance_limitations([self], limitations);
+        Ok(entry)
+    }
+
+    /// Its read of a chain doesn't look at the progress of an index.
+    fn entry_beside_blocking(&self) -> Option<Result<MaintenanceProgressEntry<Command, Wait>>> {
+        None
+    }
+}
 
 pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";
 
@@ -162,7 +180,7 @@ pub fn decode_index_progress(
     let backend = cols.text("backend_start")?.to_owned();
     let request = cols.text("query_start")?.to_owned();
     let actor = ActivityKey {
-        session: NativeActivityIdentity { id: format!("{node}/{pid}"), generation: backend.clone() },
+        session: NativeActivityIdentity { id: crate::activity::session_id(node, &pid), generation: backend.clone() },
         request: Some(NativeActivityIdentity { id: "statement".into(), generation: request.clone() }),
         transaction: None,
     };

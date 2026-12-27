@@ -2,14 +2,18 @@
 
 mod diagnosis;
 pub mod disclosure;
+mod identity;
 mod recording;
 
 use crate::ClientName;
+pub use identity::{DeadlockIdentity, DeadlockParticipant};
 use recording::MessageSlot;
 
 use crate::i18n::{Message, MessageValue};
 use crate::redact::public;
-use crate::{LocalizedText, MeasurementScope, catalog_key, hide_secrets, key, t};
+use crate::{
+    Digest, LocalizedText, MeasurementScope, QueryHash, SharedResourceIdentity, catalog_key, hide_secrets, key, t,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -23,6 +27,20 @@ pub struct DeadlockProcess {
     pub session: Option<String>,
     pub victim: bool,
     pub statement: Option<String>,
+    /// Only the beginning of the statement is here, because the whole was too long to hide its values.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub statement_is_cut: bool,
+    /// What the server calls every statement of this shape. Its query history has the statement that waited under the same
+    /// hash, with its whole text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub query_hash: Option<QueryHash>,
+    /// The server had no text of the statement that waited. Then `statement` is all that the session sent, or the call around
+    /// it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub is_only_batch: bool,
     /// Stored procedure or function the statement ran in.
     pub procedure: Option<String>,
     pub login: Option<ClientName>,
@@ -84,7 +102,7 @@ pub enum DeadlockPattern {
 }
 
 /// The graph pattern and its exact, ordered object names identify one diagnosed group.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct DeadlockGroup {
@@ -96,6 +114,31 @@ impl DeadlockGroup {
     pub fn contains(&self, graph: &Deadlock) -> bool {
         self.pattern == graph.pattern && self.objects == graph.objects
     }
+
+    /// Names the objects as the shared copy of its graphs does, so that the group still finds them there.
+    pub fn share(&mut self, grammar: &crate::dialect::GrammarProfile) {
+        self.objects = shared_objects(&self.objects, grammar);
+    }
+}
+
+/// How often the same deadlock came back until the newest one that was just read.
+#[derive(Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct RepeatedDeadlock {
+    pub group: DeadlockGroup,
+    pub times: u32,
+    /// In so many hours.
+    pub hours: f64,
+    /// The IDs of the incidents that tell some of them, the newest first.
+    pub incidents: Vec<Digest>,
+    /// Each one that was just read has such an incident.
+    pub all_told: bool,
+}
+
+/// The names stay. Text that isn't a name could be anything, so it goes.
+fn shared_objects(objects: &[String], grammar: &crate::dialect::GrammarProfile) -> Vec<String> {
+    let names = objects.iter().filter_map(|object| crate::plan::redact::sanitize_deadlock_identifier(object, grammar));
+    names.collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 impl DeadlockPattern {
@@ -253,7 +296,7 @@ impl DeadlockFixKind {
 #[derive(TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct Deadlock {
-    /// Stable for the same event: time plus participants.
+    /// The same for the same deadlock, wherever somebody reads it: see [`DeadlockIdentity`].
     pub id: String,
     /// When the engine detected it (RFC 3339 UTC), when known.
     pub at: Option<String>,
@@ -508,9 +551,15 @@ impl DeadlockReport {
         }
     }
 
+    /// Whether the report covers what somebody judges by it: this whole server, or one database if there is none. The
+    /// deadlocks of a server aren't those of one database, and those of a database say nothing about its server.
+    pub fn is_about(&self, whole_server: Option<&SharedResourceIdentity>) -> bool {
+        self.scope == Some(whole_server.map_or(MeasurementScope::Database, |_| MeasurementScope::Server))
+    }
+
     /// Only a database-scoped source can establish counts and findings for the snapshot's current database.
     pub fn has_database_scope(&self) -> bool {
-        self.scope == Some(MeasurementScope::Database)
+        self.is_about(None)
     }
 }
 
@@ -529,19 +578,16 @@ impl Deadlock {
         DeadlockGroup { pattern: self.pattern, objects: self.objects.clone() }
     }
 
-    /// A deadlock as an engine parsed it, before `classify` names it.
-    pub fn new(
+    /// A deadlock as an engine read it, before `classify` names it. Its ID comes from [`DeadlockIdentity::id`].
+    pub fn with_id(
+        id: Digest,
         source: &str,
         at: Option<String>,
         processes: Vec<DeadlockProcess>,
         resources: Vec<DeadlockResource>,
     ) -> Deadlock {
-        let mut participants: Vec<String> =
-            processes.iter().map(|p| p.session.clone().unwrap_or_else(|| p.id.clone())).collect();
-        participants.sort();
-        let id = format!("{:016x}", fnv(&format!("{}|{}", at.as_deref().unwrap_or(""), participants.join(","))));
         Deadlock {
-            id,
+            id: id.into_string(),
             at,
             source: source.to_string(),
             processes,
@@ -554,6 +600,23 @@ impl Deadlock {
             messages: DeadlockMessages::default(),
             advice_engine: None,
         }
+    }
+
+    /// A deadlock that a test made up. The product has the server's own numbers and uses [`Self::with_id`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new(
+        source: &str,
+        at: Option<String>,
+        processes: Vec<DeadlockProcess>,
+        resources: Vec<DeadlockResource>,
+    ) -> Deadlock {
+        let participant = |process: &DeadlockProcess| DeadlockParticipant {
+            victim: process.victim,
+            numbers: vec![("session", process.session.clone().unwrap_or_else(|| process.id.clone()))],
+        };
+        let participants = processes.iter().map(participant).collect();
+        let id = DeadlockIdentity { at: at.clone(), participants, locks: Vec::new() }.id();
+        Self::with_id(id, source, at, processes, resources)
     }
 
     pub fn advice_engine(&self) -> Option<&crate::EngineId> {
@@ -608,14 +671,10 @@ impl Deadlock {
     }
 }
 
-fn fnv(text: &str) -> u64 {
-    text.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
-}
-
 /// Presentation facts selected by the owner at the deadlock boundary.
 pub struct DeadlockPolicy {
     pub owner: Option<crate::EngineId>,
-    pub key_lookup_uses_rcsi: bool,
+    pub key_lookup_avoided_by_row_versions: bool,
     pub write_lock_hint_sql: Option<crate::AdviceFragment>,
     pub rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFragment)>,
     pub retry_detail: Option<Message>,
@@ -949,6 +1008,9 @@ fn redact_participants(
             session,
             victim,
             statement,
+            statement_is_cut,
+            query_hash,
+            is_only_batch,
             procedure,
             login,
             host,
@@ -958,8 +1020,12 @@ fn redact_participants(
             wait_mode,
             log_used,
         } = process;
-        public((id, session, victim, login, host, application, database, log_used));
-        *statement = statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
+        public((id, session, victim, query_hash, is_only_batch, login, host, application, database, log_used));
+        if let Some(sql) = statement {
+            let shown = crate::sql::redact_long_sql(sql, grammar, &|_| false);
+            *statement_is_cut |= shown.is_cut;
+            *sql = shown.text;
+        }
         name(procedure);
         word(isolation, disclosure::isolation);
         word(wait_mode, disclosure::lock_mode);
@@ -1020,12 +1086,7 @@ fn redact_deadlock_body(
     hide_secrets([source]);
     *at = at.take().filter(|at| disclosure::is_timestamp(at));
     redact_participants(processes, resources, grammar);
-    *objects = objects
-        .iter()
-        .filter_map(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    *objects = shared_objects(objects, grammar);
 
     let redaction = MessageRedaction::after_redacting(processes, plan, grammar);
     redact_recorded_prose(headline, headline_recipe, MessageSlot::Headline, &redaction);

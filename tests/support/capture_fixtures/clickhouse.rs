@@ -1,12 +1,14 @@
 use culprit_clickhouse_knowledge::evidence::{
-    CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_PRESSURE_SOURCE, ClickHouseExecution, ClickHouseExecutionPressure,
-    ClickHouseFailure, ClickHouseObservation, ClickHousePopulation, ClickHousePressureEvent, ClickHouseQueryFamily,
-    ClickHouseQueryResources, ClickHouseRequestIdentity, ClickHouseViewEvent,
+    CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_PRESSURE_SOURCE, ClickHouseCountedFailures, ClickHouseExecution,
+    ClickHouseExecutionPressure, ClickHouseFailure, ClickHouseObservation, ClickHousePopulation,
+    ClickHousePressureEvent, ClickHouseQueryFamily, ClickHouseQueryResources, ClickHouseRequestIdentity,
+    ClickHouseViewEvent, ClickhouseFact,
 };
+use culprit_clickhouse_knowledge::reads::MAX_ROWS_PER_SOURCE;
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload, time::SourceContinuity};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, own_rows::Lends};
 
 pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
     let failure = ClickHouseObservation::Failure(ClickHouseFailure {
@@ -28,6 +30,7 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
         memory_usage: 65536,
         tables: vec!["sales.orders".into()],
         total_tables: 1,
+        counted: Some(ClickHouseCountedFailures { failures: 1, runs: 1 }),
         profile: [("SelectedParts".into(), 3)].into(),
     });
     let mut db = DatabaseIdentity::server(
@@ -62,6 +65,49 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
     (source, record)
 }
 
+/// The row of ClickHouse in this record.
+pub fn observed(record: &TelemetryRecord) -> Option<&ClickHouseObservation> {
+    Lends::<ClickhouseFact>::lend(record.operational()?)?.observation()
+}
+
+/// Of each of these families, five inserts ran and all of them failed. That is just enough for an incident. ClickHouse
+/// names a family by a number.
+pub fn clickhouse_repeated_failures(families: &[u64]) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    clickhouse_counted_failures(families, 5)
+}
+
+/// As [`clickhouse_repeated_failures`], when the read has room for only so many of the five. The server counted them all.
+pub fn clickhouse_counted_failures(families: &[u64], shown: usize) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, original) = clickhouse_failure();
+    let Some(ClickHouseObservation::Failure(one)) = observed(&original) else { panic!("a failure") };
+    let failed = |family: u64, nth: usize| {
+        let query_id = format!("{family}-{nth}");
+        let failure = ClickHouseObservation::Failure(ClickHouseFailure {
+            initial_query_id: query_id.clone(),
+            query_id,
+            family: family.to_string(),
+            counted: Some(ClickHouseCountedFailures { failures: 5, runs: 5 }),
+            ..one.clone()
+        });
+        TelemetryRecord::Operational(culprit_core::Observation::sample(
+            failure.source_name(),
+            failure.identity().key().unwrap(),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+                culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(failure)),
+            )),
+        ))
+    };
+    let mut records = Vec::new();
+    for &family in families {
+        records.extend((1..=shown).map(|nth| failed(family, nth)));
+    }
+    assert!(records.len() <= MAX_ROWS_PER_SOURCE as usize, "a server is never asked for so many failures at once");
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
+    header.records = records.len() as u32;
+    header.sources[0].records = header.records;
+    (source, records)
+}
+
 pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
     let (mut source, failure) = clickhouse_failure();
@@ -74,6 +120,8 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
             cpu_samples: 3,
             latency_samples: 2,
             p95_ms: Some(50.),
+            stddev_ms: 845_000.0_f64.sqrt(),
+            network_send_us: None,
             examples: vec![ClickHouseExecution {
                 tables: vec!["sales.orders".into()],
                 endpoint: Some("checkout".into()),

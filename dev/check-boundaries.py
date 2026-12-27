@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from boundary_archive import verify_archive_http, verify_archive_presentation
-from boundary_cargo import MODEL_PACKAGE, dependency_entries, resolved_dependency_entries
+from boundary_cargo import MODEL_PACKAGE, dependency_entries, resolve_spec, resolved_dependency_entries
 from boundary_native import verify_native_spec_boundary
 from boundary_portable import (
     PROFILE_MODULE, PROFILE_PORTABLE_INPUTS, PROFILE_RECORDS, PROFILE_SURFACE_TYPES, profile_model_names,
@@ -30,7 +30,7 @@ from boundary_rust import (
     import_paths, item_end, manifest_site, mask_tokens, module_surface, modules_in_file,
     path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
-from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
+from boundary_sentences import verify_stored_sentences
 from boundary_test_home import verify_test_workspaces
 from boundary_typescript import TypeScriptSource
 from browser_inputs import BrowserInputs, export_map
@@ -62,6 +62,8 @@ def source_packages(root):
 ROSTER_GENERATOR = runpy.run_path(str(ROOT / "dev/engine-roster.py"))
 ROSTER_PATH = Path("crates/culprit-portable-roster")
 ROSTER_PACKAGE = "culprit-portable-roster"
+# The generated list of the engines' Knowledge. Only Core reads it, and every line in it comes from engines.toml.
+KNOWLEDGE_ROSTER = "culprit-knowledge-roster"
 FAMILY_PACKAGE = "culprit-postgres-family-portable"
 FAMILY_PATH = Path("crates/engines/postgres-family/portable")
 FAMILY_CLIENTS = {"postgres", "yugabyte"}
@@ -103,10 +105,9 @@ FLEET = STORES | RECOVERY | COLLECTION
 LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
 WASM_TARGET = "wasm32-unknown-unknown"
 WASM_STACK_BYTES = 32 * 1024 * 1024
-# The browser catalog package has about 25,000 bytes of headroom.
-# Raw executable bytes, including all six engines. Allow compiler variation
-# without losing the saving from the streaming plan reader.
-WASM_MAX_BYTES = 3_200_000
+# Raw executable bytes, including all six engines: 3,136,000 once each key brought its message, and 25,000 for
+# compiler variation and new facts. Above it, look for what the browser doesn't need before you raise it.
+WASM_MAX_BYTES = 3_161_000
 # These connection-only strings were linked when a plan parser used PROFILE.
 WASM_CONNECTION_MARKERS = (b"trustServerCertificateCA", b"hostNameInCertificate",
                            b"Enterprise Edition: Core-based Licensing (64-bit)")
@@ -379,7 +380,8 @@ def verify_foundation_dependencies(*, include_knowledge=True):
     verify("culprit-check-kit", ALL_FEATURES, PORTABLE_FORBIDDEN, target="all", edges="normal,build,dev")
 
     if include_knowledge:
-        verify_knowledge_consumers("culprit-mssql", {"culprit-core", "culprit-mssql-provider"})
+        verify_knowledge_consumers("culprit-mssql", {"culprit-core", KNOWLEDGE_ROSTER, "culprit-mssql-provider"})
+        verify_knowledge_consumers(KNOWLEDGE_ROSTER, {"culprit-core"})
 
 
 def verify_knowledge_consumers(package, allowed):
@@ -409,7 +411,7 @@ def final_knowledge_rules(root):
         if owner == family:
             consumers = {packages[client] for client in FAMILY_CLIENTS}
         else:
-            consumers = {"culprit-core", f"culprit-{owner}-provider"}
+            consumers = {"culprit-core", KNOWLEDGE_ROSTER, f"culprit-{owner}-provider", f"culprit-{owner}-host"}
             if owner in FAMILY_CLIENTS:
                 allowed |= {packages[family], scopes[family]}
         yield owner, package, allowed, consumers
@@ -426,20 +428,53 @@ READER_ADAPTER_PREFIXES = ("culprit-store-", "culprit-blob-", "culprit-auth-")
 NATIVE_APPLICATIONS = frozenset({"culprit-app", "culprit-cli", "culprit-mcp"})
 
 
+PROVIDER_CONTRACT = "culprit-provider-contract"  # The traits that an engine's adapter implements, and their data.
+HOST_TESTERS = {"culprit-workspace", "culprit-mcp"}  # Their tests bind a driver that they built themselves.
+
+
+def host_packages(workspace):
+    """The package that joins an engine's provider to Core, for each engine that has one."""
+    return {package: path.parts[2] for package, path in workspace.manifests.items() if path.match("crates/engines/*/host/Cargo.toml")}
+
+
+def verify_host_packages(workspace, manifest=BUILTIN_MANIFEST):
+    """Only a host package stands above Core, it knows no engine but its own, and Workspace reaches it through the list."""
+    hosts = host_packages(workspace)
+    declared = {f"culprit-{owner.tag}-host": owner.tag for owner in manifest.owners if owner.host}
+    if unknown := declared.items() ^ hosts.items():
+        raise RuntimeError(f"engines.toml and crates/engines/*/host disagree about {', '.join(sorted(name for name, _ in unknown))}")
+    engine_of = {package: path.parts[2] for package, path in workspace.manifests.items() if path.parts[:2] == ("crates", "engines")}
+    for package in sorted({*engine_of, PROVIDER_CONTRACT}):
+        own = {hosts.get(package), FAMILY_PATH.parent.name if hosts.get(package) in FAMILY_CLIENTS else None, None}
+        direct = workspace.dependencies(package, include_dev=True).items()
+        for dependency in {declaration.get("package", alias) for alias, declarations in direct for declaration in declarations}:
+            if package == PROVIDER_CONTRACT and dependency in engine_of:
+                raise RuntimeError(f"{package} depends on {dependency}, but it may name no engine")
+            if package in engine_of and package not in hosts and dependency in {"culprit-core", PROVIDER_CONTRACT}:
+                raise RuntimeError(f"{package} depends on {dependency}, which only an engine's host package may do")
+            if package in hosts and engine_of.get(dependency) not in own:
+                raise RuntimeError(f"{package} depends on {dependency}, a package of another engine")
+
+
 def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
+    hosts = host_packages(workspace)
     # Native paging and connection lifecycle belong to live readers. Cancellation
     # alone must never make evidence, notifications or storage import those readers.
-    allowed_consumers["culprit-read"] = SOURCES | {"culprit-workspace", NATIVE_COLLECTOR, "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
+    allowed_consumers["culprit-read"] = SOURCES | set(hosts) | {PROVIDER_CONTRACT, "culprit-workspace", NATIVE_COLLECTOR, "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
+    allowed_consumers |= {PROVIDER_CONTRACT: {"culprit-workspace", *hosts}, **{host: {"culprit-workspace"} for host in hosts}}
     allowed_consumers[DRIVER_STREAM] = STREAM_CONSUMERS
     allowed_consumers["culprit-workspace"] = NATIVE_APPLICATIONS
+    allowed_consumers[KNOWLEDGE_ROSTER] = {"culprit-core"}
     # Workspace can name neither the journals nor the capture loop, so collector code cannot come back to it.
     allowed_consumers |= {NATIVE_COLLECTOR: {"culprit-workspace", "culprit-cli"}, "culprit-collector-host": {NATIVE_COLLECTOR},
                           "culprit-collector": {"culprit-collector-host", NATIVE_COLLECTOR}}
     for application in NATIVE_APPLICATIONS:
         allowed_consumers[application] = {"culprit-cli"} if application == "culprit-mcp" else set()
     for owner in workspace.packages:
-        if owner in SOURCES or owner.startswith("culprit-notify-"):
+        if (host := f"{owner.removesuffix('-provider')}-host") in hosts and owner in SOURCES:
+            allowed_consumers[owner] = {host}
+        elif owner in SOURCES or owner.startswith("culprit-notify-"):
             allowed_consumers[owner] = {"culprit-workspace"}
         elif owner != STORE_REGISTRY and owner.startswith(READER_ADAPTER_PREFIXES):
             allowed_consumers[owner] = {"culprit-workspace", STORE_REGISTRY}
@@ -449,6 +484,11 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
                 owner = dependency.get("package", alias)
                 if owner in allowed_consumers and consumer not in allowed_consumers[owner]:
                     raise RuntimeError(f"{consumer} directly depends on {owner} outside its composition boundary")
+        for site, kind, alias, declaration in dependency_entries(workspace.packages[consumer]):
+            spec = resolve_spec(workspace.workspace, alias, declaration, f"{consumer}: {site}")
+            if kind == "dev-dependencies" and spec.get("package", alias) in hosts and (
+                    consumer not in HOST_TESTERS or set(spec.get("features", [])) != {"test-support"}):
+                raise RuntimeError(f"{consumer} [{site}]: only the tests of {sorted(HOST_TESTERS)} may name a host, for its test-support")
     # Core binds SQL Server's plans, but only their owner parses the XML.
     if "culprit-core" in workspace.packages:
         for alias, declarations in workspace.dependencies("culprit-core", include_dev=True).items():
@@ -473,7 +513,7 @@ def final_forbidden_dependencies(package, knowledge_rules):
     if package == "culprit-protocol":
         forbidden |= KNOWLEDGE_IO | {"keyring", "process-wrap", "ring"}
     if package in ENGINE_NEUTRAL_GRAPHS:
-        forbidden |= SOURCES | PORTABLE_ENGINE_PACKAGES | {ROSTER_PACKAGE}
+        forbidden |= SOURCES | PORTABLE_ENGINE_PACKAGES | {ROSTER_PACKAGE, KNOWLEDGE_ROSTER}
         forbidden.update(owner for _, owner, _, _ in knowledge_rules)
     if package == "culprit-warehouse":
         forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS
@@ -584,6 +624,7 @@ def verify_final_graphs(root=ROOT):
     workspace_guard = runpy.run_path(str(root / "dev/warehouse-read-boundary.py"))
     workspace = workspace_guard["Workspace"](root)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
+    verify_host_packages(workspace)
     verify_isolated_source_manifests(workspace)
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(workspace_guard, workspace)
@@ -962,9 +1003,6 @@ def verify_wasm_report(root, files):
         if (report["artifacts"][name].get("bytes") != len(body)
                 or report["artifacts"][name].get("sha256") != hashlib.sha256(body).hexdigest()):
             raise RuntimeError(f"Wasm executable/report digest mismatch: {name}")
-    size = report["artifacts"]["native/culprit_wasm_bg.wasm"]["bytes"]
-    if size > WASM_MAX_BYTES:
-        raise RuntimeError(f"packaged Wasm is {size} bytes, above the {WASM_MAX_BYTES}-byte budget")
     models = report.get("models", [])
     names = [row["name"] for row in models]
     if (not WASM_MODEL_ROOTS <= set(names) or len(names) != len(set(names))
@@ -978,57 +1016,40 @@ def verify_wasm_report(root, files):
     verify_wasm_model_closure(files, set(names))
 
 
-WASM_CATALOG_MARKER = b"\x1eculprit-browser-catalog.v2\0"
+# Model's build puts this among the browser's messages, and no function asks for it.
+WASM_UNASKED_MESSAGE = "No function of the browser asks for this message."
 
 
-def reject_non_json_constant(spelling):
-    raise ValueError(f"{spelling} is not a JSON value")
-
-
-def unique_json_properties(pairs):
-    properties = dict(pairs)
-    if len(properties) != len(pairs):
-        raise ValueError("duplicate JSON property in browser catalog")
-    return properties
-
-
-def packaged_browser_catalog(wasm):
-    frames = list(re.finditer(re.escape(WASM_CATALOG_MARKER) + rb"([0-9]+):", wasm))
-    if len(frames) != 1:
-        return None
-    frame, = frames
-    try:
-        length = int(frame[1])
-        payload = wasm[frame.end():frame.end() + length]
-        if len(payload) == length:
-            return json.loads(payload.decode("utf-8"), parse_constant=reject_non_json_constant,
-                              object_pairs_hook=unique_json_properties)
-    except ValueError:
-        return None
-    return None
-
-
-def verify_wasm_catalog(root, wasm):
+def verify_wasm_catalog(root, wasm, sources):
+    """Each key brings its message, so the linker keeps a message only for a function that asks for it."""
     inputs = BrowserInputs(root)
-    keys = inputs.path("wasm", "catalog_keys").read_text().splitlines()
+    if sources != {name: hashlib.sha256(inputs.path("catalog", name).read_bytes()).hexdigest()
+                   for name in inputs.groups["catalog"]}:
+        raise RuntimeError("packaged Wasm was built from other messages than the ones in the repository")
+    if json.dumps(WASM_UNASKED_MESSAGE) not in (root / "crates/culprit-model/build.rs").read_text():
+        raise RuntimeError("the browser build has no message that nobody asks for; without it this check finds nothing")
+    if WASM_UNASKED_MESSAGE.encode() in wasm:
+        raise RuntimeError("packaged Wasm holds messages that none of its functions asks for: something names every key")
     english = json.loads(inputs.path("viewer", "english").read_text())
     english["_meta"].pop("source_hashes", None)
-    expected = {"_meta": english["_meta"], **{key: english[key] for key in keys}}
-    # Check the whole byte span the loader parses. Separately count any
-    # catalog-shaped objects, including those with different metadata.
+    # What English is called and how it writes numbers. A catalog of messages would hold the unasked ones, too.
+    expected = {"_meta": english["_meta"]}
     contents = wasm.decode("utf-8", errors="replace")
     decoder = json.JSONDecoder()
-    catalogs = []
+    catalogs, plurals = [], []
     for candidate in re.finditer(r'\{\s*"', contents):
-        start = candidate.start()
         try:
-            catalog, _ = decoder.raw_decode(contents, start)
+            found, _ = decoder.raw_decode(contents, candidate.start())
         except ValueError:
             continue
-        if "_meta" in catalog:
-            catalogs.append(catalog)
-    if packaged_browser_catalog(wasm) != expected or catalogs != [expected]:
-        raise RuntimeError("packaged Wasm English messages must match the browser catalog manifest and source wording")
+        if "_meta" in found:
+            catalogs.append(found)
+        elif "cldrVersion" in found:
+            plurals.append(list(found["languages"]))
+    if catalogs != [expected]:
+        raise RuntimeError("packaged Wasm must hold the facts about English and no catalog of messages")
+    if plurals != [[english["_meta"]["plural"]]]:
+        raise RuntimeError("packaged Wasm must hold the plural rule of English and of no other language")
 
 
 def verify_wasm_artifacts(root=ROOT):
@@ -1049,7 +1070,10 @@ def verify_wasm_artifacts(root=ROOT):
     binary = files["native/culprit_wasm_bg.wasm"].read_bytes()
     if any(marker in binary for marker in WASM_CONNECTION_MARKERS):
         raise RuntimeError("packaged Wasm contains native connection profile data")
-    verify_wasm_catalog(root, binary)
+    verify_wasm_catalog(root, binary, json.loads(files["build-report.json"].read_text()).get("catalog"))
+    # Last: the checks above can name the reason for a large module, and this one knows only the number.
+    if len(binary) > WASM_MAX_BYTES:
+        raise RuntimeError(f"packaged Wasm is {len(binary)} bytes, above the {WASM_MAX_BYTES}-byte budget")
     print("culprit-wasm: closed standalone package, generated models and executable digests verified")
 
 
@@ -1126,19 +1150,20 @@ PORTABLE_OBSERVATION_BODIES = {
     "Counter",
     "CounterSample",
     "CounterSet",
-    "DeclaredSample",
     "DiagnosticRevision",
     "Engine",
     "IndexUsageScope",
     "LogFailure",
-    "OperationalSpace",
     "Posture",
     "ProviderAcquisition",
     "RuntimeDistribution",
     "Sequence",
+    "ShownStatements",
     "SourceAcquisition",
     "Space",
+    "StatementCounterBlock",
     "StatementCounters",
+    "StatementPopulation",
     "StatementWork",
 }
 STRUCTURAL_SOURCE_OBSERVATIONS = {
@@ -1350,6 +1375,9 @@ MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
 CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
 CHECK_LIST = re.compile(r"\bcheck_list\s*!\s*\{")
 LISTED_CHECK = re.compile(r"\b(\w+)\s*::\s*(\w+)\s*,")
+OWN_CHECK = re.compile(r"\bOwnCheck\s*\{")
+OWN_CHECK_FIELDS = re.compile(
+    rf"\s*declaration\s*:\s*&\s*(?P<path>{PATH.pattern})\s*,.*\bobserved\s*:\s*(?P<observed>None|Some)\b", re.S)
 
 
 CHECK_REQUIREMENTS = re.compile(r",\s*&\s*\[\s*Requirement\s*::\s*\w+")
@@ -1396,6 +1424,36 @@ def check_registrations(path, syntax, *, source=None, offset=0):
             raise RuntimeError(location(path, source or syntax, position, f"duplicate registered check {owner}"))
         registered[owner] = position, declaration[2] is not None
     return registered
+
+
+def own_check_registrations(path, syntax, *, source, offset=0):
+    """An engine's own list registers a check with the declaration and the observation that `check!` would take."""
+    registered = {}
+    for entry in OWN_CHECK.finditer(syntax):
+        position = offset + entry.start()
+        fields = OWN_CHECK_FIELDS.match(syntax[entry.end():after_balanced(syntax, entry.end(), BRACES, "{") - 1])
+        if not fields:
+            raise RuntimeError(location(path, source, position, "unrecognized check in an engine's own list"))
+        if fields["path"] in registered:
+            raise RuntimeError(location(path, source, position, f"duplicate registered check {fields['path']}"))
+        registered[fields["path"]] = position, fields["observed"] == "Some"
+    return registered
+
+
+def registrations(crates, rust, declarations):
+    """Each module that registers checks, with the declarations that its paths can name."""
+    for source in analysis_sources(crates):
+        for path, body in rust.under(source / "checks"):
+            for module in rust.modules[path]:
+                if found := check_registrations(path, module.syntax, source=body, offset=module.offset):
+                    yield path, body, found, imported_check_values(module, declarations)
+    for manifest in sorted((crates / "engines").glob("*/knowledge/Cargo.toml")):
+        package = declaration_crate(manifest)
+        own = {("crate", *item[1:]): value for item, value in declarations.items() if item[0] == package}
+        for path, body in rust.under(manifest.parent / "src"):
+            for module in rust.modules[path]:
+                if found := own_check_registrations(path, module.syntax, source=body, offset=module.offset):
+                    yield path, body, found, imported_check_values(module, own)
 
 
 def declaration_crate(manifest):
@@ -1473,28 +1531,22 @@ def check_owners(crates, rust):
     """Follow each registered path to its unique declaration in the actual import scope."""
     owners = {}
     declarations, identities = check_declarations(crates, rust)
-    for source in analysis_sources(crates):
-        for path, body in rust.under(source / "checks"):
-            for module in rust.modules[path]:
-                registrations = check_registrations(path, module.syntax, source=body, offset=module.offset)
-                if not registrations:
-                    continue
-                imported = imported_check_values(module, declarations)
-                for name, (position, observed) in registrations.items():
-                    declared = imported.get(path_parts(name))
-                    if not declared:
-                        raise RuntimeError(location(path, body, position, f"cannot identify the registered CheckDecl {name}"))
-                    if declared.observation != observed:
-                        raise RuntimeError(location(path, body, position, f"observation binding disagrees with {name}"))
-                    if declared.identity in owners:
-                        raise RuntimeError(location(path, body, position, f"duplicate registered check {declared.identity}"))
-                    owners[declared.identity] = {path}
+    for path, body, registered, imported in registrations(crates, rust, declarations):
+        for name, (position, observed) in registered.items():
+            declared = imported.get(path_parts(name))
+            if not declared:
+                raise RuntimeError(location(path, body, position, f"cannot identify the registered CheckDecl {name}"))
+            if declared.observation != observed:
+                raise RuntimeError(location(path, body, position, f"observation binding disagrees with {name}"))
+            if declared.identity in owners:
+                raise RuntimeError(location(path, body, position, f"duplicate registered check {declared.identity}"))
+            owners[declared.identity] = {path}
     if rust.strict and not owners:
         raise RuntimeError("no production check IDs found in analysis checks")
     # The compiler proves this for the lists that Core's table names, but not for the list of a new engine.
     for (owner, entry), identity in identities.items() if rust.strict else ():
         if identity not in owners:
-            raise RuntimeError(f"{owner}::{entry} ({identity}) is listed, but Core doesn't register it")
+            raise RuntimeError(f"{owner}::{entry} ({identity}) is listed, but neither Core nor its engine registers it")
     return owners
 
 
@@ -2225,6 +2277,30 @@ def verify_lower_transport_manifests(root=ROOT):
                 raise RuntimeError(f"{manifest.relative_to(root)} [{site}] has forbidden dependency {name}")
 
 
+def browser_cfg_value(predicate):
+    if re.fullmatch(r'feature\s*=\s*"native-profile"', predicate):
+        return False
+    if predicate == "culprit_browser_catalog":
+        return True
+    return None
+
+
+def without_native_browser_items(code):
+    syntax = mask_tokens(code, literals=True)
+    ranges = []
+    for attr in ATTR.finditer(syntax):
+        if ranges and attr.start() < ranges[-1][1]:
+            continue
+        end = after_balanced(syntax, attr.end(), BRACKETS, "[")
+        cfg = re.fullmatch(r"\s*cfg\s*\((.*)\)\s*", code[attr.end():end - 1], re.S)
+        if not cfg or cfg_without_tests(cfg[1], resolve=browser_cfg_value) is not False:
+            continue
+        while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
+            end = after_balanced(syntax, other.end(), BRACKETS, "[")
+        ranges.append((attr.start(), item_end(syntax, end)))
+    return blank_ranges(code, ranges)
+
+
 def verify_narrow_browser_plan_surface(root=ROOT):
     entries = (ROSTER_PATH / "src/plan_entries.rs", ROSTER_PATH / "src/plan_edit.rs", ROSTER_PATH / "src/plan_lift.rs",
                Path("crates/culprit-wasm/src/lib.rs"))
@@ -2354,7 +2430,7 @@ def verify_portable_owner_dependencies(root=ROOT, manifest=None):
         verify(package, ALL_FEATURES, KNOWLEDGE_IO, target="all", allowed_workspace=allowed)
         verify(package, "", KNOWLEDGE_IO, target=WASM_TARGET, allowed_workspace=allowed)
 
-    family_clients = {owner.package for owner in manifest.owners if owner.tag in FAMILY_CLIENTS}
+    family_clients = {"culprit-postgres-family-knowledge"} | {owner.package for owner in manifest.owners if owner.tag in FAMILY_CLIENTS}
     consumers = package_names(tree_output(FAMILY_PACKAGE, ALL_FEATURES, "{p}", "all", incoming=True)) - {FAMILY_PACKAGE}
     if consumers != family_clients:
         raise RuntimeError(f"{FAMILY_PACKAGE}: only {sorted(family_clients)} may depend on the family; found {sorted(consumers)}")
@@ -2471,8 +2547,34 @@ FILE_LOCKS = {f"std::fs::File::{name}" for name in ("lock", "lock_shared", "try_
 REQUIRED_CLIPPY_DISALLOWED_METHODS = FILE_LOCKS.union(f"libc::{name}" for name in LIBC_PROCESS_FNS)
 DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(types|methods)\b")
 
-INSTANT_READER = "crates/culprit-model/src/wire_leaves.rs"
-INSTANT_PARSER = re.compile(r"\b(?:parse_from_rfc3339|parse_rfc3339\w*|Rfc3339|parse\s*::\s*<\s*(?:chrono\s*::\s*)?DateTime|DateTime\b[\w\s:<>]*::\s*from_str)\b")
+# Where a read asks a server or a cloud service.
+READING = ("crates/engines/", "crates/culprit-cloud/")
+FOR_READING_TESTS = re.compile(r"/src/.*(?:test|fixture|scripted)")
+# A read whose error is dropped: taken for one that found nothing, or for a value nobody asked for. An error put in place
+# of another isn't dropped. A code alone drops the right that the login lacks.
+DROPPED_READ = re.compile(
+    r"\.await\s*\.(?!unwrap_or_else\(\|\w+\|\s*Err\()(?:unwrap_or\w*|map_or\w*|ok|is_ok\w*|iter|into_iter)\("
+    # `let Ok(..) = read.await`, also after `if` or `&&`.
+    r"|\blet\s+Ok\((?:[^=;{}]|=>|==)*=(?![=>])[^;{}]*?\.await\b(?!\s*\?)|\.\s*error_code\s*=(?!=)")
+AWAITED_MATCH = re.compile(r"\bmatch\b[^;{}]*?\.await\s*\{")
+# An arm for the error that only says "nothing" or a fixed value. One that names the gap has more to it.
+SILENT_ARM = re.compile(r"\bErr\(_\w*\)\s*=>\s*(?:\{\s*\}|\{?\s*(?:return\s+)?(?:(?:Ok|Some)\()*(?:None|\(\)|true|false|\d[\w.]*"
+                        r"|[\w:]+::(?:new|default)\(\)|vec!\[\])\)*\s*[,;}])")
+# How many errors these files drop on purpose, because the unknown value gets its words elsewhere.
+DROPPED_READS = {
+    # A plan whose tables and types can't be proven is withheld as unavailable.
+    "crates/engines/mssql/knowledge/src/plan_cache/reads/cached_statements/details.rs": 1,
+    # The note says that the deadlock is undated, or may be older than the window.
+    "crates/engines/mysql/knowledge/src/reads/acquire/deadlocks.rs": 2,
+    # The process list also counts Culprit's sessions, and the summary says which part of a sample is missing.
+    "crates/engines/mysql/knowledge/src/reads/acquire/pressure.rs": 4,
+    # The reason why there are no plans says that the statement history couldn't be checked.
+    "crates/engines/mysql/knowledge/src/reads/acquire/workload.rs": 1,
+    # Not a read: a stop that nobody confirmed in time counts as unconfirmed.
+    "crates/engines/mysql/provider/src/cancellation.rs": 1,
+    # The note about plans says how many statements got none.
+    "crates/engines/postgres/knowledge/src/reads/workload.rs": 2,
+}
 HTTP_AGENT_CONSTRUCTION = re.compile(
     r"\b(?:ureq\s*::\s*)?Agent\s*::\s*(?:config_builder|new_with_config|new_with_defaults|new)\b"
     r"|\bureq\s*::\s*(?:config\s*::\s*Config\s*::\s*(?:builder|default)|agent|run|get|post|put|delete|head|patch|request|call)\b"
@@ -2619,8 +2721,10 @@ def raw_process_spawn_sites(root, rust):
     return sites
 
 
-def verify_process_fixture_features(manifest, relative, inherited):
-    """The test launcher can only be enabled by development dependencies."""
+def verify_test_support(manifest, relative, inherited):
+    """Only a dev-dependency can enable the test launcher, or the way past the usual start of an engine's host package."""
+    guarded = {"culprit-process", *(f"culprit-{owner.tag}-host" for owner in BUILTIN_MANIFEST.owners if owner.host)}
+    toggles = {"test-support"} if manifest.get("package", {}).get("name") in guarded else set()
     workspace = manifest.get("workspace", {}).get("dependencies", {})
     entries = [(f"workspace.dependencies.{alias}", "workspace", alias, spec) for alias, spec in workspace.items()]
     entries.extend(dependency_entries(manifest))
@@ -2628,16 +2732,16 @@ def verify_process_fixture_features(manifest, relative, inherited):
         spec = declaration if isinstance(declaration, dict) else {}
         shared = inherited.get(alias) if spec.get("workspace") else None
         name = shared.get("package", alias) if isinstance(shared, dict) else spec.get("package", alias)
-        if name != "culprit-process":
+        if name not in guarded:
             continue
         if relative == "crates/culprit-core/Cargo.toml":
             raise RuntimeError(f"{relative} [{site}]: culprit-core cannot depend on {name!r}")
         if section != "dev-dependencies" and "test-support" in spec.get("features", []):
-            raise RuntimeError(f"{relative} [{site}]: process test-support is reserved for dev-dependencies")
-        toggles = {f"{alias}/test-support", f"{alias}?/test-support"}
-        for feature, activation in manifest.get("features", {}).items():
-            if toggles.intersection(activation):
-                raise RuntimeError(f"{relative} [features.{feature}]: process test-support is reserved for dev-dependencies")
+            raise RuntimeError(f"{relative} [{site}]: {name} test-support is reserved for dev-dependencies")
+        toggles |= {f"{alias}/test-support", f"{alias}?/test-support"}
+    for feature, activation in manifest.get("features", {}).items():
+        if toggles.intersection(activation):
+            raise RuntimeError(f"{relative} [features.{feature}]: test-support is reserved for dev-dependencies")
 
 
 def verify_process_spawn_boundary(root, rust):
@@ -2667,7 +2771,7 @@ def verify_process_spawn_boundary(root, rust):
             continue
         rel = manifest_path.relative_to(root).as_posix()
         manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-        verify_process_fixture_features(manifest, rel, inherited)
+        verify_test_support(manifest, rel, inherited)
         for site, _, alias, spec in dependency_entries(manifest):
             pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
             if pkg in PROCESS_HELPER_CRATES:
@@ -2746,12 +2850,61 @@ def verify_http_agent_boundary(root, rust):
                                                 f"ureq agent construction import outside culprit-http: {'::'.join(parts)}"))
 
 
-def verify_instant_reader(root, rust):
-    """A second reader of timestamps would accept other text than the first, so two clocks would sort differently."""
+def verify_dropped_reads(root, rust):
+    """A failed read that looks like an empty one tells a person that all is well."""
+    for path in workspace_production_rust_paths(root, rust):
+        relative = path.relative_to(root)
+        if not relative.as_posix().startswith(READING) or FOR_READING_TESTS.search(relative.as_posix()):
+            continue
+        syntax = mask_tokens(rust.read(path).code, literals=True)
+        found = [match.start() for match in DROPPED_READ.finditer(syntax)]
+        for match in AWAITED_MATCH.finditer(syntax):
+            end = after_balanced(syntax, match.end(), BRACES, "{")
+            found += [arm.start() for arm in SILENT_ARM.finditer(syntax, match.end(), end)]
+        allowed = DROPPED_READS.get(relative.as_posix(), 0)
+        if len(found) < allowed:
+            raise RuntimeError(f"{relative} drops fewer errors than its {allowed} in DROPPED_READS: {len(found)}. Lower the number")
+        if len(found) > allowed:
+            raise RuntimeError("\n".join(location(relative, syntax, at, "this read drops its error. Return it, or say in the "
+                                                  "report what is missing (Coverage::read_rows, SourceFailure)") for at in sorted(found)))
+
+
+ADAPTER_CAPTURE_USERS = re.compile(r"crates/(?:culprit-core|engines/[^/]+/host)/")
+ADAPTER_CAPTURE_PASSED_ON = re.compile(r"\bpub(?:\s*\([^)]*\))?\s+use\b[^;]*\badapter_capture\b")
+
+
+def verify_adapter_capture(root):
+    """Core builds a capture only for an engine's adapter. Nobody else may call these functions, or give them a second name."""
+    for path in sorted(path for folder in ("crates", "app/src-tauri", "tests") for path in (root / folder).rglob("*.rs")):
+        relative = path.relative_to(root)
+        if "target" in relative.parts or "adapter_capture" not in (text := path.read_text(encoding="utf-8")):
+            continue
+        syntax = mask_tokens(text, literals=True)
+        foreign = None if ADAPTER_CAPTURE_USERS.match(relative.as_posix()) else re.search(r"\badapter_capture\b", syntax)
+        if match := foreign or ADAPTER_CAPTURE_PASSED_ON.search(syntax):
+            raise RuntimeError(location(relative, syntax, match.start(), "only an engine's host package uses culprit_core::adapter_capture"))
+
+
+# What only some files may say in code that ships, those files, and what everybody else does instead.
+OWNED_WORDS = (
+    (re.compile(r"\b(?:parse_from_rfc3339|parse_rfc3339\w*|Rfc3339|parse\s*::\s*<\s*(?:chrono\s*::\s*)?DateTime|DateTime\b[\w\s:<>]*::\s*from_str)\b"),
+     r"crates/culprit-model/src/wire_leaves\.rs", "read an instant with culprit_model::time. A second reader accepts other text, and two clocks sort differently"),
+    (re.compile(r"\bStateSnapshotDescription\s*\{[^{}]*?\brecords\s*:[^,{}]*\blen\s*\("), r"$",
+     "StateSnapshotDescription::of_rows counts the rows, and refuses a number that doesn't fit"),
+    (re.compile(r"\bis_shown_by_(?:poll|row|own_row)(?:_of)?\b"),
+     r"crates/(?:culprit-protocol|culprit-knowledge-roster|engines/[^/]+/knowledge|culprit-core/src/telemetry/focus/built_from\.rs)",
+     "a poll and a later row can each fit and belong to two incidents. Ask is_proven, or is_contradicted_by"),
+    (re.compile(r"(?i:mssql)|page_wait|PageInvestigation"), r"(?!crates/culprit-native-collector/)",
+     "the collector asks every engine the same way, through culprit_protocol::own_focus"),
+)
+
+
+def verify_owned_words(root, rust):
     for path in workspace_production_rust_paths(root, rust):
         relative, syntax = path.relative_to(root), mask_tokens(rust.read(path).code, literals=True)
-        if relative.as_posix() != INSTANT_READER and (match := INSTANT_PARSER.search(syntax)):
-            raise RuntimeError(location(relative, syntax, match.start(), "read an instant with culprit_model::time"))
+        for words, owners, instead in OWNED_WORDS:
+            if (match := words.search(syntax)) and not re.match(owners, relative.as_posix()):
+                raise RuntimeError(location(relative, syntax, match.start(), instead))
 
 
 def _function_body_ranges(syntax, names):
@@ -3081,35 +3234,18 @@ def verify_report_disclosure_exit(root, rust):
 
 def verify_browser_catalog_ownership(root, *, strict=False):
     map_path = root / "dev/catalog-owners.toml"
-    manifest_path = root / "crates/culprit-model/browser-catalog.keys"
-    if not map_path.is_file() or not manifest_path.is_file():
+    inputs_index = root / catalog_ownership.INPUT_INDEX
+    if not map_path.is_file() or not inputs_index.is_file():
         if strict:
-            raise RuntimeError("missing dev/catalog-owners.toml or crates/culprit-model/browser-catalog.keys")
+            raise RuntimeError(f"missing dev/catalog-owners.toml or {catalog_ownership.INPUT_INDEX}")
         return
     try:
         ownership = catalog_ownership.Ownership.read(map_path)
-        if nonzero := {owner: limit for owner, limit in ownership.browser_limits.items() if limit > 0}:
+        data = json.loads(inputs_index.read_text(encoding="utf-8"))
+        if leaked := sorted(set(data.get("browser_owners", ())) - ownership.browser_owners):
             raise RuntimeError(
-                f"{map_path.relative_to(root)}: browser_limit must be 0 ({nonzero}); "
-                "browser catalog keys must belong to catalogs shipped in the browser build"
+                f"{catalog_ownership.INPUT_INDEX}: browser_owners includes non-browser owner(s): {', '.join(leaked)}"
             )
-        english = catalog_ownership.read_locale(root, ownership, "en")
-        owners = ownership.resolve(english, map_path)
-        keys = manifest_path.read_text(encoding="utf-8").splitlines()
-        if not keys or keys != sorted(set(keys)):
-            raise RuntimeError(f"{manifest_path.relative_to(root)}: expected a nonempty sorted list of unique keys")
-        findings = ownership.browser_findings(keys, owners)
-        ownership.check_browser_limits(findings, map_path)
-        if findings:
-            preview = ", ".join(f"{key} ({owner})" for key, owner in findings[:10])
-            raise RuntimeError(f"browser catalog keys outside browser-shipped owners: {preview}")
-        inputs_index = root / catalog_ownership.INPUT_INDEX
-        if inputs_index.is_file():
-            data = json.loads(inputs_index.read_text(encoding="utf-8"))
-            if leaked := sorted(set(data.get("browser_owners", ())) - ownership.browser_owners):
-                raise RuntimeError(
-                    f"{catalog_ownership.INPUT_INDEX}: browser_owners includes non-browser owner(s): {', '.join(leaked)}"
-                )
     except (OSError, ValueError) as error:
         raise RuntimeError(f"browser catalog ownership: {error}") from error
 
@@ -3558,7 +3694,6 @@ def architecture_ceilings(root, rust=None):
     yield "raw process spawn", "workspace", RAW_PROCESS_SPAWN_CEILING, raw_process_spawn_sites(root, rust)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
-    yield from secret_access_ceilings(root, rust, location)
 
 
 def verify_ceilings(root, report=False, rust=None):
@@ -3573,8 +3708,6 @@ def verify_ceilings(root, report=False, rust=None):
             print(summary)
         if len(sites) > ceiling:
             errors.append(summary if report else summary + "\n  " + "\n  ".join(sites))
-            if rule in ACCESS_METHODS and GRAPH_LIMIT not in errors:
-                errors.append(GRAPH_LIMIT)
     if errors:
         raise RuntimeError("\n".join(errors))
 
@@ -3684,18 +3817,6 @@ def verify_sqlite_read_ownership(root, rust):
                                                 "SQLite read SQL belongs to its Knowledge declaration"))
     verify_registered_capture_host(root, rust, "SQLite", r"sqlite")
 
-    projector = root / "crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/projection.rs"
-    if projector.is_file():
-        source = rust.read(projector).code
-        syntax = mask_tokens(source, literals=True)
-        binding = re.search(r"\bfn\s+project_sqlite_catalog\b[^{]*\{", syntax)
-        if binding:
-            end = after_balanced(syntax, binding.end(), BRACES, "{")
-            for literal in RUST_TOKENS.finditer(source, binding.end(), end):
-                if literal[0].startswith(('"', 'r"')) or re.match(r'r#+"', literal[0]):
-                    raise RuntimeError(location(projector.relative_to(root), source, literal.start(),
-                                                "SQLite retained catalog interpretation belongs to Knowledge"))
-
 
 def verify_family_catalog_sql(root, rust):
     native = re.compile(
@@ -3720,10 +3841,11 @@ def verify_mysql_native_ownership(root, rust):
         r"MysqlSessionContext|MysqlStatusReading|MysqlConnectionRefusalInterval|MysqlEventsMetadata|"
         r"MysqlEventsSnapshot|MysqlDigestReading|MysqlDigestRegression|MysqlQuestion|MysqlPrerequisite|"
         r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup|MysqlPurgedGtids|"
-        r"ReplicationMember(?:Reading|Identity|Interval|Counters|Condition)|"
+        r"MemberLogAnswer|GroupMemberLo(?:g|ss)|ReplicationMember(?:Reading|Identity|Interval|Counters|Condition)|"
         r"(?:Galera|GroupReplication)(?:Report|Origin))\b"
     )
     catalog_projections = re.compile(r"\bfn\s+(?:apply_(?:mysql_)?mixed_collations|(?:mysql_)?delete_rule|(?:mysql_)?index_key_part)\s*\(")
+    own_reports = re.compile(r'"view\.(?:galera|group_replication|runtime_distributions|session_memory)\.')
     if (core / "lib.rs").is_file():
         for path, code in rust.under(core):
             masked = mask_tokens(code, literals=True)
@@ -3733,33 +3855,9 @@ def verify_mysql_native_ownership(root, rust):
             if match := catalog_projections.search(masked):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native catalog projection belongs to Knowledge"))
-    channel_incidents = core / "telemetry/diagnostics/originals/provider/replication.rs"
-    if channel_incidents.is_file():
-        code = rust.read(channel_incidents).code
-        if match := re.search(r"\bfn\s+(?:channel_gauge|stopped_thread)\s*\(", mask_tokens(code, literals=True)):
-            raise RuntimeError(location(channel_incidents.relative_to(root), code, match.start(),
-                                        "MySQL receiver verdict belongs to Knowledge"))
-    mysql_settings = core / "telemetry/settings/mysql.rs"
-    if mysql_settings.is_file():
-        code = rust.read(mysql_settings).code
-        if match := re.search(r"\b(?:global_variables|setting_names|numeric_triplet)\s*\(", mask_tokens(code, literals=True)):
-            raise RuntimeError(location(mysql_settings.relative_to(root), code, match.start(),
-                                        "MySQL settings projection belongs to Knowledge"))
-    for name in ("galera", "group_replication"):
-        for directory in ("analysis/views/mysql", "analysis/pipeline/mysql"):
-            path = core / directory / f"{name}.rs"
-            if path.is_file():
-                code = rust.read(path).code
-                if match := re.search(rf'"view\.{name}\.', code):
-                    raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                                "MySQL native replication report interpretation belongs to Knowledge"))
-    history = core / "telemetry/counter_history/mysql"
-    fields = re.compile(r'"(?:counter_member|Connection_errors_max_connections|Uptime_since_flush_status|'
-                        r'first_seen_us|mysql\.rows-examined)"')
-    for path, code in rust.under(history) if history.is_dir() else ():
-        if match := fields.search(code):
-            raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                        "MySQL native history interpretation belongs to Knowledge"))
+            if match := own_reports.search(code):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "MySQL native report interpretation belongs to Knowledge"))
     provider = root / "crates/engines/mysql/provider/src"
     if (provider / "lib.rs").is_file():
         for path, code in rust.under(provider):
@@ -3825,6 +3923,8 @@ def verify_family_read_ownership(root, rust):
 
 
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
+# What an error means is its type. Its text is for people. The one exception reads the answer of a cloud's program.
+ERROR_TEXT = re.compile(r"\b(?:error|err|failure|cause|problem)\.message(?:_source\(\))?\s*(?:[!=]=|\.(?:\w+_with|contains)\b)")
 LOCATOR_MACRO = re.compile(r"\bmacro_rules!\s+locate_error\s*\{")
 LOCATOR_CTOR = re.compile(r"\b__new_code_rule_locator\b")
 LOCATOR_ERROR = Path("crates/culprit-model/src/error.rs")
@@ -3941,56 +4041,6 @@ def verify_browser_catalog_sources(root=ROOT):
                 raise RuntimeError(f"{relative}: remove the unused browser catalog exceptions {sorted(unused.elements())}")
 
 
-def browser_cfg_value(predicate):
-    if re.fullmatch(r'feature\s*=\s*"native-profile"', predicate):
-        return False
-    if predicate == "culprit_browser_catalog":
-        return True
-    return None
-
-
-def without_native_browser_items(code):
-    syntax = mask_tokens(code, literals=True)
-    ranges = []
-    for attr in ATTR.finditer(syntax):
-        if ranges and attr.start() < ranges[-1][1]:
-            continue
-        end = after_balanced(syntax, attr.end(), BRACKETS, "[")
-        cfg = re.fullmatch(r"\s*cfg\s*\((.*)\)\s*", code[attr.end():end - 1], re.S)
-        if not cfg or cfg_without_tests(cfg[1], resolve=browser_cfg_value) is not False:
-            continue
-        while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
-            end = after_balanced(syntax, other.end(), BRACKETS, "[")
-        ranges.append((attr.start(), item_end(syntax, end)))
-    return blank_ranges(code, ranges)
-
-
-def named_browser_catalog_keys(root, paths=None):
-    inputs = BrowserInputs(root)
-    english = set(json.loads(inputs.path("viewer", "english").read_text())) - {"_meta"}
-    for relative in sorted(compiled_browser_inputs(root) if paths is None else paths):
-        if not relative.endswith(".rs"):
-            continue
-        code = mask_tokens((root / relative).read_text())
-        active = without_native_browser_items(production_source(code))
-        literals = {rust_ascii_string(match[0]) for match in RUST_TOKENS.finditer(active)
-                    if match[0].startswith(('"', "r"))}
-        # Catalog macros and bare lookups follow the same production boundary.
-        # An inline test or a native-only item cannot retain a browser message.
-        yield relative, literals & english
-
-
-def verify_named_browser_catalog_keys(root=ROOT, paths=None):
-    manifest = set(BrowserInputs(root).path("wasm", "catalog_keys").read_text().splitlines())
-    referenced = set()
-    for relative, literals in named_browser_catalog_keys(root, paths):
-        if missing := literals - manifest:
-            raise RuntimeError(f"{relative}: named English keys missing from browser catalog: {', '.join(sorted(missing))}")
-        referenced.update(literals)
-    if stale := manifest - referenced:
-        raise RuntimeError(f"browser catalog keys with no reference in compiler inputs: {', '.join(sorted(stale))}")
-
-
 def boundary_source_files(root):
     # Test and build targets can also call the hidden constructor or include new source.
     for directory in ("crates", "tests", "app/src-tauri"):
@@ -4003,6 +4053,210 @@ def boundary_source_files(root):
 # A development script hands the first to rustc, and a test the others.
 BUILT_WITHOUT_CARGO = ("crates/culprit-process/src/fixture/launcher.rs",
                        "crates/culprit-model/engine-owners-derive/tests/fixtures/")
+
+
+VERDICT_OWNER = Path("crates/culprit-checks")
+VERDICT_TYPES = {
+    # Declares the type, and refuses a saved row that claims more than it holds.
+    "crates/culprit-model/src/derived_diagnosis.rs",
+    "crates/culprit-protocol/src/derived_diagnosis/participants.rs",
+    # Saves the verdict that the judge made.
+    "crates/culprit-protocol/src/derived_diagnosis.rs",
+    "crates/culprit-protocol/src/derived_diagnosis/case.rs",
+    "crates/culprit-protocol/src/derived_diagnosis/explanation.rs",
+}
+# Everybody can pass a status or a verdict on. Naming one of its values, or a new name for the type, would make one.
+VERDICT_NAMES = re.compile(r"\bCaseVerdict\b|\bDerivedAttributionStatus\s*(?:::|as\b)")
+VERDICT_MADE = re.compile(r"(?<!\bstruct )(?<!\blet )\bCaseVerdict\s*\{")
+# Core puts the rows of a scan, a live view or a capture together and has their case judged. Whoever shows it gets the
+# answer with them. A second caller would have to choose the rows again, and could get another answer.
+CASE_OWNERS = {VERDICT_OWNER, Path("crates/culprit-core")}
+CASE_BUILT = re.compile(r"\b(?:CaseExplanation|JudgedExplanation)\b|\bcase\s*::\s*(?:live|scan|finding|Case)\b"
+                        r"|\.\s*judge\s*\(")
+
+
+def modules_outside(root, rust, owners=()):
+    """Every module that ships, with its package and path, except those of the packages that own the rule."""
+    for crate in sorted({manifest.parent for manifest in (root / "crates").rglob("Cargo.toml")}
+                        | {root / "app/src-tauri"}):
+        if crate.relative_to(root) in owners or not (crate / "Cargo.toml").is_file():
+            continue
+        rust.load_crate(crate)
+        for (loaded, _), modules in rust.target_modules.items():
+            for module in modules if loaded == crate else ():
+                relative = module.path.relative_to(root)
+                if relative.parts[0] != "tests":  # Saved captures that several crates' tests share.
+                    yield crate.relative_to(root), relative, module
+
+
+def refuse_found(found, relative, module, rust, reason):
+    if found:
+        raise RuntimeError(location(relative, rust.read(module.path).code, module.offset + found.start(), reason))
+
+
+def verify_verdict_owner(root, rust):
+    """One place decides who is responsible and how sure that is. Every store, view and engine shows what it decided."""
+    for crate, relative, module in modules_outside(root, rust, {VERDICT_OWNER}):
+        names = VERDICT_MADE if relative.as_posix() in VERDICT_TYPES else VERDICT_NAMES
+        refuse_found(names.search(module.syntax), relative, module, rust,
+                     "only culprit-checks decides how much is known about a case; pass its verdict on")
+        refuse_found(crate not in CASE_OWNERS and CASE_BUILT.search(module.syntax), relative, module, rust,
+                     "this builds an answer of its own; show the case that Core had judged")
+
+
+# A reader's scope leaves values and digests out of what is written in it. Only what writes answers opens one: a record
+# that a store got from there would lack them for good.
+READER_OWNERS = {Path("app/src-tauri"), *(Path("crates") / f"culprit-{name}" for name in
+                                          ("model", "workspace", "cli", "mcp", "archive-web", "wasm"))}
+# `with_engine_presentation` only names the engine of a scope that is open.
+READER_SCOPE = re.compile(r"\b(?:with_(?:roster_)?presentation(?:_map)?|present_json_\w+|for_any_reader)\b")
+
+
+def verify_reader_scopes(root, rust):
+    """Whoever stores a record writes it whole."""
+    for _, relative, module in modules_outside(root, rust, READER_OWNERS):
+        refuse_found(READER_SCOPE.search(module.syntax), relative, module, rust,
+                     "this writes for a reader; return the record and let a surface write it")
+
+
+# A written digest of an original confirms a guess of a value in it, so its type is `OriginalDigest`, which withholds
+# itself. The digests here are plain text on purpose, each with its reason. An entry is a type and its field.
+PLAIN_DIGESTS = {
+    "only a store and its delivery read it": {
+        "BatchManifest.sha256", "BodyVersion.digest", "CaptureContext.manifest_sha256", "CommitIndex.manifest_digest",
+        "DiagnosticHead.manifest_digest", "OriginalHistoryPointer.manifest_digest", "PartialFile.sha256",
+        "Publication.manifest_digest", "RangeManifest.capture_manifest_sha256", "RowReceipt.payload_digest",
+        "RowReceipt.record_id", "SlowBody.digest", "StagedBatch.sha256",
+    },
+    "it covers a text whose values are masked": {
+        "DefinitionPayload.sha256", "MssqlExecutionOperators.plan_sha256", "Sql.sha256", "StatementFamily.text_digest",
+        "StatementId.text_digest", "WarehouseArtifactQuery.expected_sql_sha256", "WarehouseArtifactText.sha256",
+        "WarehouseArtifactTextCursor.payload_sha256",
+    },
+    "a server makes it of a statement or a plan without its values": {
+        "ActivityPoint.query_hash", "CachedStatementContext.query_hash", "CachedStatementRuntime.query_plan_hash",
+        "ChainAnswer.query_hash", "ChainMember.query_hash", "DerivedHistoryPlan.plan_hash", "DerivedStatement.query_hash",
+        "DigestRow.digest", "DigestRow.digest_text", "HistogramRow.digest", "HistoryPlan.plan_hash",
+        "MssqlCachedDefinition.query_plan_hash", "MssqlRequestExecution.plan_hash", "PlanFacts.query_hash",
+        "QueryStat.query_hash", "RunKey.hash", "SessionMemoryContext.query_hash", "StatementId.hash", "SummaryRow.digest",
+    },
+    "it goes with the text that it covers, to the person who approves that text": {
+        "ApprovalRequest.hash", "Decision.hash",
+    },
+    "it covers names, IDs or the shape of a plan": {
+        "ClickHouseOperatorShape.fingerprint", "MssqlAgentCapability.columns_sha256",
+        "SynthesisEngines.owners_sha256",
+    },
+    "it covers what Culprit itself wrote": {
+        "BuiltinRecipeSafety.templates_sha256", "CaptureContext.schema_digest",
+        "CollectorConnectionDescription.snapshot_sha256", "Contract.schema_digest", "DeploymentAssets.schema_digest",
+        "IncidentCandidateCursor.request_sha256", "PublicObservation.snapshot_sha256",
+        "QueryHelperBinding.schema_digest",
+    },
+    "it has a secret key": {"AuditEntry.sql_fingerprint"},
+    "it is hashed again and never written": {"PayloadBinding.native_sha256", "Representation.sha256"},
+}
+WRITTEN_TYPE = re.compile(r"#\[derive\([^\]]*\bSerialize\b[^\]]*\)\][^{;]*?\b(?:struct|enum)\s+(\w+)[^{;]*\{")
+PLAIN_DIGEST = re.compile(r"\b(\w*(?:sha256|digest|md5|hash|fingerprint|definition_version|record_id)\w*)\s*:\s*"
+                          r"(?:Option\s*<\s*)?(?:&\s*(?:'\w+\s*)?)?(?:culprit_model\s*::\s*)?(?:String|str|Digest|Value)\b")
+
+
+# SQL Server's handles hold a hash of the text with its values, so a field that somebody could be shown has the type for them.
+HANDLE_OWNER = Path("crates/engines/mssql")
+PLAIN_HANDLE = re.compile(r"\b(\w*handle)\s*:\s*(?:Option\s*<\s*)?(?:&\s*(?:'\w+\s*)?)?(?:String|str)\b")
+
+
+def verify_handles(root, rust):
+    """A handle of SQL Server is a `Handle` wherever it's written, and never plain text."""
+    for _, relative, module in modules_outside(root, rust):
+        if not relative.is_relative_to(HANDLE_OWNER): continue
+        for written in WRITTEN_TYPE.finditer(module.syntax):
+            end = after_balanced(module.syntax, written.end(), BRACES, "{")
+            refuse_found(PLAIN_HANDLE.search(module.syntax, written.end(), end), relative, module, rust,
+                         f"{written[1]} would show a handle, which holds a hash of a text with its values; use Handle")
+
+
+def verify_original_digests(root, rust):
+    """A digest of an original withholds itself, so a new one has that type or says why it needs none."""
+    unseen = {name for names in PLAIN_DIGESTS.values() for name in names}
+    allowed = frozenset(unseen)
+    for _, relative, module in modules_outside(root, rust):
+        for written in WRITTEN_TYPE.finditer(module.syntax):
+            end, depth = written.end(), 1
+            while depth and end < len(module.syntax):
+                depth += {"{": 1, "}": -1}.get(module.syntax[end], 0)
+                end += 1
+            for field in PLAIN_DIGEST.finditer(module.syntax, written.end(), end):
+                name = f"{written[1]}.{field[1]}"
+                unseen.discard(name)
+                refuse_found(name not in allowed and field, relative, module, rust,
+                             f"{name} is written as plain text; if it covers a row, a capture or a text with values, its "
+                             "type is OriginalDigest, otherwise PLAIN_DIGESTS says why")
+    return unseen
+
+
+# Everybody reads a qualifier of a native identity. A server that names a row by a hash of its key, or a lock by a hash of what
+# an application chose, gives a name for `NativeIdentity::withheld`. These hashes are qualifiers on purpose, each with its
+# reason.
+QUALIFIED_HASHES = {
+    "columns": "it covers the names of a view's columns",
+    "query_plan_hash": "a server makes it of a plan without its values",
+    "name_sha256": "it covers the name of a memory clerk",
+}
+QUALIFIER = re.compile(r"\.\s*qualified\s*\(|\bqualifiers\s*\.\s*insert\s*\(|"
+                       r"\bqualifiers\s*[:=]\s*(?:\w+\s*::\s*)*BTreeMap\s*::\s*from\s*\(")
+HASH_WORD = re.compile(r"hash|digest|sha\d|md5|checksum|fingerprint", re.I)
+
+
+def verify_qualifiers(root, rust):
+    """A qualifier is plain text, so it never holds a hash of a value."""
+    unseen = set(QUALIFIED_HASHES)
+    for _, relative, module in modules_outside(root, rust):
+        for call in QUALIFIER.finditer(module.syntax):
+            end = after_balanced(module.syntax, call.end(), TOKEN_GROUP_END["("], "(")
+            code = rust.read(module.path).code[module.offset + call.end():module.offset + end]
+            names = re.findall(r'"([^"]*)"', code)
+            hashes = [name for name in names if HASH_WORD.search(name)]
+            if not hashes and HASH_WORD.search(module.syntax, call.end(), end):
+                hashes = names[:1] or ["a constant"]
+            unseen.difference_update(hashes)
+            refuse_found(not set(hashes) <= QUALIFIED_HASHES.keys() and call, relative, module, rust,
+                         f"{', '.join(hashes)}: everybody reads a qualifier; a name with the hash of a value goes into "
+                         "NativeIdentity::withheld, otherwise QUALIFIED_HASHES says why")
+    return unseen
+
+
+# A name covers what every reader sees of the references in it (`capture_id`, `Digest::id`). A digest there would cover the
+# hidden values too, and each guess of one would give another name. These functions make a name of references and show it.
+SHOWN_NAMES = {Path("crates") / path: names for path, names in {
+    "culprit-protocol/src/custody.rs": {"key"}, "culprit-protocol/src/diagnostic_capture.rs": {"work_key"},
+    "culprit-protocol/src/derived_diagnosis/description.rs": {"expected_analysis_id"},
+    "culprit-protocol/src/diagnostic_revision.rs": {"expected_id"},
+    "culprit-protocol/src/diagnostic_revision/history.rs": {"episode_id"},
+    "culprit-protocol/src/diagnostic_revision/investigations.rs": {"key", "population_stage_key"},
+    "culprit-protocol/src/activity/focus.rs": {"focus_key"}, "culprit-protocol/src/recipes/cost.rs": {"key"},
+    "culprit-protocol/src/recipes/scope.rs": {"key"}, "culprit-protocol/src/source_read/scope.rs": {"key"},
+    "culprit-core/src/collector_diagnostics.rs": {"step_id"}, "culprit-core/src/telemetry/investigations.rs": {"id"},
+    "culprit-core/src/telemetry/source_read.rs": {"key"}, "culprit-warehouse/src/replay/artifacts/text.rs": {"binding"},
+    "engines/mssql/knowledge/src/request_work/page_waits.rs": {"task_population_focus_key"},
+    "engines/mssql/knowledge/src/request_work/page_waits/focus/holders.rs": {"encoded_key"},
+    "engines/mssql/knowledge/src/request_work/page_waits/focus/writers.rs": {"encoded_key"},
+    "engines/postgres/knowledge/src/transaction_metadata.rs": {"key"},
+}.items()}
+PROOF_MADE = re.compile(r"\b(?:Digest\s*::\s*(?:json|sha256)|\w*digest|hash)\s*\(")
+
+
+def verify_shown_names(root, rust):
+    """An ID that somebody is shown never covers a digest, so nobody can try values on it."""
+    unseen = {f"{path} {name}" for path, names in SHOWN_NAMES.items() for name in names}
+    for _, relative, module in modules_outside(root, rust):
+        for name in SHOWN_NAMES.get(relative, ()):
+            for made in re.finditer(rf"\bfn\s+{name}\b[^;{{]*\{{", module.syntax):
+                unseen.discard(f"{relative} {name}")
+                end = after_balanced(module.syntax, made.end(), BRACES, "{")
+                refuse_found(PROOF_MADE.search(module.syntax, made.end(), end), relative, module, rust,
+                             f"{name} is shown and would cover hidden values; make it with capture_id or Digest::id")
+    return unseen
 
 
 def verify_every_rust_file_is_compiled(root):
@@ -4063,10 +4317,12 @@ def verify_unique_production_error_locators(root, rust):
     seen = {}
     for path in sorted(rust.modules):
         body = rust.read(path).code
+        rel, syntax = path.relative_to(root), mask_tokens(body, literals=True)
+        if (told := ERROR_TEXT.search(syntax)) and rel.as_posix() != "crates/culprit-cloud/src/metrics/azure.rs":
+            raise RuntimeError(f"decision by an error's text at {location(rel, body, told.start(), '')}; give it a type")
         if "locate_error" not in body:
             continue
-        rel = path.relative_to(root)
-        for literal, offset in explicit_error_locators(rel, body, mask_tokens(body, literals=True)):
+        for literal, offset in explicit_error_locators(rel, body, syntax):
             name = rust_ascii_string(literal)
             site = location(rel, body, offset, "locate_error!")
             if name in seen:
@@ -4249,30 +4505,31 @@ def verify_engine_fact_catalogs(root, rust):
     facts_dir = root / "crates/culprit-core/src/facts"
     pub_enum = re.compile(r"^\s*pub\s+enum\s+([A-Za-z0-9_]+)", re.MULTILINE)
     for engine in sorted(ENGINE_DIRS):
+        fact = f"{engine.capitalize()}Fact"
+        knowledge = root / "crates/engines" / engine / "knowledge"
+        modules = [module for path, _ in rust.under(knowledge / "src") for module in rust.modules[path]]
+        for module in modules:
+            if fact in pub_enum.findall(module.body) and "serde(untagged)" in module.body:
+                raise RuntimeError(f"serde(untagged) forbidden in {module.path.relative_to(root)}; tag every fact by its kind")
+        # The generated union takes the facts from Knowledge. A module that Core still has of an engine may only bind them.
         fact_file = facts_dir / f"{engine}.rs"
         if not fact_file.is_file():
             continue
-        fact = f"{engine.capitalize()}Fact"
         facade = rust.read(fact_file).code
         enums = pub_enum.findall(facade)
+        if not enums and not re.search(rf"\b{fact}\b", facade):
+            continue
         knowledge_crate = "culprit_mssql" if engine == "mssql" else f"culprit_{engine}_knowledge"
         knowledge_import = rf"(?m)^\s*use\s+{knowledge_crate}\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
         knowledge_binding = (
             rf"\bpub\s+type\s+{fact}\s*=\s*{knowledge_crate}\s*::"
-            rf"\s*(evidence|facts)\s*::\s*{fact}\s*<[^;]+>;")
+            rf"\s*(evidence|facts)\s*::\s*(?:{fact}|rows\s*::\s*FactIn)\s*<[^;]+>;")
         binding = knowledge_binding if engine in {"mssql", "mysql", "postgres"} else knowledge_import
         imports = re.findall(binding, facade)
         if not enums and len(imports) == 1:
-            knowledge = root / "crates/engines" / engine / "knowledge"
-            modules = [module for path, _ in rust.under(knowledge / "src") for module in rust.modules[path]]
             names = RustNames(modules, knowledge / "Cargo.toml")
-            namespace = (imports[0],)
-            identity = names.exports.get(namespace, {}).get(fact)
-            if identity and identity[:1] == namespace and names.items.get(identity) == "enum":
-                declaration = next(module for module in modules if module.name == identity[:-1])
-                if "serde(untagged)" in declaration.body:
-                    path = declaration.path.relative_to(root)
-                    raise RuntimeError(f"serde(untagged) forbidden in {path}; keep EngineFact catalogs explicitly tagged")
+            identity = names.exports.get((imports[0],), {}).get(fact)
+            if identity and identity[0] == imports[0] and names.items.get(identity) == "enum":
                 continue
         raise RuntimeError(f"{fact_file.relative_to(root)} must bind {fact} to its Knowledge declaration")
 
@@ -4357,9 +4614,11 @@ MYSQL_PRODUCT_TYPES = {
 # Shared code may select an owner or a transport shape, never a concrete source or native slot.
 PER_SOURCE_SCAN = re.compile(r"\bfn\s+(?:r#)?scan_(?:populations_)?with_(?:captured_\w+|completed_(?!captures?\b)\w+)\b")
 CAPTURE_DOWNCAST = re.compile(r"\b(?:Any|TypeId|downcast(?:_ref|_mut)?|transmute|unsafe)\b")
+# These two hold the rows of any engine. Every other type of a read belongs to one of them.
+NEUTRAL_CAPTURED_READ = r"Captured(?:Operational|History)Read\b"
 SHARED_CAPTURE_SOURCE = re.compile(
     r"\b(?:facts|analysis|SnapshotDataset|(?!CompletedCaptureAnalysis\b)\w+CaptureAnalysis)\s*::"
-    r"|\b(?:Captured(?!OperationalRead\b)\w+Read|Recorded\w+Read|engine_ids)\b"
+    rf"|\b(?:(?!{NEUTRAL_CAPTURED_READ})Captured\w+Read|Recorded\w+Read|engine_ids)\b"
     r"|\benum\s+(?:r#)?CapturedScanEvidence\b"
 )
 
@@ -4418,7 +4677,7 @@ def verify_capture_registrations(root, rust):
             raise RuntimeError(f"{relative}: a concrete source or slot belongs in its capture owner")
         for declaration in re.finditer(r"\benum\s+\w+[^;{]*\{", syntax):
             end = after_balanced(syntax, declaration.end(), BRACES, "{")
-            if re.search(r"\bCapturedOperationalRead\b", syntax[declaration.end():end]):
+            if re.search(rf"\b{NEUTRAL_CAPTURED_READ}", syntax[declaration.end():end]):
                 raise RuntimeError(f"{relative}: a per-source capture enum cannot own original reads")
         if module.name == ("scan", "captured"):
             verify_capture_admission(module, relative)
@@ -4460,7 +4719,6 @@ def verify_type_declarations(root, rust, scope, owners, batches=None):
 
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
-    verify_secret_holders(root, rust, report=print)
     verify_shared_analysis_policy(root, rust)
     verify_core_report_bindings(root, rust)
     verify_cli_roster(root, rust)
@@ -4486,7 +4744,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_front_door_ownership(root, rust)
     verify_process_spawn_boundary(root, rust)
     verify_http_agent_boundary(root, rust)
-    verify_instant_reader(root, rust)
+    verify_dropped_reads(root, rust)
+    verify_owned_words(root, rust)
+    verify_adapter_capture(root)
     verify_mcp_single_route_admission(root, rust)
     verify_ui_component_layer(root)
     verify_front_door_window_boundary(root, rust)
@@ -4497,6 +4757,15 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     if (plans / "Cargo.toml").is_file():
         verify_generic_package_names(root, rust, plans, "portable plan code")
     verify_engine_owner_implementations(root, rust)
+    verify_verdict_owner(root, rust)
+    verify_reader_scopes(root, rust)
+    verify_handles(root, rust)
+    if (gone := verify_shown_names(root, rust)) and rust.strict:
+        raise RuntimeError(f"SHOWN_NAMES lists functions that are gone: {sorted(gone)}")
+    if (gone := verify_original_digests(root, rust)) and rust.strict:
+        raise RuntimeError(f"PLAIN_DIGESTS names fields that are gone: {', '.join(sorted(gone))}")
+    if (gone := verify_qualifiers(root, rust)) and rust.strict:
+        raise RuntimeError(f"QUALIFIED_HASHES names qualifiers that are gone: {', '.join(sorted(gone))}")
     native_selector = verify_native_spec_boundary(root, rust)
     if rust.strict or (root / ROSTER_PATH / "engines.toml").is_file():
         verify_portable_profile_boundary(root, rust)
@@ -4513,6 +4782,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_ownership_ratchets(root, rust)
     verify_rust_source_includes(root)
     verify_test_workspaces(root, boundary_source_files(root))
+    verify_stored_sentences(root, boundary_source_files(root))
     print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and profile ratchets verified")
 
 
@@ -4651,8 +4921,6 @@ def verify_typed_capture_envelopes(root, rust):
 
     for enum_rel, enum_name, allowed_variants in (
         ("crates/culprit-core/src/observation.rs", "ObservationBody", PORTABLE_OBSERVATION_BODIES),
-        # A declared sample is a typed owner read, not a second catalog for generic engine facts.
-        ("crates/culprit-core/src/observation.rs", "DeclaredSample", {"SuspectPages"}),
         ("crates/culprit-core/src/telemetry/observation.rs", "SourceObservation", STRUCTURAL_SOURCE_OBSERVATIONS),
         (
             "crates/culprit-core/src/telemetry/observation.rs",
@@ -4662,32 +4930,33 @@ def verify_typed_capture_envelopes(root, rust):
         ("crates/culprit-protocol/src/source_observation.rs", "SourceObservation", STRUCTURAL_SOURCE_OBSERVATIONS),
         ("crates/culprit-protocol/src/source_observation.rs", "SourceObservationEnvelope", STRUCTURAL_OBSERVATION_ENVELOPES),
         ("crates/culprit-protocol/src/collection_selection.rs", "CollectionSelection", STRUCTURAL_COLLECTION_SELECTIONS),
-        ("crates/culprit-protocol/src/collection_selection.rs", "SnapshotInput", {"Source", "Focused", "Target", "After"}),
+        ("crates/culprit-protocol/src/collection_selection.rs", "SnapshotInput", {"Source", "Focused", "Target"}),
         ("crates/culprit-core/src/telemetry/observation.rs", "CollectionSelection", STRUCTURAL_COLLECTION_SELECTIONS),
         ("crates/culprit-core/src/telemetry/recipes.rs", "RecipeSelector", STRUCTURAL_RECIPE_SELECTORS),
         ("crates/culprit-core/src/telemetry/source_read/question.rs", "SourceReadQuestion",
          ENGINE_VARIANTS | {"ReadableSecondaryRecovery"}),
         ("crates/culprit-core/src/telemetry/source_read.rs", "SourceReadPrerequisite",
          ENGINE_VARIANTS | {"ObservedReadableSecondaryReader"}),
-        ("crates/culprit-core/src/telemetry/source_read/answer.rs", "SourceReadAnswer",
+        ("crates/culprit-core/src/telemetry/source_read.rs", "SourceReadAnswer",
          ENGINE_VARIANTS | {"ReadableSecondaryRecovery"}),
         ("crates/culprit-core/src/telemetry/focus/question.rs", "DiagnosticFocus",
-         {"RecordedExecution", "SourceRead", "CurrentRequestWork", "Blocking"} | ENGINE_VARIANTS),
+         {"RecordedExecution", "SourceRead", "CurrentRequestWork", "Blocking", "Engine"}),
         ("crates/culprit-core/src/telemetry/recipes.rs", "FocusedRecipeKind",
          {"RecordedExecution", "MaintenanceProgress", "CurrentRequestWork", "Blocking"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureAnalysisKind",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "ConnectionOutcomes",
           "Jobs", "Replication", "CurrentRequestWork", "StatementWork", "MaintenanceProgress", "Storage",
-          "Blocking", "SessionCensus", "CatalogObjects", "CatalogMeasurements"} | ENGINE_VARIANTS),
+          "Blocking", "SessionCensus", "WaitCounters", "CatalogObjects", "CatalogMeasurements", "Engine"}
+         | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureReadPlan",
          {"IncidentHistory", "SourceOverhead", "ResourceSamples", "Replication", "Activity", "QueryRuntime",
           "QueryWaits", "Snapshot", "Blocking"}),
         ("crates/culprit-workspace/src/local_captures.rs", "LocalCapturedAnalysis",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "Replication",
-          "Snapshot", "Blocking", "SessionCensus", "Catalog"} | ENGINE_VARIANTS),
+          "Snapshot", "Blocking", "SessionCensus", "WaitCounters", "Catalog", "History"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalSnapshotReport",
          {"ConnectionOutcomes", "Jobs", "CurrentRequestWork", "StatementWork", "MaintenanceProgress",
-          "Storage"} | ENGINE_VARIANTS),
+          "Storage", "Engine"} | ENGINE_VARIANTS),
         ("crates/culprit-protocol/src/capture.rs", "SourceCompletionFields", STRUCTURAL_SOURCE_COMPLETIONS),
         ("crates/culprit-protocol/src/capture.rs", "ObservationFrame", {"Snapshot", "History"}),
         ("crates/culprit-protocol/src/capture.rs", "CollectionReadFields", {"Page", "Stopped"}),
@@ -4695,8 +4964,7 @@ def verify_typed_capture_envelopes(root, rust):
         enum_file = root / enum_rel
         if enum_file.is_file():
             variants = _extract_pub_enum_variants(rust.read(enum_file).raw, enum_name)
-            if variants is not None and not (variants <= allowed_variants):
-                extra = sorted(variants - allowed_variants)
+            if variants is not None and (extra := sorted(variants - allowed_variants)):
                 raise RuntimeError(
                     f"{enum_rel} adds non-portable variant(s) to {enum_name}: {extra}; "
                     "keep engine-specific facts in their owner"
@@ -4826,7 +5094,6 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
     check_forbidden(
         (
             "crates/culprit-workspace/src/connstr.rs",
-            "crates/culprit-workspace/src/connstr",
             "crates/culprit-workspace/src/import.rs",
             "crates/culprit-workspace/src/import",
         ),
@@ -4844,17 +5111,6 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
         "{rel}:{lineno} couples Workspace native_logs/file_feeds to {token}",
     )
 
-    # Collector diagnostics writer and investigation planner stay free of hardcoded MSSQL page-wait coupling.
-    check_forbidden(
-        (
-            "crates/culprit-native-collector/src/collector/diagnostics/store/writer.rs",
-            "crates/culprit-native-collector/src/collector/fleet/investigations/planning.rs",
-            "crates/culprit-native-collector/src/collector/fleet/investigations/planning",
-        ),
-        re.compile(r"\b(?:focused_page_wait|page_wait_writers|plan_page_task_holder_focus)\b"),
-        "{rel}:{lineno} hardcodes MSSQL page-wait coupling {token} in collector diagnostics/fleet",
-    )
-
     verify_archive_presentation(root, rust)
     verify_archive_http(root, rust)
 
@@ -4866,6 +5122,7 @@ def verify_source_only(*, overlay=None):
     knowledge_rules = list(final_knowledge_rules(ROOT))
     workspace = guard["Workspace"](ROOT, overlay)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
+    verify_host_packages(workspace)
     verify_isolated_source_manifests(workspace)
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(guard, workspace)
@@ -4914,7 +5171,6 @@ if __name__ == "__main__":
     mode.add_argument("--report", action="store_true", help="List measured architecture ceilings and all counted sites without resolving dependencies")
     mode.add_argument("--portable", action="store_true", help="Check only pure Plans/Wasm normal/build graphs and standalone selection")
     mode.add_argument("--wasm-artifacts", action="store_true", help="Verify the actual built standalone browser distribution")
-    mode.add_argument("--browser-catalog-keys", action="store_true", help="Print catalog manifest candidates from the last successful Wasm build")
     mode.add_argument("--plan-viewer-artifacts", action="store_true", help="Verify the built @culpritsql/plan-viewer React distribution")
     mode.add_argument("--source-only", action="store_true", help="Check source and reader manifests without invoking Cargo")
     mode.add_argument("--final-architecture", action="store_true", help="Run the final architecture checks (the default)")
@@ -4926,11 +5182,7 @@ if __name__ == "__main__":
         verify_ceilings(ROOT, report=True, rust=RustSources(ROOT, strict=True))
     elif options.wasm_artifacts:
         verify_wasm_artifacts()
-        verify_named_browser_catalog_keys()
         verify_browser_filters(compiled=True)
-    elif options.browser_catalog_keys:
-        keys = set().union(*(literals for _, literals in named_browser_catalog_keys(ROOT)))
-        print("\n".join(sorted(keys)))
     elif options.plan_viewer_artifacts:
         verify_plan_viewer_artifacts()
     elif options.portable:

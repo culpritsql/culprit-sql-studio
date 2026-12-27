@@ -1,6 +1,5 @@
 use super::*;
 use culprit_model::plan::{DefinitionPayload, digest};
-use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::GrantOutputCase;
 use culprit_workspace::fixture_admission::recorded::grant_output_evidence;
 use serde_json::Value;
@@ -26,12 +25,8 @@ async fn original_grants_reach_real_mcp_with_one_shared_request_decision_and_ind
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::RequestMemory),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::RequestMemory)).await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["native_rows"], records.len());
         assert_eq!(value["observed_rows"], records.len());
@@ -138,7 +133,7 @@ fn original_entry_references(
             grant.as_ref()
         })
         .collect::<Vec<_>>();
-    let report = culprit_core::analysis::request_memory::RequestMemoryEvidence {
+    let report = culprit_mssql::request_work::memory::report::RequestMemoryEvidence {
         context: &context,
         observations: &observations,
     }
@@ -249,12 +244,8 @@ async fn tampered_original_wait_or_request_generation_cannot_be_reinterpreted_by
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::RequestMemory),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::RequestMemory)).await;
         assert!(error, "{before}: {value}");
         assert!(value.get("request_memory").is_none());
         assert_eq!(calls.load(Ordering::SeqCst), 0);

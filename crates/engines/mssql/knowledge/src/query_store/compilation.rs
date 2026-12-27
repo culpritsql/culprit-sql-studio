@@ -2,9 +2,10 @@
 use crate::query_store::identity::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
-use crate::row::{NativeRow, optional_count, optional_nonnegative_number};
+use crate::row::{NativeRow, RowError, optional_count, optional_nonnegative_number};
+use culprit_check_kit::compiling::{AskedEachRun, CompileMemoryWords, CompilingWords};
 use culprit_model::{
-    Counter, Result,
+    Counter, Result, catalog_key,
     identity::NativeQueryIdentity,
     plan::DefinitionPayload,
     time::{canonical_time, valid_reset},
@@ -20,7 +21,23 @@ pub use history::{Compilation, CompileHistory};
 mod timings;
 pub use timings::{MssqlCompilationStage, MssqlCompilationTimings};
 pub mod report;
+pub(crate) mod saved;
 pub mod view;
+
+pub const WORDS: CompilingWords = CompilingWords {
+    asked_each_run: AskedEachRun {
+        summary: catalog_key!("check.planning_time.summary.recompile_hint"),
+        fix: catalog_key!("check.planning_time.fix.recompile_hint"),
+        verify: catalog_key!("core.engines.mssql.query_store.compare_compiles"),
+    },
+    memory: CompileMemoryWords {
+        average: culprit_model::key!("common.metric.compile_memory_average"),
+        last: culprit_model::key!("common.metric.compile_memory_last"),
+        maximum: culprit_model::key!("common.metric.compile_memory_maximum"),
+        caveat: catalog_key!("check.planning_time.caveat.compile_memory"),
+    },
+    counts: catalog_key!("core.engines.mssql.query_store.first_compile"),
+};
 
 /// This source's durable namespace is Query Store's logical database. Neither a compute epoch, endpoint alias
 /// nor a selected runtime replica group can substitute for a missing native database incarnation.
@@ -106,7 +123,7 @@ pub fn columns() -> String {
     )
 }
 
-pub fn decode(row: &NativeRow) -> Result<MssqlCompilationTimings> {
+pub fn decode(row: &NativeRow) -> Result<MssqlCompilationTimings, RowError> {
     Ok(MssqlCompilationTimings {
         last_duration_us: optional_count(row, "last_compile_duration")?,
         binding: MssqlCompilationStage {

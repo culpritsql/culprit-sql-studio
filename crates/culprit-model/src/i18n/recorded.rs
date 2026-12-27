@@ -57,9 +57,10 @@ impl MessageKeyword {
     }
 }
 
-/// A word that can't quote a value from a query: a fixed one, one from a closed list, what a server calls a state,
-/// what a setting is set to or what something is called. Only [`MessageValue::word`], [`MessageValue::one_of`],
-/// [`MessageValue::state_word`], [`MessageValue::name`] and a setting's own value make one.
+/// A text that can't quote a value from a query: a fixed one, one from a closed list, what a server calls a state,
+/// what a setting is set to, what something is called or a statement of our advice. Only [`MessageValue::word`],
+/// [`MessageValue::fixed`], [`MessageValue::one_of`], [`MessageValue::state_word`], [`MessageValue::name`],
+/// [`MessageValue::names`], [`crate::AdviceSql::in_a_sentence`] and a setting's own value make one.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(transparent)]
 #[derive(crate::EngineOwners)]
@@ -67,7 +68,7 @@ impl MessageKeyword {
 pub struct MessageWord(String);
 
 impl MessageWord {
-    /// What a setting is set to, or the name of something.
+    /// What a setting is set to, the name of something, or a statement whose values are already gone.
     pub(crate) fn setting(value: &str) -> Self {
         Self(value.to_owned())
     }
@@ -135,7 +136,7 @@ impl Message {
         let mut arguments: BTreeMap<_, _> =
             arguments.iter().map(|(name, value)| (name.to_string(), value.clone())).collect();
         // What a select reads is one of the words its message declares, never a value of its own.
-        let branches = super::catalog_select_branches(super::catalog_key_text(borrow_catalog_key(&key)));
+        let branches = super::catalog_select_branches(borrow_catalog_key(&key));
         for (name, declared) in branches.unwrap_or_default() {
             if let Some(value) = arguments.get_mut(&name)
                 && let MessageValue::Text(word) | MessageValue::Keyword(MessageKeyword(word)) = value
@@ -184,6 +185,21 @@ impl Message {
             }
             other => out.push(other),
         }
+    }
+
+    /// This message with `then` wherever it says exactly `said`. `None` if nothing is left of it.
+    pub fn saying_instead(self, said: &Message, then: Option<&Message>) -> Option<Message> {
+        if self == *said {
+            return then.cloned();
+        }
+        let Self::Sequence { messages, separator } = self else { return Some(self) };
+        let left: Vec<_> = messages.into_iter().filter_map(|part| part.saying_instead(said, then)).collect();
+        (!left.is_empty()).then(|| Self::sequence(left, &separator))
+    }
+
+    /// Whether this message is `said`, or has it as one of its sentences.
+    pub fn says(&self, said: &Message) -> bool {
+        self == said || matches!(self, Self::Sequence { messages, .. } if messages.iter().any(|part| part.says(said)))
     }
 
     /// Replace occurrences of `from` with `to` across every rendered text leaf in this message.
@@ -236,8 +252,7 @@ impl Message {
         match self {
             Self::Text { text } => text.clone(),
             Self::Catalog { key, arguments } => {
-                let key_str = super::catalog_key_text(borrow_catalog_key(key));
-                let branches = super::catalog_select_branches(key_str);
+                let branches = super::catalog_select_branches(borrow_catalog_key(key));
                 let arguments: Vec<_> = arguments
                     .iter()
                     .map(|(name, value)| {
@@ -263,9 +278,9 @@ impl Message {
     }
 
     /// Borrow the catalog key and arguments if this message is a `Catalog` variant.
-    pub(crate) fn as_catalog(&self) -> Option<(&str, &BTreeMap<String, MessageValue>)> {
+    pub(crate) fn as_catalog(&self) -> Option<(CatalogKey<'_>, &BTreeMap<String, MessageValue>)> {
         match self {
-            Self::Catalog { key, arguments } => Some((super::catalog_key_text(borrow_catalog_key(key)), arguments)),
+            Self::Catalog { key, arguments } => Some((borrow_catalog_key(key), arguments)),
             Self::Text { .. } | Self::Sequence { .. } => None,
         }
     }
@@ -311,7 +326,7 @@ impl Message {
                 let key_str = super::catalog_key_text(borrow_catalog_key(key));
                 let list = role.filter(|_| key_str.starts_with("common.list."));
                 let branches = if let Some(placeholder) = redact_placeholder {
-                    let Some(branches) = super::catalog_select_branches(key_str) else {
+                    let Some(branches) = super::catalog_select_branches(borrow_catalog_key(key)) else {
                         *self = Self::Text { text: placeholder.into() };
                         return;
                     };
@@ -361,14 +376,32 @@ impl MessageValue {
 
     /// Keep identifiers as individual arguments so each can be masked and the list can be translated.
     pub fn list(items: &[String]) -> Self {
-        Self::joined_text(items, crate::catalog_key!("common.list.pair"))
+        Self::joined(items, crate::catalog_key!("common.list.pair"))
     }
 
     pub fn list_or(items: &[String]) -> Self {
-        Self::joined_text(items, crate::catalog_key!("common.list.pair_or"))
+        Self::joined(items, crate::catalog_key!("common.list.pair_or"))
     }
 
-    fn joined_text(items: &[String], pair: CatalogKey<'static>) -> Self {
+    /// What several things are called, for a sentence whose argument doesn't say so by its own name. As [`Self::name`] for
+    /// each of them: a list has the role of its argument, and a role that isn't a name hides every item.
+    pub fn names<T: AsRef<str>>(items: &[T]) -> Self {
+        Self::joined(&Self::each_name(items), crate::catalog_key!("common.list.pair"))
+    }
+
+    /// As [`Self::names`], for a choice between them.
+    pub fn names_or<T: AsRef<str>>(items: &[T]) -> Self {
+        Self::joined(&Self::each_name(items), crate::catalog_key!("common.list.pair_or"))
+    }
+
+    fn each_name<T: AsRef<str>>(items: &[T]) -> Vec<Self> {
+        items.iter().map(|item| Self::name(item.as_ref())).collect()
+    }
+
+    fn joined<T>(items: &[T], pair: CatalogKey<'static>) -> Self
+    where
+        for<'a> Self: From<&'a T>,
+    {
         match items {
             [] => Self::Text(String::new()),
             [only] => only.into(),
@@ -393,9 +426,14 @@ impl MessageValue {
         }
     }
 
-    /// A fixed word, such as the name of a state.
+    /// A fixed word, such as the name of a state, or a whole statement that Culprit wrote.
     pub fn word(word: &'static str) -> Self {
-        Self::Word(MessageWord(word.to_owned()))
+        Self::fixed(&[word])
+    }
+
+    /// As [`Self::word`], for a text made of several fixed parts.
+    pub fn fixed(parts: &[&'static str]) -> Self {
+        Self::Word(MessageWord(parts.concat()))
     }
 
     /// What something is called, or the type of a column, for a sentence whose argument doesn't say so by its own name.
@@ -529,6 +567,20 @@ macro_rules! message {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_part_of_a_message_is_replaced_or_left_out_wherever_it_stands() {
+        let said = || Message::from("It isn't known.");
+        let inner = Message::append_paragraph("Session 8 has the lock.".into(), said());
+        let text = Message::append_section(inner, "Look again.".into());
+        let then = Message::from("It took the lock.");
+        let told = |message: Message, then| message.saying_instead(&said(), then).map(|left| left.render());
+        let known = "Session 8 has the lock. It took the lock.\n\nLook again.";
+        assert_eq!(told(text.clone(), Some(&then)).as_deref(), Some(known));
+        assert_eq!(told(text, None).as_deref(), Some("Session 8 has the lock.\n\nLook again."));
+        assert_eq!((told(said(), None), told(Message::paragraph(vec![said()]), None)), (None, None));
+        assert_eq!(told("Something else.".into(), None).as_deref(), Some("Something else."));
+    }
 
     #[cfg(not(culprit_browser_catalog))]
     #[test]

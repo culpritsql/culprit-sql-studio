@@ -18,7 +18,7 @@ async fn explicit_bounded_session_keeps_fractional_time_and_exact_event_identity
     let event = &events[0];
     assert_eq!(event.at, "2020-01-01T06:00:30.153333300Z");
     assert_eq!(event.offset, "9007199254740993");
-    assert_eq!(event.position.len(), 64);
+    assert!(event.proof.is_valid());
     assert_eq!(event.graphs.len(), 1);
     assert_eq!(event.graphs[0].at.as_deref(), Some(event.at.as_str()));
     assert_eq!(event.graphs[0].processes[0].session.as_deref(), Some("20"));
@@ -154,6 +154,29 @@ async fn ring_loss_does_not_invent_an_empty_interval_or_hide_observed_graphs() {
     assert!(capture(&mut io).await.unwrap().is_empty(), "old losses do not invalidate every later window");
 }
 
+/// The ring keeps the newest events, so what it lost from this window is older than all that is left.
+#[tokio::test]
+async fn a_partly_overwritten_ring_names_the_lost_time_and_still_gives_the_events_that_are_left() {
+    let covered = async |row| {
+        let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![row])]);
+        let mut session = ConfiguredSession::probe(&mut io).await.unwrap().unwrap();
+        let covered = session.events(&mut io, "db", FROM, UNTIL).await.unwrap();
+        (covered.events.len(), covered.retained_from)
+    };
+    let left = Some("2020-01-01T06:00:30.153333300Z".to_owned());
+    let dropped = |counter| replace(&target(&[event(2)]), &[(counter, Val::Int(1))]);
+    let overwritten = ring(&[event(2)], 3, 0);
+    for lost in [overwritten, ring(&[event(2)], 1, 1), dropped("dropped_event_count"), dropped("dropped_buffer_count")]
+    {
+        assert_eq!(covered(lost).await, (1, left.clone()));
+    }
+    // Without a sign of loss, there may simply have been nothing before it.
+    assert_eq!(covered(target(&[event(2)])).await, (1, None));
+    // An event from before the window is left, so what was lost is older still.
+    let older = event(1).replace("06:00:30.1533333Z", "05:59:59Z");
+    assert_eq!(covered(ring(&[older, event(2)], 4, 0)).await, (1, None));
+}
+
 #[tokio::test]
 async fn invalid_ring_accounting_cannot_be_interpreted_as_zero_loss() {
     for row in [
@@ -200,11 +223,12 @@ async fn stable_native_identity_survives_clock_jitter_and_same_time_sequences_so
     let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![target(&events)])]);
     let original = capture(&mut io).await.unwrap();
     assert_eq!(original.iter().map(|event| event.offset.as_str()).collect::<Vec<_>>(), ["2", "10"]);
-    assert_ne!(original[0].graphs[0].id, original[1].graphs[0].id);
+    assert_eq!(original[0].graphs, original[1].graphs, "the place in the buffer isn't part of a deadlock's ID");
+    assert_ne!(original[0].proof, original[1].proof);
     let next_tick = replace(&configuration(), &[("created", Val::Text("2020-01-01T05:00:00.1566667".into()))]);
     let mut io = FakeRead::new(vec![Ok(vec![next_tick]), Ok(vec![target(&events)])]);
     let repeated = capture(&mut io).await.unwrap();
-    assert_eq!(original[0].position, repeated[0].position);
+    assert_eq!(original[0].proof, repeated[0].proof);
     for change in [
         ("session_key", Val::Text("b".repeat(64))),
         ("event_session_id", Val::Int(5)),
@@ -214,7 +238,8 @@ async fn stable_native_identity_survives_clock_jitter_and_same_time_sequences_so
         let mut io = FakeRead::new(vec![Ok(vec![replace(&configuration(), &[change])]), Ok(vec![target(&events)])]);
         let restarted = capture(&mut io).await.unwrap();
         assert_ne!(original[0].file_id, restarted[0].file_id);
-        assert_ne!(original[0].position, restarted[0].position);
+        assert_ne!(original[0].proof, restarted[0].proof);
+        assert_eq!(original[0].graphs, restarted[0].graphs);
     }
 }
 

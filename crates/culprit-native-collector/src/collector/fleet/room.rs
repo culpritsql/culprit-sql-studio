@@ -12,11 +12,15 @@ pub(super) const WITHOUT_ARCHIVE: Duration = Duration::from_secs(60);
 
 /// One reading of the queue for one turn of the fleet.
 pub(super) struct Turn {
-    /// None without an archive. A read is then tried, and its refusal reported.
+    /// None without an archive, or if nobody could look. A read is then tried, and its refusal reported.
     queue: Option<QueueRoom>,
     refusal: OnceLock<Error>,
 }
 impl Turn {
+    /// Nobody could look at the queue.
+    pub fn unknown() -> Self {
+        Self { queue: None, refusal: OnceLock::new() }
+    }
     /// Asked only about reads that could start now, so a refusal is one that delays work.
     pub fn fits(&self, due: Due<'_, NativeDataset>) -> bool {
         let Some(queue) = &self.queue else { return true };
@@ -34,6 +38,10 @@ impl Turn {
     pub fn refusal(&self) -> Option<&Error> {
         self.refusal.get()
     }
+    /// The queue was looked at and refused nobody who asked.
+    pub fn refused_nobody(&self) -> bool {
+        self.queue.is_some() && self.refusal.get().is_none()
+    }
 }
 
 impl FleetRunner<'_> {
@@ -45,8 +53,7 @@ impl FleetRunner<'_> {
         Ok(Turn { queue, refusal: OnceLock::new() })
     }
 
-    /// Every other read leaves room for the largest poll. Limits that would refuse a read even in an empty queue are
-    /// a mistake in the configuration, and waiting would hide it.
+    /// Every other read leaves room for the largest poll.
     pub(super) async fn plan_room(&mut self) -> Result<()> {
         let reads = self
             .scheduler
@@ -55,12 +62,6 @@ impl FleetRunner<'_> {
         let reads = reads.collect::<Vec<_>>();
         let polls = reads.iter().filter(|(entrant, _)| *entrant == Entrant::Poll).map(|(_, need)| *need);
         self.storage.outbox.keep_room_for_poll(polls.max_by_key(|need| need.bytes)).await?;
-        let queue = self.storage.outbox.queue_room().await?;
-        for (entrant, need) in reads {
-            if !queue.could_admit(entrant, need) {
-                return Err(locate_error!(OutboxProblem::InvalidLimits.error(), "fleet.room.limits_hold_every_read"));
-            }
-        }
-        Ok(())
+        self.storage.outbox.queue_room().await?.require_reads(reads)
     }
 }

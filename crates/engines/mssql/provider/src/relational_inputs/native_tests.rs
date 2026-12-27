@@ -1,14 +1,13 @@
 //! Native declaration/binding qualification is confined to a nonce-named disposable loopback database.
 use super::*;
-use crate::read::Parameter;
 #[cfg(test)]
-use crate::read::SqlServerSession;
+use crate::read::{Parameter, SqlServerSession};
 #[cfg(test)]
 use crate::value::Rec;
 use crate::{
     cached_definitions,
     conn::{MsClient, Pool, SessionKind},
-    read::{NativeRead, ReadError, ReadSession},
+    read::{NativeRead, ReadSession},
     test_support::batch,
 };
 #[cfg(test)]
@@ -164,10 +163,9 @@ async fn named_definitions(reader: &mut ReadSession, object: i64, marker: &str) 
 }
 
 async fn exact_definitions(reader: &mut impl NativeRead, expected: &CachedStatementContext) -> Vec<NamedDefinition> {
-    let key = expected.identity.key().unwrap();
     verified_definitions(reader, |row| {
         let current = crate::cached_statements::context(row).unwrap();
-        current.database_id == expected.database_id && current.identity.key().unwrap() == key
+        current.database_id == expected.database_id && current.identity.same_statement(&expected.identity)
     })
     .await
 }
@@ -177,11 +175,7 @@ async fn verified_definitions(
     select: impl Fn(&crate::value::Rec) -> bool,
 ) -> Vec<NamedDefinition> {
     let limits = cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-    let rows = reader
-        .query(&cached_definitions::select_sql(&limits), vec![Parameter::Integer(501)], 501)
-        .await
-        .map_err(ReadError::into_error)
-        .unwrap();
+    let rows = cached_definitions::listed::rows(reader, &limits, 501).await.unwrap();
     let mut selected = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut bindings = Bindings::default();
@@ -189,7 +183,7 @@ async fn verified_definitions(
     for row in rows.iter().filter(|row| select(row)) {
         let fact = cached_definitions::original(row, &limits, None, reader.engine()).unwrap().definition;
         assert!(
-            seen.insert(fact.context.identity.key().unwrap()),
+            seen.insert(fact.context.identity.row_name().unwrap().into_text()),
             "duplicate native cache point is not another variant"
         );
         assert!(bindings.admit(&fact.context).unwrap());
@@ -210,6 +204,9 @@ struct AlterAfterPayload {
 #[cfg(test)]
 #[async_trait::async_trait]
 impl SqlServerSession for AlterAfterPayload {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
@@ -260,11 +257,7 @@ pub fn native_runtime_pair<'a>(
     a: &'a MssqlPlan,
     b: &'a MssqlPlan,
 ) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {
-    let a_portable = a.portable();
-    let b_portable = b.portable();
-    let relation =
-        culprit_mssql_portable::plan::runtime_input_relation((a_portable, a.native()), (b_portable, b.native()));
-    culprit_plans::plan_compare::NativeRuntimeInputPair::from_native(a_portable, b_portable, relation)
+    plan_capture::runtime_input_pair((a.portable(), a.native()), (b.portable(), b.native()))
 }
 
 #[cfg(test)]
@@ -378,9 +371,9 @@ async fn original_module_headers_bind_tvp_kind_and_withhold_reused_handle_enrich
         let mut bindings=Bindings::default();
         bindings.admit(&original.context).unwrap();
         let started=Instant::now();
-        let plans=crate::test_support::assert_no_execution_grant(&mut application,sql::VERIFY,vec![bindings.parameter()]).await;
+        let plans=crate::test_support::assert_no_execution_grant(&mut application,sql::VERIFY,vec![bindings.parameter().unwrap()]).await;
         eprintln!("native original-header lookup:1 exact handle, elapsed {:?}; plan={};sql={};statement={:?}; parameters={:?}",
-            started.elapsed(),original.context.identity.plan_handle,original.context.identity.sql_handle,original.context.identity.statement_start_bytes,metadata.table_parameters);
+            started.elapsed(),original.context.identity.plan_handle.for_the_server().unwrap(),original.context.identity.sql_handle.for_the_server().unwrap(),original.context.identity.statement_start_bytes,metadata.table_parameters);
         plan_work(&plans);
         assert_eq!(reader.close().await,SourceShutdown::Quiescent);
 
@@ -402,7 +395,8 @@ async fn original_module_headers_bind_tvp_kind_and_withhold_reused_handle_enrich
         assert!(matches!(local.statement.payload,DefinitionPayload::Available{..}));
         assert_eq!(fresh.close().await,SourceShutdown::Quiescent);
         eprintln!("same-body ALTER source proof: original plan={} SQL={}; current plan={} SQL={}; unchanged object_id={object}; original statement kept, unsafe plan/type withheld",
-            original.context.identity.plan_handle,original.context.identity.sql_handle,local.context.identity.plan_handle,local.context.identity.sql_handle);
+            original.context.identity.plan_handle.for_the_server().unwrap(),original.context.identity.sql_handle.for_the_server().unwrap(),
+            local.context.identity.plan_handle.for_the_server().unwrap(),local.context.identity.sql_handle.for_the_server().unwrap());
         batch(&mut racy.application,"DROP PROCEDURE dbo.header_probe").await;
         batch(&mut racy.application,"DROP TYPE dbo.RowsType").await;
         batch(&mut racy.application,CURRENT_TYPE_DDL).await;

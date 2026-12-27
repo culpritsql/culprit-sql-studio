@@ -1,5 +1,5 @@
 use super::super::IdentityDetail;
-use super::super::sql::{QueryPolicy, request_columns, request_frame_query};
+use super::super::sql::{request_columns, request_frame_query};
 
 pub fn observation(
     identity: IdentityDetail,
@@ -10,7 +10,6 @@ pub fn observation(
         r#"SELECT {columns},
  CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
  CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,
- CAST(NULL AS bigint) AS transaction_id,CAST(NULL AS varchar(40)) AS transaction_start,
  su.session_id AS task_session_id,su.request_id AS task_request_id,su.exec_context_id AS task_execution_context_id,
  su.database_id AS task_database_id,
  su.user_objects_alloc_page_count AS user_allocated_pages,su.user_objects_dealloc_page_count AS user_deallocated_pages,
@@ -25,5 +24,5 @@ pub fn observation(
     );
     // Unsorted native task counters only: no session totals, net sums, SQL text, plans or task-address joins.
     // TOP limits returned records; native DMV traversal/join cost remains subject to separate qualification.
-    request_frame_query(&rows, identity, QueryPolicy::SerialMetadata)
+    request_frame_query(&rows, identity)
 }

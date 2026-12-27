@@ -7,10 +7,7 @@ pub type BlockingReport = culprit_protocol::reports::blocking::BlockingReport<
     OutputBlockingReport,
 >;
 
-pub type MetadataQueueReport = culprit_protocol::reports::blocking::MetadataQueueReport<
-    crate::blocking::MetadataQueueResource,
-    culprit_mysql_knowledge::metadata_locks::queue::MetadataQueueCandidate,
->;
-pub type OutputBlockingReport = culprit_protocol::reports::blocking::OutputBlockingReport<
-    culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag,
->;
+pub type MetadataQueueReport =
+    culprit_protocol::reports::blocking::MetadataQueueReport<crate::blocking::NativeLockResource>;
+pub type OutputBlockingReport =
+    culprit_protocol::reports::blocking::OutputBlockingReport<crate::blocking::NativeLockResource>;

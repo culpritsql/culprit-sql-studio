@@ -1,13 +1,14 @@
 //! A recent client is a consistent session across all MARS rows. Its request connections are separate observations.
-use super::{Field, MssqlIdleSessionConnection, MssqlSessionContext, t};
-use culprit_model::{ClientName, Counter, plan::ActivityClient};
-use culprit_protocol::activity::ActivityCounters;
+use super::{Field, MssqlIdleSessionConnection, MssqlSessionContext, SessionRow, t};
+use culprit_model::{ClientName, Counter};
 use culprit_protocol::reports::session_census_report::RecentClientDisposition;
 use std::collections::BTreeSet;
 
-pub const COMPLETION_WINDOW_MS: u32 = 3_600_000;
-pub const REPORTED_LABEL_POLICY: &str = "culprit-reported-client-tools-v1";
-const EXCLUDED_PROGRAM_PREFIXES: [&str; 3] = ["microsoft sql server management studio", "sqlserverextension", "azdata"];
+pub(super) const COMPLETION_WINDOW_MS: u32 = 3_600_000;
+pub(super) const REPORTED_LABEL_POLICY: &str = "culprit-reported-client-tools-v1";
+/// What such a program calls itself begins with one of these, in any case.
+pub(super) const EXCLUDED_PROGRAMS: &[&str] =
+    &["Microsoft SQL Server Management Studio", "SqlServerExtension", "azdata"];
 
 pub struct RecentSession<'a> {
     client: ClientDetails<'a>,
@@ -25,19 +26,15 @@ struct ClientDetails<'a> {
 }
 
 impl MssqlSessionContext {
-    pub fn recent_session<'a>(
-        &'a self,
-        last_end_age_ms: Option<Counter>,
-        client: Option<&'a ActivityClient>,
-        counters: &'a ActivityCounters,
-    ) -> RecentSession<'a> {
+    pub(super) fn recent_session<'a>(&'a self, row: &SessionRow<'a>) -> RecentSession<'a> {
+        let client = row.client;
         RecentSession {
             client: ClientDetails {
-                last_end_age_ms,
+                last_end_age_ms: row.last_request_end_age_ms,
                 application: client.and_then(|client| client.application.as_deref()),
                 login: client.and_then(|client| client.user.as_ref()).map(ClientName::shown),
                 protocol: self.tds_protocol_version.as_deref(),
-                physical_reads: counters.physical_reads,
+                physical_reads: row.counters.physical_reads,
                 idle_connection: self.idle_connection.as_ref(),
             },
             request_connections: self.request_connection_id.as_deref().into_iter().collect(),
@@ -154,8 +151,8 @@ impl<'a> Observations<'a> {
 }
 
 fn excluded_label(program: &str) -> bool {
-    let folded = program.to_ascii_lowercase();
-    EXCLUDED_PROGRAM_PREFIXES.iter().any(|prefix| folded.starts_with(prefix))
+    let begins = |name: &&str| program.get(..name.len()).is_some_and(|start| start.eq_ignore_ascii_case(name));
+    EXCLUDED_PROGRAMS.iter().any(begins)
 }
 
 #[cfg(test)]

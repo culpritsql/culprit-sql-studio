@@ -1,5 +1,6 @@
 {
   "_meta": {},
+  "check.unindexed_fk.summary.uuid_text_cost.yugabyte": "Storing 36-character hex-plus-hyphen UUID strings uses more than twice the key space of YSQL's native 16-byte `uuid` type, enlarging every B-tree index and foreign-key reference on it and reducing buffer-pool density.",
   "check.untrusted_constraint.fix.cost_ysql": "Distributed table scans and validation locks",
   "check.untrusted_constraint.fix.validate_ysql": "Validate existing rows in a planned maintenance window after checking this YugabyteDB version's validation support. Validation can issue distributed scans and acquire locks. It fails if a row breaks a constraint; fix those rows first. Do not assume PostgreSQL lock or concurrent-write guarantees.",
   "check.untrusted_constraint.summary.deferred": "{names} {n, plural, one {was} other {were}} added NOT VALID. YugabyteDB checks new and changed rows but has not checked the rows that existed when these constraints were added. Some old rows may violate them. Deferred validation can be deliberate during a migration; this catalog state does not establish a query-plan regression.",
@@ -9,6 +10,7 @@
   "core.engines.yugabyte.change_setting": "Configure the supported YSQL or DocDB parameter {name} through YugabyteDB's administration tools; review its scope and restart requirements.",
   "core.engines.yugabyte.database_setting": "Set {name} for new YSQL connections to this database.",
   "core.engines.yugabyte.deadlocks": "DocDB's distributed deadlock detection is not PostgreSQL's heap lock accounting. A PostgreSQL deadlock counter does not establish this database's distributed deadlocks.",
+  "core.engines.yugabyte.drop_index": "YugabyteDB doesn't wait for others when it drops an index: a transaction that has written to the table and is still open fails, and its changes are lost. Drop it while nobody writes to the table in a long transaction.",
   "core.engines.yugabyte.index_advice_sources.no_workload": "Without statement statistics, candidates come from foreign keys and the index catalog.",
   "core.engines.yugabyte.index_advice_sources.workload": "Candidates come from YSQL plans, the index catalog and foreign keys; DocDB does not publish missing-index requests.",
   "core.engines.yugabyte.limitation.generic_plans": "Captured generic plans use this login's current role and settings. Actual DocDB RPCs and rows scanned require EXPLAIN ANALYZE with DIST.",

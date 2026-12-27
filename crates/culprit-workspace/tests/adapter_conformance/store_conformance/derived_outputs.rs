@@ -1,6 +1,6 @@
 use super::*;
 use crate::capture_fixtures::derived_diagnoses::DerivedRows;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 const GOLD: [EvidenceFamily; 3] =
     [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
 
@@ -47,13 +47,7 @@ pub async fn absent_finding_or_change_rows_remain_missing_and_changed_details_or
             } else {
                 rows[0][position] = H::timestamp_wire("2020-01-01T12:02:00Z");
             }
-            fixture.replies(vec![rows]);
-            let error = fixture.reader().read_capture(&fixture.range, &[family], budget(), None).await.unwrap_err();
-            assert_eq!(
-                error.detail,
-                Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-                "{column}"
-            );
+            assert_changes_cost_only_themselves(&fixture, &[family], &rows).await;
         }
     }
 }

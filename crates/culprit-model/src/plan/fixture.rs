@@ -59,7 +59,9 @@ fn fixture_names(node: &mut PlanNode, original: &std::collections::BTreeMap<u32,
             crate::SqlIdent::new(parts.last()?.as_str()).ok()
         });
     }
-    if node.names.alias.is_none() {
+    let label_changed = old
+        .is_some_and(|old| node.facts().table_alias != old.facts().table_alias && node.names.alias == old.names.alias);
+    if node.names.alias.is_none() || label_changed {
         node.names.alias = node.facts().table_alias.as_deref().and_then(|alias| crate::SqlIdent::new(alias).ok());
     }
     for child in &mut node.children {

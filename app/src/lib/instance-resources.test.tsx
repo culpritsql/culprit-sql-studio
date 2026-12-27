@@ -1,4 +1,4 @@
-import { sectionBody } from "./report-sections";
+import { ownReport } from "./report-sections";
 import { removeDetail } from "../test/health-report";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -30,7 +30,7 @@ test("native partial and denied points remain distinct, and public field values 
 
 test("the actual Health path shows shared evidence or a withheld-analysis gap without engine-name interpretation", () => {
   const data = instanceResourceHealthReport("pressure");
-  const render = () => renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} engineLabel="PostgreSQL" />);
+  const render = () => renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} />);
   expect(render()).toContain(t("view.instance_resources.title"));
   expect(render()).not.toContain(t("ui.health.empty"));
   removeDetail(data, "instance_resources");
@@ -102,9 +102,9 @@ test("scheduler renderer bounds malformed extra rows and fields and renders nati
 test("Health withholds a healthy empty state when an original scheduler source has no admitted explanation", () => {
   const report = instanceResourceHealthReport();
   removeDetail(report, "instance_resources");
-  report.snapshot.pressure = null;
+  report.snapshot.observations = [];
   report.snapshot.sources = [{ source: "schedulers", state: "collected", reason: null }];
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html).toContain(t("view.instance_resources.invalid"));
   expect(html).not.toContain(t("ui.health.empty"));
 });
@@ -151,12 +151,12 @@ test("Linux and unknown-platform idle remain unavailable while raw native values
 });
 test("missing or reset original CPU evidence never becomes healthy empty or measured interval", () => {
   const data = instanceResourceHealthReport("cpu_profile_reset");
-  expect(sectionBody(data, "native", "instance_resources")!.process_cpu_interval!.available).toBe(false);
+  expect(ownReport(data, "mssql", "instance_resources")!.process_cpu_interval!.available).toBe(false);
   data.snapshot.observations = [{ source: "test", scope: "server", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "process-cpu-original", data: { kind: "unavailable", reason: { kind: "catalog", key: "view.process_cpu.invalid", arguments: {} } } } } } }];
   data.snapshot.pressure = null;
   data.snapshot.sources = [];
   removeDetail(data, "instance_resources");
-  const html = renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} />);
   expect(html).not.toContain(t("ui.health.empty"));
   expect(html).toContain(t("view.instance_resources.invalid"));
 });

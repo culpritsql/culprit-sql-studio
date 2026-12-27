@@ -491,44 +491,6 @@ fn tuning_uses_the_existing_archive_route_and_selects_only_its_typed_stream() {
 }
 
 #[test]
-fn tuning_text_uses_existing_source_qualification_and_bounded_titles_without_payload_bodies() {
-    use culprit_model::{
-        coverage::{SourceOutcome, SourceState},
-        i18n::Message,
-    };
-    use culprit_mssql_portable::reports::tuning::{QueryStoreScope, TuningExplanation, TuningReport};
-    let entry = TuningExplanation {
-        source: "native-source".into(),
-        observation_key: "forced:3:9:unknown".into(),
-        scope: Some(QueryStoreScope::Unknown),
-        title: Message::from("x".repeat(1000)),
-        explanation: Message::from("native-context-only"),
-        investigation: Message::from("verify exact scope"),
-        verify: Message::from("capture again"),
-    };
-    let report = TuningReport {
-        sources: vec![SourceOutcome {
-            source: culprit_model::SourceId::parse("native-source").expect("a valid source identifier"),
-            state: SourceState::Partial,
-            reason: None,
-        }],
-        title: Message::from("Recorded tuning"),
-        summary: Message::from("Retained native observations"),
-        limitations: vec![Message::from("Unknown scope remains unknown")],
-        entries: vec![entry; 20],
-    };
-    let output = native::tuning(&report);
-    assert_eq!(output.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
-    assert_eq!(
-        output.chars().filter(|character| *character == 'x').count(),
-        culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT
-            * culprit_workspace::presentation::text::BRIEF_TITLE_CHARS
-    );
-    assert!(output.contains("native-source") && output.contains("Unknown scope remains unknown"));
-    assert!(!output.contains("native-context-only"));
-}
-
-#[test]
 fn cached_statement_grants_use_operational_archive_reads_with_explicit_recovery_opt_in() {
     for options in [vec![], vec!["--with-recovery-payloads"]] {
         let args = analyze_args("statement-grants", &options);
@@ -549,6 +511,7 @@ fn cached_grant_text_preserves_independent_qualification_and_bounds_entry_explan
         snapshot_key: "read-key".into(),
         observation_key: "entry-key".into(),
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x0102".into(),
             sql_handle: "0x0304".into(),
             statement_start_bytes: 0,
@@ -920,9 +883,13 @@ fn native_wait_counter_read_selects_its_canonical_family_without_automatic_recov
 
 #[test]
 fn native_counter_ratio_analysis_uses_only_operational_evidence_with_existing_cumulative_budget() {
+    let report = culprit_workspace::evidence::ArchivedReport {
+        name: "counter-ratios",
+        family: EvidenceFamily::OperationalSamples,
+    };
     for (flags, format) in [(&["--json"][..], Format::Json), (&[][..], Format::Text)] {
         let args = analyze_args("counter-ratios", flags);
-        assert!(args.analysis == Analysis::CounterRatios);
+        assert!(args.analysis == Analysis::Report(report));
         args.validate_selection().unwrap();
         let request = args.common.request(args.analysis.families(), format).unwrap();
         assert_eq!(request.families, [EvidenceFamily::OperationalSamples]);
@@ -960,10 +927,10 @@ fn paired_page_tasks_use_the_explicit_activity_range_and_the_existing_shared_arc
     assert_eq!(request.budget.max_queries, 7);
     assert!(request.budget.recovery_payloads.is_none());
     let (mut source, _) = culprit_workspace::fixture_admission::recorded::page_wait_evidence_cases().remove(0);
-    assert!(culprit_core::PageWaitActivityEvidence::declared_parent(&source).is_none());
+    assert!(source.original_poll().is_none());
     let original = DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: "original-native-activity".into(), revision: None },
-        manifest_sha256: digest(b"original manifest"),
+        manifest_sha256: digest(b"original manifest").into(),
         source_scope_id: digest(b"original source scope"),
     };
     let SourceObservation::Snapshot {
@@ -979,9 +946,9 @@ fn paired_page_tasks_use_the_explicit_activity_range_and_the_existing_shared_arc
         unreachable!()
     };
     *original_activity = Some(original.clone());
-    assert_eq!(culprit_core::PageWaitActivityEvidence::declared_parent(&source), Some(original));
+    assert_eq!(source.original_poll(), Some(original));
     source.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone());
-    assert!(culprit_core::PageWaitActivityEvidence::declared_parent(&source).is_none());
+    assert!(source.original_poll().is_none());
 }
 
 mod incident_history;

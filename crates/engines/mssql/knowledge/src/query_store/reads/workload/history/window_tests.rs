@@ -2,10 +2,10 @@ use super::*;
 use crate::query_store::reads::fixture::summary_row;
 use crate::query_store::reads::reader::Reader;
 use crate::query_store::reads::window_sql::fixture::{layout_row, open_row, row};
-use crate::row::{Val, replace};
-use crate::session::scripted::FakeRead;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::{FakeRead, refusal};
 use crate::session::{ReadError, SqlServerSession};
-use culprit_model::{Coverage, SourceState};
+use culprit_model::{Coverage, ErrorCode, SourceState};
 use culprit_protocol::wait_semantics::WaitCaptureState;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
@@ -48,6 +48,36 @@ async fn current_wait_mode_changes_retain_valid_runtime_and_only_qualify_wait_so
     assert_eq!(outcomes[0].state, SourceState::Partial);
     assert_eq!(reader.queries(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn an_interval_that_could_not_be_read_leaves_the_timeline_out_and_nothing_else() {
+    let refused = || Err(refusal(ErrorCode::PermissionDenied, 300));
+    let interval = || Ok(vec![super::fixture::interval_row(15)]);
+    let total = || {
+        let summary = summary_row();
+        let mut values: Vec<_> = summary.columns().map(|(name, value)| (name, value.clone())).collect();
+        values.extend([("bucket", Val::Int(1_753_176)), ("total_ms", Val::Float(4.0))]);
+        Ok(vec![NativeRow::of(&values)])
+    };
+    for (replies, collected) in
+        [(vec![interval(), total()], true), (vec![refused()], false), (vec![interval(), refused()], false)]
+    {
+        let mut script = vec![Ok(vec![layout_row()]), Ok(vec![row()]), Ok(vec![summary_row()])];
+        script.extend(replies);
+        let expected_reads = script.len();
+        let mut reader = Reader::new(FakeRead::new(script));
+        reader.summary(60).await.unwrap();
+        let window = reader.window(60).await.unwrap();
+        let mut coverage = Coverage::default();
+        let (timeline, trends) = read_trends(&mut reader, 60, &window, &[], &mut coverage).await.unwrap();
+        assert_eq!(timeline.is_some(), collected);
+        assert!(trends.is_empty());
+        assert_eq!(reader.queries() as usize, expected_reads);
+        let gaps: Vec<_> = coverage.outcomes().iter().map(|gap| (gap.source.to_string(), gap.state)).collect();
+        let gap = (crate::sources::QUERY_STORE_TIMELINE.name.to_owned(), SourceState::Unavailable);
+        assert_eq!(gaps, if collected { vec![] } else { vec![gap] });
+    }
 }
 
 #[tokio::test]

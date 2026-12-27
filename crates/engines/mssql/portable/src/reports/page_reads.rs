@@ -6,6 +6,9 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// These reads come with the history that Query Store keeps of each plan.
+pub const PAGE_SERVER_READS_SOURCE: &str = "query_store";
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]

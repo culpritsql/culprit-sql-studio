@@ -43,6 +43,8 @@ impl Fixture {
             source: "original-runtime-source".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 interval: TelemetryInterval {
                     native_id: "1".into(),
@@ -112,6 +114,7 @@ impl Fixture {
                 minimum_pages: Some("0".into()),
                 ..Default::default()
             })),
+            is_forced: None,
             first_execution_at: Some("2020-01-01T06:01:00Z".into()),
             last_execution_at: Some("2020-01-01T06:59:00Z".into()),
         };
@@ -301,11 +304,14 @@ impl Fixture {
             integrity_complete: true,
             ..Default::default()
         };
-        crate::analysis::page_server_reads::PageServerReadEvidence {
+        culprit_mssql::query_store::page_server_reads::report::ArchiveRead {
             source: &self.runtime_source,
             read,
             reference_coverage: &coverage,
-            rows: &[crate::analysis::page_server_reads::RuntimeEvidence { reference, runtime: &self.runtime }],
+            rows: &[culprit_protocol::captured_snapshot::history::ReferencedRuntime {
+                reference,
+                runtime: &self.runtime,
+            }],
             selected_rows: 1,
             read_complete: true,
             definitions: Some(self.evidence(definition_read, rows, selected, complete)),
@@ -544,6 +550,7 @@ fn both_consumers_reject_duplicate_receipts_changed_payloads_and_valid_sha_unred
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: *redaction_version,
         recompile_on_execution: None,
+        is_cut: false,
     };
     assert!(changed.is_valid());
     let replacement = [ReferencedQueryDefinition { reference: rows[0].reference.clone(), definition: &changed }];

@@ -46,7 +46,7 @@ impl Message {
         }
         let Some((key, arguments)) = self.as_catalog() else { return false };
         let english = english();
-        let Some(template) = english.message_by_text(key) else { return false };
+        let Some(template) = english.said(key) else { return false };
         let (Ok(kinds), Ok(branches)) = (argument_kinds(template), select_only_branches(template)) else {
             return false;
         };

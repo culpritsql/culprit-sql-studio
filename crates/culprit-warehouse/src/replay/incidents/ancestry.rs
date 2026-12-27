@@ -3,12 +3,15 @@ use super::{
     ArchiveDomain, Assembly, BTreeMap, DerivedInputReference, DerivedInputRole, DiagnosticAncestryReference,
     DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap,
     EvidenceGapReason, EvidenceRelationship, IncidentEvidenceAvailability, IncidentReadGap,
-    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, capacity, digest, invalid, range_id_for, references,
+    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, intact, range_id_for, references,
 };
+use culprit_model::OriginalDigest;
 
 #[derive(Default)]
 pub(super) struct Ancestry {
     links: BTreeMap<String, EvidenceRelationship>,
+    /// There are more links than one report holds.
+    is_cut: bool,
 }
 impl Ancestry {
     pub(super) fn input_capture(
@@ -76,22 +79,25 @@ impl Ancestry {
         })
     }
     fn insert(&mut self, link: EvidenceRelationship) -> Result<()> {
-        let key = digest(
-            &serde_json::to_vec(&(&link.revision, link.role, &link.capture, &link.reference, &link.catalog))
-                .map_err(|_| invalid())?,
-        );
-        self.links.insert(key, link);
-        if self.links.len() > MAX_DIAGNOSTIC_ANCESTRY_LINKS {
-            return Err(capacity());
+        let content = (&link.revision, link.role, &link.capture, &link.reference, &link.catalog);
+        let key = culprit_protocol::capture_digest(&content)?;
+        if self.links.len() < MAX_DIAGNOSTIC_ANCESTRY_LINKS || self.links.contains_key(&key) {
+            self.links.insert(key, link);
+        } else {
+            self.is_cut = true;
         }
         Ok(())
     }
 }
 impl<D: ArchiveDomain> Assembly<'_, D> {
     pub(super) async fn authenticate(&mut self, ancestry: Ancestry) -> Result<Vec<EvidenceRelationship>> {
-        let mut groups: BTreeMap<String, Vec<EvidenceRelationship>> = BTreeMap::new();
+        if ancestry.is_cut {
+            self.note_capture_limit();
+        }
+        // Each reference is checked on its own terms. One with another digest names the same capture and isn't proven by it.
+        let mut groups: BTreeMap<OriginalDigest, Vec<EvidenceRelationship>> = BTreeMap::new();
         for link in ancestry.links.into_values() {
-            groups.entry(link.capture.key()?).or_default().push(link);
+            groups.entry(link.capture.proof()?).or_default().push(link);
         }
         let mut relationships = Vec::new();
         for mut links in groups.into_values() {
@@ -114,20 +120,15 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             } else {
                 let selected = self.record_lookup(&requested).await?;
                 for link in &mut links {
-                    link.availability = match &link.reference {
-                        Some(reference) if selected.selected(reference)?.is_none() => {
-                            let gaps = selected.gaps(reference)?;
-                            if gaps.is_empty() {
-                                return Err(invalid());
-                            }
-                            self.gaps.push(IncidentReadGap::OriginalUnavailable {
-                                reference: Box::new(reference.clone()),
-                                gaps: gaps.clone(),
-                            });
-                            IncidentEvidenceAvailability::Unavailable { gaps }
-                        }
-                        _ => IncidentEvidenceAvailability::Authenticated,
+                    let Some(reference) = &link.reference else {
+                        link.availability = IncidentEvidenceAvailability::Authenticated;
+                        continue;
                     };
+                    link.availability = selected.availability(reference)?;
+                    if let IncidentEvidenceAvailability::Unavailable { gaps } = &link.availability {
+                        let (reference, gaps) = (Box::new(reference.clone()), gaps.clone());
+                        self.note(IncidentReadGap::OriginalUnavailable { reference, gaps });
+                    }
                 }
             }
             relationships.extend(links);
@@ -144,7 +145,9 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             return Ok(not_committed());
         }
         if let Some(capture) = self.captures.get(range) {
-            references::validate_capture_reference(capture, expected)?;
+            if intact(references::validate_capture_reference(capture, expected))?.is_none() {
+                return Ok(unavailable(EvidenceGapReason::Damaged));
+            }
             // Native/source coverage is independent; this state authenticates the header only.
             return Ok(if capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::NotPublished) {
                 IncidentEvidenceAvailability::Unavailable { gaps: capture.gaps().to_vec() }
@@ -153,17 +156,29 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             });
         }
         if !self.metadata.contains_key(range) {
-            if self.captures.len() + self.metadata.len() + self.missing_originals.len() >= self.capture_limit {
-                self.gaps.push(IncidentReadGap::CaptureLimit);
+            if !self.has_room() {
+                self.note_capture_limit();
                 return Ok(IncidentEvidenceAvailability::LimitReached);
             }
-            match self.session.lookup_metadata_reference(expected).await? {
+            let found = match self.session.lookup_metadata_reference(expected).await {
+                Ok(found) => found,
+                Err(error) if self.stops_at(&error) => {
+                    self.note_capture_limit();
+                    return Ok(IncidentEvidenceAvailability::LimitReached);
+                }
+                Err(error) => return Err(error),
+            };
+            match found {
                 crate::replay::EvidenceMetadataLookup::Available(metadata) => {
                     self.metadata.insert(range.into(), *metadata);
                 }
                 crate::replay::EvidenceMetadataLookup::NotCommitted => {
                     self.missing_originals.insert(key);
                     return Ok(not_committed());
+                }
+                crate::replay::EvidenceMetadataLookup::Damaged => {
+                    self.damaged.insert_capture(range, None);
+                    return Ok(unavailable(EvidenceGapReason::Damaged));
                 }
             }
         }
@@ -172,9 +187,9 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             || metadata.capture_manifest_sha256() != expected.manifest_sha256
             || D::captured_range(metadata.source())?.scope_id != expected.source_scope_id
         {
-            return Err(invalid());
+            return Ok(unavailable(EvidenceGapReason::Damaged));
         }
-        Ok(if metadata.is_read_complete() {
+        Ok(if metadata.is_published() {
             IncidentEvidenceAvailability::Authenticated
         } else {
             IncidentEvidenceAvailability::Unavailable { gaps: metadata.gaps().to_vec() }
@@ -193,12 +208,11 @@ pub(super) fn row_gaps(gaps: &[EvidenceGap], reference: &DiagnosticEvidenceRef) 
 }
 
 fn not_committed() -> IncidentEvidenceAvailability {
-    IncidentEvidenceAvailability::Unavailable {
-        gaps: vec![EvidenceGap {
-            stream: None,
-            batch_id: None,
-            row_ordinal: None,
-            reason: EvidenceGapReason::OriginalNotCommitted,
-        }],
-    }
+    unavailable(EvidenceGapReason::OriginalNotCommitted)
+}
+fn unavailable(reason: EvidenceGapReason) -> IncidentEvidenceAvailability {
+    IncidentEvidenceAvailability::Unavailable { gaps: vec![whole_capture(reason)] }
+}
+pub(super) fn whole_capture(reason: EvidenceGapReason) -> EvidenceGap {
+    EvidenceGap { stream: None, batch_id: None, row_ordinal: None, reason }
 }

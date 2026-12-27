@@ -9,7 +9,9 @@ pub use options::{StorageParameter, TableOptions};
 mod expression;
 pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 
-use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
+use crate::{IndexState, UnfinishedIndexOperation, dialect::grammar::strip_direction, i18n::Message};
+#[cfg(not(culprit_browser_catalog))]
+use crate::{i18n::MessageValue, message};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -55,12 +57,21 @@ pub struct TableStat {
     /// since the scan before without the server restarting: a statistics reset for the table, a database taken offline,
     /// restored or failed over. What they count covers the time since then at least. `None`: as old as the server's.
     pub counters_since: Option<String>,
+    /// The earliest that its usage counters can have started, as the server proves it. They may be younger, so a daily
+    /// number over this time is never too high. `None`: nobody knows since when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted_from: Option<crate::CountedFrom>,
     // The engine's table kind (SQLite: "table" or "virtual"). Absent where not collected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     // The table's original CREATE statement, where collected. Virtual tables must keep their module and options.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<String>,
+    /// `None`: there is none, or the engine doesn't list them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unfinished_index_operation: Option<UnfinishedIndexOperation>,
 }
 
 /// Ambiguity proves presence, but cannot select one row or authorize a specific action.
@@ -222,9 +233,19 @@ pub struct IndexStat {
     /// Its usage counters cover the time since at least.
     /// `None`: as old as the counters, as far as anyone knows.
     pub created_at_latest: Option<String>,
+    /// For how many days its reads were counted and there were none, added up over the restarts of the counters by
+    /// somebody who saw them again and again. The time that nobody counted isn't in it. `None` for a scan, whose counters
+    /// answer alone, and for an index that is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_days: Option<f64>,
     /// The partitioned index this one is a partition of (`schema.index`, PostgreSQL): every partition of a table gets its
     /// own copy of the parent's index. Judge it (unused, duplicate) at the parent. `None` for an index of its own.
     pub partition_of: Option<String>,
+    /// Which partitions have no part of it yet (PostgreSQL). `None` for a finished index and for one of a plain table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing_parts: Option<crate::MissingIndexParts>,
     /// Per key column, what the index compares and orders it by when that isn't the default: an operator class
     /// (`text_pattern_ops`, `jsonb_path_ops`), a collation (`COLLATE "C"`) and the place of NULLs (`NULLS LAST`), empty
     /// for a key that uses the defaults. Two indexes on the same columns with different ones serve different queries,
@@ -244,11 +265,17 @@ pub struct IndexStat {
 }
 
 impl IndexStat {
+    /// See [`IndexState::is_unfinished`].
+    pub fn is_unfinished(&self) -> bool {
+        self.state.is_some_and(IndexState::is_unfinished)
+    }
+
     pub fn same_filter(&self, other: &Self) -> bool {
         match (&self.filter_facts, &other.filter_facts) {
             (Some(a), Some(b)) => {
                 !a.fingerprint.trim().is_empty()
                     && a.fingerprint != crate::REDACTED_PLACEHOLDER
+                    && !a.fingerprint.is_withheld()
                     && a.fingerprint == b.fingerprint
             }
             (None, None) => {
@@ -291,7 +318,7 @@ pub fn missing_index_includes(keys: &[&str], existing: &[String], requested: &[S
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct IndexFilterFacts {
-    pub fingerprint: String,
+    pub fingerprint: crate::OriginalDigest,
     pub matching_queries: Vec<String>,
     // Only column names and redacted values; positive coverage is retained separately by statement identity.
     pub equalities: Option<Vec<(String, String)>>,
@@ -478,10 +505,6 @@ pub struct TableStorage {
     pub fillfactor: Option<f64>,
     /// Bytes beyond what the live rows need, estimated from column statistics (no pgstattuple needed).
     pub bloat_bytes: Option<f64>,
-    /// Hours the update counters have been counting: since the database's statistics were last reset. `None` when
-    /// that is unknown: PostgreSQL 15+ leaves `stats_reset` empty until the first reset, and the counters outlive a
-    /// clean restart, so they may be far older than the server's start.
-    pub counter_hours: Option<f64>,
     /// The planner's row count (pg_class.reltuples), which a statistics reset, crash or failover doesn't zero the way
     /// it does the live-row counter.
     pub planner_rows: Option<f64>,
@@ -726,5 +749,16 @@ impl CatalogChangeEvent {
             table: None,
             object: Some(list.into()),
         }
+    }
+
+    /// Only the newest `kept` rows of `list` were read, and `names` says what they are. What changed before `oldest`,
+    /// the date of the last of them, is unknown.
+    pub fn older_unread(list: &str, names: &'static str, oldest: &str, kept: usize) -> Self {
+        Self::unread(
+            list,
+            oldest.into(),
+            message!("core.model.changes.older_unread"),
+            message!("core.model.changes.newest_only", names = MessageValue::keyword(names), count = kept),
+        )
     }
 }

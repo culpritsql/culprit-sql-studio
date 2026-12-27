@@ -79,6 +79,7 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
             },
         }),
         archive_work: incidents.archive_work.clone(),
+        answers: Default::default(),
         incidents,
         incident_limitations: vec![],
         published: vec![],
@@ -92,7 +93,7 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
         t!("window.reader.no_answers"),
         t!("window.reader.more"),
         t!("window.reader.workload_not_requested"),
-        t!("incident.cli.culprit_unknown"),
+        t!("view.case.status.candidates_only"),
     ] {
         assert!(human.contains(&reason), "{reason}");
     }
@@ -101,7 +102,7 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
     assert!(human.contains("--as-of"));
     assert!(human.contains("--cursor"));
     assert!(
-        !human.contains(&report.incidents.incidents[0].revision_reference.manifest_sha256),
+        !human.contains(report.incidents.incidents[0].revision_reference.manifest_sha256.as_str()),
         "private receipt is not human identity"
     );
 }
@@ -160,6 +161,7 @@ fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
             }],
             ..Default::default()
         }),
+        answers: Default::default(),
         incidents,
     };
     let text = native::window(&report, &roster).unwrap();

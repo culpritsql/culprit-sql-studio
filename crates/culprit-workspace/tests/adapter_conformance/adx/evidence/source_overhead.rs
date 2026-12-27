@@ -1,5 +1,7 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use crate::adapter_conformance::store_conformance::damaged::assert_only_the_completion_is_damaged;
+use culprit_model::plan::digest;
+use std::sync::atomic::Ordering;
 
 async fn fixture(metrics: Option<ReadWorkMetrics>) -> Fixture {
     let (source, records) = crate::capture_fixtures::observations::memory_failure_evidence();
@@ -15,6 +17,18 @@ fn publication(fixture: &Fixture, rows: Vec<Vec<Value>>) {
     fixture.query.replies.lock().unwrap().push_back(Reply::Rows(rows));
 }
 
+async fn assert_a_changed_completion_is_told(fixture: &Fixture) {
+    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
+    let mut answers = Vec::new();
+    for completion in [&fixture.written_publication, &fixture.publication] {
+        publication(fixture, vec![completion.clone()]);
+        let budget = EvidenceReadBudget { max_queries: 1, ..Default::default() };
+        answers.push(fixture.reader().read_metadata(&fixture.range, budget).await.unwrap());
+    }
+    assert_only_the_completion_is_damaged(&answers[0], &answers[1]);
+    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+}
+
 #[tokio::test]
 async fn metadata_only_read_authenticates_source_totals_and_bounded_metrics_without_native_row_or_payload_reads() {
     for metrics in [
@@ -27,6 +41,7 @@ async fn metadata_only_read_authenticates_source_totals_and_bounded_metrics_with
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
+            measured_loads: Default::default(),
             templates: vec![],
         }),
     ] {
@@ -69,7 +84,7 @@ async fn metadata_only_read_authenticates_source_totals_and_bounded_metrics_with
 }
 
 #[tokio::test]
-async fn altered_source_query_total_or_read_metrics_cannot_be_substituted_by_the_warehouse() {
+async fn altered_source_query_total_or_read_metrics_are_told_and_never_shown() {
     for field in ["SourceQueries", "ReadMetrics"] {
         let mut fixture = fixture(Some(crate::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
         let schema = fixture.catalog.publication();
@@ -79,15 +94,7 @@ async fn altered_source_query_total_or_read_metrics_cannot_be_substituted_by_the
         } else {
             json!({"connection_work":null,"active_tasks":0,"untracked_tasks":0,"templates":[],"native_session_work":null})
         };
-        publication(&fixture, vec![fixture.publication.clone()]);
-        let error = fixture.reader().read_metadata(&fixture.range, EvidenceReadBudget::default()).await.unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{field}: {error:?}"
-        );
-        assert_eq!(fixture.query.requests.lock().unwrap().len(), 1);
-        assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
+        assert_a_changed_completion_is_told(&fixture).await;
     }
 }
 
@@ -124,15 +131,7 @@ async fn numeric_native_summary_or_opaque_proof_tampering_is_not_authenticated_a
         }
         fixture.publication[column] =
             if original.is_string() { json!(serde_json::to_string(&altered).unwrap()) } else { altered };
-        publication(&fixture, vec![fixture.publication.clone()]);
-        let error = fixture.reader().read_metadata(&fixture.range, EvidenceReadBudget::default()).await.unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{field}: {error:?}"
-        );
-        assert_eq!(fixture.query.requests.lock().unwrap().len(), 1);
-        assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
+        assert_a_changed_completion_is_told(&fixture).await;
     }
 }
 
@@ -149,13 +148,5 @@ async fn original_acquisition_codes_cannot_be_changed_into_a_successful_login_by
     public["connection_work"]["attempts"][0]["phases"][1]["outcome"] = json!({"kind":"completed"});
     fixture.publication[column] =
         if fixture.publication[column].is_string() { json!(serde_json::to_string(&public).unwrap()) } else { public };
-    publication(&fixture, vec![fixture.publication.clone()]);
-    let error = fixture
-        .reader()
-        .read_metadata(&fixture.range, EvidenceReadBudget { max_queries: 1, ..Default::default() })
-        .await
-        .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    assert_eq!(fixture.query.requests.lock().unwrap().len(), 1);
-    assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
+    assert_a_changed_completion_is_told(&fixture).await;
 }

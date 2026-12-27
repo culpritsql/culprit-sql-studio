@@ -4,15 +4,12 @@ use super::{InsertData, Submission};
 use crate::response::{self, QueryTable};
 #[cfg(feature = "write")]
 use crate::schema::quote;
+use culprit_evidence::delivery::sign_in::SignIn;
 #[cfg(feature = "write")]
-use culprit_model::error::{DatabaseCode, DatabaseFailure};
+use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
 #[cfg(feature = "write")]
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::{
-    Result,
-    error::{FailureClass, HttpFailure},
-    locate_error,
-};
+use culprit_model::{Result, locate_error};
 #[cfg(feature = "write")]
 use std::io::Read;
 use std::{sync::OnceLock, time::Duration};
@@ -73,10 +70,8 @@ pub(super) fn query(
     let mut response =
         request.send(format!("/* culprit */ {} FORMAT JSONCompact", input.text)).map_err(|_| transport())?;
     if response.status().as_u16() != 200 {
-        let received_at = chrono::Utc::now();
-        let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
-        let failure = HttpFailure::classify(response.status().as_u16(), retry_after, received_at);
-        return Err(locate_error!(transport()).with_class(FailureClass::Http(failure)));
+        let class = culprit_http::rejection_class(&response, chrono::Utc::now());
+        return Err(locate_error!(SignIn::Warehouse.refused(class)));
     }
     if response.headers().get("Content-Encoding").is_some_and(|v| v != "identity") {
         return Err(locate_error!(transport()));
@@ -129,7 +124,7 @@ pub(super) fn insert(
     };
     if response.status().as_u16() != 200 {
         return match refused_before_writing(response.headers(), id) {
-            Some(reason) => Err(locate_error!(transport()).with_class(reason)),
+            Some(reason) => Err(locate_error!(SignIn::Warehouse.refused(reason))),
             None => Ok(Submission::Unknown),
         };
     }
@@ -160,7 +155,7 @@ fn refused_before_writing(headers: &ureq::http::HeaderMap, id: &str) -> Option<F
     }
     let kind = match code {
         164 | 192..=194 | 497 | 516 => DatabaseFailure::Permission,
-        60 | 81 => DatabaseFailure::MissingObject,
+        16 | 47 | 60 | 81 => DatabaseFailure::MissingObject,
         _ => DatabaseFailure::Other,
     };
     Some(FailureClass::Database { kind, code: Some(DatabaseCode::Number(code)) })

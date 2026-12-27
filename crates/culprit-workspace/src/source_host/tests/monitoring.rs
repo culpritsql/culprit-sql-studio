@@ -44,6 +44,9 @@ use std::sync::{
 #[cfg(feature = "mssql")]
 mod day;
 
+/// What the question about who blocks a PostgreSQL request may ask, with the setup of its session.
+const BLOCKING_QUERIES: u32 = 27;
+
 struct NativeState {
     context: Mutex<NativeReadContext>,
     factories: AtomicUsize,
@@ -107,6 +110,7 @@ impl TelemetryProvider for NativeProvider {
             source: "query_store".into(),
             observed_at: culprit_collector::clock::now().to_rfc3339(),
             metadata_from: Some(request.from.clone()),
+            records: Some(true),
             intervals: vec![],
             next_cursor: None,
         })
@@ -173,6 +177,7 @@ impl CaptureSource<BuiltinCaptureFiles> for ProfileRead {
                 native_session_work: None,
                 active_tasks: 0,
                 untracked_tasks: 0,
+                measured_loads: Default::default(),
                 templates: vec![],
             })
         } else {
@@ -186,6 +191,9 @@ impl CaptureSource<BuiltinCaptureFiles> for ProfileRead {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         self.verify_owner()?;
         self.source.finish().await
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
     }
     async fn close(&mut self) -> SourceShutdown {
         let original = self.source.close().await;
@@ -692,6 +700,8 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
+    let declared = culprit_postgres_host::declaration();
+    let approved = declared.builtin_safety.unwrap();
     let registration = ProviderRegistration::new(
         engine_ids::POSTGRES,
         Arc::new(move |_, _| {
@@ -699,13 +709,10 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        crate::registry::postgres::recipes::declarations(),
+        declared.recipes,
     )
     .unwrap()
-    .with_builtin_safety(
-        culprit_postgres_provider::component_version(),
-        Arc::new(crate::registry::postgres::verify_builtin_safety),
-    )
+    .with_builtin_safety(approved.component, approved.verifier)
     .unwrap()
     .with_profile_selectors(vec![RecipeSelector::Collection(TelemetryCollection::Activity)])
     .unwrap();
@@ -755,8 +762,8 @@ fn standard_builtin_pg_enrollment_needs_no_operator_receipt_and_never_constructs
 
 #[cfg(feature = "postgres")]
 #[test]
-fn automatic_activity_preserves_its_six_queries_and_the_exact_distinct_followup_caller_ceiling() {
-    for queries in [64, 25, 7, 2] {
+fn automatic_activity_preserves_its_eight_queries_and_the_exact_distinct_followup_caller_ceiling() {
+    for queries in [64, 25, 8, 2] {
         let root = tempfile::tempdir().unwrap();
         let (mut config, workspace, calls) = builtin_pg_workspace(root.path());
         let caller = CollectionBudget {
@@ -775,7 +782,7 @@ fn automatic_activity_preserves_its_six_queries_and_the_exact_distinct_followup_
         let inventory = plan.inventory.as_ref().unwrap();
         let target = &inventory.targets[0];
         let baseline = &target.schedules[0];
-        assert_eq!(baseline.budget.max_queries, queries.min(6));
+        assert_eq!(baseline.budget.max_queries, queries.min(8));
         assert_eq!(baseline.budget.statement_timeout_ms, 900);
         assert_eq!(baseline.budget.total_timeout_ms, 4_000);
         let backend = plan.backend(&workspace);
@@ -791,8 +798,8 @@ fn automatic_activity_preserves_its_six_queries_and_the_exact_distinct_followup_
             .into_iter()
             .find(|recipe| recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::Blocking))
             .unwrap();
-        assert_eq!(blocking.budget.max_queries, 25);
-        assert_eq!(blocking.budget.intersection(&retained).max_queries, queries.min(25));
+        assert_eq!(blocking.budget.max_queries, BLOCKING_QUERIES);
+        assert_eq!(blocking.budget.intersection(&retained).max_queries, queries.min(BLOCKING_QUERIES));
         assert_eq!(blocking.budget.intersection(&retained).statement_timeout_ms, 900);
         assert!(
             backend
@@ -833,22 +840,13 @@ fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<Atom
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let registration = ProviderRegistration::new(
-        engine_ids::MSSQL,
+    let registration = ProviderRegistration::declared_with(
+        culprit_mssql_host::declaration(),
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
         }),
-        ProviderConstructionPolicy::DeferredNativeWork,
-        crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
     )
-    .unwrap()
-    .with_builtin_safety(
-        culprit_mssql_provider::component_version(),
-        Arc::new(crate::registry::mssql::builtin_safety::verify),
-    )
-    .unwrap()
-    .with_profile_selectors(crate::registry::mssql::recipes::profile_selectors())
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration)
@@ -937,6 +935,18 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             "mssql.system-health-deadlocks",
         ]
     );
+    // The recipe says how late its events can be, so each poll covers that time once more.
+    let covered_twice = |target: &str| {
+        let targets = &with_instance.inventory.as_ref().unwrap().targets;
+        let schedules = targets.iter().filter(|it| it.id == target).flat_map(|it| &it.schedules);
+        let seconds = schedules.filter_map(|schedule| match schedule.collection {
+            ScheduledCollection::DeadlockHistory { overlap_seconds, .. } => Some(overlap_seconds),
+            _ => None,
+        });
+        seconds.collect::<Vec<_>>()
+    };
+    assert_eq!(covered_twice("fixture-instance"), [180]);
+    assert_eq!(covered_twice(&config.inventory.targets[0].id), [0]);
 
     let mut pool = config.inventory.targets[0].clone();
     pool.id = "fixture-pool".into();
@@ -1052,6 +1062,106 @@ fn clickhouse_poll_seconds(recipes: &[RecipeDescriptor]) -> u32 {
     (seconds * 4).div_ceil(3)
 }
 
+fn distinct(subjects: impl Iterator<Item = RecipeSubject>) -> Vec<RecipeSubject> {
+    let mut distinct = Vec::new();
+    for subject in subjects {
+        if !distinct.contains(&subject) {
+            distinct.push(subject);
+        }
+    }
+    distinct
+}
+
+/// A collector with one target for each of these subjects, whose configuration says nothing about a budget.
+fn without_configured_budget(
+    root: &Path,
+    registration: ProviderRegistration,
+    subjects: &[RecipeSubject],
+) -> (CollectorConfig, Workspace) {
+    let engine = registration.engine().clone();
+    let mut config = config(root);
+    config.source_credentials.clear();
+    config.monitoring = MonitoringPolicy::default();
+    let mut template = config.inventory.targets.remove(0);
+    template.schedules.clear();
+    for (index, subject) in subjects.iter().enumerate() {
+        config.inventory.targets.push(FleetTarget {
+            id: format!("target-{index}"),
+            subject: match subject {
+                RecipeSubject::Database => CollectionSubject::Database,
+                RecipeSubject::Shared(kind) => CollectionSubject::Shared {
+                    resource: SharedResourceIdentity {
+                        engine: engine.clone(),
+                        kind: *kind,
+                        namespace: NativeIdentity::new("fixture-network"),
+                        native: NativeIdentity::new("fixture-instance"),
+                    },
+                },
+            },
+            ..template.clone()
+        });
+    }
+    let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(engine.clone(), registration)
+        .unwrap();
+    let workspace = runtime.host(&config.workspace);
+    let mut stored = workspace.store.get("fixture").unwrap();
+    stored.engine = engine;
+    stored.auth = AuthKind::PASSWORD;
+    stored.password_env = Some("PATH".into());
+    workspace.store.put("fixture", stored).unwrap();
+    (config, workspace)
+}
+
+/// The incident about a member that its group lacks needs these lists, and nobody would schedule them by hand.
+#[cfg(feature = "mysql")]
+#[test]
+fn a_mysql_server_in_the_inventory_lists_its_group_every_five_minutes_without_a_schedule_of_its_own() {
+    let root = tempfile::tempdir().unwrap();
+    let registration = crate::registry::registration(engine_ids::MYSQL).unwrap();
+    let server = RecipeSubject::Shared(SharedResourceKind::Instance);
+    let (config, workspace) = without_configured_budget(root.path(), registration, &[server]);
+    let plan = Enrollment::resolve(&workspace, &config).unwrap();
+    let reads = plan.summary.automatic.iter().map(|read| (read.recipe_id.as_str(), read.every_seconds));
+    assert_eq!(reads.collect::<Vec<_>>(), [("mysql.group-replication", 300)]);
+}
+
+/// Its own limit can allow a read far more, for a configuration that asks for it. SQL Server's query history has 100,000.
+#[test]
+fn no_scheduled_read_of_any_engine_takes_more_than_500_rows_unless_a_budget_is_configured() {
+    let mut scheduled = 0;
+    let mut larger = Vec::new();
+    for owner in culprit_portable_roster::builtin_roster().engines() {
+        let Ok(registration) = crate::registry::registration(owner.id()) else { continue };
+        let recipes = registration.telemetry_recipes().iter().filter(|recipe| {
+            recipe.purpose == RecipePurpose::Baseline && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
+        });
+        for subject in distinct(recipes.flat_map(|recipe| recipe.subjects.iter().copied())) {
+            let root = tempfile::tempdir().unwrap();
+            let registration = crate::registry::registration(owner.id()).unwrap();
+            let (config, workspace) = without_configured_budget(root.path(), registration, &[subject]);
+            let plan = Enrollment::resolve(&workspace, &config).unwrap();
+            let unplanned = plan.summary.gaps.iter().find(|gap| {
+                matches!(
+                    gap.reason,
+                    MonitoringGapReason::InfeasibleCadence
+                        | MonitoringGapReason::ScheduleCapacity
+                        | MonitoringGapReason::Capacity
+                )
+            });
+            assert!(unplanned.is_none(), "{} {subject:?}: {unplanned:?}", owner.id());
+            for read in plan.inventory.unwrap().targets.iter().flat_map(|target| &target.schedules) {
+                scheduled += 1;
+                if read.budget.max_snapshot_rows > 500 {
+                    larger.push((read.id.clone(), read.budget.max_snapshot_rows));
+                }
+            }
+        }
+    }
+    assert!(larger.is_empty(), "reads that take more than 500 rows: {larger:?}");
+    assert!(scheduled > 0);
+}
+
 /// Only a poll that counts as looking for incidents gets the 60 seconds. Every other read waits longer.
 #[test]
 fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
@@ -1059,7 +1169,7 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
     let mut wrong = Vec::new();
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
-        let Ok(registration) = crate::registry::registration(engine.clone()) else { continue };
+        let registration = crate::registry::registration(engine.clone()).unwrap();
         let recipes = registration.telemetry_recipes().to_vec();
         let expected: Vec<_> = recipes
             .iter()
@@ -1078,44 +1188,9 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
         if expected.is_empty() {
             continue;
         }
-        let mut subjects: Vec<RecipeSubject> = Vec::new();
-        for (_, subject) in &expected {
-            if !subjects.contains(subject) {
-                subjects.push(*subject);
-            }
-        }
+        let subjects = distinct(expected.iter().map(|(_, subject)| *subject));
         let root = tempfile::tempdir().unwrap();
-        let mut config = config(root.path());
-        config.source_credentials.clear();
-        config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
-        let mut template = config.inventory.targets.remove(0);
-        template.schedules.clear();
-        for (index, subject) in subjects.iter().enumerate() {
-            config.inventory.targets.push(FleetTarget {
-                id: format!("target-{index}"),
-                subject: match subject {
-                    RecipeSubject::Database => CollectionSubject::Database,
-                    RecipeSubject::Shared(kind) => CollectionSubject::Shared {
-                        resource: SharedResourceIdentity {
-                            engine: engine.clone(),
-                            kind: *kind,
-                            namespace: NativeIdentity::new("fixture-network"),
-                            native: NativeIdentity::new("fixture-instance"),
-                        },
-                    },
-                },
-                ..template.clone()
-            });
-        }
-        let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(engine.clone(), registration)
-            .unwrap();
-        let workspace = runtime.host(&config.workspace);
-        let mut stored = workspace.store.get("fixture").unwrap();
-        stored.engine = engine.clone();
-        stored.auth = AuthKind::PASSWORD;
-        stored.password_env = Some("PATH".into());
-        workspace.store.put("fixture", stored).unwrap();
+        let (config, workspace) = without_configured_budget(root.path(), registration, &subjects);
         let preview = Enrollment::preview(&workspace, &config).unwrap();
         for (recipe, subject) in expected {
             let target = format!("target-{}", subjects.iter().position(|known| *known == subject).unwrap());
@@ -1145,6 +1220,8 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
+    let declared = culprit_postgres_host::declaration();
+    let approved = declared.builtin_safety.unwrap();
     let registration = ProviderRegistration::new(
         engine_ids::POSTGRES,
         Arc::new(move |_, _| {
@@ -1152,15 +1229,12 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        crate::registry::postgres::recipes::declarations(),
+        declared.recipes,
     )
     .unwrap()
-    .with_builtin_safety(
-        culprit_postgres_provider::component_version(),
-        Arc::new(crate::registry::postgres::verify_builtin_safety),
-    )
+    .with_builtin_safety(approved.component, approved.verifier)
     .unwrap()
-    .with_profile_selectors(crate::registry::postgres::recipes::profile_selectors())
+    .with_profile_selectors(declared.profile_selectors)
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::POSTGRES, registration)
@@ -1175,7 +1249,16 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let mut enrolled: Vec<&str> = plan.summary.automatic.iter().map(|entry| entry.recipe_id.as_str()).collect();
     enrolled.sort_unstable();
-    assert_eq!(enrolled, ["postgres.activity", "postgres.settings", "postgres.statement-counters"]);
+    assert_eq!(
+        enrolled,
+        [
+            "postgres.activity",
+            "postgres.indexes",
+            "postgres.settings",
+            "postgres.statement-counters",
+            "postgres.tables"
+        ]
+    );
     assert!(
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );
@@ -1183,7 +1266,9 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
 
 #[cfg(feature = "mysql-native-tests")]
 mod mysql_native_tests;
-#[cfg(any(feature = "postgres-native-tests", feature = "mysql-native-tests"))]
+#[cfg(any(feature = "postgres-native-tests", feature = "mysql-native-tests", feature = "yugabyte-native-tests"))]
 mod native_support;
 #[cfg(feature = "postgres-native-tests")]
 mod native_tests;
+#[cfg(feature = "yugabyte-native-tests")]
+mod yugabyte_native_tests;

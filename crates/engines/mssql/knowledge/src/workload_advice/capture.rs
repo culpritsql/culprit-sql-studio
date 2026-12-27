@@ -70,13 +70,31 @@ pub enum TuningEvidence<'a> {
     ForcedPlan(&'a NativeForcedPlan),
     Hint(&'a NativeQueryHint),
 }
-impl TuningEvidence<'_> {
+impl<'a> TuningEvidence<'a> {
     pub fn reader(self) -> TuningSource {
         match self {
             Self::Option(_) => TuningSource::Options,
             Self::Recommendation(_) => TuningSource::Recommendations,
             Self::ForcedPlan(_) => TuningSource::ForcedPlans,
             Self::Hint(_) => TuningSource::Hints,
+        }
+    }
+
+    /// The history that the evidence belongs to, for what only counts within one.
+    pub fn plan_scope(self) -> Option<&'a QueryStoreScope> {
+        match self {
+            Self::Recommendation(v) => Some(&v.plan_scope),
+            Self::ForcedPlan(v) => Some(&v.plan_scope),
+            Self::Option(_) | Self::Hint(_) => None,
+        }
+    }
+
+    pub fn to_row(self) -> TuningRow {
+        match self {
+            Self::Option(v) => TuningRow::Option(v.clone()),
+            Self::Recommendation(v) => TuningRow::Recommendation(Box::new(v.clone())),
+            Self::ForcedPlan(v) => TuningRow::ForcedPlan(Box::new(v.clone())),
+            Self::Hint(v) => TuningRow::Hint(Box::new(v.clone())),
         }
     }
 
@@ -121,32 +139,13 @@ pub const TUNING: Source = Source {
     name: crate::workload_advice::tuning::SOURCE,
     reads: culprit_model::key!("provider.mssql.source.tuning"),
     delivers: &[],
+    needs: crate::rights::DATABASE_STATE,
 };
 
-pub const TUNING_OPTIONS: Source = Source {
-    name: crate::read_sources::query_store::TUNING_OPTIONS.id,
-    reads: crate::read_sources::query_store::TUNING_OPTIONS.reads,
-    delivers: &[],
-};
-
-pub const TUNING_RECOMMENDATIONS: Source = Source {
-    name: crate::read_sources::query_store::TUNING_RECOMMENDATIONS.id,
-    reads: crate::read_sources::query_store::TUNING_RECOMMENDATIONS.reads,
-    delivers: &[],
-};
-
-pub const FORCED_PLANS: Source = Source {
-    name: crate::read_sources::query_store::FORCED_PLANS.id,
-    reads: crate::read_sources::query_store::FORCED_PLANS.reads,
-    delivers: &[],
-};
-
-pub const QUERY_HINTS: Source = Source {
-    name: crate::read_sources::query_store::QUERY_HINTS.id,
-    reads: crate::read_sources::query_store::QUERY_HINTS.reads,
-    delivers: &[],
-};
-
+pub const TUNING_OPTIONS: Source = crate::read_sources::query_store::TUNING_OPTIONS.delivering(&[]);
+pub const TUNING_RECOMMENDATIONS: Source = crate::read_sources::query_store::TUNING_RECOMMENDATIONS.delivering(&[]);
+pub const FORCED_PLANS: Source = crate::read_sources::query_store::FORCED_PLANS.delivering(&[]);
+pub const QUERY_HINTS: Source = crate::read_sources::query_store::QUERY_HINTS.delivering(&[]);
 #[cfg(test)]
 mod tests {
     use super::*;

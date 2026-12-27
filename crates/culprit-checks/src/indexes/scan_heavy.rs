@@ -1,6 +1,7 @@
 //! Evaluate full-table read pressure from admitted portable catalog and statement measurements.
 use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
 use culprit_check_kit::first_few;
+use culprit_check_kit::full_reads::{FullReadWeight, full_scans_measured, weight_of_full_reads};
 use std::sync::LazyLock;
 
 use super::*;
@@ -24,13 +25,16 @@ struct QueryTouch<'a> {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(SharedCheck::ScanHeavy, Category::Indexes, &[Requirement::Tables(TableMeasure::Scans)], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.scan_heavy.info.title"),
-                description: culprit_model::t!("check.scan_heavy.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        SharedCheck::ScanHeavy,
+        Category::Indexes,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
+        &[Requirement::Tables(TableMeasure::Scans), Requirement::TimeOfFullReads],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.scan_heavy.info.title"),
+            description: culprit_model::t!("check.scan_heavy.info.description"),
+        },
+    );
     declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(FindingRole::ScanHeavy);
@@ -76,24 +80,6 @@ impl<'a> culprit_check_kit::Check for ScanHeavyCheck<'a> {
         culprit_check_kit::run_diagnosis(self, scan)
     }
 }
-/// Full-table reads and rows read without an index since the counters started, and the days that covers. A full read
-/// is the table's rows read once: PostgreSQL's `seq_scan` counts a scan once for every process that runs it (each
-/// parallel worker and the leader) and again on every rescan, and counts a scan a LIMIT stopped early as a whole one,
-/// so the rows it read, divided by the table's rows, is the count to say when it is lower.
-pub fn full_scans_measured(
-    rows: Option<f64>,
-    scans: Option<f64>,
-    scanned: Option<f64>,
-    days: Option<f64>,
-) -> Option<(f64, f64, f64)> {
-    let days = days?;
-    let rows = rows.filter(|r| *r >= 50_000.0)?;
-    let scanned = scanned?;
-    let full_reads = (scanned / rows).round();
-    let scans = scans.map_or(full_reads, |n| n.min(full_reads));
-    Some((scans, scanned, days))
-}
-
 /// The captured statements that read a table in full: their plan scans it, or, without a plan, they read or change rows
 /// of it (SELECT, UPDATE, DELETE, MERGE) and name it. A statement that seeks the table through an index, or only
 /// inserts into it, isn't behind its full reads, so its time isn't theirs. The check sets apart those with no WHERE
@@ -120,9 +106,8 @@ fn examined_reads_whole(profile: &culprit_model::Profile, touch: QueryTouch<'_>,
     if examined < table_rows * 0.1 {
         return Some(false);
     }
-    (examined >= table_rows * 0.5
-        && culprit_model::sql::tables_in_for_grammar(&touch.query.text, profile.grammar()).len() == 1)
-        .then_some(true)
+    let names_one_table = |text| culprit_model::sql::tables_in_for_grammar(text, profile.grammar()).len() == 1;
+    (examined >= table_rows * 0.5 && touch.query.whole_text().is_some_and(names_one_table)).then_some(true)
 }
 
 /// The sentence for statements with no WHERE that read the table in full: on purpose, and nothing an index on a
@@ -167,6 +152,8 @@ pub struct ScanHeavy<'s> {
     whole: Vec<&'s QueryStat>,
     /// Some captured statement names it (and reaches it through an index).
     named: bool,
+    /// The scan could read every statement. Otherwise one that it didn't see can be behind the full reads.
+    saw_all: bool,
     /// The share of database time of the statements behind the full reads, where it comes to something.
     impact: Option<QueryImpact>,
     severity: Severity,
@@ -192,11 +179,11 @@ enum Shown {
 fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::Profile) -> Vec<ScanHeavy<'s>> {
     let catalog = selected.catalog();
     let base = catalog.base;
-    let reading = catalog.reading;
     let mut out = Vec::new();
     // A statement that reads every partition reads each one in full: judged per partition it would be one finding per
     // partition for one cause.
     for t in base.fields().tables.iter().filter(|t| t.partition_of.is_none()) {
+        let reading = catalog.reading.of_table(Some(t), base.fields().taken_at.as_str());
         let Some((scans_total, read_total, days)) =
             full_scans_measured(t.rows, t.seq_scans, t.seq_rows_read, reading.days)
         else {
@@ -205,7 +192,8 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
         // Judged per day; said per day only over 20 hours of counters, otherwise as counted.
         let (scans, rows_read) = (scans_total / days, read_total / days);
         let measured = reading.say_per_day;
-        if scans < 50.0 || rows_read < 5_000_000.0 {
+        let weight = weight_of_full_reads(scans, rows_read);
+        if weight == FullReadWeight::Little {
             continue;
         }
         // A captured plan already names the filter and the index to add: the filtered-scan finding says it better.
@@ -227,9 +215,10 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             })
             .peekable();
         let named = touching.peek().is_some();
-        let (whole, scanning): (Vec<_>, Vec<_>) = touching
+        let (scanning, unfiltered): (Vec<_>, Vec<_>) = touching
             .filter(|touch| reading_in_full(touch, grammar))
-            .partition(|touch| !culprit_model::sql::code_for_grammar(&touch.query.text, grammar).has("where"));
+            .partition(|touch| culprit_model::sql::code_for_grammar(&touch.query.text, grammar).has("where"));
+        let whole: Vec<_> = unfiltered.into_iter().filter(|touch| touch.query.whole_text().is_some()).collect();
         let table_rows = t.rows.unwrap_or(0.0);
         let (by_plan, rest): (Vec<_>, Vec<_>) =
             scanning.iter().copied().partition(|touch| touch.access == TableAccess::PlanScan);
@@ -274,6 +263,9 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             // Rows alone don't say how much of the database's time they take.
             None => Severity::Low,
         };
+        if weight == FullReadWeight::UpToTheirStatements && severity < Severity::Medium {
+            continue;
+        }
         out.push(ScanHeavy {
             period: reading.period,
             between_scans: BetweenScans::new(
@@ -293,6 +285,7 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             unplanned,
             whole: whole.into_iter().map(|touch| touch.query).collect(),
             named,
+            saw_all: catalog.complete,
             impact,
             severity,
             score: severity_score(severity) + (rows_read.log10() - 6.0).max(0.0) * 3.0,
@@ -415,7 +408,13 @@ fn word_scan_heavy(s: &ScanHeavy<'_>, wording: &Wording<'_>) -> Words {
         summary.extend(on_purpose);
     } else if let Some(on_purpose) = on_purpose {
         summary.push(on_purpose);
-        summary.push(t!("check.scan_heavy.summary.rest_elsewhere"));
+        summary.push(if s.saw_all {
+            t!("check.scan_heavy.summary.rest_elsewhere")
+        } else {
+            t!("check.scan_heavy.summary.rest_unread")
+        });
+    } else if !s.saw_all {
+        summary.push(t!("check.scan_heavy.summary.unread"));
     } else if s.named {
         summary.push(t!("check.scan_heavy.summary.through_index"));
     } else {

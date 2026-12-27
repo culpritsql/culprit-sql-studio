@@ -56,7 +56,10 @@ export const indexedViews = (snapshot: HasObservations): MssqlIndexedViewCatalog
 export const memoryFailures = (snapshot: HasObservations): MemoryFailureSnapshot | null => firstMssqlOf(snapshot, "memory-failures");
 export const pageWaits = (snapshot: HasObservations): PageWaitSnapshot | null => firstMssqlOf(snapshot, "page-waits");
 export const taskSpace = (snapshot: HasObservations): TaskSpaceSnapshot | null => firstMssqlOf(snapshot, "task-space-read");
+export const requestMemory = (snapshot: HasObservations): MssqlPayloadByKind["request-memory"] | null => firstMssqlOf(snapshot, "request-memory");
+export const instanceResources = (snapshot: HasObservations): MssqlPayloadByKind["instance-resources-read"] | null => firstMssqlOf(snapshot, "instance-resources-read");
 export const compilerAdmission = (snapshot: HasObservations): CompilerAdmissionSnapshot | null => firstMssqlOf(snapshot, "compiler-admission");
+export const statementGrants = (snapshot: HasObservations): MssqlPayloadByKind["statement-grants"][] => allMssqlOf(snapshot, "statement-grants");
 export const cleanupReads = (snapshot: HasObservations): CleanupSnapshot[] => allMssqlOf(snapshot, "cleanup");
 export const storageRead = (snapshot: HasObservations): StorageRead | null => firstMssqlOf(snapshot, "storage");
 export const databasePropertiesRead = (snapshot: HasObservations): DatabasePropertiesRead | null => firstMssqlOf(snapshot, "database-properties-read");

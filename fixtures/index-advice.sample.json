@@ -116,7 +116,7 @@
             "text": "SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id = o1.customer_id JOIN shop.order_items i1 ON i1.order_id = o1.id JOIN shop.products p1 ON p1.id = i1.product_id JOIN shop.orders o2 ON o2.customer_id = c1.id JOIN shop.order_items i2 ON i2.order_id = o2.id JOIN shop.products p2 ON p2.id = i2.product_id JOIN shop.customers c2 ON c2.id = o2.customer_id WHERE o1.id = @id AND p1.price > 0 AND p2.price > 0 AND c2.segment IS NOT NULL OPTION (RECOMPILE)"
           }
         ],
-        "reason": "SQL Server's optimizer asked for it 300 times in the recorded counters and estimates those lookups would be about 99% cheaper. The 2 queries behind it account for 6% of database time.",
+        "reason": "SQL Server's optimizer asked for it 300 times in the hour since the server last restarted and estimates those lookups would be about 99% cheaper. The 2 queries behind it account for 6% of database time.",
         "requests": [
           {
             "equality": [
@@ -134,11 +134,12 @@
         "table": "order_items",
         "table_rows": 1500000.0,
         "verify": [
+          "SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.\nSELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);",
           "Obtain a newly compiled plan after representative runs; an old stored request need not disappear.",
           "Check whether the queries listed use the new index and compare reads and time per run under equivalent parameters and load."
         ],
         "widens": null,
-        "write_cost": null,
+        "write_cost": "shop.order_items had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.",
         "writes_per_day": null
       },
       {
@@ -160,7 +161,7 @@
             "text": "SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEADD(day, @P1, '2026-01-01') AND [shipped_at] < DATEADD(day, @P2, '2026-01-01')"
           }
         ],
-        "reason": "SQL Server's optimizer asked for it 150 times in the recorded counters and estimates those lookups would be about 81% cheaper. The query behind it accounts for 1% of database time.",
+        "reason": "SQL Server's optimizer asked for it 150 times in the hour since the server last restarted and estimates those lookups would be about 81% cheaper. The query behind it accounts for 1% of database time.",
         "requests": [
           {
             "equality": [],
@@ -180,11 +181,12 @@
         "table": "orders",
         "table_rows": 1000000.0,
         "verify": [
+          "SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.\nSELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);",
           "Obtain a newly compiled plan after representative runs; an old stored request need not disappear.",
           "Check whether the queries listed use the new index and compare reads and time per run under equivalent parameters and load."
         ],
         "widens": null,
-        "write_cost": null,
+        "write_cost": "shop.orders had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.",
         "writes_per_day": null
       },
       {
@@ -205,10 +207,11 @@
         "table": "ticket_events",
         "table_rows": 800000.0,
         "verify": [
+          "SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.\nSELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);",
           "Deletes from support_tickets no longer scan ticket_events."
         ],
         "widens": null,
-        "write_cost": null,
+        "write_cost": "shop.ticket_events had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.",
         "writes_per_day": null
       }
     ],
@@ -258,10 +261,10 @@
       }
     ],
     "connection": "mssql-demo",
-    "counters": "in the recorded counters",
+    "counters": "in the hour since the server last restarted",
     "engine": "mssql",
     "notes": [
-      "Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up."
+      "Index usage counters have counted for 1 h 7 min; an index has to go unread for a week before it's listed to clean up."
     ],
     "tables": [],
     "taken_at": "2026-10-11T12:13:47Z",
@@ -275,11 +278,6 @@
         "gap": "young-usage-counters",
         "list": "cleanups",
         "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
-      },
-      {
-        "gap": "young-usage-counters",
-        "list": "tables",
-        "why": "Table activity can't be judged yet: the usage counters don't show a full hour."
       }
     ]
   },
@@ -303,6 +301,7 @@
         "table": "ticket_events",
         "table_rows": 800000.0,
         "verify": [
+          "SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.\nSELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);",
           "Deletes from support_tickets no longer scan ticket_events."
         ],
         "widens": null,
@@ -356,10 +355,10 @@
       }
     ],
     "connection": "mssql-demo-staging",
-    "counters": "in the recorded counters",
+    "counters": "in the 2 minutes since the server last restarted",
     "engine": "mssql",
     "notes": [
-      "Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.",
+      "Index usage counters have counted for 2 min; an index has to go unread for a week before it's listed to clean up.",
       "No plans were captured, so plan-based candidates are missing."
     ],
     "tables": [],
@@ -506,6 +505,7 @@
         "table": "orders",
         "table_rows": 1999995.0,
         "verify": [
+          "PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.\nSELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;",
           "Obtain a newly compiled plan and check whether orders uses the candidate index to read fewer rows; a scan can still be appropriate for some parameters.",
           "Compare reads and time per run after equivalent workload, including storage and write cost. Old saved plans and a changing share of database time alone do not verify improvement."
         ],
@@ -538,6 +538,7 @@
         "table": "order_items",
         "table_rows": 1000000.0,
         "verify": [
+          "PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.\nSELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;",
           "Obtain a newly compiled plan and check whether order_items uses the candidate index to read fewer rows; a scan can still be appropriate for some parameters.",
           "Compare reads and time per run after equivalent workload, including storage and write cost. Old saved plans and a changing share of database time alone do not verify improvement."
         ],
@@ -563,6 +564,7 @@
         "table": "order_items",
         "table_rows": 1000000.0,
         "verify": [
+          "PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.\nSELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;",
           "Deletes from orders no longer scan order_items."
         ],
         "widens": null,
@@ -616,7 +618,7 @@
       }
     ],
     "connection": "pg-demo",
-    "counters": "in the 7 hours since the server last restarted",
+    "counters": "in the 7 hours since the server's data was set up",
     "engine": "postgres",
     "notes": [
       "PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.",
@@ -761,7 +763,7 @@
     "candidates": [],
     "cleanups": [],
     "connection": "timescale-demo",
-    "counters": "in the 34 minutes since the server last restarted",
+    "counters": "in the 34 minutes since the server's data was set up",
     "engine": "postgres",
     "notes": [
       "PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.",

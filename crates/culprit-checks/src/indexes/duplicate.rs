@@ -2,13 +2,16 @@ use super::*;
 use culprit_check_kit::evidence::requirements::Requirement;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(SharedCheck::DuplicateIndex, Category::Indexes, &[Requirement::IndexCatalog], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.duplicate_index.info.title"),
-                description: culprit_model::t!("check.duplicate_index.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        SharedCheck::DuplicateIndex,
+        Category::Indexes,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
+        &[Requirement::IndexCatalog],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.duplicate_index.info.title"),
+            description: culprit_model::t!("check.duplicate_index.info.description"),
+        },
+    );
     declaration.applicability = Applicability::OptIn;
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::TableStats];
@@ -16,14 +19,15 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 });
 
 pub struct DuplicateIndex<'s> {
-    drop_sql: Option<culprit_model::AdviceSql>,
+    removal: IndexRemoval,
     /// The index to drop.
     index: &'s IndexStat,
     /// The index that serves its queries, and stays.
     keeper: &'s IndexStat,
     /// The same keys as the keeper's, rather than a leading part of them.
     exact: bool,
-    size: f64,
+    /// None if nobody knows it.
+    size: Option<f64>,
     /// Its reads, once the usage counters have counted a week, with the days they counted.
     reads: Option<(f64, Option<f64>)>,
     severity: Severity,
@@ -36,17 +40,17 @@ impl<'s> DuplicateIndex<'s> {
         index: &'s IndexStat,
         keeper: &'s IndexStat,
         exact: bool,
-        drop_sql: Option<culprit_model::AdviceSql>,
+        removal: IndexRemoval,
         usage: Usage,
     ) -> Self {
         let size = index.size_bytes.unwrap_or(0.0);
         let severity = if size >= 512.0 * 1024.0 * 1024.0 { Severity::Medium } else { Severity::Low };
         Self {
-            drop_sql,
+            removal,
             index,
             keeper,
             exact,
-            size,
+            size: index.size_bytes,
             reads: index.reads.filter(|_| usage.covers_week()).map(|r| (r, usage.watched_days)),
             severity,
             score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(8.0),
@@ -63,7 +67,7 @@ pub(super) fn decide<'s>(d: DuplicateIndex<'s>) -> Decision<IndexCase<DuplicateI
     decision.severity = d.severity;
     decision.confidence = d.confidence;
     decision.evidence.impact.score = ScoreBasis::Explicit(d.score);
-    decision.metrics.push(IndexMetric::said(key!("common.metric.size"), d.size, Unit::Bytes));
+    decision.metrics.extend(IndexMetric::size(d.size));
     if let Some((reads, days)) = d.reads {
         decision.metrics.push(IndexMetric::unkeyed(
             message!("common.metric.reads_of", index = &a.name),
@@ -81,7 +85,7 @@ pub(super) fn decide<'s>(d: DuplicateIndex<'s>) -> Decision<IndexCase<DuplicateI
         CatalogObjectRef::Table { schema: a.schema.clone(), table: a.table.clone() },
     ];
     decision.facts.advice.disappears_after_rescan = true;
-    decision.facts.fix_kind = d.drop_sql.as_ref().map(|_| FixActionKind::DropIndex);
+    decision.facts.fix_kind = d.removal.sql.as_ref().map(|_| FixActionKind::DropIndex);
     decision.finish(d)
 }
 
@@ -112,11 +116,15 @@ pub(super) fn word_duplicate(d: &DuplicateIndex<'_>) -> Words {
         t!("check.duplicate_index.summary.upkeep", table = &table_name),
     ]
     .join(" ");
-    set_label(&mut words, t!("check.duplicate_index.impact", size = format::bytes(d.size)));
+    let size = d.size.map(format::bytes);
+    let label = size.as_ref().map(|size| t!("check.duplicate_index.impact", size = size));
+    set_label(&mut words, label.unwrap_or_else(|| t!("check.duplicate_index.impact.unsized")));
     words.fix = Some(Fix {
-        summary: t!("check.duplicate_index.fix", index = &a.name, keeper = &b.name),
-        sql: d.drop_sql.clone().map(Into::into),
-        cost: Some(t!("check.duplicate_index.fix_cost", size = format::bytes(d.size))),
+        summary: d.removal.advise(t!("check.duplicate_index.fix", index = &a.name, keeper = &b.name)),
+        sql: d.removal.sql.clone().map(Into::into),
+        cost: Some(
+            size.map_or_else(|| cheaper_writes(&table_name), |size| t!("check.duplicate_index.fix_cost", size = size)),
+        ),
     });
     words.verify = vec![
         t!("check.duplicate_index.verify.gone", index = &a.name, keeper = &b.name),

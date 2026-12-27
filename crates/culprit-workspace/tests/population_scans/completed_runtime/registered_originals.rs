@@ -7,9 +7,10 @@ use crate::capture_fixtures::{
     numa_nodes::{NumaNodeCase, numa_node_evidence},
     pool_settings::{PoolSettingsCase, pool_settings_evidence},
 };
-use culprit_core::{Report, facts::mssql};
-use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
-use culprit_protocol::captured_snapshot::CapturedSnapshotOrigin;
+use culprit_core::Report;
+use culprit_mssql::facts::scan as mssql;
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_protocol::{capture_history::RecordedRead, captured_snapshot::CapturedSnapshotOrigin};
 
 async fn scan_and_replay(
     attachment: ScanAttachment,
@@ -64,37 +65,31 @@ async fn another_registered_analysis_cannot_reuse_the_same_saved_receipt() {
     let failure = attach(&workspace, "shop", ScanAttachment::CHANGE_FEED, local).await.unwrap_err();
     assert_eq!(failure.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }
 
 #[tokio::test]
 async fn registered_numa_selection_preserves_the_original_node_read() {
     scan_and_replay(ScanAttachment::NUMA_NODES, numa_node_evidence(NumaNodeCase::Exact), |report| {
-        operational(&mssql::NUMA_NODES.copies(&report.snapshot))
+        operational(&mssql::SavedOriginals::NumaNodes.copies(&report.snapshot))
     })
     .await;
 }
 
 #[tokio::test]
 async fn registered_resource_and_settings_selections_preserve_their_distinct_receipts() {
-    scan_and_replay(
-        ScanAttachment::section(LabelledSection::PoolSettings),
-        pool_settings_evidence(PoolSettingsCase::Exact),
-        |report| {
-            let Some(RecordedPoolSettingsRead::Captured { read }) = mssql::pool_settings(&report.snapshot) else {
-                panic!()
-            };
-            (read.description.clone(), read.origin.clone())
-        },
-    )
+    scan_and_replay(ScanAttachment::POOL_SETTINGS, pool_settings_evidence(PoolSettingsCase::Exact), |report| {
+        let Some(RecordedPoolSettingsRead::Captured { read }) = mssql::pool_settings(&report.snapshot) else {
+            panic!()
+        };
+        (read.description.clone(), read.origin.clone())
+    })
     .await;
     scan_and_replay(
         ScanAttachment::MANAGED_INSTANCE_RESOURCES,
         managed_instance_resource_case(ManagedInstanceResourceCase::Complete),
         |report| {
-            let Some(RecordedManagedInstanceResourceRead::Captured { read }) =
-                mssql::managed_instance_resources(&report.snapshot)
-            else {
+            let Some(RecordedRead::Captured { read }) = mssql::managed_instance_resources(&report.snapshot) else {
                 panic!()
             };
             (read.description.clone(), read.origin.clone())

@@ -31,6 +31,7 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
     let xml = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT r.id FROM @Rows r" QueryHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="false" EstimateRows="1"><TableScan><Object Table="[@Rows]" Alias="[r]"/></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
     let context = Box::new(CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0xCCDD".into(),
             sql_handle: "0xAABB".into(),
             statement_start_bytes: 0,
@@ -60,7 +61,7 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
         panic!()
     };
     *operators = MssqlExecutionOperators::Observed {
-        context: context.clone(),
+        context: Some(context.clone()),
         plan_sha256: sha256.as_str().to_owned(),
         nodes: vec![MssqlExecutionOperator {
             node_id: 0,
@@ -94,9 +95,9 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
             table_parameters: [("@Rows".into(), vec!["dbo".into(), "RowsType".into()])].into(),
         }),
         statement_utf16_bytes: (sql.encode_utf16().count() * 2).to_string(),
-        statement_native_sha256: digest(sql.as_bytes()),
+        statement_native_sha256: digest(sql.as_bytes()).into(),
         plan_utf16_bytes: (xml.encode_utf16().count() * 2).to_string(),
-        plan_native_sha256: digest(xml.as_bytes()),
+        plan_native_sha256: digest(xml.as_bytes()).into(),
         proof: None,
     };
     if known {
@@ -153,7 +154,7 @@ fn original_parent_owner_clock_cache_and_payload_substitution_cannot_reuse_a_pos
     {
         let mut point = bound_point(true);
         match defect {
-            "parent" => point.focus.parent.manifest_sha256 = digest(b"foreign-activity-original"),
+            "parent" => point.focus.parent.manifest_sha256 = digest(b"foreign-activity-original").into(),
             "owner" => point.context.partition = SourcePartition::Target,
             "clock" => point.context.observed_until = "2020-01-01T12:00:02Z".into(),
             "cache" => point.relational_inputs.as_mut().unwrap().context.identity.plan_generation = "5".into(),
@@ -172,7 +173,7 @@ fn original_parent_owner_clock_cache_and_payload_substitution_cannot_reuse_a_pos
                 *plan = crate::telemetry::plan_in("<ShowPlanXML/>", mssql.plan_policy());
             }
             "native-hash" => {
-                point.relational_inputs.as_mut().unwrap().plan_native_sha256 = digest(b"another-original-plan")
+                point.relational_inputs.as_mut().unwrap().plan_native_sha256 = digest(b"another-original-plan").into()
             }
             "node" => point.relational_inputs.as_mut().unwrap().proof.as_mut().unwrap().bindings[0].node_id = 1,
             _ => point.relational_inputs.as_mut().unwrap().proof = None,

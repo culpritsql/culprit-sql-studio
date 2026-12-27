@@ -26,7 +26,7 @@ use culprit_model::{
     waits::{RecordedWait, WaitStat},
     workload::{PlanVariant, Spread},
 };
-use culprit_protocol::PublishedResourceWindow;
+use culprit_protocol::{PublishedResourceWindow, own_remote_reads::OwnRemoteReads};
 use std::collections::{BTreeMap, HashMap};
 
 struct QueryParts<Q> {
@@ -81,7 +81,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
 
     /// The same native key may occur in multiple captures. Join it against this
     /// receipt's admitted query inputs before combining any per-query measurements.
-    pub fn include<D: HistoryDomain<Pages = Pages>>(
+    pub fn include<D: HistoryDomain<RemoteReads: OwnRemoteReads<Statistics = Pages>>>(
         mut self,
         queries: &[CollectedQueryInput],
         history: &QueryHistory<'a, D>,
@@ -183,6 +183,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
             active.total_time_ms = denominator.time_ms;
             active.total_cpu_ms = denominator.cpu_ms;
             active.query_count = denominator.query_count;
+            active.recorded_totals = Some(denominator.recorded);
             active.window_start = Some(observed.from.clone());
             active.window_end = Some(observed.until.clone());
             active.window_hours = Some(hours(&observed.from, &observed.until)?);
@@ -198,6 +199,8 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
             totals,
             query_inputs: inputs,
             workload,
+            // The statements of a window are ranked over all its intervals, and not here.
+            ranked: None,
             partial,
             limitations,
         })
@@ -241,6 +244,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
         let Some(window) = combine_disjoint(id, parts, limitations)? else { return Ok(None) };
         let mut query = parts.first().ok_or_else(|| locate_error!(invalid()))?.clone();
         query.id = id.into();
+        query.statement = unanimous(parts.iter().map(|part| part.statement.clone()));
         let runtime = window.runtime;
         let Some((executions, total_time_ms, mean_time_ms)) = runtime.stats.known_runtime() else { return Ok(None) };
         query.executions = executions;
@@ -268,4 +272,20 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
         query.plan_history = history::plan_history(self.source.name, query.plan_id.as_deref());
         Ok(Some(query))
     }
+}
+
+/// What every interval of a window says. If two say different things, neither of them speaks for the window.
+fn unanimous<T: PartialEq>(answers: impl IntoIterator<Item = Option<T>>) -> Option<T> {
+    let mut answers = answers.into_iter();
+    let first = answers.next()??;
+    answers.all(|answer| answer.as_ref() == Some(&first)).then_some(first)
+}
+
+#[test]
+fn a_window_only_says_what_all_its_intervals_say() {
+    assert_eq!(unanimous([Some(1)]), Some(1));
+    assert_eq!(unanimous([Some(1), Some(1)]), Some(1));
+    assert_eq!(unanimous([Some(1), Some(1), Some(2)]), None);
+    assert_eq!((unanimous([Some(1), None]), unanimous([None, Some(1)])), (None, None));
+    assert_eq!(unanimous::<u8>([]), None);
 }

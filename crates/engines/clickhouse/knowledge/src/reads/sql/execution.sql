@@ -9,7 +9,7 @@ FROM system.query_log
 PREWHERE event_date >= toDate({ended:DateTime64(6, 'UTC')}, timezone()) AND event_date <= toDate({ended:DateTime64(6, 'UTC')}, timezone())
 WHERE hostName() = {node:String} AND query_id = {query_id:String}
     AND query_start_time_microseconds = {started:DateTime64(6, 'UTC')}
-    AND event_time_microseconds = {ended:DateTime64(6, 'UTC')}
+    AND event_time = toDateTime({ended:DateTime64(6, 'UTC')}) AND event_time_microseconds = {ended:DateTime64(6, 'UTC')}
     AND is_initial_query = 1 AND databases = [currentDatabase()]
     AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart') AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')
 LIMIT 2

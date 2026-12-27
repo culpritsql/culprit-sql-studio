@@ -17,4 +17,8 @@ worker_scope: SharedResourceIdentity, observed_at: string, tasks: Array<MssqlWor
 /**
  * A separate bounded THREADPOOL census includes waits with no session/task/request association.
  */
-threadpool_waits: Array<MssqlWorkerWait>, requests: Array<MssqlWorkerRequest<Request>>, tasks_limited: boolean, waits_limited: boolean, };
+threadpool_waits: Array<MssqlWorkerWait>, requests: Array<MssqlWorkerRequest<Request>>, tasks_limited: boolean, waits_limited: boolean, 
+/**
+ * SQL Server answered a login without the documented right, so workers of other databases may be missing.
+ */
+partly_visible: boolean, };

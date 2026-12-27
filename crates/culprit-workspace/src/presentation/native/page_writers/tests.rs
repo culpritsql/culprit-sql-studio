@@ -82,7 +82,7 @@ fn writer_and_reader_keep_the_original_target_guarded_sql_and_distinct_investiga
     assert!(text.contains("INSERT INTO dbo.orders"));
     assert!(text.contains("SELECT customer_id FROM dbo.orders"));
     assert!(!text.contains("9264"));
-    assert!(text.contains(&report.original_page.record_id));
+    assert!(text.contains(&report.original_page.place()));
     let mut target = String::new();
     original_target(&mut target, &report.original_target);
     assert!(text.contains(&target));
@@ -214,6 +214,7 @@ fn sql_and_database_labels_are_escaped_bounded_excerpts_without_changing_the_rep
         text: sql.clone(),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        is_cut: false,
     });
     report.entries[0].client = Some(ActivityClient {
         application: Some(format!("app\u{1b}[0m\n{}", "λ".repeat(512)).into()),

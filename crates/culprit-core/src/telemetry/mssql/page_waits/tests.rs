@@ -1,6 +1,7 @@
 use super::{PageWaitObservation, PageWaitSnapshot};
-use crate::telemetry::TelemetryRecord;
+use crate::telemetry::{ActivityObservation, TelemetryRecord};
 use culprit_model::plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION, digest};
+use culprit_mssql::activity::MssqlActivityPoint;
 use culprit_mssql::request_work::page_waits::{MappedPageIdentity, MappedPageTarget};
 use culprit_mssql::test_support::page_waits::{self as fixtures, SOURCE, target};
 mod index_operations;
@@ -9,12 +10,24 @@ mod writers;
 pub(super) use culprit_mssql::test_support::page_waits::shared_target;
 pub(super) use writers::bind_participant;
 
+/// The fixtures have no session context and no lock, so nothing of SQL Server's own needs a place here.
+pub(super) fn bind_point(point: MssqlActivityPoint) -> ActivityObservation {
+    assert!(point.session_context.is_none() && point.waiting_on_lock.is_none());
+    point.map_native(|_| None, |_| unreachable!())
+}
+
 fn observation() -> PageWaitObservation {
-    crate::facts::mssql::bind_page_wait(fixtures::observation())
+    fixtures::observation().map_request(bind_point)
 }
 
 fn snapshot() -> PageWaitSnapshot {
-    crate::facts::mssql::bind_page_wait_snapshot(fixtures::snapshot())
+    let read = fixtures::snapshot();
+    PageWaitSnapshot {
+        source: read.source,
+        observed_from: read.observed_from,
+        observed_until: read.observed_until,
+        observations: read.observations.into_iter().map(|row| row.map_request(bind_point)).collect(),
+    }
 }
 
 #[test]
@@ -27,6 +40,7 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        is_cut: false,
     };
     value.request.client = Some(ActivityClient {
         application: Some("page-application-canary".into()),
@@ -66,7 +80,7 @@ fn attach_page_waits(original: &mut crate::SnapshotDraft, evidence: &mut PageWai
         row.request.database = Some(original.server.database.clone());
     }
     assert!(evidence.is_valid_for_database(&original.server.database));
-    crate::facts::mssql::set_page_waits(original, Some(evidence.clone())).unwrap();
+    culprit_mssql::facts::scan::set_page_waits(original, Some(evidence.clone())).unwrap();
 }
 
 #[test]
@@ -85,6 +99,7 @@ fn a_shared_page_wait_shows_its_client_and_hides_the_values_of_its_statement() {
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        is_cut: false,
     };
     row.request.client = Some(ActivityClient {
         application: Some("page-application-canary".into()),
@@ -94,7 +109,7 @@ fn a_shared_page_wait_shows_its_client_and_hides_the_values_of_its_statement() {
     attach_page_waits(&mut original, &mut evidence);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("page-query-canary"));
-    let shared_evidence = crate::facts::mssql::page_waits(&shared).unwrap();
+    let shared_evidence = culprit_mssql::facts::scan::page_waits(&shared).unwrap();
     assert!(shared_evidence.is_valid());
     let shared_row = &shared_evidence.observations[0];
     assert_eq!(shared_row.request.client, evidence.observations[0].request.client);
@@ -102,7 +117,7 @@ fn a_shared_page_wait_shows_its_client_and_hides_the_values_of_its_statement() {
     assert_eq!(shared_row.request.key, evidence.observations[0].request.key);
     assert_eq!(shared_row.resource, evidence.observations[0].resource);
     assert_eq!(shared_row.target.as_ref().unwrap().header, evidence.observations[0].target.as_ref().unwrap().header);
-    assert_eq!(crate::facts::mssql::page_waits(&original).unwrap(), &evidence);
+    assert_eq!(culprit_mssql::facts::scan::page_waits(&original).unwrap(), &evidence);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(

@@ -1,4 +1,6 @@
 use super::*;
+use crate::capture_fixtures::own_reports;
+use culprit_core::retained_synthesis::collected_resources::engine_report_in;
 use culprit_model::{MeasurementScope, time::ResetMarker};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 
@@ -88,7 +90,7 @@ async fn wait_capture<'a>(
     let (mut source, _) = crate::capture_fixtures::resource_io::rbio_wait_evidence();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     let owner = crate::fixture_admission::fixture_engine(source.target.engine());
-    let waits = culprit_core::native_spec(owner).wait_rules();
+    let waits = culprit_core::own_policies(&owner.id()).wait_rules;
     let rows = values
         .into_iter()
         .map(|(name, total_ms, max_ms)| {
@@ -250,10 +252,19 @@ async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_
         .expect("projection ok")
         .expect("non-empty telemetry");
 
-    assert_eq!(projected.storage.len(), 1);
-    assert!(projected.storage[0].report.file_summary.is_some());
-    assert_eq!(projected.memory_clerks.len(), 1);
-    assert!(!projected.memory_clerks[0].report.body.entries.is_empty());
+    // The window says of a capture what the archive says of it alone.
+    assert_eq!(projected.engine_reports.len(), 2);
+    for (kind, capture) in [(own_reports::storage::KIND, &storage_cap), (own_reports::memory_clerks::KIND, &clerk_cap)]
+    {
+        let listed = projected.engine_reports.iter().find(|listed| listed.report.kind() == kind).unwrap();
+        let alone = engine_report_in(capture, &culprit_portable_roster::builtin_roster(), kind).unwrap().report;
+        assert_eq!(serde_json::to_value(&listed.report).unwrap(), serde_json::to_value(&alone).unwrap());
+        assert!(listed.read_complete);
+        match kind == own_reports::storage::KIND {
+            true => assert!(own_reports::storage::only(&alone).file_summary.is_some()),
+            false => assert!(!own_reports::labels(&alone).body.entries.is_empty()),
+        }
+    }
     assert_eq!(projected.memory_grants.len(), 1);
     assert_eq!(projected.memory_grants[0].kind, WindowMemoryGrantKind::RequestGrants);
     assert_eq!(projected.spills.len(), 1);

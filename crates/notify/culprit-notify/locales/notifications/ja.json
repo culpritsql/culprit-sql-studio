@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "notify.event.statement.in_ring": "80faae4d43736b0f7ed7ed84968165223df3d155c07bdbdc2f2524b00d6876de",
+      "notify.event.statement.in_ring_batch": "4f55280f7ca1f3829d691ddb6d2ed181549aec6975c46221a8dc92b35253665b",
       "notify.github.created_unknown": "9730fd1b131f30b0ec9b6dff279d739704204d3d58ccefce04278e506779a427",
       "notify.github.forbidden_hint": "d2e78baee3e93707a9ad2419b6d3c0df7896d6d36df41f3f254a90339d11b3ce",
       "notify.github.invalid_list": "898c18adf58d9042f24a28c1eb95c55a0759e57fb93a50de50191342a7d91ed4",
@@ -20,6 +22,8 @@
       "notify.store.preserved": "1ab44af7ce141ef4362e564aad85aea62b37ae4d2c428e7046dc69bad9c68754"
     }
   },
+  "notify.event.statement.in_ring": "このステートメントと少なくとも 1 つの別のステートメントが互いに待ち合い、どれも先に進めませんでした。どれか 1 つだけに責任があるわけではありません",
+  "notify.event.statement.in_ring_batch": "このバッチと少なくとも 1 つの別のバッチが互いに待ち合い、どれも先に進めませんでした。どのステートメントが待機していたかは不明です",
   "notify.github.created_unknown": "GitHub はアラートの Issue を作成しましたが、Culprit はその番号を読み取れませんでした。アラートの解決時に Culprit が Issue をクローズできるよう、新しい Issue に {label} ラベルが付いていることを確認してください。",
   "notify.github.forbidden_hint": "リポジトリへのアクセス権と、トークンに Issue への書き込み権限があることを確認してください。",
   "notify.github.invalid_list": "GitHub が返した Issue 一覧を読み取れませんでした。このアラートに対応する未解決の Issue があるかどうかを Culprit は判断できませんでした。",

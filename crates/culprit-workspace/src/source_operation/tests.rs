@@ -13,6 +13,10 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_native_collector::collector::{
+    capture::{CollectionAdmissionWindow, ReadAdmission},
+    fleet::FleetSourceAdmission,
+};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceAdmissionRoute;
@@ -50,6 +54,9 @@ struct State {
     changes_denied: AtomicBool,
     /// Statements run past their limit. The server then takes a few seconds to confirm that they stopped.
     outlasts_limit: AtomicBool,
+    /// Statements run until their caller asks for a stop.
+    runs_until_stopped: AtomicBool,
+    never_confirms_a_stop: AtomicBool,
     live_timeout: AtomicBool,
     malformed_discovery: AtomicBool,
     discovery_denied: AtomicBool,
@@ -60,6 +67,12 @@ struct State {
 struct FixtureProvider(Arc<State>);
 impl FixtureProvider {
     async fn work(&self, limit: std::time::Duration) -> Result<()> {
+        if self.0.runs_until_stopped.load(Ordering::Acquire) {
+            self.0.entered.notify_one();
+            Unanswered::begin().stop_asked().await;
+            self.0.uncertain.store(self.0.never_confirms_a_stop.load(Ordering::Acquire), Ordering::Release);
+            return Err(CollectionStop::Cancelled.error());
+        }
         if self.0.outlasts_limit.load(Ordering::Acquire) {
             tokio::time::sleep(limit + std::time::Duration::from_millis(5_750)).await;
             return Err(CollectionStop::TimedOut.error());
@@ -107,6 +120,7 @@ impl TelemetryProvider for FixtureProvider {
             source: "native-history".into(),
             observed_at: "2026-11-10T08:01:00Z".into(),
             metadata_from: None,
+            records: Some(true),
             intervals: vec![culprit_model::time::TelemetryInterval {
                 native_id: "native-interval-1".into(),
                 from: from.into(),
@@ -155,6 +169,7 @@ impl ProviderReads for FixtureProvider {
         Ok(vec![])
     }
     async fn probe(&self) -> Result<ServerInfo> {
+        self.work(OBSERVE_TIMEOUT).await?;
         Err(unused())
     }
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
@@ -905,20 +920,16 @@ fn request() -> CollectionRequest {
     }
 }
 
-fn discovery_admission(
-    workspace: &Workspace,
-    name: &str,
-) -> culprit_native_collector::collector::fleet::FleetSourceAdmission {
-    culprit_native_collector::collector::fleet::FleetSourceAdmission {
-        window: culprit_native_collector::collector::capture::CollectionAdmissionWindow::new(
-            tokio::time::Instant::now(),
-            &Default::default(),
-        )
-        .unwrap(),
+fn discovery_admission(workspace: &Workspace, name: &str) -> FleetSourceAdmission<'static> {
+    FleetSourceAdmission {
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &Default::default()).unwrap(),
+        ),
         route_revision: Some(workspace.connections().route_revision(name).unwrap()),
         investigation: None,
         profile: None,
         definitions: None,
+        statements: None,
     }
 }
 
@@ -983,9 +994,9 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     occupied.begin().unwrap();
     let admitted = discovery_admission(&workspace, "pilot");
     let failure = workspace.discover_intervals_admitted("pilot", &discovery_request(), &admitted).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::AdmissionExpired);
     assert_eq!(failure.source_work, Some(culprit_protocol::SourceWorkState::NotStarted));
-    assert!(tokio::time::Instant::now() >= admitted.window.start_before());
+    assert!(tokio::time::Instant::now() >= admitted.start.window().unwrap().start_before());
     assert_eq!(authentication.0.load(Ordering::SeqCst), 0);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert!(!gate.is_closed(), "timing out a ready permit waiter cannot settle or fence its current owner");
@@ -1074,6 +1085,52 @@ async fn dropping_discovery_preserves_the_same_durable_native_debt_as_a_dropped_
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(workspace.discover_intervals("pilot", &discovery_request()).await.is_err());
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
+}
+/// Dropped work can't say what became of its connection. Somebody who cancels a connection test or a preview stays until
+/// the server has said it.
+#[tokio::test]
+async fn only_a_stop_that_the_server_did_not_confirm_leaves_a_connection_to_acknowledge() {
+    for (confirms, test) in [(true, true), (true, false), (false, true), (false, false)] {
+        let home = tempfile::tempdir().unwrap();
+        let state = Arc::new(State::default());
+        state.runs_until_stopped.store(true, Ordering::Release);
+        state.never_confirms_a_stop.store(!confirms, Ordering::Release);
+        let ws = configured(home.path(), &state);
+        let gate = ws.source_gate_for("pilot");
+        let read = async {
+            if test {
+                let request = crate::ProbeRequest::Saved("pilot");
+                ws.observed_probe_for_target(request, None, |task| task).await.map(drop)
+            } else {
+                ws.execution().run_read("pilot", "SELECT 1", 10).await.map(drop)
+            }
+        };
+        let stopped =
+            tokio::time::timeout(std::time::Duration::from_secs(5), crate::stoppable(state.entered.notified(), read));
+        let _ = stopped.await.expect("it ends as soon as the server has answered");
+        assert_eq!(gate.is_closed(), !confirms, "test {test}");
+        let status = ws.collection_admission_status().await.unwrap();
+        assert_eq!(status.source_quiescence_required, !confirms, "test {test}");
+        state.runs_until_stopped.store(false, Ordering::Release);
+        let _ = ws.execution().run_read("pilot", "SELECT 1", 10).await;
+        assert_eq!(state.factories.load(Ordering::Relaxed), if confirms { 2 } else { 1 }, "test {test}");
+    }
+}
+/// It may wait for a scan of several minutes.
+#[tokio::test]
+async fn nobody_waits_for_the_connection_of_a_read_that_was_stopped_before_it_began() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let gate = ws.source_gate_for("pilot");
+    let scan = gate.acquire().await.unwrap();
+    let execution = ws.execution();
+    let read = crate::stoppable(async {}, execution.run_read("pilot", "SELECT 1", 10));
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(5), read).await.unwrap().is_none());
+    assert_eq!(state.factories.load(Ordering::Relaxed), 0);
+    drop(scan);
+    assert!(!gate.is_closed());
+    assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 #[tokio::test]
 async fn uncertain_primary_scan_stops_enrichment_and_blocks_capture_before_and_after_restart() {
@@ -1209,6 +1266,10 @@ struct BlockingAnalysis {
     wake: std::sync::Condvar,
 }
 impl culprit_core::Check for BlockingAnalysis {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("test.offline-analysis").expect("declared check ID"),
@@ -1478,7 +1539,7 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     let result = observation.finish_call(scan.await).into_result();
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "replacement provider opened");
     assert!(result.is_err());
-    assert!(ws.reports().history(&replacement.name).unwrap().is_empty());
+    assert!(ws.reports().history(&replacement.name).unwrap().reports.is_empty());
 }
 
 #[tokio::test]
@@ -1976,9 +2037,9 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
         let history = ws.reports().history("orders").unwrap();
         if concurrent_edit {
             assert!(result.is_err());
-            assert!(history.is_empty());
+            assert!(history.reports.is_empty());
         } else {
-            assert_eq!(history[0].id, result.unwrap().snapshot.id);
+            assert_eq!(history.reports[0].id, result.unwrap().snapshot.id);
             ws.connections().require_current_route(&successor).unwrap();
         }
     }
@@ -2014,6 +2075,10 @@ async fn downgrading_query_access_during_classification_refuses_the_read() {
 struct RevokeDuringAnalysis(crate::store::Store);
 
 impl culprit_core::Check for RevokeDuringAnalysis {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("fixture.revoke").expect("declared check ID"),
@@ -2053,7 +2118,7 @@ async fn revoking_access_during_analysis_does_not_publish_a_report() {
         "scan",
     );
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
-    assert!(crate::reports::report_ids(&directory).is_empty());
+    assert!(crate::reports::report_ids(&directory).unwrap().is_empty());
     assert!(!directory.exists());
 }
 
@@ -2099,7 +2164,7 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
         assert_same_refusal(source.deadlocks(24.0).await.err().unwrap(), &hidden, "deadlocks");
         assert_same_refusal(source.query_progress("1").await.err().unwrap(), &hidden, "query_progress");
         assert_eq!(state.factories.load(Ordering::Acquire), 0);
-        assert!(ws.reports().history("pilot").unwrap().is_empty());
+        assert!(ws.reports().history("pilot").unwrap().reports.is_empty());
     }
 }
 

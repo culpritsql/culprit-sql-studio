@@ -21,6 +21,12 @@ fn counted_over(hours: Option<f64>, runs: f64) -> FixtureScan {
         .admit()
 }
 
+#[test]
+fn a_limit_is_tight_from_eighty_percent_and_reached_from_ninety_five() {
+    assert_eq!([79.0, 80.0].map(limit_is_tight), [false, true]);
+    assert_eq!([94.0, 95.0].map(limit_is_reached), [false, true]);
+}
+
 /// A finding needs both a large share and a large amount: the smaller of the two decides.
 #[test]
 fn severity_needs_a_share_and_an_amount() {
@@ -154,4 +160,9 @@ fn a_counted_period_is_said_in_the_unit_that_fits() {
     assert_eq!(said(1.0), "in the hour since the server last restarted");
     assert_eq!(said(47.0), "in the 47 hours since the server last restarted");
     assert_eq!(said(48.0), "in the 2 days since the server last restarted");
+}
+
+#[test]
+fn the_per_execution_spill_threshold_is_sixty_four_mebibytes() {
+    assert_eq!(super::SPILL_MATTERS_BYTES, 67_108_864);
 }

@@ -105,7 +105,7 @@ fn a_genuinely_different_current_cache_incarnation_is_complementary_instead_of_r
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let execution = SourceReadExecutionScope::from_context(
         fixture.focus.question,
-        &fixture.focus.original_context(&fixture.basis_source).unwrap(),
+        &fixture.basis_source.source_read_context().unwrap(),
     )
     .unwrap();
     let (source, mut rows) = super::super::relational_inputs::current_execution_profile_result_with_input_context(
@@ -126,8 +126,10 @@ fn a_genuinely_different_current_cache_incarnation_is_complementary_instead_of_r
         panic!()
     };
     context.identity.plan_generation = "2".into();
-    let MssqlExecutionProfiles::Observed { operators: MssqlExecutionOperators::Observed { context, .. }, .. } =
-        &mut point.profiles
+    let MssqlExecutionProfiles::Observed {
+        operators: MssqlExecutionOperators::Observed { context: Some(context), .. },
+        ..
+    } = &mut point.profiles
     else {
         panic!()
     };
@@ -177,7 +179,9 @@ fn admitted_or_terminal_retained_siblings_are_never_hidden_rewound_or_cleared_by
 fn safe_public_stage_retains_recorded_state_and_exact_reuse_reference_without_native_authority() {
     let fixture = current_execution_profile_context_reuse_fixture(ExecutionProfileCase::Observed);
     let stage = retained(&fixture.episode);
-    let public = culprit_core::telemetry::publication::source_stage(&fixture.episode, stage).unwrap();
+    let inputs = stage.focus.references().cloned().collect::<Vec<_>>();
+    let public = culprit_core::telemetry::publication::question(&fixture.episode, stage, &inputs).unwrap();
+    let public = serde_json::to_value(public).unwrap();
     assert_eq!(public["state"], "deferred");
     assert!(public["result"].is_null(), "no retained source was executed");
     assert_eq!(public["context_reuse"]["question"], serde_json::json!({"mssql": "current-execution-profile"}));

@@ -46,6 +46,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 3,
+            counted: Default::default(),
             observations: 3,
             coverage: StateSourceCoverage::collected("pg_stat_activity".into(), 3),
         }),
@@ -85,6 +86,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
                     database_oid: Some("42".into()),
                     database_name: Some("db".into()),
                     backend_type: Some("client backend".into()),
+                    ..Default::default()
                 }))),
             })),
             waiting_on_lock: query.map(|_| true),
@@ -97,6 +99,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 owners: Vec::new(),
             }),
             query_hash: None,
+            code: None,
             statement_identity: query
                 .map(|query| culprit_postgres_knowledge::family::activity::statement_identity(pid, backend, query)),
             client: Some(ActivityClient {
@@ -105,6 +108,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 host: Some("127.0.0.1".into()),
             }),
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            previous: None,
             statement_maintenance: None,
         })
     })

@@ -30,7 +30,8 @@ const PROBE_GATE: &str =
 const WARM: &str = "SET STATISTICS PROFILE ON;SET NOCOUNT ON;DECLARE @input dbo.CulpritSerialRows;INSERT @input VALUES(0);EXEC dbo.culprit_serial_tvp @Rows=@input";
 // Only the observed procedure is profiled. Profiling the loader INSERT would put its statistics result
 // ahead of the procedure's completion row; the existing actor still drains every native result to EOF.
-const WORK: &str = "SET STATISTICS PROFILE OFF;SET NOCOUNT ON;SET LOCK_TIMEOUT 20000;DECLARE @input dbo.CulpritSerialRows;WITH n AS(SELECT v FROM(VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9))x(v)) INSERT @input SELECT TOP(512) a.v*100+b.v*10+c.v FROM n a CROSS JOIN n b CROSS JOIN n c ORDER BY 1;SET STATISTICS PROFILE ON;EXEC dbo.culprit_serial_tvp @Rows=@input";
+// It works for more than a second before it comes to the gate. What only waits for a lock isn't a long run.
+const WORK: &str = "SET STATISTICS PROFILE OFF;SET NOCOUNT ON;SET LOCK_TIMEOUT 20000;DECLARE @until datetime2=DATEADD(MILLISECOND,1200,SYSUTCDATETIME());WHILE SYSUTCDATETIME()<@until SET NOCOUNT ON;DECLARE @input dbo.CulpritSerialRows;WITH n AS(SELECT v FROM(VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9))x(v)) INSERT @input SELECT TOP(512) a.v*100+b.v*10+c.v FROM n a CROSS JOIN n b CROSS JOIN n c ORDER BY 1;SET STATISTICS PROFILE ON;EXEC dbo.culprit_serial_tvp @Rows=@input";
 
 /// A selected provider facade. It opens only the production source against the already-owned native database.
 #[derive(Clone)]
@@ -101,10 +102,11 @@ impl SerialInputFixture<'_> {
             Ok(CompletedWorker { pattern: 0, inserts: actors::completion_count(row, "completed")? })
         })
         .await?;
-        // This is actual fixture wall time; Activity still has to report its own qualifying native elapsed time.
+        // This is actual fixture wall time, for its own work and then for the way to the gate. Activity still has to report
+        // its own qualifying native elapsed time.
         tokio::select! {
             _ = cancellation.cancelled() => return Err(CollectionStop::Cancelled.error()),
-            _ = tokio::time::sleep(Duration::from_millis(1100)) => (),
+            _ = tokio::time::sleep(Duration::from_millis(2300)) => (),
         }
         owned_case::require_active(cancellation)?;
         if self.fixture.workers.iter().flatten().any(|worker| worker.is_finished()) {
@@ -187,6 +189,7 @@ mod tests {
         assert!(PROBE_GATE.contains("WITH(ROWLOCK) SET id=-1 WHERE id=0"));
         assert!(!PROBE_GATE.contains("TABLOCK"));
         assert!(WORK.contains("TOP(512)"));
+        assert!(WORK.contains("DATEADD(MILLISECOND,1200,"));
         assert!(WORK.contains("EXEC dbo.culprit_serial_tvp @Rows=@input"));
         assert!(WARM.starts_with("SET STATISTICS PROFILE ON;"));
         for sql in [CREATE_TYPE, CREATE_PROCEDURE, WARM, WORK] {

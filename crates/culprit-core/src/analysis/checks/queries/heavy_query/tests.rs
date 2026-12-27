@@ -28,7 +28,8 @@ fn with_query<T>(
     test: impl for<'s> FnOnce(&HeavyDiagnosis<'_>, &Scan<'s>, HeavyCase<'s>) -> T,
 ) -> T {
     with_context(snapshot, query, |cx, diagnosis, scan, q, proof| {
-        let case = portable::decide(cx, scan.base().fields(), q, proof);
+        let statement = culprit_checks::query_family::judged::Judged::alone(proof.position, q);
+        let case = portable::decide(cx, scan.base().fields(), statement, proof);
         test(diagnosis, scan, case)
     })
 }
@@ -1030,7 +1031,7 @@ const INSERT_ID: &str = "3432126458605143571";
 /// each, `rows` rows changed in all, 1.7 KB of WAL a run), counted for 40 days.
 fn heavy_insert(text: &str, rows: Option<f64>) -> Snapshot {
     let mut s = postgres_demo();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0 * 40.0);
+    crate::dated_counters::counted_for(&mut s, 24.0 * 40.0);
     let q = query_mut(&mut s, INSERT_ID);
     q.text = text.into();
     q.plan = Some(insert_plan_into("public.products"));
@@ -3382,7 +3383,7 @@ metric: Average duration
 metric: Pages read per run
 metric: CPU share of its time
 fix: Check whether this was an automatic refresh or scheduled maintenance. Keep necessary statistics current; review an unnecessarily frequent schedule or full scan only with evidence of its cost.
-verify: Compare the frequency and duration of subsequent statistics refreshes under comparable load, together with query performance. A completed maintenance operation can remain in Query Store's history after any scheduling change."#,
+verify: Compare the frequency and duration of subsequent statistics refreshes under comparable load, together with query performance. A completed maintenance operation can remain in the recorded history after any scheduling change."#,
     ),
     (
         "write/skip-insert",
@@ -4006,7 +4007,6 @@ fn refused_plan_whole_scan_matches_missing_plan() {
     let readings = Readings {
         snapshot: &snapshot,
         access,
-        catalog: crate::native_spec(access.resolved()).catalog(),
         plans: culprit_model::CheckEngines::Admitted(&roster).plans(),
         policies: crate::engines::builtin_analysis_policies(),
     };

@@ -4,11 +4,6 @@ use culprit_check_kit::sections::failures::{FailureView, entry};
 use culprit_model::{i18n::ReportText, message};
 pub mod error_log;
 
-/// Both native MySQL/MariaDB log families belong to the same diagnostic history owner.
-pub fn owns_failure_history(owner: &culprit_model::EngineId) -> bool {
-    *owner == crate::ID
-}
-
 pub fn explanation(
     code: Option<&str>,
     subsystem: Option<&str>,

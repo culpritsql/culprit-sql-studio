@@ -34,7 +34,7 @@ impl CurrentContext {
             super::decode_known_membership(&row)?
         };
         let pool = membership.pool.ok_or_else(|| CollectionStop::SourceChanged.error())?;
-        let database_id = crate::row::narrow::<u32>(integer(&row, "database_id")?)?;
+        let database_id = crate::row::code::<u32>(&row, "database_id")?;
         if i64::from(database_id) != integer(&row, "selected_database_id")?
             || reader.connection_generation() != Some(generation)
         {
@@ -45,7 +45,7 @@ impl CurrentContext {
             member: membership.route,
             database_id,
             database_name: text(&row, "database_name")?,
-            engine_edition: crate::row::narrow::<u32>(integer(&row, "pool_engine_edition")?)?,
+            engine_edition: crate::row::code::<u32>(&row, "pool_engine_edition")?,
             native_tier: crate::row::optional_text(&row, "native_tier")?,
             server_performance_state: optional_boolean(&row, "server_performance_state")?,
             database_writable: crate::row::database_writable(&row)?.ok_or_else(invalid_data)?,

@@ -3,19 +3,18 @@
 use crate::telemetry::NativeDataset;
 
 use culprit_mssql::{
-    plan_cache::memory::CacheEntryMemoryFocus, request_work::page_waits::capture::ActivityRequestSelector,
+    plan_cache::memory::CacheEntryMemoryFocus, request_work::page_waits::capture::AskedRequests,
     resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
 };
 
 use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget};
 
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlDataset;
 
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef, NativeReadContext};
+use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
 
 use super::MssqlFact;
-use crate::facts::EngineFact;
 use crate::telemetry::*;
 
 impl From<culprit_mssql::query_store::fragment::QueryStoreFragment> for TelemetryRecord {
@@ -25,109 +24,6 @@ impl From<culprit_mssql::query_store::fragment::QueryStoreFragment> for Telemetr
             QueryStoreFragment::QueryRuntime(row) => Self::QueryRuntime(row),
             QueryStoreFragment::QueryWaits(row) => Self::QueryWaits(row),
         }
-    }
-}
-
-pub(crate) trait MssqlCaptureFact {
-    fn scope_partition_is_consistent(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-    ) -> bool;
-    fn matches_selection_scope(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        subject: &CollectionSubject,
-        input: Option<&SnapshotInput>,
-    ) -> bool;
-    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool;
-    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-}
-
-impl MssqlCaptureFact for MssqlFact {
-    fn scope_partition_is_consistent(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-    ) -> bool {
-        match self {
-            Self::MssqlPoolCurrentScope { .. } => {
-                mssql_pool_current_authority(source).is_ok_and(|authority| authority.is_some())
-            }
-            Self::SuspectPagesScope { .. } => suspect_page_context(source).is_ok(),
-            Self::DatabasePerformanceCountersScope { .. } => database_performance_context(source).is_ok(),
-            Self::BackupHistoryScope { .. }
-            | Self::TableMemoryScope { .. }
-            | Self::ColumnstoreRowgroupsScope { .. }
-            | Self::FullTextPopulationsScope { .. } => source.selected_mssql_read().is_ok(),
-            Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_source(metadata, source, snapshot),
-            Self::MssqlPoolSettingsScope { .. } => {
-                mssql_pool_settings_membership(source).is_ok() && source.is_partition_qualified()
-            }
-            Self::MssqlReplicationScope { .. } => {
-                source.replication_topology_scope().is_ok() && source.is_partition_qualified()
-            }
-            _ => self.focused_partition_is_consistent(source, snapshot),
-        }
-    }
-
-    fn matches_selection_scope(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        subject: &CollectionSubject,
-        input: Option<&SnapshotInput>,
-    ) -> bool {
-        if !self.snapshot_scope_covers_request(snapshot) {
-            return false;
-        }
-        match input {
-            Some(SnapshotInput::Focused { focus, partition }) => {
-                self.matches_focused_selection(source, subject, focus, partition.as_ref())
-            }
-            Some(SnapshotInput::Target(target)) => {
-                let EngineFact::Mssql(selected) = target.as_ref() else { return false };
-                self.matches_target_selection(source, snapshot, subject, selected)
-            }
-            Some(SnapshotInput::Source(selected)) => self.matches_source_selection(Some(selected)),
-            None => self.matches_source_selection(None),
-            // Only a catalog is read in parts, and a catalog has no scope of its own.
-            Some(SnapshotInput::After(_)) => false,
-        }
-    }
-
-    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool {
-        match (dataset, self) {
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-                Self::ExecutionGrant(grant),
-            ) => crate::telemetry::SourceObservation::bound_read_snapshot(
-                source,
-                SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
-            )
-            .is_some_and(|(_, header)| grant.fits_output_read(&header.execution, &source.target)),
-            (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
-                point.verified_window().is_some_and(|window| source.matches_recovery(&window))
-            }
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WorkerStarvation)),
-                Self::MssqlWorkerStarvation(point),
-            ) => crate::telemetry::worker_point_fits_source(point, source),
-            (
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentExecutionProfile)),
-                Self::MssqlCurrentExecutionProfile(point),
-            ) => crate::telemetry::execution_profile_fits_source(point, source),
-            _ => false,
-        }
-    }
-
-    fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
-        source
-            .observation
-            .snapshot_dataset()
-            .and_then(|dataset| dataset.try_map_native(NativeDataset::mssql))
-            .is_some_and(|dataset| self.fits_ordinary_snapshot(dataset, source))
     }
 }
 
@@ -162,7 +58,7 @@ pub fn cache_entry_memory_selection(focus: impl Into<Box<CacheEntryMemoryFocus>>
 pub fn page_wait_tasks_selection(
     activity: DiagnosticCaptureRef,
     original_context: impl Into<Box<NativeReadContext>>,
-    original_requests: Vec<ActivityRequestSelector>,
+    original_requests: AskedRequests,
 ) -> CollectionSelection {
     CollectionSelection::target_snapshot(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),

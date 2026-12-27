@@ -4,8 +4,9 @@ use culprit_model::Counter;
 use culprit_model::{i18n::ReportText, message};
 pub mod copy;
 
-use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance, counter_metrics};
-use culprit_model::{Metric, format, key};
+use crate::facts::PostgresFact;
+use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkDetails, RequestWorkGuidance, counter_metrics};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, format, key};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -113,14 +114,26 @@ impl PostgresCopyProgress {
     }
 }
 
-pub fn guidance() -> RequestWorkGuidance {
-    let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.copy.summary.not_observed"));
-    guidance.scope = vec![
-        ReportText::from(message!("view.current_request_work.copy.limit.total")),
-        ReportText::from(message!("view.current_request_work.copy.limit.counters")),
-        ReportText::from(message!("view.current_request_work.copy.limit.scope")),
-    ];
-    guidance
+impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnRequestWork
+    for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
+{
+    fn request_source() -> &'static str {
+        copy::COPY_SOURCE
+    }
+
+    fn identifies_request(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
+        copy::matches_identity(actor, scope, statement)
+    }
+
+    fn request_guidance(_: &[&Self]) -> RequestWorkGuidance {
+        let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.copy.summary.not_observed"));
+        guidance.scope = vec![
+            ReportText::from(message!("view.current_request_work.copy.limit.total")),
+            ReportText::from(message!("view.current_request_work.copy.limit.counters")),
+            ReportText::from(message!("view.current_request_work.copy.limit.scope")),
+        ];
+        guidance
+    }
 }
 
 impl culprit_check_kit::request_work::ExplainRequestWork for copy::PostgresCopyWorkObservation {

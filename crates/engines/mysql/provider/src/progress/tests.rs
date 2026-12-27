@@ -29,7 +29,7 @@ async fn one_held_native_profile_retains_exact_current_request_temp_and_parent_l
     let mut io = reader(after(), Ok(vec![stage(&[])]), statement(&[]));
     let captured = collect(&mut io, Some(&focus)).await.unwrap();
     assert_eq!(io.query_count(), 23, "seven setup phases, both native bounds, selected point/stage and final actor");
-    assert!(io.explains.is_empty());
+    assert!(io.live_plans().is_empty());
     assert!(io.replies.is_empty());
     assert_eq!(captured.snapshot.outcome.binding, FocusedRequestBinding::Matched);
     assert_eq!(captured.snapshot.outcome.membership, FocusedRequestMembership::Observed);
@@ -125,7 +125,7 @@ async fn stage_denial_preserves_request_temp_counters_and_terminal_errors_issue_
             6,
             "no actor recheck, context retry or process-list fallback after a terminal stage read"
         );
-        assert!(io.explains.is_empty());
+        assert!(io.live_plans().is_empty());
     }
 }
 
@@ -256,7 +256,7 @@ async fn retained_frozen_pages_reuse_the_completed_source_and_never_inspect_a_pl
     ));
     assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), count);
-    assert!(source.io.explains.is_empty());
+    assert!(source.io.live_plans().is_empty());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -324,7 +324,7 @@ async fn an_absent_stage_consumer_is_unknown_at_either_bound_instead_of_explicit
 }
 
 #[tokio::test]
-async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_five_owned_phases() {
+async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_four_owned_phases() {
     let json = r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":1,"rows_produced_per_join":1,"filtered":"100"}}}"#;
     for changed in [false, true] {
         let mut replies = bound(BEFORE, "8.4.0", Some(UUID), false, 100, true);
@@ -338,9 +338,9 @@ async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_
         let live = query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true)
             .await
             .unwrap();
-        assert_eq!(io.query_count(), 25);
+        assert_eq!(io.query_count(), 24);
         assert_eq!(io.closed, 1);
-        assert_eq!(io.explains, ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
+        assert_eq!(io.live_plans(), ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
         assert_eq!(live.plan.is_some(), !changed);
         assert_eq!(live.running, (!changed).then_some(true));
         if changed {
@@ -351,6 +351,87 @@ async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_
     }
 }
 
+/// An `ALTER TABLE`, a `SELECT` that waits for its table, a statement on MariaDB that waits for a row, and a statement of
+/// another login.
+#[tokio::test]
+async fn a_live_plan_that_the_server_refuses_costs_only_the_plan() {
+    use culprit_model::error::{DatabaseCode, DatabaseFailure as Kind};
+    let refused = |code, kind, number| Error::database(code, kind, Some(DatabaseCode::Number(number)));
+    let look = async |version: &str, member: &str, plan: Result<Vec<Rec>>| {
+        let mut replies = bound(BEFORE, version, Some(member), false, 100, true);
+        replies.extend([Ok(vec![statement(&[])]), Ok(vec![stage(&[])])]);
+        if version.contains("MariaDB") {
+            replies.push(Ok(vec![waits_for_a_row(Value::Null)]));
+        }
+        replies.extend([plan, Ok(vec![statement(&[])])]);
+        replies.extend(bound(AFTER, version, Some(member), false, 100, true));
+        let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
+        query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true).await
+    };
+    let no_plan = culprit_model::t!("provider.mysql.progress.no_plan");
+    let of_another = culprit_model::t!("provider.mysql.progress.plan_of_another_login");
+    let no_answer = culprit_model::t!("provider.mysql.progress.no_answer");
+    for (version, member, code, kind, number, why) in [
+        ("8.4.0", UUID, ErrorCode::QueryFailed, Kind::Other, 3012, &no_plan),
+        ("11.8.9-MariaDB", UID, ErrorCode::QueryFailed, Kind::Other, 1933, &no_plan),
+        ("11.8.9-MariaDB", UID, ErrorCode::Timeout, Kind::Timeout, 1969, &no_answer),
+        ("8.4.0", UUID, ErrorCode::PermissionDenied, Kind::Permission, 1045, &of_another),
+    ] {
+        let live = look(version, member, Err(refused(code, kind, number))).await.unwrap();
+        assert_eq!(live.running, Some(true), "{number}");
+        assert!(live.plan.is_none() && live.phase.is_some() && live.elapsed_ms.is_some(), "{number}");
+        assert!(live.note.as_deref().unwrap().ends_with(why), "{number}: {:?}", live.note);
+    }
+    // MySQL 5.7 for a SELECT that waits for its table. Other plans have a message as well, and they are plans.
+    let says = |message: &str| {
+        let json = format!(r#"{{"query_block":{{"select_id":1,"message":"{message}"}}}}"#);
+        Ok(vec![Rec::from_values(vec![("EXPLAIN", json.into())])])
+    };
+    let live = look("5.7.44", UUID, says("Plan isn't ready yet")).await.unwrap();
+    assert!(live.plan.is_none() && live.elapsed_ms.is_some());
+    assert!(live.note.as_deref().unwrap().ends_with(&no_plan), "{:?}", live.note);
+    assert!(look("5.7.44", UUID, says("Impossible WHERE")).await.unwrap().plan.is_some());
+
+    let lost = Error::database(ErrorCode::ConnectionFailed, Kind::Unavailable, None);
+    assert_eq!(look("8.4.0", UUID, Err(lost)).await.err().unwrap().code, ErrorCode::ConnectionFailed);
+}
+
+fn waits_for_a_row(waits: Value) -> Rec {
+    Rec::from_values(vec![("waits", waits)])
+}
+
+/// MariaDB would be silent until the wait is over, and each look would take until the time limit.
+#[tokio::test]
+async fn mariadb_isnt_asked_for_the_plan_of_a_session_that_waits_for_a_lock() {
+    let not_allowed = || Err(Error::new(ErrorCode::PermissionDenied, "it needs PROCESS"));
+    let updating = || statement(&[]);
+    let in_get_lock = || statement(&[("state", "User lock".into())]);
+    for (point, waits, is_asked) in [
+        (updating(), Some(Ok(vec![waits_for_a_row(1u64.into())])), false),
+        (updating(), Some(Ok(vec![waits_for_a_row(0u64.into())])), true),
+        (updating(), Some(not_allowed()), true),
+        (in_get_lock(), None, false),
+    ] {
+        let last = point.with_fields(&[]);
+        let mut replies = bound(BEFORE, "11.8.9-MariaDB", Some(UID), false, 100, true);
+        replies.extend([Ok(vec![point]), Ok(vec![stage(&[])])]);
+        replies.extend(waits);
+        if is_asked {
+            replies.push(Ok(vec![]));
+        }
+        replies.push(Ok(vec![last]));
+        replies.extend(bound(AFTER, "11.8.9-MariaDB", Some(UID), false, 100, true));
+        let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
+        let live = query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true)
+            .await
+            .unwrap();
+        assert_eq!((live.running, io.live_plans().len(), io.replies.len()), (Some(true), usize::from(is_asked), 0));
+        let why = culprit_model::t!("provider.mysql.progress.waits_for_a_lock");
+        assert_eq!(live.note.as_deref() == Some(why.as_str()), !is_asked, "{:?}", live.note);
+        assert!(live.plan.is_none() && live.elapsed_ms.is_some());
+    }
+}
+
 #[tokio::test]
 async fn mariadb_native_live_plan_keeps_operator_points_but_never_sums_stage_completion() {
     let json = r#"{"query_block":{"select_id":1,"r_loops":1,"r_total_time_ms":5,"table":{"table_name":"orders","access_type":"ALL","rows":100,"r_loops":1,"r_rows":10,"filtered":100,"r_filtered":100}}}"#;
@@ -358,6 +439,7 @@ async fn mariadb_native_live_plan_keeps_operator_points_but_never_sums_stage_com
         let mut replies = bound(BEFORE, "11.8.9-MariaDB", Some(UID), false, 100, true);
         replies.push(Ok(vec![statement(&[])]));
         replies.push(Ok(vec![stage(&[("work_completed", Value::Null), ("work_estimated", Value::Null)])]));
+        replies.push(Ok(vec![waits_for_a_row(0u64.into())]));
         replies.push(Ok(vec![Rec::from_values(vec![("ANALYZE", json.into())])]));
         let changes = if changed { vec![("event_id", 5u64.into())] } else { vec![] };
         replies.push(Ok(vec![statement(&changes)]));
@@ -367,12 +449,33 @@ async fn mariadb_native_live_plan_keeps_operator_points_but_never_sums_stage_com
             .await
             .unwrap();
         assert_eq!(io.query_count(), 25);
-        assert_eq!(io.explains, ["SHOW ANALYZE FORMAT=JSON FOR 7"]);
+        assert_eq!(io.live_plans(), ["SHOW ANALYZE FORMAT=JSON FOR 7"]);
         assert_eq!(live.running, (!changed).then_some(true));
         assert_eq!(live.plan.is_some(), with_plan && !changed);
         assert_eq!(live.nodes.is_empty(), changed);
         assert!(live.phase_fraction.is_none());
+        assert_eq!(live.note.is_none(), !changed, "nothing is missing beside the operators: {:?}", live.note);
         assert_eq!(io.closed, 1);
+    }
+}
+
+/// MariaDB says only since 10.11.9 which server it is. Without that nobody asks for a plan, and the note must not say that
+/// a 10.11 is too old for one.
+#[tokio::test]
+async fn mariadb_that_does_not_say_which_server_it_is_is_told_from_one_that_is_too_old() {
+    let unknown = culprit_model::t!("provider.mysql.progress.unknown_server");
+    let too_old = culprit_model::t!("provider.mysql.progress.no_show_analyze");
+    for (version, why) in [("10.11.5-MariaDB", unknown), ("10.6.18-MariaDB", too_old)] {
+        let mut replies = bound(BEFORE, version, None, false, 100, true);
+        replies.extend([Ok(vec![statement(&[])]), Ok(vec![stage(&[])]), Ok(vec![statement(&[])])]);
+        replies.extend(bound(AFTER, version, None, false, 100, true));
+        let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
+        let live = query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true)
+            .await
+            .unwrap();
+        assert!(io.live_plans().is_empty() && io.replies.is_empty(), "{version}");
+        assert_eq!((live.running, live.note.as_deref()), (Some(true), Some(why.as_str())), "{version}");
+        assert!(live.plan.is_none() && live.elapsed_ms.is_some(), "{version}");
     }
 }
 
@@ -387,8 +490,8 @@ async fn an_oversized_native_live_plan_stops_once_and_closes_without_followup_or
     let error = query_progress_from(&mut io, &connector(), 7, &budget, true).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);
     assert_eq!(io.closed, 1);
-    assert_eq!(io.explains.len(), 1);
-    assert_eq!(io.queries.len(), 6);
+    assert_eq!(io.live_plans().len(), 1);
+    assert_eq!(io.queries.len(), 7);
     assert!(io.replies.is_empty());
 }
 
@@ -404,7 +507,7 @@ async fn a_malformed_live_plan_reports_where_without_repeating_the_document() {
     let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
     let live =
         query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true).await.unwrap();
-    assert_eq!(io.explains, ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
+    assert_eq!(io.live_plans(), ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
     assert_eq!(live.running, Some(true));
     assert!(live.plan.is_none());
     assert!(!live.note.as_deref().unwrap().contains("marker-plan"));

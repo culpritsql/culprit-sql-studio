@@ -1,5 +1,6 @@
 //! Exact committed-root/index/manifest reading; no provisioning, acquisition, PUT or scheduler capability.
 pub mod bridge;
+mod known_root;
 pub mod provider;
 #[doc(hidden)]
 pub mod state;
@@ -13,9 +14,11 @@ use super::{
 };
 use async_trait::async_trait;
 use culprit_model::Result;
+use culprit_model::advice_sql::for_the_store;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
+pub use known_root::KnownRoot;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use state::*;
 use std::sync::Arc;
@@ -28,6 +31,8 @@ pub struct TypedRecoveryReader<D: RangeDomain> {
     id: String,
     contract: Contract,
     transport: Arc<dyn ObjectReadTransport>,
+    /// Without it, each range is asked for in the root of that moment.
+    known: Option<Arc<KnownRoot>>,
     domain: std::marker::PhantomData<D>,
 }
 impl<D: RangeDomain> TypedRecoveryReader<D> {
@@ -41,21 +46,31 @@ impl<D: RangeDomain> TypedRecoveryReader<D> {
         if !valid_digest(&store_id) {
             return Err(locate_error!(integrity()));
         }
-        Ok(Self { id: store_id, contract, transport, domain: std::marker::PhantomData })
+        Ok(Self { id: store_id, contract, transport, known: None, domain: std::marker::PhantomData })
     }
     pub fn contract(&self) -> &Contract {
         &self.contract
     }
     pub async fn open(transport: Arc<dyn ObjectReadTransport>, contract: Contract) -> Result<Self> {
         contract.validate()?;
-        let (root, _) =
+        let StoredRoot { root, .. } =
             read_root(&*transport).await?.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         root.validate(&contract)?;
-        Ok(Self { id: root.store_id, contract, transport, domain: std::marker::PhantomData })
+        Ok(Self { id: root.store_id, contract, transport, known: None, domain: std::marker::PhantomData })
+    }
+    /// For an answer that reads many ranges and opens the archive for each: `known` has the root from the first one on.
+    pub async fn open_known(
+        transport: Arc<dyn ObjectReadTransport>,
+        contract: Contract,
+        known: Arc<KnownRoot>,
+    ) -> Result<Self> {
+        contract.validate()?;
+        let id = known.store_id(&*transport, &contract).await?;
+        Ok(Self { id, contract, transport, known: Some(known), domain: std::marker::PhantomData })
     }
     /// Every other object hangs on this one. Without it the archive as a whole isn't there, so a caller waits for it.
     pub async fn root(&self) -> Result<(Root, String)> {
-        let (root, etag) = read_root(&*self.transport)
+        let StoredRoot { root, etag, .. } = read_root(&*self.transport)
             .await?
             .ok_or_else(|| locate_error!(DeliveryProblem::Transport.error(), "evidence.committed_root.missing"))?;
         root.validate(&self.contract)?;
@@ -170,12 +185,14 @@ impl<D: RangeDomain> RecoveryRead<D> for TypedRecoveryReader<D> {
         if !valid_digest(range_id) {
             return Err(locate_error!(integrity(), "evidence.recovery_load.range_id"));
         }
-        let (root, _) = self.root().await?;
-        let index = self
-            .committed_index(range_id, &root)
-            .await?
-            .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
-        self.manifest(&index).await
+        let index = match &self.known {
+            Some(known) => {
+                let saved = self.saved_range_index(range_id).await?;
+                known.committed(range_id, saved, &*self.transport, &self.contract).await?
+            }
+            None => self.committed_index(range_id, &self.root().await?.0).await?,
+        };
+        self.manifest(&index.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?).await
     }
     async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest<D>> {
         let manifest = self.load(&range_id_for(&self.contract, capture)?).await?;
@@ -212,15 +229,20 @@ pub fn validate_payload(batch: &PayloadObject) -> Result<()> {
     Ok(())
 }
 pub fn encode(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
-    let bytes =
-        serde_json::to_vec(value).map_err(|_| locate_error!(integrity(), "evidence.recovery_object.json_serialize"))?;
+    let bytes = for_the_store(|| serde_json::to_vec(value))
+        .map_err(|_| locate_error!(integrity(), "evidence.recovery_object.json_serialize"))?;
     if bytes.len() > limit {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     Ok(bytes)
 }
+struct StoredRoot {
+    root: Root,
+    etag: String,
+    bytes: u64,
+}
 /// The format comes first, because nothing else in the root of another collector means what it says here.
-async fn read_root(transport: &dyn ObjectReadTransport) -> Result<Option<(Root, String)>> {
+async fn read_root(transport: &dyn ObjectReadTransport) -> Result<Option<StoredRoot>> {
     #[derive(Deserialize)]
     struct Header {
         #[serde(default)]
@@ -232,7 +254,7 @@ async fn read_root(transport: &dyn ObjectReadTransport) -> Result<Option<(Root, 
         let refused = DeliveryProblem::UnsupportedSchema.error().with_message(message);
         return Err(locate_error!(refused, "evidence.recovery_root.format"));
     }
-    Ok(Some((parse(&bytes)?, etag)))
+    Ok(Some(StoredRoot { root: parse(&bytes)?, etag, bytes: bytes.len() as u64 }))
 }
 pub async fn read_json<T: DeserializeOwned>(
     transport: &dyn ObjectReadTransport,
@@ -264,7 +286,7 @@ pub async fn read_bytes(mut value: ObjectRead, limit: usize) -> Result<Vec<u8>> 
         // The collector writes nothing of this kind that is larger.
         return Err(locate_error!(integrity(), "evidence.recovery_object.size"));
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(value.bytes as usize);
     (&mut value.body)
         .take(value.bytes + 1)
         .read_to_end(&mut bytes)
@@ -278,3 +300,16 @@ pub async fn read_bytes(mut value: ObjectRead, limit: usize) -> Result<Vec<u8>> 
 
 #[cfg(test)]
 mod typed_reader_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::encode;
+    use culprit_model::{ClientName, advice_sql::for_any_reader};
+
+    #[test]
+    fn the_archive_gets_the_whole_record_even_while_an_answer_is_being_written() {
+        let client: ClientName = serde_json::from_value("Server=zz;Pwd=ZzqPw5hT2kWd".into()).unwrap();
+        let written = for_any_reader(|| encode(&client, 100)).unwrap();
+        assert_eq!(written, br#""Server=zz;Pwd=ZzqPw5hT2kWd""#);
+    }
+}

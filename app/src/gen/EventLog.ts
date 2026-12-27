@@ -7,6 +7,6 @@ import type { JobExecutionIdentity } from "./JobExecutionIdentity";
  */
 export type EventLog = { connection: string, start: string, end: string, events: Array<ChangeEvent<JobExecutionIdentity>>, 
 /**
- * Why something is missing (cloud metrics unavailable, not signed in).
+ * Why something is missing (cloud metrics unavailable, not signed in), and what the cloud didn't measure.
  */
 notes: Array<string>, };

@@ -19,6 +19,18 @@ pub struct ActivityRequestSelector {
     pub statement_identity: NativeIdentity,
 }
 
+/// The requests of a poll that a question about waiting tasks names, in the order of their keys, and how many more there
+/// were than it has room for.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+#[ts(export)]
+pub struct AskedRequests {
+    pub named: Vec<ActivityRequestSelector>,
+    pub left_out: u32,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]

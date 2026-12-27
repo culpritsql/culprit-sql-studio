@@ -241,7 +241,7 @@ fix: Make the read skip the lookup: Add the columns the read needs to ix_custome
 sql: ALTER DATABASE [culprit_demo] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
 verify: Re-scan tomorrow: no new key-lookup deadlocks on shop.customers.
 verify: Live › Deadlocks shows the graph of each one, with both statements.
-caveat: When it happened is unknown, so it may be from long ago: InnoDB keeps its most recent deadlock until the next one, however old. Check the error log (innodb_print_all_deadlocks) before acting on it."#,
+caveat: When it happened is unknown, so it may be from long ago."#,
     );
 }
 
@@ -320,18 +320,18 @@ verify: Re-scan later: the counter stops growing."#,
     );
     s.deadlocks = Some(DeadlockReport {
         scope: Some(culprit_model::MeasurementScope::Database),
-        counted: Some(1.0),
+        counted: Some(3.0),
         since_hours: 24.0,
         ..Default::default()
     });
     pin(
-        "deadlocks_counter_one_no_reset",
+        "deadlocks_counter_no_reset",
         &s.server.engine,
         &run("deadlocks", &s),
         r#"id: deadlocks:counter · Low · Medium · score 8 · share None
-title: PostgreSQL resolved 1 deadlock since its statistics began (no reset on record, so it doesn't say when)
+title: PostgreSQL resolved 3 deadlocks since its statistics began (no reset on record, so it doesn't say when)
 summary: 
-impact: 1 deadlock
+impact: 3 deadlocks
 fix: Find "deadlock detected" in the server log and paste those lines into Live › Deadlocks: Culprit names the pattern. Most are fixed by changing rows in the same order everywhere and keeping transactions short.
 verify: Re-scan later: the counter stops growing."#,
     );

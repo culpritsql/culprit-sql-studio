@@ -1,9 +1,9 @@
 //! Explanations reference original task counters without treating current request context as allocation ownership.
-use culprit_model::i18n::ReportText;
 use culprit_model::{
-    i18n::{Message, MessageValue},
+    i18n::{Message, ReportText},
     message,
 };
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use culprit_model::{
@@ -16,9 +16,18 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
 use super::{MAX_TASK_SPACE_OBSERVATIONS, TaskRequestContext, TaskSpaceObservation};
-use crate::request_work::participant::{RequestObservation, RequestParticipant};
-use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
+use crate::request_work::participant::RequestObservation;
+use culprit_model::derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role};
+use culprit_protocol::{
+    DiagnosticEvidenceRef,
+    activity::{ActivityLock, NativeSessionDetails, RequestPoint},
+    derived_diagnosis::{
+        explanation::IncidentExplanation,
+        participants::{DerivedHolding, DerivedParticipant, DerivedStatementSupport},
+    },
+};
 
+use culprit_mssql_portable::PROFILE;
 pub use culprit_mssql_portable::reports::task_space::{
     TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
 };
@@ -30,9 +39,7 @@ pub trait TaskSpaceRequest: RequestObservation {
     fn client(&self) -> Option<&ActivityClient>;
 }
 
-impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock> TaskSpaceRequest
-    for culprit_protocol::activity::RequestPoint<N, L>
-{
+impl<N: NativeSessionDetails, L: ActivityLock> TaskSpaceRequest for RequestPoint<N, L> {
     fn client(&self) -> Option<&ActivityClient> {
         self.client.as_ref()
     }
@@ -44,16 +51,14 @@ pub fn explain_capture<R: TaskSpaceRequest>(
     observations: &[&TaskSpaceObservation<R>],
     source: &SourceOutcome,
     context: &NativeReadContext,
-    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<TaskSpaceReport> {
-    engine.require_owner(crate::ID)?;
     let capture = super::RequestCapture::new(context).ok_or_else(invalid)?;
     if source.source.as_str() != crate::sources::TASK_SPACE.name
         || observations.iter().any(|row| !row.matches_capture(&capture))
     {
         return Err(locate_error!(invalid()));
     }
-    explain(observations, Some(source), engine.grammar())
+    explain(observations, Some(source), PROFILE.grammar())
 }
 
 pub fn explain<R: TaskSpaceRequest>(
@@ -68,8 +73,10 @@ pub fn explain<R: TaskSpaceRequest>(
     }
     let refused = refused_sessions(observations.iter().filter_map(|row| row.request.as_ref()))?;
     let mut keys = BTreeSet::new();
-    let entries = observations
-        .iter()
+    let mut rows = observations.to_vec();
+    rows.sort_by_key(|row| Reverse(allocated_pages(row)));
+    let entries = rows
+        .into_iter()
         .map(|row| {
             if !row.is_valid() {
                 return Err(locate_error!(invalid()));
@@ -129,7 +136,7 @@ pub fn explain<R: TaskSpaceRequest>(
             ReportText::from(message!(
                 "view.task_space.summary.observed",
                 n = observations.len(),
-                count = MessageValue::Count(observations.len() as f64)
+                count = observations.len()
             ))
         },
         limitations,
@@ -140,10 +147,7 @@ pub fn explain<R: TaskSpaceRequest>(
 impl<R: TaskSpaceRequest> TaskSpaceObservation<R> {
     /// Use the statement from the full-population interpreter. A task row alone
     /// cannot authorize joined SQL or overrule a refused peer session.
-    pub(crate) fn reported_task<'a>(
-        &self,
-        report: &'a TaskSpaceReport,
-    ) -> Result<(&'a TaskSpaceExplanation, Option<RequestParticipant<'_, R>>)> {
+    fn reported_task<'a>(&self, report: &'a TaskSpaceReport) -> Result<(&'a TaskSpaceExplanation, Option<&R>)> {
         let key = self.key()?;
         let entry = report
             .entries
@@ -158,15 +162,49 @@ impl<R: TaskSpaceRequest> TaskSpaceObservation<R> {
             .as_ref()
             .filter(|request| request.key() == &checked.request)
             .ok_or_else(|| locate_error!(invalid()))?;
-        Ok((entry, Some(RequestParticipant::Statement { request, sql: checked.statement.clone() })))
+        Ok((entry, Some(request)))
+    }
+}
+
+impl<N: NativeSessionDetails, L: ActivityLock> TaskSpaceObservation<RequestPoint<N, L>> {
+    pub fn retained_incident(
+        &self,
+        report: TaskSpaceReport,
+        receipt: &DiagnosticEvidenceRef,
+    ) -> Result<IncidentExplanation> {
+        let (entry, _) = self.reported_task(&report)?;
+        let mut answer = IncidentExplanation::words(
+            DerivedClaimKind::Observed,
+            &entry.explanation,
+            &entry.investigation,
+            &entry.verify,
+        );
+        if let Some(task) = self.participant(&report, receipt)? {
+            answer.participants.add(task)?;
+        }
+        answer.add_limits(report.limitations);
+        Ok(answer)
     }
 
-    pub fn retained_incident(&self, report: TaskSpaceReport) -> Result<IncidentExplanation<RequestParticipant<'_, R>>> {
-        let (entry, request) = self.reported_task(&report)?;
-        let mut answer = IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify);
-        answer.add_limits(report.limitations);
-        answer.candidates.extend(request);
-        Ok(answer)
+    /// The request behind the task, if the read could check it. It contributed only if its task took pages at all.
+    pub(crate) fn participant(
+        &self,
+        report: &TaskSpaceReport,
+        receipt: &DiagnosticEvidenceRef,
+    ) -> Result<Option<DerivedParticipant>> {
+        let (entry, request) = self.reported_task(report)?;
+        Ok(request.map(|request| {
+            let seen =
+                |role| DerivedParticipant::from_activity(request, [role], &self.observed_at, None, receipt.clone());
+            match entry.activity {
+                TaskAllocationActivity::UserObjects
+                | TaskAllocationActivity::InternalObjects
+                | TaskAllocationActivity::Mixed => seen(Role::Contributor)
+                    .holding(DerivedHolding::NotMeasured)
+                    .supported(&DerivedStatementSupport::HeldScarceResource),
+                TaskAllocationActivity::NoRecordedActivity | TaskAllocationActivity::Unknown => seen(Role::Context),
+            }
+        }))
     }
 }
 
@@ -225,6 +263,12 @@ fn qualified<R: TaskSpaceRequest>(
         statement,
         client: request.client().map(ActivityClient::shown),
     })
+}
+
+/// Only to put the task that allocated most first. How much of it is still in use isn't known.
+fn allocated_pages<R>(row: &TaskSpaceObservation<R>) -> Option<u64> {
+    let counts = [row.user_allocated_pages, row.internal_allocated_pages].into_iter().flatten().map(Counter::get);
+    counts.reduce(u64::saturating_add)
 }
 
 fn allocation_activity<R>(row: &TaskSpaceObservation<R>) -> TaskAllocationActivity {

@@ -60,6 +60,7 @@ note: ReportText | null, current_work: Work | null, current_work_report: Current
  */
 session_context: SessionProgressContext | null, 
 /**
- * An opaque cache key from native request ownership, not SQL text or a session number alone.
+ * An opaque cache key from native request ownership, not SQL text or a session number alone. It covers everything that
+ * the server says about the request, so a reader without the originals doesn't get it.
  */
 request_key: string | null, };

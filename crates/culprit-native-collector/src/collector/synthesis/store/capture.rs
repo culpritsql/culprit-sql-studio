@@ -1,23 +1,32 @@
 //! Synthesis selects authenticated originals through the existing cumulative canonical worker.
 
 use crate::collector::{
+    answers, ledger,
     outbox::{
         Files, OutboxDelivery,
         artifacts::VerificationObserver,
         completed_capture::{CaptureWork, CompletedCapture, CompletedCaptureRead},
     },
-    synthesis::{SynthesisInput, SynthesisRequest, Synthesizer},
+    seen_waits,
+    synthesis::{Kept, Synthesis, SynthesisInput, SynthesisRequest, Synthesized, Synthesizer},
 };
-use culprit_core::telemetry::*;
+use culprit_core::{machines_read_at, telemetry::*};
+use culprit_evidence::original_projection::references::RefusedOriginal;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ReferenceCoverage, TelemetryStream};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Immutable native evidence. Only the serialized Outbox verifier creates this owner.
 pub struct SynthesisCapture {
     completed: CompletedCapture,
+}
+
+impl From<CompletedCapture> for SynthesisCapture {
+    fn from(completed: CompletedCapture) -> Self {
+        Self { completed }
+    }
 }
 
 impl SynthesisCapture {
@@ -29,6 +38,11 @@ impl SynthesisCapture {
     }
     pub fn original(&self) -> &DiagnosticCaptureRef {
         &self.completed.capture
+    }
+    /// Why an analysis goes without this capture. It is the one that was asked for, so what it says is wrong.
+    pub fn refused(&self, why: culprit_model::Error) -> RefusedOriginal {
+        let machines_at = machines_read_at(self.source());
+        RefusedOriginal { capture: self.original().clone(), why, is_intact: true, machines_at }
     }
     pub fn records(&self) -> &[ExportedRecord] {
         &self.completed.records
@@ -94,7 +108,9 @@ impl OutboxDelivery {
         synthesizer: Arc<dyn Synthesizer>,
     ) -> Result<DiagnosticCaptureRef> {
         self.with_synthesis_worker(request, operation, worker_guard, move |files, read, input| {
-            files.synthesize_input(read, input, synthesizer.as_ref(), None, None).map(CaptureWork::Committed)
+            // Only the queue keeps hours and answers, because it sees each original once and in order.
+            let done = files.synthesize_input(read, input, BTreeSet::new(), synthesizer.as_ref(), None, None)?;
+            Ok(CaptureWork::Committed(done.output))
         })
         .await
     }
@@ -126,23 +142,39 @@ impl OutboxDelivery {
 
 impl Files {
     pub(super) fn synthesis_capture(&mut self, read: &mut CompletedCaptureRead) -> Result<SynthesisCapture> {
-        Ok(SynthesisCapture { completed: self.completed_capture(read)? })
+        Ok(self.completed_capture(read)?.into())
     }
+    /// `unchanged` are the revisions of the primary that need no analysis.
     pub(super) fn synthesize_input(
         &mut self,
         read: &mut CompletedCaptureRead,
         input: SynthesisInput,
+        unchanged: BTreeSet<String>,
         synthesizer: &dyn Synthesizer,
         registration: Option<&crate::collector::synthesis::SynthesisRegistration>,
         roster: Option<&culprit_model::Roster>,
-    ) -> Result<DiagnosticCaptureRef> {
+    ) -> Result<Synthesized> {
         if registration.is_some_and(|identity| !identity.matches(&synthesizer.analyzer(), synthesizer.rules_version()))
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
+        // What the queue keeps of an original is saved only with its result, so a second attempt doesn't find its own hours
+        // and answers. But another original can have its turn in between, and then this one can say something else.
+        let (hours, answers, seen_waits) = self.journal.with_conn(|conn| {
+            let (source, rows) = (input.primary().source(), input.primary().records());
+            let beside = input.context().iter().map(|read| (read.source(), read.records()));
+            Ok((
+                ledger::for_analysis(conn, (source, rows), beside)?,
+                answers::about(conn, source, rows, unchanged)?,
+                seen_waits::during(conn, source, rows)?,
+            ))
+        })?;
+        let input = input.with_earlier_hours(hours).with_earlier_answers(answers).with_seen_waits(seen_waits);
         let analyzer = synthesizer.analyzer();
         let rules_version = synthesizer.rules_version().to_owned();
-        let diagnosis = culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))?;
+        let Synthesis { diagnosis, hours, refused, unusable } =
+            culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))
+                .map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.analysis")))?;
         if diagnosis.description.rules_version != rules_version
             || synthesizer.analyzer() != analyzer
             || synthesizer.rules_version() != rules_version
@@ -152,8 +184,27 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         read.check()?;
-        self.commit_synthesized_output(&input, diagnosis, &analyzer, roster, &|| read.check())
+        let input = input.without(unusable)?;
+        let answers = answers::of(input.primary().records(), &diagnosis.incidents);
+        // An analysis without room is normal in a large database, and somebody who runs the collector can't repair anything.
+        let refused_captures = input.refused().iter().filter(|refused| !refused.had_no_room());
+        let refused_captures = refused_captures.map(Into::into).collect();
+        let kept = Kept { hours, answers, recorded_at: input.recorded_at().into() };
+        let policy = registration.map(|identity| identity.key()).transpose()?;
+        let output = self
+            .commit_synthesized_output(&input, diagnosis, &analyzer, policy.as_deref(), roster, &|| read.check())
+            .map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.result")))?;
+        Ok(Synthesized { output, kept, refused, refused_captures })
     }
+}
+
+/// Most errors name the rule that was broken. Any other one gets the name of the step that it ended, because its code
+/// alone doesn't say where to look.
+pub(super) fn in_step(
+    error: culprit_model::Error,
+    name: impl FnOnce(culprit_model::Error) -> culprit_model::Error,
+) -> culprit_model::Error {
+    if error.diagnostic().is_some_and(|known| known.locator().is_some()) { error } else { name(error) }
 }
 
 fn integrity() -> culprit_model::Error {

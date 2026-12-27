@@ -1,6 +1,7 @@
 //! PostgreSQL and TimescaleDB's closed catalog of native originals.
-use crate::family::maintenance_command::MaintenanceCommand;
-use crate::maintenance_progress::PostgresIndexBuildWait;
+pub mod rows;
+pub mod scan;
+
 use crate::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
 };
@@ -8,13 +9,12 @@ use crate::{
     secondary_recovery::{self, PostgresRecoveryEndpoint},
     transaction_metadata::{self, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata},
 };
+use culprit_check_kit::incident_limit::{Extent, FailureWeight};
+use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
-use culprit_model::i18n::ReportText;
-use culprit_model::{Error, locate_error};
 use culprit_protocol::StateSnapshotDescription;
-use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
+use culprit_protocol::maintenance_progress::MaintenanceProgressSnapshot;
 use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
-use family_knowledge::maintenance_progress::MaintenanceProgressSnapshot;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -23,7 +23,7 @@ use crate::{
     maintenance_progress::PostgresMaintenanceProgressObservation,
     native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot},
     request_work::copy::PostgresCopyWorkObservation,
-    retention::{RetentionCoverage, RetentionObservation},
+    retention::{RetentionCoverage, RetentionObservation, RetentionSnapshot},
     settings::cohort::PostgresSettingsRead,
     source_question::PostgresQuestion,
     timescale::jobs::evidence::{
@@ -42,7 +42,10 @@ pub enum PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     ReadableSecondaryRecoveryScope,
     SettingsRead(Box<PostgresSettingsRead>),
     MultixactFreezeAge(FreezeAge),
-    TimescaleJobs { snapshot: Box<TimescaleJobsSnapshot<Row>>, read_complete: bool },
+    TimescaleJobs {
+        snapshot: Box<TimescaleJobsSnapshot<Row>>,
+        read_complete: bool,
+    },
     LogFailures(Box<PostgresLogFailuresSnapshot>),
     MaintenanceProgressRead(Box<MaintenanceProgressSnapshot<Focus, Row>>),
     PostgresTransactionMetadata(Box<PostgresTransactionMetadata<Actor>>),
@@ -50,13 +53,17 @@ pub enum PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     TimescaleJobState(Box<TimescaleJobState>),
     TimescaleJobRun(Box<TimescaleJobRun>),
     TimescaleContinuousAggregate(Box<TimescaleContinuousAggregate>),
+    /// Everything that a scan saw holding its cleanup back, and how far each read could see.
+    RetentionRead(Box<RetentionSnapshot>),
     Retention(Box<RetentionObservation>),
     RetentionCoverage(RetentionCoverage),
     ReadableSecondaryRecovery(Box<SecondaryRecoveryPoint<Original, PostgresRecoveryEndpoint<Conflicts, Replay>>>),
     CurrentRequestWork(Box<PostgresCopyWorkObservation>),
     MaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
     BlockingMaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
-    TimescaleJobsScope { metadata: Box<TimescaleJobsMetadata> },
+    TimescaleJobsScope {
+        metadata: Box<TimescaleJobsMetadata>,
+    },
 }
 
 #[derive(Serialize)]
@@ -66,14 +73,43 @@ enum PublishedSnapshot<'a, D> {
 }
 
 impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
+    pub fn failure_weight(&self) -> Option<FailureWeight> {
+        let Self::PostgresLog(row) = self else { return None };
+        crate::native_failures::incident_weight(row)
+    }
+
+    pub fn settings_read(&self) -> Option<&PostgresSettingsRead> {
+        if let Self::SettingsRead(read) = self { Some(read) } else { None }
+    }
+
+    pub fn multixact_age(&self) -> Option<&FreezeAge> {
+        if let Self::MultixactFreezeAge(age) = self { Some(age) } else { None }
+    }
+
+    pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
+        let Self::PostgresLog(row) = self else { return None };
+        Some(crate::native_failures::recorded_failure(row))
+    }
+
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        if matches!(self, Self::PostgresLog(_)) { Extent::times(1) } else { Extent::default() }
+    }
+
     pub fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
         match self {
             Self::SettingsRead(_) => Some((culprit_model::coverage::sources::SETTINGS, MeasurementScope::Database)),
             Self::TimescaleJobs { .. } => Some((TIMESCALE_JOBS_SOURCE, MeasurementScope::Database)),
             Self::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Server)),
             Self::MaintenanceProgressRead(v) => Some((v.source.as_str(), MeasurementScope::Database)),
+            // A replication slot holds back every database of the server.
+            Self::RetentionRead(_) => Some((RetentionCoverage::SOURCE, MeasurementScope::Server)),
             _ => None,
         }
+    }
+
+    pub fn retention(&self) -> Option<&RetentionSnapshot> {
+        if let Self::RetentionRead(read) = self { Some(read) } else { None }
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>)
@@ -85,13 +121,11 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         match self {
             Self::PostgresTransactionMetadata(value) => {
                 for (index, cache) in value.caches.iter().enumerate() {
-                    fields.add(Sql, format_args!("caches/{index}/actor/statement"), cache.actor.recorded_statement());
+                    fields.add_request(format_args!("caches/{index}/actor"), &cache.actor);
                 }
             }
             Self::PostgresLog(value) => fields.add(Sql, "statement", &value.statement),
-            Self::ReadableSecondaryRecovery(value) => {
-                fields.add(Sql, "focus/original/statement", value.focus.recorded_statement())
-            }
+            Self::ReadableSecondaryRecovery(value) => fields.add_request("focus/original", &*value.focus),
             Self::CurrentRequestWork(value) => fields.add(Sql, "statement", &value.statement),
             // Rows without a statement.
             Self::Retention(_)
@@ -106,41 +140,19 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             | Self::MultixactFreezeAge(_)
             | Self::TimescaleJobs { .. }
             | Self::LogFailures(_)
+            | Self::RetentionRead(_)
             | Self::MaintenanceProgressRead(_) => {}
             // What a read was asked.
             Self::SourceQuestion(_) | Self::ReadableSecondaryRecoveryScope | Self::TimescaleJobsScope { .. } => {}
         }
     }
 
-    pub fn as_multixact(&self) -> Option<&FreezeAge> {
-        match self {
-            Self::MultixactFreezeAge(age) => Some(age),
-            _ => None,
-        }
-    }
-
-    pub fn jobs_context(&self) -> Option<&culprit_protocol::NativeReadContext> {
-        match self {
-            Self::TimescaleJobs { snapshot, .. } => Some(&snapshot.context),
-            _ => None,
-        }
-    }
-
-    pub fn is_jobs_fact(&self) -> bool {
-        matches!(self, Self::TimescaleJobs { .. })
-    }
-
-    pub fn published_snapshot<'a, D: Serialize>(
+    pub(crate) fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<D>,
     ) -> Option<impl Serialize + 'a> {
         let Self::TimescaleJobsScope { metadata } = self else { return None };
         Some(PublishedSnapshot::Jobs { snapshot, metadata })
-    }
-
-    /// The public blocking closure covers the request only. Its private maintenance sample stays separate.
-    pub fn publishes_blocking_context(&self) -> bool {
-        matches!(self, Self::BlockingMaintenanceProgress(_))
     }
 
     pub fn bind_jobs(&self, rows: culprit_protocol::scheduler::SchedulerRows<Row>, read_complete: bool) -> Option<Self>
@@ -166,23 +178,12 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         if let Self::MaintenanceProgress(point) = self { Some(point) } else { None }
     }
 
-    pub fn maintenance_progress_entry(
-        &self,
-        limitations: &mut Vec<String>,
-    ) -> culprit_model::Result<MaintenanceProgressEntry<MaintenanceCommand, PostgresIndexBuildWait>> {
-        let row = self
-            .maintenance_point()
-            .ok_or_else(|| locate_error!(Error::invalid(culprit_model::t!("view.maintenance_progress.invalid"))))?;
-        let entry = row.entry()?;
-        Self::collect_maintenance_limitations([self], limitations);
-        Ok(entry)
+    /// The point, if the view behind this source can report such a command.
+    pub fn maintenance_point_from(&self, source: &str) -> Option<&PostgresMaintenanceProgressObservation> {
+        self.maintenance_point().filter(|point| point.work.matches_source(source))
     }
 
-    pub fn is_commit_observation(&self) -> bool {
-        self.maintenance_point().is_some()
-    }
-
-    pub fn collect_maintenance_limitations<'a>(
+    pub(crate) fn collect_maintenance_limitations<'a>(
         facts: impl IntoIterator<Item = &'a Self, IntoIter: Clone>,
         limitations: &mut Vec<String>,
     ) where
@@ -195,19 +196,11 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         crate::maintenance_progress::limitations(works, limitations);
     }
 
-    pub fn commit_context_summary(&self) -> Option<ReportText> {
-        self.maintenance_point().is_some().then(crate::family::maintenance_commit_context)
-    }
-
     pub fn native_failure_buffer(
         &self,
     ) -> Option<culprit_check_kit::sections::failures::FailureView<'_, PostgresLogFailureObservation>> {
         let Self::LogFailures(buffer) = self else { return None };
         Some(crate::native_failures::view(buffer))
-    }
-
-    pub fn is_operational_health(&self) -> bool {
-        matches!(self, Self::MultixactFreezeAge(_))
     }
 
     pub fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot<Focus, Row>> {
@@ -237,19 +230,6 @@ where
         match self {
             Self::ReadableSecondaryRecovery(point) => point.verified_window(),
             _ => None,
-        }
-    }
-
-    /// A standby cancels a query that holds up recovery, by default after 30 seconds (`max_standby_streaming_delay`).
-    /// Nothing is left to read about it then.
-    pub fn is_urgent_question(&self) -> bool {
-        matches!(self, Self::ReadableSecondaryRecoveryScope)
-    }
-
-    pub fn is_valid_jobs_read(&self) -> bool {
-        match self {
-            Self::TimescaleJobs { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
-            _ => false,
         }
     }
 }
@@ -307,6 +287,10 @@ where
         };
         expected.is_ok_and(|expected| expected == key)
     }
+
+    fn is_named_by_its_read(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -339,17 +323,6 @@ mod tests {
             phase: "scanning heap".into(),
             work,
         }
-    }
-
-    #[test]
-    fn commit_observation_matches_only_maintenance_progress_samples() {
-        let point = maintenance_observation(
-            MaintenanceCommand::Vacuum,
-            PostgresMaintenanceWork::Vacuum { progress: Default::default() },
-        );
-        assert!(TestFact::MaintenanceProgress(Box::new(point.clone())).is_commit_observation());
-        assert!(!TestFact::BlockingMaintenanceProgress(Box::new(point)).is_commit_observation());
-        assert!(!TestFact::ReadableSecondaryRecoveryScope.is_commit_observation());
     }
 
     #[test]
@@ -395,33 +368,5 @@ mod tests {
         assert_eq!(both.len(), 2);
         assert_eq!(both[0], culprit_model::t!("view.maintenance_progress.limit.locker"));
         assert_eq!(both[1], culprit_model::t!("view.maintenance_progress.limit.cost_delay"));
-    }
-
-    #[test]
-    fn commit_context_summary_is_present_only_for_maintenance_progress_samples() {
-        let maintenance: PostgresFact<(), (), (), (), (), ()> =
-            PostgresFact::MaintenanceProgress(Box::new(PostgresMaintenanceProgressObservation {
-                observed_at: "2026-01-01T00:00:00Z".into(),
-                actor: ActivityKey {
-                    session: NativeActivityIdentity { id: "42".into(), generation: "2026-01-01T00:00:00Z".into() },
-                    request: None,
-                    transaction: None,
-                },
-                statement: None,
-                database_oid: "16384".into(),
-                relation_oid: "16385".into(),
-                index_oid: Some("16386".into()),
-                command: MaintenanceCommand::CreateIndexConcurrently,
-                phase: "building index".into(),
-                work: PostgresMaintenanceWork::IndexBuild { progress: Box::new(PostgresIndexBuildProgress::default()) },
-            }));
-        assert_eq!(maintenance.commit_context_summary(), Some(crate::family::maintenance_commit_context()));
-
-        let non_maintenance: PostgresFact<(), (), (), (), (), ()> = PostgresFact::MultixactFreezeAge(FreezeAge {
-            subject: "shop".into(),
-            age: 100.0,
-            freeze_max_age: Some(1_000.0),
-        });
-        assert_eq!(non_maintenance.commit_context_summary(), None);
     }
 }

@@ -7,13 +7,20 @@ use culprit_model::{
 pub mod original;
 pub mod progress;
 
-use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance, counter_metrics};
-use culprit_model::{Metric, format, key};
+use crate::{facts::MssqlFact, read_sources::activity::MSSQL_CURRENT_REQUEST_WORK};
+use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkDetails, RequestWorkGuidance, counter_metrics};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, format, key};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod identity;
-pub use identity::{StatementLocator, decode_statement_identity, matches_identity, mssql_request_statement_identity};
+pub use identity::{
+    StatementLocator, decode_statement_identity, matches_identity, mssql_code_phase, mssql_module, mssql_module_around,
+    mssql_module_of_handle, mssql_request_code, mssql_request_code_identity, mssql_request_statement_identity,
+    mssql_text_identity, name_lookup,
+};
+mod run_key;
+pub(crate) use run_key::run_keys;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -28,15 +35,30 @@ pub enum MssqlCurrentPlanUnavailable {
     NotCollected,
 }
 
-pub fn guidance() -> RequestWorkGuidance {
-    let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.mssql.not_observed"));
-    guidance.scope = vec![
-        ReportText::from(message!("view.current_request_work.mssql.limit.visibility")),
-        ReportText::from(message!("view.current_request_work.mssql.limit.parallel")),
-        ReportText::from(message!("view.current_request_work.mssql.limit.clock")),
-        ReportText::from(message!("view.current_request_work.mssql.limit.plan")),
-    ];
-    guidance
+impl<Request, Source, Row> OwnRequestWork for MssqlFact<Request, Source, Row> {
+    fn request_source() -> &'static str {
+        MSSQL_CURRENT_REQUEST_WORK.id
+    }
+
+    fn identifies_request(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
+        matches_identity(actor, scope, statement)
+    }
+
+    fn request_guidance(_: &[&Self]) -> RequestWorkGuidance {
+        let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.mssql.not_observed"));
+        guidance.scope = vec![
+            ReportText::from(message!("view.current_request_work.mssql.limit.visibility")),
+            ReportText::from(message!("view.current_request_work.mssql.limit.parallel")),
+            ReportText::from(message!("view.current_request_work.mssql.limit.clock")),
+            ReportText::from(message!("view.current_request_work.mssql.limit.plan")),
+        ];
+        guidance
+    }
+}
+
+/// What the numbers of a run mean before SQL Server has counted one.
+pub(crate) fn no_finished_run() -> Message {
+    message!("view.current_request_work.mssql.no_finished_run")
 }
 
 impl culprit_check_kit::request_work::ExplainRequestWork for original::MssqlCurrentRequestWorkObservation {
@@ -60,26 +82,19 @@ impl culprit_check_kit::request_work::ExplainRequestWork for original::MssqlCurr
         if [work.elapsed_ms, work.cpu_ms].into_iter().flatten().any(|value| value < 0) {
             words.push(message!("view.current_request_work.mssql.negative_time"));
         }
-        words.push(match &work.current_plan {
-            original::MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context, plan } => {
-                metrics.extend([
-                    Metric::said_text(
-                        key!("view.current_request_work.mssql.metric.plan_generation"),
-                        format::digits(context.identity.plan_generation.clone()),
-                    ),
-                    Metric::said_text(
-                        key!("view.current_request_work.mssql.metric.compiled"),
-                        &context.identity.created_without_offset,
-                    ),
-                ]);
-                message!(
-                    "view.current_request_work.mssql.plan",
-                    from = MessageValue::Timestamp(observed_from.clone()),
-                    until = MessageValue::Timestamp(observed_until.clone()),
-                    payload = MessageValue::keyword(if plan.is_available() { "available" } else { "other" })
-                )
-            }
-            original::MssqlCurrentRequestPlan::Unavailable { reason } => message!(
+        match &work.current_plan {
+            original::MssqlCurrentRequestPlan::Observed { context, .. } => metrics.extend([
+                Metric::said_text(
+                    key!("view.current_request_work.mssql.metric.plan_generation"),
+                    format::digits(context.identity.plan_generation.clone()),
+                ),
+                Metric::said_text(
+                    key!("view.current_request_work.mssql.metric.compiled"),
+                    &context.identity.created_without_offset,
+                ),
+            ]),
+            original::MssqlCurrentRequestPlan::NoFinishedRun { .. } => words.push(no_finished_run()),
+            original::MssqlCurrentRequestPlan::Unavailable { reason } => words.push(message!(
                 "view.current_request_work.mssql.plan_unavailable",
                 reason = MessageValue::keyword(match reason {
                     MssqlCurrentPlanUnavailable::NotObserved => "other",
@@ -89,8 +104,16 @@ impl culprit_check_kit::request_work::ExplainRequestWork for original::MssqlCurr
                     MssqlCurrentPlanUnavailable::Unsupported => "unsupported",
                     MssqlCurrentPlanUnavailable::NotCollected => "not-collected",
                 })
-            ),
-        });
+            )),
+        }
+        if let Some(shown) = work.current_plan.shown() {
+            words.push(message!(
+                "view.current_request_work.mssql.plan",
+                from = MessageValue::Timestamp(shown.observed_from.to_owned()),
+                until = MessageValue::Timestamp(shown.observed_until.to_owned()),
+                payload = MessageValue::keyword(if shown.plan.is_available() { "available" } else { "other" })
+            ));
+        }
         RequestWorkDetails {
             title: None,
             explanation: Message::paragraph(words).into(),
@@ -117,8 +140,11 @@ pub fn participant_summary(participants: usize, waiting: usize) -> String {
     }
 }
 
+pub mod asked_texts;
+pub mod lock_proof;
 pub mod memory;
 pub mod participant;
+mod promised;
 pub mod task_space;
 
 pub mod workers;
@@ -155,6 +181,22 @@ mod tests {
             let words = t!("view.current_request_work.mssql.negative_time");
             assert_eq!(details.explanation.as_str().contains(&words), mentioned, "{elapsed:?} {cpu:?}");
         }
+    }
+
+    #[test]
+    fn a_run_that_nothing_can_be_compared_with_says_so_and_shows_no_generation() {
+        let words = t!("view.current_request_work.mssql.no_finished_run");
+        let mut first = observation(Some(7), Some(7));
+        assert!(!first.explain_request_work().explanation.as_str().contains(&words));
+        first.work.current_plan = original::MssqlCurrentRequestPlan::NoFinishedRun {
+            observed_from: "2026-11-13T10:00:00Z".into(),
+            observed_until: "2026-11-13T10:00:01Z".into(),
+            origin: culprit_model::workload::StatementOrigin::Application,
+            plan: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        };
+        let details = first.explain_request_work();
+        assert!(details.explanation.as_str().contains(&words));
+        assert_eq!(details.metrics.len(), 2, "its two durations");
     }
 
     fn observation(elapsed_ms: Option<i32>, cpu_ms: Option<i32>) -> original::MssqlCurrentRequestWorkObservation {

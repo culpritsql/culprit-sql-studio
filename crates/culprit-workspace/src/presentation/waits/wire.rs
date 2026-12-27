@@ -2,12 +2,14 @@
 
 use crate::presentation::{
     disclosure,
-    mask::{
-        is_exact_measurement, is_timestamp_scan_id, mask_activity_identity, mask_source_outcome, project_report_text,
-    },
+    mask::{is_timestamp_scan_id, project_report_text},
     reference,
     sections::ReportSections,
     waits::{self, WaitDetail, overview::RetainedOverview},
+};
+use culprit_check_kit::{
+    own_reports::OwnReport,
+    presentation::mask::{is_exact_measurement, mask_replication_field, mask_source_outcome},
 };
 #[cfg(test)]
 use culprit_core::Report;
@@ -19,7 +21,6 @@ use culprit_model::{hide_secrets, without_secrets};
 use serde_json::{Value, json};
 
 const COMPILATION_ENTRIES: usize = 5;
-const COMPILER_ADMISSION_ENTRIES: usize = 5;
 const CLEANUP_ENTRIES: usize = 5;
 const CLEANUP_BOUNDARY_REFERENCES: usize = 5;
 const PARTICIPANT_ENTRIES: usize = 5;
@@ -28,79 +29,20 @@ const QUERY_TEXT: usize = 160;
 
 pub mod completed_spills;
 pub mod connection_outcomes;
-pub mod counter_ratios;
-pub mod index_configuration;
-pub mod indexed_views;
-pub mod instance_resources;
 #[cfg(test)]
 mod jobs_tests;
 pub mod page_server_reads;
 mod page_waits;
-pub mod performance_counters;
 #[cfg(test)]
 mod section_tests;
 pub mod source_acquisitions;
 pub mod statement_work;
-pub mod table_memory;
-pub mod task_space;
 pub mod wait_counters;
 
 #[cfg(test)]
-mod compiler_admission_tests;
+mod engine_report_tests;
 #[cfg(test)]
 mod replication_tests;
-
-/// Bounded projections of the same prepared sections used in terminal and Markdown reports.
-pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, policy: SqlDisclosure) {
-    use crate::presentation::native::{PreparedSection, prepared_sections};
-    let mut changes = json!({});
-    for section in prepared_sections(report) {
-        match section {
-            PreparedSection::ManagedInstance(view) => {
-                response["managed_instance_resources"] = managed_instance_resources::value(view, policy)
-            }
-            PreparedSection::Numa(views) => {
-                response["numa_nodes"] =
-                    json!(views.iter().map(|view| instance_resources::value_with(view, policy)).collect::<Vec<_>>())
-            }
-            PreparedSection::Cdc(views) => {
-                changes["cdc"] =
-                    json!(views.iter().map(|view| change_capture::value(view.into(), policy)).collect::<Vec<_>>())
-            }
-            PreparedSection::ChangeFeed(views) => {
-                changes["change_feed"] =
-                    json!(views.iter().map(|view| change_capture::value(view.into(), policy)).collect::<Vec<_>>())
-            }
-            PreparedSection::GroupReplication(views) => {
-                response["group_replication"] = json!(
-                    views.into_iter().map(|report| member_replication::value_with(report, policy)).collect::<Vec<_>>()
-                )
-            }
-            PreparedSection::Galera(views) => {
-                response["galera"] = json!(
-                    views.into_iter().map(|report| member_replication::value_with(report, policy)).collect::<Vec<_>>()
-                )
-            }
-            PreparedSection::TableMemory(views) => {
-                response["table_memory"] =
-                    json!(views.iter().map(|view| table_memory::value_with(view, policy)).collect::<Vec<_>>())
-            }
-            PreparedSection::IndexedViews(views) => {
-                response["indexed_views"] =
-                    json!(views.iter().map(|view| indexed_views::value_with(view, policy)).collect::<Vec<_>>())
-            }
-            PreparedSection::IndexConfiguration(views) => {
-                response["index_configuration"] =
-                    json!(views.iter().map(|view| index_configuration::value_with(view, policy)).collect::<Vec<_>>())
-            }
-            // Saved paths qualify these against the retained original or its coverage.
-            PreparedSection::HistoricalAcquisition(_)
-            | PreparedSection::ProviderAcquisition(_)
-            | PreparedSection::PerformanceCounters(_) => {}
-        }
-    }
-    response["change_capture"] = changes;
-}
 
 /// Acquisition bounds and coverage accompanying a verified selected archive view.
 pub fn collected_context(context: &culprit_core::collected_analysis::CollectedEvidenceContext) -> Value {
@@ -269,14 +211,11 @@ pub(crate) fn redacted_sections(report: &Report) -> Value {
     let roster = culprit_portable_roster::builtin_roster();
     let policy = SqlDisclosure::redacted(roster.require(&report.snapshot.server.engine).unwrap());
     let mut response = json!({});
-    write_prepared(&mut response, &report.sections, policy);
     let sections = &report.sections;
     response["query_compilation"] =
         json!(sections.query_compilation().map(|report| compilation_value(report, policy).unwrap()));
-    response["compiler_admission"] =
-        json!(sections.compiler_admission().map(|report| compiler_admission_value(report, policy)));
     response["page_waits"] = json!(sections.page_waits().map(|report| page_waits_value(report, policy)));
-    response["task_space"] = json!(sections.task_space().map(|report| task_space_value(report, policy)));
+    write_engine_reports(&mut response, sections, policy);
     response["cleanup"] = json!(sections.cleanup().map(|report| cleanup_value(report, policy)));
     response
 }
@@ -319,12 +258,8 @@ impl RetainedWaits<'_> {
         completed_spills::attach(response, report, policy);
         page_server_reads::attach(response, report, policy)?;
         connection_outcomes::attach(response, report)?;
-        counter_ratios::attach(response, report);
         wait_counters::attach(response, report);
-        performance_counters::attach(response, report);
-        write_prepared(response, &report.sections, policy);
         source_acquisitions::attach(response, report, policy);
-        instance_resources::attach(response, report, policy);
         if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
             match culprit_core::analysis::replication::explain_bounded(native, true, REPLICATION_ENTRIES) {
                 Ok(evidence) => {
@@ -340,15 +275,12 @@ impl RetainedWaits<'_> {
             let key = detail.key();
             match detail {
                 WaitDetail::Compilation(compilation) => response[key] = compilation_value_with(compilation, policy)?,
-                WaitDetail::CompilerAdmission(admission) => {
-                    response[key] = compiler_admission_value_with(admission, policy)
-                }
                 WaitDetail::PageWaits(pages) => response[key] = page_waits_value_with(pages, policy),
-                WaitDetail::TaskSpace(tasks) => response[key] = task_space_value_with(tasks, policy),
                 WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value_with(cleanup, policy),
             }
         }
-        self.overview.write_cluster_json(response);
+        write_engine_reports(response, &report.sections, policy);
+        self.overview.write_own_json(response);
         Ok(())
     }
 }
@@ -425,35 +357,6 @@ pub fn compilation_value_with(
     Ok(value)
 }
 
-pub fn compiler_admission_value(
-    admission: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport,
-    policy: SqlDisclosure,
-) -> Value {
-    compiler_admission_value_with(admission, policy)
-}
-
-pub fn compiler_admission_value_with(
-    admission: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport,
-    policy: SqlDisclosure,
-) -> Value {
-    json!({
-        "title": admission.title, "summary": admission.summary,
-        "source_state": admission.source_state,
-        "source_reason": shown_reason(admission.source_reason.as_ref(), policy),
-        "waiters_retained": admission.waiters.len(), "gateways_retained": admission.gateways.len(),
-        "waiters": admission.waiters.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
-            "observation_key": without_secrets(&entry.observation_key).into_owned(),
-            "title": entry.title, "explanation": entry.explanation,
-            "investigation": entry.investigation, "verify": entry.verify,
-        })).collect::<Vec<_>>(),
-        "gateways": admission.gateways.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
-            "observation_key": without_secrets(&entry.observation_key).into_owned(),
-            "title": entry.title, "explanation": entry.explanation,
-        })).collect::<Vec<_>>(),
-        "limitations": admission.limitations,
-    })
-}
-
 pub fn page_waits_value(pages: &crate::reports::mssql::PageWaitReport, policy: SqlDisclosure) -> Value {
     page_waits_value_with(pages, policy)
 }
@@ -471,26 +374,11 @@ pub fn page_waits_value_with(pages: &crate::reports::mssql::PageWaitReport, poli
     })
 }
 
-pub fn task_space_value(
-    tasks: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
-    policy: SqlDisclosure,
-) -> Value {
-    task_space_value_with(tasks, policy)
-}
-
-pub fn task_space_value_with(
-    tasks: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
-    policy: SqlDisclosure,
-) -> Value {
-    json!({
-        "title": tasks.title,
-        "summary": tasks.summary,
-        "source_state": tasks.source_state,
-        "source_reason": shown_reason(tasks.source_reason.as_ref(), policy),
-        "entries_retained": tasks.entries.len(),
-        "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| task_space::entry_in(entry, policy)).collect::<Vec<_>>(),
-        "limitations": tasks.limitations,
-    })
+/// The reports that only the scan's own engine has. Their engine words each of them.
+fn write_engine_reports(response: &mut Value, sections: &culprit_core::SectionSet, policy: SqlDisclosure) {
+    for report in sections.engine_reports() {
+        response[report.id()] = report.shown(policy).into();
+    }
 }
 
 fn mask_cleanup_reference(
@@ -572,17 +460,17 @@ pub fn replication_value_with(
             masked.reference.observation_key = without_secrets(&entry.reference.observation_key).into_owned();
             masked.title = policy.report_text(&entry.title);
             masked.explanation = project_report_text(&entry.explanation, policy);
-            masked.fields =
-                entry.fields.iter().map(|f| member_replication::mask_replication_field(f, policy)).collect();
+            masked.fields = entry.fields.iter().map(|f| mask_replication_field(f, policy)).collect();
             masked.groups = entry
                 .groups
                 .iter()
                 .map(|g| culprit_model::replication::ReplicationFieldGroup {
                     title: g.title.clone(),
-                    fields: g.fields.iter().map(|f| member_replication::mask_replication_field(f, policy)).collect(),
+                    fields: g.fields.iter().map(|f| mask_replication_field(f, policy)).collect(),
                 })
                 .collect();
-            masked.session = entry.session.as_ref().map(mask_activity_identity);
+            masked.session =
+                entry.session.as_ref().map(culprit_check_kit::presentation::activity::mask_activity_identity);
             masked.unresolved_session_id =
                 entry.unresolved_session_id.as_deref().map(|s| without_secrets(s).into_owned());
             masked
@@ -693,9 +581,3 @@ impl<'a> LiveSample<'a> {
 
 #[cfg(test)]
 mod tests;
-
-pub mod member_replication;
-
-pub mod managed_instance_resources;
-
-pub mod change_capture;

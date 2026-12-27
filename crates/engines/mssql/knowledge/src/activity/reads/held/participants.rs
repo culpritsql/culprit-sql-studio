@@ -1,18 +1,22 @@
 pub mod payloads;
 
 use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator};
+use crate::activity::FRAME_CLOCK_AGAIN;
+use crate::request_work::original::REQUEST_PLAN;
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_counter, optional_text, text};
+use crate::row::{invalid_data, optional_counter, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result};
-use culprit_protocol::CollectionStop;
+use culprit_mssql_portable::Handle;
+use culprit_protocol::{CollectionStop, activity::RequestWork};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestState {
-    /// The request still runs the recorded statement, or still has none if none was recorded.
+    /// The request still runs the recorded statement, or still has none if none was recorded. If only its text was
+    /// recorded, it may have reached a statement of it by now.
     SameStatement,
     Missing,
     Changed,
@@ -54,8 +58,7 @@ impl Check {
             end: locator.map(|locator| locator.end),
             database: locator.map(|locator| locator.database),
             wait_type: wait.and_then(|wait| wait.native_type.clone()),
-            resource: wait
-                .and_then(|wait| wait.identified_resources.first().map(|resource| resource.native.id.clone())),
+            resource: wait.and_then(|wait| wait.identified_resources.first()?.native.for_the_server()).map(Into::into),
             plan_handle: None,
             query_hash: record.facts.query_hash.clone(),
             plan_hash: None,
@@ -63,8 +66,12 @@ impl Check {
     }
 
     pub fn decode(row: &NativeRow) -> Result<Self> {
+        Self::at(crate::row::code::<usize>(row, "ordinal")?, row)
+    }
+
+    fn at(ordinal: usize, row: &NativeRow) -> Result<Self> {
         Ok(Self {
-            ordinal: crate::row::narrow::<usize>(integer(row, "ordinal")?)?,
+            ordinal,
             at: canonical_time(&text(row, "observed_at")?)?,
             session: optional_counter(row, "checked_session_id")?,
             login: native_time(row, "checked_session_generation")?,
@@ -93,13 +100,13 @@ impl Check {
             request: Some(NativeActivityIdentity { id: self.request.clone()?, generation: self.started.clone()? }),
             transaction: None,
         };
-        let statement = self.statement_locator()?.identity();
+        let statement = self.locator()?.statement()?;
         (key.is_valid() && statement.is_valid()).then_some((key, statement))
     }
 
     pub fn matches_check(&self, original: &Self) -> bool {
         let Some((key, _)) = original.selector() else { return false };
-        self.matches_selector(&key, original.statement_locator().as_ref(), original.query_hash.as_deref())
+        self.matches_selector(&key, original.locator().as_ref(), original.query_hash.as_deref())
             == RequestState::SameStatement
             && self.same_plan(original)
     }
@@ -125,11 +132,11 @@ impl Check {
         let Some(request) = &key.request else { return RequestState::Missing };
         let Some(locator) = locator else { return RequestState::Unverified };
         let expected_hash = recorded_hash(hash);
-        let Some(current) = self.statement_locator() else { return RequestState::Unverified };
+        let Some(current) = self.locator() else { return RequestState::Unverified };
         if self.login.is_none() || self.started.is_none() || expected_hash.is_some() && self.query_hash.is_none() {
             return RequestState::Unverified;
         }
-        if !self.names(key, request) || !current.matches(locator) || self.ran_another_query(expected_hash) {
+        if !self.names(key, request) || !current.continues(locator) || self.ran_another_query(expected_hash) {
             RequestState::Changed
         } else {
             RequestState::SameStatement
@@ -148,9 +155,9 @@ impl Check {
             .is_some_and(|hash| !self.query_hash.as_ref().is_some_and(|current| current.eq_ignore_ascii_case(hash)))
     }
 
-    /// A request can wait after its last statement has ended. It is the same request only while it still has no
-    /// statement: one that appears is new work, even in the same request.
-    fn state_without_statement(&self, key: &ActivityKey, query_hash: Option<&str>) -> RequestState {
+    /// SQL Server named no text at all. It is the same request only while that stays so: a text that appears is new work,
+    /// even in the same request.
+    fn state_without_text(&self, key: &ActivityKey, query_hash: Option<&str>) -> RequestState {
         if self.session.is_none() || self.request.is_none() {
             return RequestState::Missing;
         }
@@ -159,7 +166,7 @@ impl Check {
             return RequestState::Unverified;
         }
         let another_query = self.query_hash.is_some() && self.ran_another_query(recorded_hash(query_hash));
-        if self.names(key, request) && self.statement_locator().is_none() && !another_query {
+        if self.names(key, request) && self.locator().is_none() && !another_query {
             RequestState::SameStatement
         } else {
             RequestState::Changed
@@ -170,11 +177,13 @@ impl Check {
     pub fn verified_state(
         &self,
         key: &ActivityKey,
-        identity: Option<&NativeIdentity>,
+        recorded: RequestWork<'_>,
         query_hash: Option<&str>,
     ) -> RequestState {
-        let Some(identity) = identity else { return self.state_without_statement(key, query_hash) };
-        let Some(locator) = RequestLocator::from_identity(identity) else { return RequestState::Unverified };
+        if recorded == RequestWork::Unnamed {
+            return self.state_without_text(key, query_hash);
+        }
+        let Some(locator) = RequestLocator::of(recorded) else { return RequestState::Unverified };
         self.matches_selector(key, Some(&locator), query_hash)
     }
 
@@ -184,15 +193,14 @@ impl Check {
             && self.query_hash == other.query_hash
     }
 
-    fn statement_locator(&self) -> Option<RequestLocator> {
+    fn locator(&self) -> Option<RequestLocator> {
         RequestLocator::from_native(self.sql_handle.clone()?, self.begin?, self.end?, self.database?)
     }
 
     pub fn identities(&self, other: &Self) -> Option<(NativeIdentity, Option<NativeIdentity>)> {
-        let statement = self.statement_locator()?.identity();
+        let statement = self.locator()?.statement()?;
         let plan = self.plan_handle.as_ref().filter(|_| self.same_plan(other)).map(|handle| {
-            let mut identity =
-                NativeIdentity::new(handle).qualified("native_object", "sys.dm_exec_requests.plan_handle");
+            let mut identity = Handle::from(handle.as_str()).identity(REQUEST_PLAN);
             if let Some(hash) = &self.plan_hash {
                 identity = identity.qualified("query_plan_hash", hash);
             }
@@ -237,16 +245,63 @@ fn handle(row: &NativeRow, name: &str, max: usize) -> Result<Option<String>> {
 }
 
 fn signed_integer(row: &NativeRow, name: &str) -> Result<Option<i32>> {
-    crate::row::optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose()
+    Ok(crate::row::optional_code::<i32>(row, name)?)
 }
 
-pub const CHECK_COLUMNS: &str = r#"a.ordinal,CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
+macro_rules! checked_columns {
+    ($clock:literal) => {
+        concat!("CONVERT(varchar(40),", $clock, r#",126)+'Z' AS observed_at,
  r.session_id AS checked_session_id,CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS checked_session_generation,
  r.request_id AS checked_request_id,CONVERT(varchar(40),CAST(r.start_time AS datetime2),126) AS checked_request_generation,
  CONVERT(varchar(128),r.sql_handle,2) AS checked_sql_handle,r.statement_start_offset AS checked_begin,r.statement_end_offset AS checked_end,
  r.database_id AS checked_database_id,r.wait_type AS checked_wait_type,r.wait_resource AS checked_wait_resource,
  CONVERT(varchar(128),r.plan_handle,2) AS checked_plan_handle,CONVERT(varchar(16),r.query_hash,2) AS checked_query_hash,
- CONVERT(varchar(16),r.query_plan_hash,2) AS checked_plan_hash"#;
+ CONVERT(varchar(16),r.query_plan_hash,2) AS checked_plan_hash"#)
+    };
+}
+pub const CHECK_COLUMNS: &str = concat!("a.ordinal,", checked_columns!("@at"));
+
+/// The lock snapshot can share a batch with a subsequent, independently timed source proof.
+pub(crate) const LOCK_CHECK_COLUMNS: &str = concat!("a.ordinal,", checked_columns!("@lock_at"));
+
+/// Finds the session and the request that `a` names, if they are still there.
+const CHECKED: &str = "LEFT JOIN sys.dm_exec_sessions s ON s.session_id=a.session_id
+LEFT JOIN sys.dm_exec_requests r ON r.session_id=a.session_id AND r.request_id=a.request_id";
+
+/// The same check as a part of a batch that began with the clock of a frame. `requests` is a query for the `session_id` and the
+/// `request_id` of those that the batch has chosen itself. [`checks_in_a_batch`] reads the answer.
+pub fn check_in_a_batch(requests: &str) -> String {
+    format!(
+        "{FRAME_CLOCK_AGAIN}SELECT /* culprit */ a.session_id AS asked_session_id,a.request_id AS asked_request_id,{columns}
+FROM({requests}) a
+{CHECKED}
+OPTION(MAXDOP 1,LOOP JOIN);
+",
+        columns = checked_columns!("@at"),
+    )
+}
+
+/// One check for each request of the frame, by its place there. The batch can have checked more than that.
+pub fn checks_in_a_batch(frame: &ActivityFrame, rows: &[NativeRow]) -> Result<BTreeMap<usize, Check>> {
+    let mut answered = BTreeMap::new();
+    for row in rows {
+        let request = (text_id(row, "asked_session_id")?, text_id(row, "asked_request_id")?);
+        if answered.insert(request, row).is_some() {
+            return Err(invalid_data());
+        }
+    }
+    let check = |(index, record): (usize, &ActivityRecord)| {
+        let ActivityKey { session, request, .. } = &record.facts.key;
+        let request = request.as_ref().ok_or_else(invalid_data)?;
+        let row = answered.get(&(session.id.clone(), request.id.clone())).ok_or_else(invalid_data)?;
+        Ok((index, Check::at(index, row)?))
+    };
+    frame.records.iter().enumerate().map(check).collect()
+}
+
+fn text_id(row: &NativeRow, name: &str) -> Result<String> {
+    optional_counter(row, name)?.ok_or_else(invalid_data)
+}
 
 pub(crate) fn participants_sql() -> String {
     participant_query("", "")
@@ -263,8 +318,7 @@ SELECT /* culprit */ {CHECK_COLUMNS}{extra_columns}
 FROM @targets.nodes('/activity/row') t(n)
 CROSS APPLY(SELECT t.n.value('@ordinal[1]','int') AS ordinal,t.n.value('@session[1]','int') AS session_id,
  t.n.value('@request[1]','int') AS request_id) a
-LEFT JOIN sys.dm_exec_sessions s ON s.session_id=a.session_id
-LEFT JOIN sys.dm_exec_requests r ON r.session_id=a.session_id AND r.request_id=a.request_id
+{CHECKED}
 {extra_joins}
 OPTION(MAXDOP 1,LOOP JOIN)"#
     )
@@ -304,6 +358,7 @@ pub fn matches_owner(
     epoch: &str,
     owner: &crate::local_source::Context,
 ) -> Result<()> {
+    owner.require_server()?;
     if focus.database_writable.is_none() || !owner.is_qualified() {
         return Err(CollectionStop::SourceUnavailable.error());
     }

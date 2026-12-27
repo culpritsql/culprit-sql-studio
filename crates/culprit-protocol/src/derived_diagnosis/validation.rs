@@ -1,7 +1,7 @@
 //! Structural validation of a retained record. The selected reader authenticates
 //! exact row bodies; this layer checks identity, membership and wire bounds.
-use super::{DerivedCause, DerivedQuery, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES};
-use crate::{DiagnosticEvidenceRef, NativeRecordIdentity};
+use super::{MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES};
+use crate::{DiagnosticEvidenceRef, NativeRecordIdentity as Key};
 use culprit_model::{
     derived_diagnosis::DerivedDisplayContext,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -28,40 +28,22 @@ pub fn valid_prose(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= MAX_DERIVED_SQL_BYTES
 }
 
-pub fn valid_sql_payload(payload: &DefinitionPayload) -> bool {
-    payload.is_valid()
-        && match payload {
-            DefinitionPayload::Available { text, .. } => text.len() <= MAX_DERIVED_SQL_BYTES,
-            DefinitionPayload::Unavailable { .. } => true,
-        }
-}
-
-/// A runtime row carries identities only. The statement payload, if supplied,
-/// belongs to one query-definition row from that exact capture.
-pub fn valid_history_statement(sql: &DefinitionPayload, evidence: &[DiagnosticEvidenceRef]) -> bool {
-    let Some((runtime, remaining)) = evidence.split_first() else { return false };
-    if !matches!(runtime.native_key, NativeRecordIdentity::Runtime(_)) {
-        return false;
+/// A measurement names a query and has no text of its own. A text belongs to it only with the row that defines the query.
+/// A query history has that row in the same read. A server that only counts can list its texts in another one.
+pub fn has_its_definition(sql: &DefinitionPayload, evidence: &[DiagnosticEvidenceRef]) -> bool {
+    let is_defined = |measured: &DiagnosticEvidenceRef| match &measured.native_key {
+        Key::Runtime(_) => evidence.iter().any(|row| {
+            matches!(&row.native_key, Key::QueryDefinition(id) if id == &row.record_id)
+                && row.is_of_the_read_of(measured)
+        }),
+        _ => evidence.iter().any(|row| row.native_key.defines_counted_statements() && row.origin == measured.origin),
+    };
+    let mut measured = evidence.iter().filter(|row| match &row.native_key {
+        Key::Runtime(_) => true,
+        key => matches!(key, Key::Operational { .. }) && !key.defines_counted_statements(),
+    });
+    if matches!(sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }) {
+        return measured.next().is_some();
     }
-    match remaining {
-        [] => matches!(sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }),
-        [definition] => {
-            definition.belongs_to(&runtime.capture_ref())
-                && matches!(&definition.native_key,
-                    NativeRecordIdentity::QueryDefinition(id) if id == &definition.record_id)
-        }
-        _ => false,
-    }
-}
-
-impl DerivedQuery {
-    pub fn is_valid(&self) -> bool {
-        self.identity.is_valid() && self.reference.is_valid() && valid_sql_payload(&self.sql)
-    }
-}
-
-impl DerivedCause {
-    pub fn is_valid(&self) -> bool {
-        valid_prose(&self.summary) && !self.evidence.is_empty() && valid_receipts(&self.evidence)
-    }
+    measured.any(is_defined)
 }

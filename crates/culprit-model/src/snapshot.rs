@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CollectorNote, Coverage, DatabaseIdentity, Result, ServerInfo, SourceOutcome, UtcInstant,
+    CollectorNote, Coverage, DatabaseIdentity, Result, ScanReference, ServerInfo, SourceOutcome, UtcInstant,
     catalog::{
         ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, MissingIndex, Setting, StatisticsInfo,
         TableMatch, TableStat,
@@ -74,12 +74,33 @@ pub struct SnapshotBaseFields {
     pub scan_request: Option<ScanRequestSummary>,
     pub notes: Vec<CollectorNote>,
     pub sources: Vec<SourceOutcome>,
+    /// What the login may not read, by the right that it lacks.
+    pub closed: Vec<crate::ClosedSources>,
+}
+
+impl SnapshotBaseFields {
+    /// Takes back whether this source could be read, because a new reading says it. The notes of the one before stay.
+    pub fn read_again(&mut self, source: &str) {
+        self.sources.retain(|known| !crate::coverage::same_source(&known.source, source));
+        crate::coverage::forget_closed(&mut self.closed, source);
+    }
 }
 
 #[derive(Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate, source = Self::admission_owner)]
 pub struct SnapshotBase {
     fields: SnapshotBaseFields,
+}
+
+impl From<&SnapshotBase> for ScanReference {
+    fn from(base: &SnapshotBase) -> Self {
+        let scan = base.fields();
+        Self {
+            id: (!scan.id.is_empty()).then(|| scan.id.clone()),
+            taken_at: scan.taken_at.to_string(),
+            database: Some(scan.server.database_read(scan.identity.as_ref())),
+        }
+    }
 }
 
 impl SnapshotBase {
@@ -94,7 +115,7 @@ impl SnapshotBase {
             return Err(crate::invalid_source());
         }
         if !coverage.is_empty() {
-            coverage.apply_to(&mut fields.server, &mut fields.notes, &mut fields.sources);
+            coverage.apply_to(&mut fields.server, &mut fields.notes, &mut fields.sources, &mut fields.closed);
         }
         Ok(Self { fields })
     }

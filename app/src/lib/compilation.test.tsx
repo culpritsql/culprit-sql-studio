@@ -39,7 +39,7 @@ test("native context stays text and a failed read remains visible without an adm
   expect(html).toContain("&lt;script&gt;");
   expect(html).not.toContain("<script>");
   const report = healthReportFixture({ snapshot: { server: { engine: "mssql" }, sources: [{ source: "query compilation", state: "unavailable", reason: { text: "Native permission denied." } }] } });
-  const failed = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+  const failed = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(failed).toContain(t("view.compilation.title"));
   expect(failed).toContain("Native permission denied.");
   expect(failed).not.toContain(t("ui.health.empty"));

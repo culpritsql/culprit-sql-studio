@@ -18,8 +18,10 @@ test("an independent cached-grant finding shows exact original SQL without a wor
     const report = structuredClone(state.report.report);
     if (!report.snapshot.identity) throw new Error("The fixture must identify its database");
     read.description.target = { scope: "database", identity: structuredClone(report.snapshot.identity) };
-    if (!report.snapshot.pressure) throw new Error("The fixture must contain pressure context");
-    report.snapshot.pressure.grants = [read];
+    report.snapshot.observations = [{
+      source, scope: "database",
+      body: { kind: "engine", data: { engine: "mssql", fact: { kind: "statement-grants", data: read } } },
+    }];
     report.snapshot.sources = (report.snapshot.sources ?? []).filter((outcome) => outcome.source !== source);
     report.snapshot.sources.push({ source, state: "partial", reason: null });
     const finding = structuredClone(report.findings.find((candidate) => candidate.facts != null));
@@ -37,7 +39,7 @@ test("an independent cached-grant finding shows exact original SQL without a wor
     finding.verify = [];
     finding.caveats = [];
     finding.inactive = false;
-    finding.facts.statement_grant = reference;
+    finding.facts.original_row = reference;
     finding.facts.workload_dependency = "independent";
     finding.impact.db_time_share = null;
     finding.impact.time_ms_per_day = null;
@@ -57,28 +59,28 @@ test("an independent cached-grant finding shows exact original SQL without a wor
   await info.attach("original-cached-statement", { path: screenshot, contentType: "image/png" });
 
   await page.evaluate(async (path) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, statementGrants } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready report is required");
     const report = structuredClone(state.report.report);
-    const row = report.snapshot.pressure?.grants[0]?.observations.find((row) => row.context.identity.plan_handle === "0x0102");
+    const row = statementGrants(report.snapshot)[0]?.observations.find((row) => row.context.identity.plan_handle === "0x0102");
     if (!row) throw new Error("The original native row is required");
     row.statement = { state: "unavailable", reason: "restricted" };
     setState({ report: { ...state.report, report } });
-  }, "/src/lib/store.ts");
+  }, "/e2e/report-store.ts");
   await expect(section.locator("pre")).toHaveCount(0);
   await expect(section).not.toContainText(english["ui.statement_grants.missing"]);
 
   await page.evaluate(async (path) => {
-    const { getState, setState } = await import(path) as { getState: () => State; setState: (patch: Partial<State>) => void };
+    const { getState, setState, statementGrants } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready report is required");
     const report = structuredClone(state.report.report);
-    const read = report.snapshot.pressure?.grants[0];
+    const read = statementGrants(report.snapshot)[0];
     if (!read?.capture.revision) throw new Error("An exact capture revision is required");
     read.capture.revision.sequence = "13";
     setState({ report: { ...state.report, report } });
-  }, "/src/lib/store.ts");
+  }, "/e2e/report-store.ts");
   await expect(section).toContainText(english["ui.statement_grants.missing"]);
   await expect(section.locator("pre")).toHaveCount(0);
 });

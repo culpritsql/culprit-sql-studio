@@ -2,21 +2,36 @@
 use crate::activity::ActivityRow;
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Result,
+    ActivityKey, ActivityScopeBasis, Counter, GrammarProfile, NativeIdentity, Result,
+    derived_diagnosis::{DerivedUnseen, PreparedTransaction},
     identity::valid_activity_label,
     parse_utc_instant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
     CollectionStop,
-    activity::{ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivityWait},
+    activity::{
+        ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySessionContext, ActivityWait,
+        ActivityWaitClass, BareSession, CountedSessions, CountedWaiters, NativeSessionDetails, RunKey, RunningRequest,
+    },
 };
+use std::collections::BTreeMap;
+
+/// A request can't name more sessions and transactions than this that it waits for.
+const MAX_UNSEEN_OWNERS: usize = 64;
+
+/// "Waiting due to a call to `pg_sleep` or a sibling function."
+/// <https://www.postgresql.org/docs/18/monitoring-stats.html#WAIT-EVENT-TIMEOUT-TABLE>
+const OWN_PAUSE: &str = "Timeout: PgSleep";
 
 pub type BackendPoint = ActivityPoint<BackendSample, std::convert::Infallible>;
 
 /// Backend metadata shared by PostgreSQL and YSQL. Only the enclosing session
 /// can establish which engine supplied it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners,
+)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, validate = Self::validate_admission_context)]
 pub struct BackendSample {
@@ -26,22 +41,40 @@ pub struct BackendSample {
     pub database_name: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub backend_type: Option<String>,
+    /// The transaction that the session has open, if the server says which one it is beside the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transaction: Option<String>,
+    /// The transaction began with the query that the session runs or ran last, so nothing else ran in it before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub began_with_query: bool,
+    /// How many wait for the session, if the server was asked for everybody who waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiters: Option<CountedWaiters>,
+    /// Why no session is shown for a transaction that this one waits for.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, DerivedUnseen>>")]
+    pub unseen_owners: BTreeMap<String, DerivedUnseen>,
+    /// For how long the session has run nothing. The host keeps it with what every engine says about a session, so it is
+    /// not saved here as well.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub idle_ms: Option<Counter>,
+}
+
+/// A name of a transaction or a node, which the server gave.
+fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 512
 }
 
 impl BackendSample {
-    pub fn fits_engine(engine: &culprit_model::EngineId) -> bool {
-        matches!(engine.as_str(), "postgres" | "yugabyte")
-    }
-
     fn validate_admission_context(
         &self,
         visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
     ) -> culprit_model::OwnerWalkResult {
-        visitor.check_context(Self::fits_engine)
-    }
-
-    pub fn redact_for_sharing(&mut self) {
-        culprit_model::hide_secrets(&mut self.database_name);
+        visitor.check_context(is_of_the_family)
     }
 
     pub fn lifecycle(idle: bool) -> SessionLifecycle {
@@ -49,72 +82,43 @@ impl BackendSample {
     }
 
     pub fn is_client_backend(&self) -> bool {
-        is_client_backend(self.backend_type.as_deref())
+        self.backend_type.as_deref() == Some("client backend")
     }
 
     pub fn client_database_oid(&self) -> Option<&str> {
         self.database_oid.as_deref().filter(|_| self.is_client_backend())
     }
+}
 
-    pub fn census_databases(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
-        (self.database_oid.as_deref(), self.database_name.as_deref(), None)
-    }
+/// YugabyteDB's sessions are PostgreSQL's backends, and both engines save them alike.
+fn is_of_the_family(engine: &culprit_model::EngineId) -> bool {
+    matches!(engine.as_str(), "postgres" | "yugabyte")
+}
 
-    pub fn client_database(&self) -> Option<culprit_protocol::reports::session_census_report::SessionClientDatabase> {
-        client_database(self.backend_type.as_deref(), self.database_oid.as_deref(), self.database_name.as_deref())
-    }
-
-    pub fn append_census_fields(
-        &self,
-        fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
-        key: &ActivityKey,
-    ) {
-        append_census_fields(fields, key, self.backend_type.as_deref());
-    }
-
-    pub fn fits_session(&self, lifecycle: SessionLifecycle, key: &ActivityKey, idle: bool) -> bool {
-        lifecycle == Self::lifecycle(idle) && self.is_valid(key, idle)
-    }
+/// Put a participant and its locks into the types of the host that keeps them. Neither engine reads the age of a login
+/// or the client's library.
+pub fn bind_backend<Native, Lock, HostLock>(
+    point: ActivityPoint<BackendSample, Lock>,
+    native: impl FnOnce(BackendSample) -> Native,
+    lock: impl FnMut(Lock) -> HostLock,
+) -> ActivityPoint<Option<Box<ActivitySessionContext<Native>>>, HostLock> {
+    let lifecycle = BackendSample::lifecycle(point.idle);
+    point.map_native(
+        |mut backend| {
+            let last_request_end_age_ms = backend.idle_ms.take();
+            let native = Some(Box::new(native(backend)));
+            Some(Box::new(ActivitySessionContext {
+                last_request_end_age_ms,
+                native,
+                ..ActivitySessionContext::without_details(lifecycle)
+            }))
+        },
+        lock,
+    )
 }
 
 pub fn key_has_established_generation(key: &ActivityKey) -> bool {
     key.is_valid() && culprit_model::time::is_canonical_utc_instant(&key.session.generation)
-}
-
-pub fn is_client_backend(backend_type: Option<&str>) -> bool {
-    backend_type == Some("client backend")
-}
-
-pub fn client_database(
-    backend_type: Option<&str>,
-    database_oid: Option<&str>,
-    database_name: Option<&str>,
-) -> Option<culprit_protocol::reports::session_census_report::SessionClientDatabase> {
-    use culprit_protocol::reports::session_census_report::SessionClientDatabase;
-    if !is_client_backend(backend_type) {
-        return None;
-    }
-    Some(SessionClientDatabase::Backend {
-        native_id: database_oid.filter(|id| *id != "0")?.to_owned(),
-        name: database_name.map(str::to_owned),
-    })
-}
-
-pub fn append_census_fields(
-    fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
-    key: &ActivityKey,
-    backend_type: Option<&str>,
-) {
-    use culprit_model::t;
-    use culprit_protocol::reports::session_census_report::SessionCensusField as Field;
-    fields.extend([
-        Field::text("backend_type", t!("view.session_census.field.backend_type"), backend_type.map(str::to_owned)),
-        Field::text(
-            "backend_started_utc",
-            t!("view.session_census.field.backend_start"),
-            Some(key.session.generation.clone()),
-        ),
-    ]);
 }
 
 pub fn valid_backend(
@@ -135,12 +139,94 @@ pub fn valid_backend(
 
 impl culprit_protocol::activity::SingleEngineSession for BackendSample {}
 
-impl ActivitySession for BackendSample {
-    fn is_valid(&self, key: &ActivityKey, _: bool) -> bool {
-        valid_backend(self.database_oid.as_deref(), self.database_name.as_deref(), self.backend_type.as_deref(), key)
+impl BareSession for BackendSample {
+    fn lifecycle_of(_: &ActivityKey, idle: bool) -> SessionLifecycle {
+        Self::lifecycle(idle)
     }
-    fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
+}
+
+impl NativeSessionDetails for BackendSample {
+    fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool {
+        is_of_the_family(engine)
+    }
+
+    fn is_valid_in<Host>(&self, context: &ActivitySessionContext<Host>, key: &ActivityKey, idle: bool) -> bool {
+        context.lifecycle == Self::lifecycle(idle)
+            && valid_backend(
+                self.database_oid.as_deref(),
+                self.database_name.as_deref(),
+                self.backend_type.as_deref(),
+                key,
+            )
+            && self.transaction.as_deref().is_none_or(is_name)
+            && self.waiters.is_none_or(|counted| counted.at_least > 0 || counted.longest_ms.is_none())
+            && self.unseen_owners.len() <= MAX_UNSEEN_OWNERS
+            && self.unseen_owners.iter().all(|(owner, why)| {
+                is_name(owner)
+                    && match why {
+                        DerivedUnseen::OnNode { node } => is_name(node),
+                        DerivedUnseen::Withheld { user, application } => {
+                            user.iter().chain(application).all(|name| is_name(name))
+                        }
+                        DerivedUnseen::Prepared(PreparedTransaction::Named { name, .. }) => is_name(name),
+                        _ => true,
+                    }
+            })
+    }
+
+    fn has_established_generation(&self, key: &ActivityKey) -> bool {
         key_has_established_generation(key)
+    }
+
+    /// PostgreSQL's poll reads how old a transaction is, but nothing that names it.
+    fn open_transaction(&self) -> Option<&str> {
+        self.transaction.as_deref()
+    }
+
+    fn transaction_began_with_request(&self) -> bool {
+        self.began_with_query
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        self.waiters
+    }
+
+    fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
+        self.unseen_owners.get(owner)
+    }
+
+    /// The query ID names a statement everywhere, and the row already has it.
+    fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
+        None
+    }
+
+    /// The question about a wait reads only the sessions that are still there.
+    fn remembers_ended_work(&self) -> bool {
+        false
+    }
+
+    fn query_memory(&self) -> Option<&[culprit_protocol::activity::QueryMemory]> {
+        None
+    }
+
+    fn transaction_log(&self) -> Option<culprit_protocol::activity::TransactionLog> {
+        None
+    }
+
+    /// The server doesn't name the plan of a statement that still runs.
+    fn plan_id(&self) -> Option<&str> {
+        None
+    }
+
+    /// The server measures the statement that the client sent. A text with several of them is measured as a whole and has
+    /// the ID of the one that runs, which is rare.
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        RunKey::of_statement(request.query_hash).into_iter().collect()
+    }
+
+    fn hide_for_sharing(&mut self) {
+        culprit_model::hide_secrets(&mut self.database_name);
+        self.unseen_owners.values_mut().for_each(DerivedUnseen::hide_secrets);
     }
 }
 
@@ -159,6 +245,9 @@ impl ActivityRow {
                 database_oid: self.database_oid,
                 database_name: self.database.clone(),
                 backend_type: self.backend_type,
+                began_with_query: self.began_with_query,
+                idle_ms: self.idle_ms,
+                ..BackendSample::default()
             },
             blocking_status: ActivityBlockingStatus::Known,
             last_request_age_ms,
@@ -179,17 +268,26 @@ impl ActivityRow {
             elapsed_ms,
             waiting_on_lock: self.waiting_on_lock,
             wait: self.wait.map(|native_type| ActivityWait {
-                class: None,
-                identified_resources: vec![],
+                class: (native_type == OWN_PAUSE).then_some(ActivityWaitClass::OwnPause),
+                identified_resources: self
+                    .waited_lock
+                    .map(|lock| ObservedWaitResource {
+                        kind: WaitResourceKind::DataLock,
+                        native: NativeIdentity::new(lock),
+                    })
+                    .into_iter()
+                    .collect(),
                 native_type: Some(native_type),
-                elapsed_ms: None,
+                elapsed_ms: self.lock_wait_ms,
                 owners: vec![],
                 resources: None,
             }),
             query_hash: self.query_id,
             statement_identity,
+            code: None,
             client: Some(ActivityClient { application: self.application_name, user: self.username, host: self.host }),
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            previous: self.previous,
             statement_maintenance: None,
         };
         point.is_valid().then_some(point).ok_or_else(|| CollectionStop::InvalidPage.error())
@@ -199,15 +297,18 @@ impl ActivityRow {
 pub struct BackendBatch<R, L = std::convert::Infallible> {
     pub observed_at: String,
     pub native_rows: u32,
+    pub counted: CountedSessions,
+    pub unread_lock_waits: Option<culprit_model::coverage::UnreadLockWaits>,
     pub limited: bool,
     pub records: Vec<(R, Option<ActivityPoint<BackendSample, L>>)>,
 }
 pub async fn acquire<R: culprit_protocol::NativeRow, F: std::future::Future<Output = Result<Vec<R>>>>(
     database_oid: &str,
+    grammar: &GrammarProfile,
     limit: usize,
     query: impl FnOnce(usize) -> F,
 ) -> Result<BackendBatch<R>> {
-    acquire_with_locks(database_oid, limit, query).await
+    acquire_with_locks(database_oid, grammar, limit, query).await
 }
 pub async fn acquire_with_locks<
     R: culprit_protocol::NativeRow,
@@ -215,17 +316,25 @@ pub async fn acquire_with_locks<
     F: std::future::Future<Output = Result<Vec<R>>>,
 >(
     database_oid: &str,
+    grammar: &GrammarProfile,
     limit: usize,
     query: impl FnOnce(usize) -> F,
 ) -> Result<BackendBatch<R, L>> {
-    let read = crate::activity::acquire(database_oid, limit, query).await?;
+    let read = crate::activity::acquire(database_oid, grammar, limit, query).await?;
     let records = read
         .rows
         .into_iter()
         .map(|(row, actor)| Ok((row, actor.map(ActivityRow::into_point_with_locks).transpose()?)))
         .collect::<Result<Vec<_>>>()?;
     culprit_protocol::activity::ActivityIndex::new(records.iter().filter_map(|(_, point)| point.as_ref()))?;
-    Ok(BackendBatch { observed_at: read.observed_at, native_rows: read.native_rows, limited: read.limited, records })
+    Ok(BackendBatch {
+        observed_at: read.observed_at,
+        native_rows: read.native_rows,
+        counted: read.counted,
+        unread_lock_waits: read.unread_lock_waits,
+        limited: read.limited,
+        records,
+    })
 }
 
 #[cfg(test)]
@@ -234,11 +343,102 @@ mod tests {
     use culprit_model::NativeActivityIdentity;
 
     #[test]
+    fn a_session_names_its_transaction_and_says_who_waits_for_it_only_if_the_server_did() {
+        let key = ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:50:00.000000Z".into() },
+            request: None,
+            transaction: None,
+        };
+        let poll = BackendSample { backend_type: Some("client backend".into()), ..BackendSample::default() };
+        assert_eq!((poll.open_transaction(), poll.counted_waiters(), poll.unseen_owner("t1")), (None, None, None));
+        let saved = serde_json::to_value(&poll).unwrap();
+        assert_eq!(saved.as_object().unwrap().len(), 3, "a server that says nothing of it needs no room for it");
+        assert_eq!(serde_json::from_value::<BackendSample>(saved).unwrap(), poll);
+
+        let counted = |at_least, longest: Option<u64>| {
+            Some(CountedWaiters { at_least, longest_ms: longest.map(culprit_model::Counter::new) })
+        };
+        let elsewhere = DerivedUnseen::OnNode { node: "n2".into() };
+        let known = BackendSample {
+            transaction: Some("t0".into()),
+            waiters: counted(2, Some(1_500)),
+            unseen_owners: BTreeMap::from([("t1".into(), elsewhere.clone())]),
+            ..poll.clone()
+        };
+        assert_eq!((known.open_transaction(), known.counted_waiters()), (Some("t0"), counted(2, Some(1_500))));
+        assert_eq!((known.unseen_owner("t1"), known.unseen_owner("t0")), (Some(&elsewhere), None));
+        let saved = serde_json::to_string(&known).unwrap();
+        assert_eq!(serde_json::from_str::<BackendSample>(&saved).unwrap(), known);
+
+        let valid = |change: &dyn Fn(&mut BackendSample)| {
+            use culprit_protocol::activity::ActivitySession as _;
+            let mut sample = known.clone();
+            change(&mut sample);
+            sample.is_valid(&key, true)
+        };
+        let owners = |n: usize| -> BTreeMap<_, _> {
+            (0..n).map(|at| (format!("t{at}"), DerivedUnseen::NoSessionShowsIt)).collect()
+        };
+        assert!(valid(&|_| ()) && valid(&|sample| sample.waiters = counted(0, None)));
+        assert!(valid(&|sample| sample.waiters = counted(1, None)));
+        assert!(!valid(&|sample| sample.waiters = counted(0, Some(1))), "nobody waits, so nobody waited for long");
+        assert!(!valid(&|sample| sample.transaction = Some(String::new())));
+        assert!(valid(&|sample| sample.transaction = Some("t".repeat(512))));
+        assert!(!valid(&|sample| sample.transaction = Some("t".repeat(513))));
+        assert!(valid(&|sample| sample.unseen_owners = owners(64)));
+        assert!(!valid(&|sample| sample.unseen_owners = owners(65)));
+        let unnamed = DerivedUnseen::OnNode { node: String::new() };
+        assert!(!valid(&|sample| sample.unseen_owners = BTreeMap::from([("t1".into(), unnamed.clone())])));
+        let withheld = |user: &str| DerivedUnseen::Withheld { user: Some(user.into()), application: None };
+        assert!(valid(&|sample| sample.unseen_owners = BTreeMap::from([("900".into(), withheld("payroll"))])));
+        assert!(!valid(&|sample| sample.unseen_owners = BTreeMap::from([("900".into(), withheld(""))])));
+        let unnamed = BTreeMap::from([(String::new(), DerivedUnseen::NotListed)]);
+        assert!(!valid(&|sample| sample.unseen_owners.clone_from(&unnamed)));
+    }
+
+    #[test]
+    fn a_session_that_runs_nothing_says_for_how_long() {
+        let row = |state: &str| ActivityRow {
+            key: ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:50:00.000000Z".into() },
+                request: None,
+                transaction: Some("2020-01-01T11:55:00.000000Z".into()),
+            },
+            session_database: true,
+            database_oid: Some("7".into()),
+            database: Some("shop".into()),
+            backend_type: Some("client backend".into()),
+            username: None,
+            application_name: None,
+            host: None,
+            state: state.into(),
+            wait: None,
+            waiting_on_lock: None,
+            lock_wait_ms: None,
+            query_id: None,
+            elapsed_ms: Some(Counter::new(250_000)),
+            transaction_ms: Some(Counter::new(300_000)),
+            idle_ms: Some(Counter::new(240_000)),
+            open_transaction: true,
+            began_with_query: false,
+            waited_lock: None,
+            previous: None,
+        };
+        let point = row("idle in transaction").into_point().unwrap();
+        let bound = bind_backend(point, |backend| backend, |never| match never {});
+        let context = bound.session_context.expect("a session of the family");
+        assert_eq!(context.last_request_end_age_ms, Some(Counter::new(240_000)));
+        assert_eq!(context.native.expect("its own part").idle_ms, None, "it is kept in one place");
+    }
+
+    #[test]
     fn backend_sample_generation_authority_requires_established_utc_generation() {
+        use culprit_protocol::activity::ActivitySession as _;
         let sample = BackendSample {
             database_oid: Some("42".into()),
             database_name: Some("shop".into()),
             backend_type: Some("client backend".into()),
+            ..Default::default()
         };
         let key = |generation: &str| ActivityKey {
             session: NativeActivityIdentity { id: "42".into(), generation: generation.into() },

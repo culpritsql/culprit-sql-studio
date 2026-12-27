@@ -1,11 +1,25 @@
 //! Explicit controlled Settings facts shared by pure rule and wording tests.
 use crate::SnapshotDraft as Snapshot;
-use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
+use culprit_model::MeasurementScope;
+use culprit_postgres_knowledge::facts as postgres;
+use culprit_postgres_knowledge::facts::PostgresFact;
+use culprit_postgres_knowledge::{maintenance::FreezeAge, scan_sources::MULTIXACTS};
+use culprit_protocol::{
+    own_scan::ScanFacts,
+    settings::{SettingDefaultSource, SettingNature, SettingObservation},
+};
+
+pub(crate) fn set_multixacts(snapshot: &mut Snapshot, ages: Vec<FreezeAge>) {
+    snapshot.remove(&|fact: &postgres::rows::FactIn<crate::Observation>| fact.multixact_age().is_some());
+    for age in ages {
+        snapshot.add(MULTIXACTS.name, MeasurementScope::Database, PostgresFact::MultixactFreezeAge(age));
+    }
+}
 
 /// These are explicit controlled native facts for the existing pure rule tests, never provider admission.
 pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: bool) {
+    use culprit_model::DatabaseIdentity;
     use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-    use culprit_model::{DatabaseIdentity, MeasurementScope};
     use culprit_postgres_knowledge::settings::cohort::{
         PostgresSettingsAcquisition, PostgresSettingsContext, PostgresSettingsRead,
     };
@@ -62,12 +76,6 @@ pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: boo
         population_complete: true,
         acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(context) },
     };
-    snapshot.observations.retain(|row| {
-        !matches!(
-            row.body.engine_fact(),
-            Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::SettingsRead(_)))
-        )
-    });
-    snapshot.observations.push(read.into());
-    assert!(crate::facts::postgres::settings_read(snapshot).unwrap().is_valid());
+    postgres::scan::set_settings(snapshot, Some(Box::new(read))).unwrap();
+    assert!(postgres::scan::settings(snapshot).unwrap().is_valid());
 }

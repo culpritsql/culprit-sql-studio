@@ -1,6 +1,7 @@
 //! Project the shared cache-entry explanations without exporting their original SQL or revising pair ownership.
 
 use super::*;
+use culprit_check_kit::presentation::work_summary::append_native_work_entries;
 use culprit_model::t;
 use culprit_mssql_portable::reports::cache_memory::{CacheEntryContextDifference, CacheEntryMemoryReport};
 
@@ -29,7 +30,7 @@ pub fn cache_entry_memory(report: &CacheEntryMemoryReport) -> String {
         },
         report.entries.iter().map(|entry| {
             let mut fields = vec![entry.explanation.clone()];
-            fields.extend(native_metrics(&entry.metrics).take(MAX_CACHE_ENTRY_METRICS));
+            fields.extend(metric_lines(&entry.metrics).take(MAX_CACHE_ENTRY_METRICS));
             fields.extend([entry.investigation.clone(), entry.verify.clone()]);
             (entry.title.as_str(), fields)
         }),
@@ -50,7 +51,7 @@ fn append_population_comparison(text: &mut String, report: &CacheEntryMemoryRepo
     let retained = comparison.retained_entries.iter().filter_map(|entry| {
         let title = retained_title(report, entry)?;
         let mut fields = vec![entry.explanation.clone()];
-        fields.extend(native_metrics(&entry.metrics).take(MAX_CACHE_ENTRY_METRICS));
+        fields.extend(metric_lines(&entry.metrics).take(MAX_CACHE_ENTRY_METRICS));
         fields.extend([entry.investigation.clone(), entry.verify.clone()]);
         Some((title.to_owned(), fields))
     });

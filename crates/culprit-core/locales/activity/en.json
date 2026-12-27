@@ -10,7 +10,7 @@
   "activity.cli.no_window": "Current activity has no historical window; omit --from and --until.",
   "activity.cli.output_failed": "The activity-monitor output could not be written.",
   "activity.cli.partial": "Native activity coverage is incomplete: {active, plural, one {# observed active episode} other {# observed active episodes}}; {uncertain, plural, one {# retained uncertain episode} other {# retained uncertain episodes}}. Missing activity remains unknown.",
-  "activity.cli.running": "Start a long-running episode after this many seconds of native elapsed time.",
+  "activity.cli.running": "Start a long-running episode after this many seconds of native elapsed time. Without a value: 300 seconds, and never for maintenance.",
   "activity.cli.unknown": "Activity is unknown for this attempt; existing diagnostic episodes remain unresolved.",
   "activity.invalid_schedule": "Choose a polling interval between 60 seconds and one day, and a positive poll limit."
 }

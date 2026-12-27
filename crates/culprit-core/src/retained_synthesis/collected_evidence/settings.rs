@@ -2,10 +2,16 @@
 use super::{AnalysisOrigin, Result, RetainedAccess, finish_retained_report, invalid, settings_snapshot_in};
 use crate::evidence::NativeProjection;
 use crate::{Report, telemetry::*};
+use culprit_check_kit::{
+    Contributions,
+    own_settings::{OwnSettings, SavedSettings},
+};
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::{analysis::report_limitations, settings::recorded::RecordedSettings};
 use culprit_model::{
+    coverage::sources,
     derived_diagnosis::{CollectedAnalysisLimitation, DerivedContextIssue},
+    error_detail::DeliveryProblem,
     locate_error,
 };
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
@@ -41,9 +47,20 @@ impl<'a> SettingsProjection<'a> {
         let original = captured.original();
         let source = original.source();
         let metadata = source.observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
-        let settings = crate::engines::native_spec_for_id(&source.target.engine()).retained_settings();
-        let crate::PreparedSettings { recorded, native } =
-            settings.prepare(metadata, &captured, source.target.database())?;
+        let (recorded, native) = match crate::engines::settings::keeps_settings(&metadata.format.engine()) {
+            None => (captured.project_rows(), None),
+            Some(keep) => {
+                let read = SavedSettings {
+                    version: &metadata.version,
+                    rows: captured.rows().collect(),
+                    complete: captured.is_complete(),
+                    acquisition: captured.acquisition(),
+                    database: source.target.database(),
+                };
+                let (recorded, fact) = keep(read).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+                (recorded, Some(Observation::database(sources::SETTINGS, ObservationBody::Engine(fact))))
+            }
+        };
         Ok(Self { original, metadata, observed_until: captured.observed_until(), recorded, native })
     }
 
@@ -73,14 +90,16 @@ impl<'a> SettingsProjection<'a> {
         if !self.metadata.apply_server_metadata_in(&mut snapshot.server, owner) {
             return Err(locate_error!(invalid()));
         }
-        if let Some(platform) = self.metadata.format.recorded_platform() {
+        if let Some(platform) = self.metadata.format.platform() {
             snapshot.server.set_platform_in(Some(platform), owner)?;
         }
         snapshot.observations.extend(self.native);
         let empty = snapshot.settings.is_empty();
         RetainedCoverage::record_settings(&mut snapshot.sources, coverage, empty)?;
-        let report =
-            finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
+        let captured = Some(super::described(self.original.source(), []));
+        let contributions = Contributions { captured, ..Contributions::default() };
+        let report = engine.run_with_contributions(pipeline, snapshot, &contributions)?;
+        let report = finish_retained_report(report, AnalysisOrigin::RetainedInput, &mut limitations);
         Ok(RetainedSettingsAnalysis { report, limitations })
     }
 }

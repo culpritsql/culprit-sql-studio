@@ -27,6 +27,7 @@ mod census;
 mod compiler_admission;
 mod current_execution_profile;
 mod current_request_work;
+mod full_log;
 mod page_waits;
 mod readable_secondary_recovery;
 mod request_memory;
@@ -51,7 +52,8 @@ async fn capture<D: HeldRequest>(
     let budget = crate::capture_budgets::after_setup(budget(read)).unwrap();
     session.query_limit = budget.max_queries;
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
-    let mut capture = HeldCapture::new(ActivityReader::new(session, options, HOST.into(), PORT), request);
+    let reader = ActivityReader::new(session, options, HOST.into(), PORT);
+    let mut capture = HeldCapture::new(reader, request);
     let frame = capture.observe().await.unwrap();
     assert!(capture.verify().await.unwrap());
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
@@ -95,11 +97,13 @@ async fn compiler_lookup(server: Server, shared: bool) -> CompilerLookup {
             observed_at: &read.observed_from,
             actor: &original.key,
             statement_identity: original.statement_identity.as_ref(),
+            code: original.code.as_ref().map(|code| &code.identity),
         }
         .into_owned(),
         epoch: read.partition.native_epoch().unwrap().to_owned(),
         query_hash: original.query_hash.clone(),
         shared: if shared { Some(instance(server).await) } else { None },
+        ran: None,
     }
 }
 
@@ -109,6 +113,13 @@ async fn held(read: &CaptureRead, script: impl AsyncFn(Server) -> Vec<Captured>)
     for &server in Server::admitted_by(read.sql.admission) {
         captured.extend(script(server).await);
     }
+    captured
+}
+
+/// The oldest version gets a statement of its own from the poll.
+async fn held_since_2012(read: &CaptureRead, script: impl AsyncFn(Server) -> Vec<Captured>) -> Vec<Captured> {
+    let mut captured = held(read, &script).await;
+    captured.extend(script(Server::Boxed(11)).await);
     captured
 }
 
@@ -127,7 +138,8 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::FullTextPopulations => frozen::objects::full_text(read).await,
         Reader::TableMemory => frozen::objects::table_memory(read).await,
         Reader::Blocking => held(read, async |server| vec![blocking::script(read, server).await]).await,
-        Reader::Census => held(read, async |server| vec![census::script(read, server, shared).await]).await,
+        Reader::BlockingStatements => held(read, async |server| vec![blocking::statements(read, server).await]).await,
+        Reader::Census => held_since_2012(read, async |server| census::scripts(read, server, shared).await).await,
         Reader::Cleanup => frozen::cleanup(read).await,
         Reader::Deadlocks => history::deadlocks(read, shared).await,
         Reader::ManagedInstanceHistory => resources::managed_instance(read).await,
@@ -140,7 +152,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
             held(read, async |server| {
                 let answers: Vec<Answer> = vec![
                     (&["sys.dm_exec_query_optimizer_memory_gateways"], vec![gateways::row()]),
-                    (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+                    (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
                     (&["sys.dm_exec_requests"], vec![server.reports(&waiter_row())]),
                 ];
                 let lookup = compiler_lookup(server, shared).await;

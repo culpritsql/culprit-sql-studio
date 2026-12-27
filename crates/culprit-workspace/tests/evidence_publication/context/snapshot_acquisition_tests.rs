@@ -4,6 +4,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
 };
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingsFormat;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 #[test]
@@ -39,7 +40,10 @@ fn ordinary_snapshot_public_context_cannot_restore_private_acquisition_authority
             sources: vec![StateSourceCoverage::collected("pg_settings".into(), 0)],
         },
         Box::new(context.clone()),
-        Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
+        Some(NativeSettingsContext {
+            format: PostgresSettingsFormat::PostgresSettings.into(),
+            version: "180006".into(),
+        }),
     );
     assert!(original.covers_request());
     let raw = serde_json::to_vec(&original).unwrap();
@@ -77,7 +81,10 @@ fn ordinary_snapshot_public_context_cannot_restore_private_acquisition_authority
             sources: vec!["pg_settings".into()],
         },
         Box::new(context),
-        Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
+        Some(NativeSettingsContext {
+            format: PostgresSettingsFormat::PostgresSettings.into(),
+            version: "180006".into(),
+        }),
     );
     source.observation = pending;
     assert!(observation(&source).is_err());

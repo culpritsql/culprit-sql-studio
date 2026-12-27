@@ -461,7 +461,7 @@ mod tests {
                 },
                 source: "fixture-jobs".into(),
                 observation_key: "c".repeat(64),
-                native: JobExecutionIdentity::MssqlAgentHistory(
+                native: JobExecutionIdentity::Mssql(culprit_mssql::agent_jobs::recorded::AgentRunIdentity::History(
                     culprit_mssql::agent_jobs::recorded::AgentHistoryIdentity {
                         job_id: "refresh".into(),
                         history_id: "12".into(),
@@ -469,7 +469,7 @@ mod tests {
                         run_date: "20261101".into(),
                         run_time: "100000".into(),
                     },
-                ),
+                )),
             },
             status: JobExecutionStatus::Succeeded,
         });

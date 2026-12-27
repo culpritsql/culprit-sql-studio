@@ -1,9 +1,6 @@
 use super::*;
+use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetricKey};
 use culprit_model::{MeasurementScope, time::ResetMarker};
-use culprit_model::{
-    error_detail::DeliveryProblem,
-    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
-};
 use culprit_protocol::{SourcePartition, StatementCounterSample, TelemetryStream};
 use std::sync::atomic::Ordering;
 
@@ -58,12 +55,10 @@ async fn statement_points_replay_exact_native_node_populations_counts_and_missin
                 panic!("node points require native member and process qualification")
             };
             assert_eq!(
-                culprit_core::native_spec(
-                    culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap()
-                )
-                .statements()
-                .member(&native.identity)
-                .as_ref(),
+                culprit_core::own_policies(&source.target.engine())
+                    .statement_member
+                    .and_then(|member| member(&native.identity))
+                    .as_ref(),
                 Some(member)
             );
             assert_eq!(native.reset, ResetMarker::Unknown);
@@ -119,7 +114,6 @@ async fn changed_node_epoch_or_block_count_fails_the_original_receipt_before_rec
     let (source, records) = crate::capture_fixtures::statement_work::node_statement_work_evidence_cases().remove(0);
     let fixture = Fixture::new(source.clone(), records).await;
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let details_column = column(&fixture, "Details");
     let scope_column = column(&fixture, "SourceId");
     let selected = fixture
@@ -156,22 +150,6 @@ async fn changed_node_epoch_or_block_count_fails_the_original_receipt_before_rec
             }
             rows[selected][details_column] = json!(serde_json::to_string(&details).unwrap());
         }
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader
-            .read_capture(
-                &fixture.range,
-                FAMILY,
-                EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{changed}"
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened, "{changed}");
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }

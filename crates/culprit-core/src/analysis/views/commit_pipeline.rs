@@ -5,7 +5,7 @@ use crate::{
     telemetry::*,
 };
 use culprit_checks::views::commit_pipeline::{self, Primary, render};
-use culprit_evidence::original_projection::{activity::RecordedActivity, commit_pipeline::CommitEvidence};
+use culprit_evidence::original_projection::{activity::RecordedActivity, commit_pipeline::CommitEvidence, usable};
 use culprit_model::{
     engine_access::EngineAccess,
     error::{Error, Result},
@@ -13,19 +13,18 @@ use culprit_model::{
 };
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 mod facts;
+mod growth;
 
 type Inputs<'a> = CommitEvidence<'a, TelemetryRecord, crate::Observation, ReplicationObservation>;
 
 struct CommitPolicy {
     engine: EngineAccess,
     waits: &'static culprit_protocol::wait_semantics::WaitRules,
-    samples: &'static dyn crate::NativeCommitPipeline,
 }
 
 impl CommitPolicy {
     fn new(engine: EngineAccess) -> Self {
-        let owner = crate::native_spec(engine.resolved());
-        Self { engine, waits: owner.wait_rules(), samples: owner.commit_pipeline() }
+        Self { engine, waits: crate::own_policies(&engine.resolved().id()).wait_rules }
     }
 }
 
@@ -37,17 +36,42 @@ pub fn explain_in(
     with_report(originals, primary, CommitPolicy::new(engine), |report, _| Ok(report))
 }
 
+/// What the log's captures say about an incident, and why some of them say nothing.
+pub(crate) struct LogAnswer {
+    /// `None` if the request didn't wait for the log.
+    pub said: Option<IncidentExplanation>,
+    pub refused: Vec<Error>,
+}
+
+/// These are all captures of the database around that time, also those that no incident refers to. One that can't be used
+/// says nothing, and the others say what they would say without it.
 pub(crate) fn incident_in(
     originals: &[&NativeProjection<'_>],
     primary: &DiagnosticEvidenceRef,
     actor: &ActivityObservation,
     owner: culprit_model::Engine,
-) -> Result<Option<IncidentExplanation<crate::DerivedIncidentQuery>>> {
-    let policy = CommitPolicy::new(EngineAccess::admitted(owner));
-    if commit_pipeline::stage(actor, |native| policy.waits.commit_stage(native)).is_none() {
-        return Ok(None);
+) -> Result<LogAnswer> {
+    let policy = || CommitPolicy::new(EngineAccess::admitted(owner));
+    if commit_pipeline::stage(actor, |native| policy().waits.commit_stage(native)).is_none() {
+        return Ok(LogAnswer { said: None, refused: Vec::new() });
     }
-    with_report(originals, primary, policy, commit_pipeline::incident).map(Some)
+    let read =
+        |originals: &[&NativeProjection<'_>]| with_report(originals, primary, policy(), commit_pipeline::incident);
+    if let Ok(said) = usable(read(originals))? {
+        return Ok(LogAnswer { said: Some(said), refused: Vec::new() });
+    }
+    // Each one is read alone with the poll, so that a broken one is found whatever is wrong with it.
+    let (mut whole, others): (Vec<_>, Vec<_>) =
+        originals.iter().copied().partition(|original| primary.belongs_to(original.original()));
+    let mut refused = Vec::new();
+    let poll = whole.clone();
+    for other in others {
+        match usable(read(&[poll.as_slice(), &[other]].concat()))? {
+            Ok(_) => whole.push(other),
+            Err(reason) => refused.push(reason),
+        }
+    }
+    Ok(LogAnswer { said: Some(read(&whole)?), refused })
 }
 
 /// Keep the authenticated frame alive while projecting either the report or its

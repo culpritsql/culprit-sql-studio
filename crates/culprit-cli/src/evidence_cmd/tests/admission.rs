@@ -1,7 +1,10 @@
 use super::*;
+use crate::test_support::disclosure_probe;
 use culprit_admission::recovery_config::{RecoveryConfig, RecoveryOptions};
 use culprit_auth::CredentialProfile;
+use culprit_check_kit::presentation::retained_failures::retained_failures;
 use culprit_model::{
+    advice_sql::for_any_reader,
     coverage::StateSourceCoverage,
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -18,6 +21,8 @@ use culprit_workspace::evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig,
 use culprit_workspace::fixture_admission::ReadOnlyFixture;
 use culprit_workspace::presentation::native;
 use std::sync::Arc;
+
+mod hidden_values;
 
 struct Recovery(Arc<dyn ObjectReadTransport>);
 impl EvidenceRecoveryProvider for Recovery {
@@ -389,6 +394,30 @@ async fn command_admits_retained_history_and_resources_before_output() {
     }
 }
 
+/// This mode puts its JSON together first, and the command opens the scope of a reader only when it writes. The digests of
+/// the originals have to be withheld before that.
+#[tokio::test]
+async fn json_that_is_put_together_before_it_is_written_has_no_digest_of_an_original() {
+    let (source, rows) = culprit_workspace::fixture_admission::recorded::jobs_original();
+    let fixture = ReadOnlyFixture::capture(source, rows).await;
+    let full = service(&fixture, culprit_portable_roster::builtin_roster());
+    let mut args = analyze_args("jobs", &["--with-recovery-payloads"]);
+    args.common.range = fixture.manifest.range_id.clone();
+    let request = args.common.request(args.analysis.families(), Format::Json).unwrap();
+    let capture = full.read(&request, &CancellationToken::new()).await.unwrap();
+    let originals = disclosure_probe::OriginalDigests::default().withheld_in(&capture);
+    assert!(!originals.is_empty());
+
+    let mut output = Vec::new();
+    analyze(&fixture, &full, "jobs", Format::Json, &mut output).await.unwrap();
+    let written = String::from_utf8(output).unwrap();
+    assert_eq!(originals.shown_in(&written), None);
+    let written: serde_json::Value = serde_json::from_str(&written).unwrap();
+    for digest in ["capture_manifest_sha256", "recovery_manifest_sha256"] {
+        assert_eq!(written["context"][digest], "withheld", "the answer has a place for it");
+    }
+}
+
 #[tokio::test]
 async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output() {
     let (source, rows) = culprit_workspace::fixture_admission::recorded::storage_evidence(
@@ -396,7 +425,11 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
     );
     let owner = source.target.engine();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
-    for (analysis, format) in [(None, Format::Text), (Some(Analysis::Storage), Format::Json)] {
+    let storage = Analysis::Report(culprit_workspace::evidence::ArchivedReport {
+        name: "storage",
+        family: EvidenceFamily::OperationalSamples,
+    });
+    for (analysis, format) in [(None, Format::Text), (Some(storage), Format::Json)] {
         let plan = ReadPlan {
             families: vec![EvidenceFamily::OperationalSamples],
             analysis,
@@ -469,7 +502,7 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
             .await;
     let reference = DiagnosticCaptureRef {
         capture: fixture.manifest.capture.clone(),
-        manifest_sha256: fixture.manifest.capture_manifest_sha256.clone(),
+        manifest_sha256: fixture.manifest.capture_manifest_sha256.clone().into(),
         source_scope_id: parent.captured_range().unwrap().scope_id,
     };
     let bounds = parent.observation.activity().unwrap();
@@ -577,7 +610,7 @@ async fn blocking_command_keeps_the_focused_postgres_backend_context() {
     assert_eq!(saved.report.observed_rows, 2);
     assert_eq!(saved.report.relationships.len(), 1);
     assert!(saved.report.blocking.is_some());
-    let expected = serde_json::to_value(&saved).unwrap();
+    let expected = for_any_reader(|| serde_json::to_value(&saved)).unwrap();
     for service in [
         full,
         service(
@@ -761,7 +794,7 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
                 let report = culprit_workspace::collected_resources::native_failures(&original).unwrap();
                 saved
                     .for_source(full.roster(), original.source())
-                    .emit(&report, || native::retained(&report.report))
+                    .emit(&report, || retained_failures(&report.report))
                     .unwrap();
             } else {
                 let report = culprit_workspace::collected_resources::compilation_in(

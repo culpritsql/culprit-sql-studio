@@ -44,11 +44,16 @@ CREATE ROLE culprit_reader WITH LOGIN PASSWORD '<strong-password>';
 GRANT CONNECT ON DATABASE shop TO culprit_reader;
 GRANT pg_read_all_stats TO culprit_reader;
 
+-- Optional, for each schema: which sequences are nearly used up, and how much of each table is empty space
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO culprit_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO culprit_reader;
+
 -- Run inside the target database for workload history and zero-cost virtual index testing:
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 CREATE EXTENSION IF NOT EXISTS hypopg;
 ```
 
+- **What a login without these rights doesn't see**: PostgreSQL shows the value of a sequence only to a login that may read the sequence, and the column statistics of a table only to one that may read the table and all its rows. It raises no error for the others. Culprit asks once for each connection whether the login sees everything. If it doesn't, the report says so and names the right. With `SELECT` on a table the login can also read its rows, so leave out that grant if it mustn't. `BYPASSRLS` is needed only for tables with row policies. Both grants cover the objects that exist now, and `ALTER DEFAULT PRIVILEGES` covers later ones.
 - **Recommended server settings**: Enable `track_io_timing = on` (data-file and temp I/O timings) and `pg_stat_statements.track_planning = on` (planner overhead) when permitted. On managed services such as RDS where `ALTER SYSTEM` is unavailable, Culprit emits safe database-scoped tuning advice (`ALTER DATABASE shop SET ...`) where applicable.
 - **Privilege-safe `EXPLAIN`**: Planning a query in PostgreSQL can invoke immutable/inlined SQL or PL/pgSQL functions. Culprit refuses elevated generic planning when untrusted roles' reachable functions could execute with the monitoring role's privileges, and always wraps plan checks in read-only transactions that roll back.
 
@@ -71,8 +76,10 @@ Temporary file block reads/writes (`temp_blks_read`, `temp_blks_written`) and `t
 Live combines `pg_stat_activity`, `pg_blocking_pids()`, lock catalogs and `pg_stat_progress_*` (`vacuum`, `analyze`, `create_index`, `cluster`, `copy`, `basebackup`) to display active queries, idle-in-transaction blockers, live wait-event sampling (1 Hz over active sessions) and operation progress.
 
 - **Blocking & lock closure**: Focused blocking analysis verifies PostgreSQL's system identifier, server address/port, PID, `backend_start`, `xact_start` and query token before and after capturing bounded lock wait chains.
+- **Prepared transactions**: `pg_blocking_pids()` returns 0 for every transaction that was prepared for a two-phase commit. If somebody waits for one, the poll, Live and the blocking question look up the lock that the session waits for in `pg_locks` and get the name from `pg_prepared_xacts`. The answer shows the transaction ID, the name, and the `COMMIT PREPARED` and `ROLLBACK PREPARED` commands. It names nobody if several transactions fit, and says so if the transaction had ended or the server didn't answer. PostgreSQL 13 and older don't say since when a session waits for a lock. If one look didn't get the name there and another one did, the answer lists both and says that they can be the same transaction. If nobody waits for a prepared transaction, nothing is asked.
+- **Which statement took the lock**: PostgreSQL keeps no list of the statements of a transaction. But it takes `xact_start` and `query_start` from one reading of its clock if a query opens its own transaction. If both are the same, nothing else ran in the transaction before, so the query that the session runs or ran last took the lock, and Culprit calls it responsible. If the query has several statements, or its text is cut or withheld, the answer says that one of them did it. If the transaction is older, for example after `BEGIN`, the statement is only a possible one. Drivers that send a statement in several messages give the transaction an earlier start too. Nothing is concluded for `pg_advisory_lock()`, which a session can keep from an earlier transaction. The query can take the lock through something that it runs or uses. So the answer says so if the query only calls a function or a procedure or is a `DO` block, and also if its text doesn't name the locked table, for example because of a trigger or a foreign key. Which inner statement it was isn't known.
 - **Session actions**: Outside `prod` connections, Studio exposes both `pg_cancel_backend` (cancel current query) and `pg_terminate_backend` (close connection).
-- **Deadlock history & structured logs**: `pg_stat_database.deadlocks` tracks cumulative count; full participant lock graphs and SQLSTATE failures are decoded offline from PostgreSQL JSON (`jsonlog`) or CSV (`csvlog`) server logs without needing database credentials or `pg_read_file`:
+- **Deadlock history & structured logs**: `pg_stat_database.deadlocks` tracks cumulative count; full participant lock graphs and SQLSTATE failures are decoded offline from PostgreSQL JSON (`jsonlog`) or CSV (`csvlog`) server logs without needing database credentials or `pg_read_file`: The collector reads the counter with its operational counters and reports it as `deadlocks:counter`; that finding names no statement and points to the log.
 
 ```sh
 # Offline analysis of PostgreSQL 15+ jsonlog or PostgreSQL 14+ 26-column csvlog (use csv13 for PG 13)
@@ -89,7 +96,7 @@ A scheduled cleanup capture can identify the backend, prepared transaction or re
 Catalog and statistics readers inspect tables, partitions, columns, constraints, extended statistics, index definitions, `pg_stat_user_tables`, `pg_stat_user_indexes`, `pg_statio_user_*`, PostgreSQL 16+ `pg_stat_io`, and PostgreSQL 17+ `pg_stat_checkpointer`.
 
 - **PostgreSQL-native index advice**: Candidate indexes come from plan filter/join/sort operators, unindexed foreign keys and sequential-scan evidence—validated in milliseconds when `hypopg` is installed. DDL uses `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY` on ordinary tables, and distinguishes invalid (`!indisvalid`) remnants from active or disabled indexes.
-- **Storage, vacuum & wraparound health**: Evaluates dead-tuple bloat, autovacuum lag and per-table freeze/MultiXact age (`relfrozenxid`, `relminmxid`), HOT update ratios blocked by indexed columns, sequence exhaustion (`pg_sequences`), replication slot `xmin` / `catalog_xmin` retention, WAL archiver failures (`pg_stat_archiver`), standby recovery conflicts and PostgreSQL 15+ logical subscription errors.
+- **Storage, vacuum & wraparound health**: Evaluates dead-tuple bloat, autovacuum lag and per-table freeze/MultiXact age (`relfrozenxid`, `relminmxid`), with the day on which the IDs run out if their age goes on growing as in the last days, HOT update ratios blocked by indexed columns, sequence exhaustion (`pg_sequences`), replication slot `xmin` / `catalog_xmin` retention, WAL archiver failures (`pg_stat_archiver`), standby recovery conflicts and PostgreSQL 15+ logical subscription errors.
 - **Offline SQL migration linting**: `culprit lint-sql migrations/ --format sarif` catches non-concurrent index builds, volatile column defaults, missing `lock_timeout` guards, unvalidated `ADD CONSTRAINT` table scans and unsafe type rewrites before deployment.
 
 ## Limits and evidence
@@ -109,7 +116,7 @@ A normal PostgreSQL scan opens up to four sessions at once. The primary session 
 
 The fleet collector exports **24 `postgres.*` telemetry recipes** to Azure Data Explorer (ADX) or ClickHouse—covering statement counters (polled separately from redacted SQL text), bounded catalog fingerprints, table/index/I/O stats, persistent blocking activity and instance posture without running `EXPLAIN` or reading user table rows. See [PostgreSQL collector coverage](../collector.md#postgresql-source-coverage).
 
- PostgreSQL heap/buffer rules never carry over to engines that merely speak the PostgreSQL wire protocol. Cumulative counters are never treated as reset on simple postmaster restart unless `stats_reset` changed, per-day rates require dated history, and unused-index verdicts require at least 7 days of continuous counters. See the shared [evidence rules](coverage.md).
+ PostgreSQL heap/buffer rules never carry over to engines that merely speak the PostgreSQL wire protocol. Cumulative counters are never treated as reset on simple postmaster restart unless `stats_reset` changed, per-day rates require dated history, and unused-index verdicts require at least 7 days of counters, without a break in a scan and added up over their resets in a collector. See the shared [evidence rules](coverage.md).
 
 ## Verification
 

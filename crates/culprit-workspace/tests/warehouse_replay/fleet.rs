@@ -5,16 +5,10 @@ use crate::common::waits;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
-use culprit_model::{
-    Roster,
-    error::ErrorDetail,
-    error_detail::DeliveryProblem,
-    identity::{DatabaseIdentity, SessionLifecycle},
-};
-use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_model::{Roster, error::ErrorDetail, error_detail::DeliveryProblem, identity::DatabaseIdentity};
 use culprit_protocol::{
-    CollectionTarget, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetRequest,
-    WarehouseFleetRowFacts,
+    CollectionTarget, DamagedRows, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetGap,
+    WarehouseFleetReport, WarehouseFleetRequest, WarehouseFleetRowFacts,
 };
 use std::sync::Arc;
 
@@ -29,7 +23,7 @@ fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
 }
 
 #[tokio::test]
-async fn damaged_later_derived_receipt_precedes_admission_of_an_earlier_raw_resource() {
+async fn a_damaged_analysis_is_named_and_the_other_database_is_still_listed_and_admitted() {
     let (source, records) = derived_diagnosis_evidence_cases().remove(0);
     let later_id = source.target.telemetry_id().unwrap();
     let mut earlier = waits("boundary:warehouse", &"a".repeat(64), 880_011, true, true).manifest.source;
@@ -56,7 +50,8 @@ async fn damaged_later_derived_receipt_precedes_admission_of_an_earlier_raw_reso
     let owner_error =
         serde_json::to_vec(&narrow.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err()).unwrap();
 
-    assert_eq!(service(&both, full).fleet(&request, budget, &cancellation).await.unwrap().rows.len(), 2);
+    let intact = service(&both, full).fleet(&request, budget, &cancellation).await.unwrap();
+    assert_eq!(intact.rows.len(), 2);
     for fixture in [&raw, &both] {
         let refusal = service(
             fixture,
@@ -75,13 +70,29 @@ async fn damaged_later_derived_receipt_precedes_admission_of_an_earlier_raw_reso
         let (_, proof) = blobs.iter_mut().find(|(path, _)| path.starts_with(&proof_path)).unwrap();
         proof[0] ^= 1;
     }
-    let full = service(&both, culprit_portable_roster::builtin_roster())
-        .fleet(&request, budget, &cancellation)
-        .await
-        .unwrap_err();
+    let full =
+        service(&both, culprit_portable_roster::builtin_roster()).fleet(&request, budget, &cancellation).await.unwrap();
+    // The damaged one stays in the list. Whether it has incidents can't be read any more, so it isn't shown as fine.
+    let row_of = |report: &WarehouseFleetReport, is_damaged: bool| {
+        let mut rows = report.rows.iter().filter(|row| (row.resource_id == later_id) == is_damaged).cloned();
+        let (Some(row), None) = (rows.next(), rows.next()) else { panic!("one row") };
+        row
+    };
+    let row = row_of(&full, true);
+    assert_eq!(row.freshness, WarehouseFleetFreshness::Partial);
+    assert!(row.needs_attention() && !row.input_read_complete);
+    let other = |report| serde_json::to_value(row_of(report, false)).unwrap();
+    assert_eq!(other(&full), other(&intact));
+    assert!(!full.discovery_complete);
+    let damaged = full.gaps.iter().filter_map(|gap| match gap {
+        WarehouseFleetGap::DamagedRows { damaged } => Some(damaged),
+        _ => None,
+    });
+    let until = both.manifest.collected_until.clone();
+    let expected = DamagedRows { rows: 1, from: Some(until.clone()), until: Some(until) };
+    assert_eq!(damaged.collect::<Vec<_>>(), [&expected]);
     let narrow = service(&both, narrow).fleet(&request, budget, &cancellation).await.unwrap_err();
-    assert_eq!(full.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    assert_eq!(serde_json::to_vec(&narrow).unwrap(), serde_json::to_vec(&full).unwrap());
+    assert_eq!(serde_json::to_vec(&narrow).unwrap(), owner_error);
 }
 
 #[tokio::test]
@@ -95,26 +106,10 @@ async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
             _ => None,
         })
         .unwrap();
-    incident.caller = Some(DerivedCaller {
-        client: None,
-        evidence: incident.affected_queries[0].evidence[0].clone(),
-        session_context: Some(Box::new(ActivitySessionContext {
-            lifecycle: SessionLifecycle::Running,
-            login_age_ms: None,
-            last_request_end_age_ms: None,
-            client_library: None,
-            client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Mysql(MysqlSessionContext {
-                default_database: Some("orders".into()),
-                request_schema: None,
-                thread_type: None,
-                thread_name: None,
-            }))),
-        })),
-    });
+    incident.engine = culprit_portable_roster::engine_ids::MYSQL;
     let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     narrow.admit_value(&source).unwrap();
-    // In isolation the typed caller still requires the excluded owner.
+    // On its own, the incident still requires the excluded engine that it names.
     let expected = narrow.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap_err();
     let error = culprit_model::Error::from(narrow.admit_value(&*incident).unwrap_err());
     assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
@@ -134,7 +129,10 @@ async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
     for roster in [narrow, culprit_portable_roster::builtin_roster()] {
         let error = service(&fixture, roster).fleet(&request, budget, &cancellation).await.unwrap_err();
         assert_eq!(error.detail, culprit_protocol::CollectionStop::InvalidPage.error().detail);
-        assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("telemetry.export.owner_matches_capture"));
+        assert_eq!(
+            error.diagnostic().and_then(|d| d.locator_in_test()),
+            Some("telemetry.export.owner_matches_capture")
+        );
     }
 }
 

@@ -63,7 +63,7 @@ pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
         Ok(vec![wait.clone()]),
         Ok(vec![participant(0, &wait)]),
         Ok(vec![tempdb_header(0)]),
-        Ok(vec![details(42, "INSERT dbo.work VALUES(1)")]),
+        Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]),
         Ok(vec![tempdb_header(0)]),
         Ok(vec![participant(0, &wait)]),
         Ok(vec![metadata()]),

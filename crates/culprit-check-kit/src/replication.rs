@@ -1,7 +1,8 @@
 //! Portable state and field contributions for a qualified replication point.
 
-use culprit_model::i18n::Message;
-use culprit_model::i18n::ReportText;
+use crate::incident_limit::IncidentLimit;
+use culprit_model::i18n::{Message, MessageValue, ReportText};
+use culprit_protocol::replication_pressure::ReplicationMeasurement;
 use std::{collections::BTreeMap, fmt::Display};
 
 use culprit_model::{MeasurementScope, format, t};
@@ -13,52 +14,6 @@ use culprit_model::replication::{
     NativeReplicationSample, ReplicationCondition, ReplicationEntry, ReplicationField, ReplicationFieldGroup,
     ReplicationReference,
 };
-
-/// A member report's display contract. The owner selects its public fields for both surfaces.
-pub struct MemberReportView<'a> {
-    pub title: &'a str,
-    pub summary: &'a str,
-    pub sources: &'a [culprit_model::SourceOutcome],
-    pub limitations: &'a [String],
-    pub original_read_bounds: Option<(&'a str, &'a str)>,
-    pub read_complete: bool,
-    pub native_rows: Option<u32>,
-    pub observed_rows: u32,
-    pub entries_limited: bool,
-    pub entries: &'a [ReplicationEntry],
-    pub public_fields: &'static [&'static str],
-    pub compact_only_fields: &'static [&'static str],
-    pub public_group_fields: &'static [&'static str],
-}
-
-#[derive(Clone, Copy)]
-pub enum MemberReportSurface {
-    Text,
-    Compact,
-}
-
-impl MemberReportView<'_> {
-    pub fn fields<'a>(
-        &self,
-        entry: &'a ReplicationEntry,
-        surface: MemberReportSurface,
-    ) -> impl Iterator<Item = &'a ReplicationField> + use<'a> {
-        let public = self.public_fields;
-        let compact_only = self.compact_only_fields;
-        entry.fields.iter().filter(move |field| {
-            public.contains(&field.key.as_str())
-                || matches!(surface, MemberReportSurface::Compact) && compact_only.contains(&field.key.as_str())
-        })
-    }
-
-    pub fn group_fields<'a>(
-        &self,
-        group: &'a ReplicationFieldGroup,
-    ) -> impl Iterator<Item = &'a ReplicationField> + use<'a> {
-        let public = self.public_group_fields;
-        group.fields.iter().filter(move |field| public.contains(&field.key.as_str()))
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -165,7 +120,32 @@ pub enum ChannelMeasurement {
     LagSeconds(u64),
 }
 
+/// A number of an engine's replication that grows while a replica falls behind.
+pub trait OwnGauge: ReplicationMeasurement {
+    type Family;
+
+    /// In which captures the engine finds it.
+    fn incident_family(self) -> Self::Family;
+    /// How far behind is worth an incident.
+    fn incident_limit(self) -> IncidentLimit;
+    fn typed_value(self, value: u64) -> MessageValue;
+    /// Which of its numbers the row of a channel has. `None` if the row is another engine's.
+    fn of_channel(measurement: &ChannelMeasurement) -> Option<(Self, u64)>;
+}
+
 pub struct ChannelTrend {
     pub source: &'static str,
     pub project: fn(&ChannelObservation<'_>) -> Option<ChannelReading>,
+}
+
+/// The owner's rule for the state that one row of measurements shows. `None` if the row isn't one of its own.
+pub type SampleConditions = fn(&NativeSample<'_>) -> Option<Vec<ReplicationCondition>>;
+
+/// What the engine adds to the finding about a replica that is late or has stopped.
+#[derive(Clone, Copy, Default)]
+pub struct LagAdvice {
+    pub stopped: Option<fn() -> String>,
+    pub inspect_slot: Option<fn(&str) -> culprit_model::AdviceSql>,
+    /// Whether a server that feeds a copy is told by its engine how many seconds the copy is late.
+    pub measures_seconds: Option<fn(&culprit_model::ServerInfo) -> bool>,
 }

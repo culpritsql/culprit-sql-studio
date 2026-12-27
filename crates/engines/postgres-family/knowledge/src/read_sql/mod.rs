@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod catalog;
+pub mod session_text;
 pub mod settings;
 pub mod statements;
 

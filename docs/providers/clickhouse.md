@@ -19,26 +19,28 @@ culprit conn add ch-local --env dev --url 'clickhouse://culprit_reader@127.0.0.1
 
 | Capability | ClickHouse provider behavior |
 |---|---|
-| Transport & TLS | Speaks ClickHouse's HTTP(S) interface (`8443` default, `sslmode=verify-full` with optional `sslrootcert`); native TCP ports `9000` / `9440` use a different wire protocol and are not used |
+| Transport & TLS | Speaks ClickHouse's HTTP(S) interface (`8443` default, `sslmode=verify-full` with optional `sslrootcert`); native TCP ports `9000` / `9440` use a different wire protocol and are not used. An older server such as 23.8 takes a request on its port for PostgreSQL clients (`9005`) and never answers, so Culprit can't know whether the statement runs and blocks the connection; enter the HTTP port instead, `8443` with TLS or `8123` without |
 | Node & database scope | Each connection inspects **one node and one database**; for predictable replica coverage behind a load balancer, save a connection per node or use a session-affine endpoint |
 | Authentication | Dedicated password (stored in OS keychain or `--password-env`) or explicitly configured passwordless reader; cloud IAM/Entra tokens and SSH jump-host forwarding (`--ssh`) are refused |
-| Session safety | Sends read-only execution settings and per-query resource ceilings on every HTTP request and maintains a dedicated HTTP session ID through final identity verification |
+| Session safety | Sends read-only execution settings with every HTTP request, resource ceilings with its own reads and a time limit with yours, and maintains a dedicated HTTP session ID through final identity verification |
 
 ## Permissions and setup
 
 Create a least-privilege ClickHouse reader and grant catalog visibility on the monitored database plus `SELECT` on the `system.*` tables you want Culprit to inspect:
 
 ```sql
--- Core catalog and query-history visibility
+-- The tables of the application. Without this right the server also leaves them out of its lists of parts and queues,
+-- and gives no error. Every login may read system.databases, system.tables and system.columns.
 GRANT SHOW TABLES, SHOW COLUMNS ON analytics.* TO culprit_reader;
-GRANT SELECT ON system.databases TO culprit_reader;
-GRANT SELECT ON system.tables TO culprit_reader;
-GRANT SELECT ON system.columns TO culprit_reader;
+
+-- Which queries ran
 GRANT SELECT ON system.query_log TO culprit_reader;
 
 -- Live requests and MergeTree / cluster operational health
 GRANT SELECT ON system.processes TO culprit_reader;
 GRANT SELECT ON system.parts TO culprit_reader;
+GRANT SELECT ON system.merge_tree_settings TO culprit_reader;
+GRANT SELECT ON system.replicated_merge_tree_settings TO culprit_reader;
 GRANT SELECT ON system.merges TO culprit_reader;
 GRANT SELECT ON system.mutations TO culprit_reader;
 GRANT SELECT ON system.replicas TO culprit_reader;
@@ -53,7 +55,11 @@ GRANT SELECT ON system.query_views_log TO culprit_reader;
 GRANT SELECT ON system.query_metric_log TO culprit_reader;
 ```
 
-- **Settings profile constraints**: Because Culprit attaches a read-only flag and per-query resource bounds (`max_rows_to_read`, `max_bytes_to_read`, `max_memory_usage`, timeouts) to every HTTP query, a restrictive ClickHouse settings profile that marks those settings `CONST` / `READONLY` can reject requests before touching `system.*`. Configure bounded exceptions in the reader's profile where needed; see [ClickHouse settings constraints](https://clickhouse.com/docs/operations/settings/constraints-on-settings).
+- **Lists that can be incomplete**: Once for each report, Culprit asks ClickHouse with `CHECK GRANT` whether the login sees every table and column of the database. If it doesn't, the report says so and names the right. Before version 24.12 there is no such question, so Culprit reads the login's own grants there. If a right can come through a role, only an administrator knows it, and the report says that the answer isn't known.
+- **Settings profile constraints**: Because Culprit attaches a read-only flag and a time limit to every HTTP query, and resource bounds (`max_rows_to_read`, `max_bytes_to_read`, `max_memory_usage`, `max_threads`) to its own reads, a restrictive ClickHouse settings profile that marks those settings `CONST` / `READONLY` can reject requests before touching `system.*`. So can one that allows less than 30 seconds for `max_execution_time`. The login's profile must not set `readonly` itself: Culprit sends `readonly=1` with every query, and ClickHouse lets a login that is already read-only change neither this nor a limit. Configure bounded exceptions in the reader's profile where needed; see [ClickHouse settings constraints](https://clickhouse.com/docs/operations/settings/constraints-on-settings).
+- **Locked tables**: While a long query reads a `Memory` or `Log` table, a statement that changes the table has to wait, and every new read of the table waits behind that statement. A read of `system.columns` does so too. ClickHouse ends such a wait neither at `max_execution_time` nor with `KILL QUERY`.
+  - From version 24.8.14 on, Culprit sends `lock_acquire_timeout` with each read. It gives up after half of its time limit and says that the table was locked.
+  - On older versions, and if the login's profile fixes `lock_acquire_timeout` or caps it lower, the read of the columns can take longer than its limit: until the long query ends, or up to two minutes, ClickHouse's own limit for the wait. With a limit of 2 seconds we measured 5 seconds on 23.8, and 55 seconds on 26.11 without this setting. Culprit reads nothing else over this connection until ClickHouse says that the read has ended. It doesn't send the setting to these versions, because on 23.8 a read that gives up lets the waiting statement change the table while the long query still reads it.
 - **Non-intrusive log reads**: Running `EXPLAIN PLAN` or read-only editor queries additionally requires `SELECT` on the referenced tables. Culprit reads whatever `system.query_log` and `system.part_log` rows have already flushed—it never enables logging or issues `SYSTEM FLUSH LOGS`.
 
 ## Workload and plans
@@ -61,6 +67,7 @@ GRANT SELECT ON system.query_metric_log TO culprit_reader;
 | Capability | ClickHouse source and behavior |
 |---|---|
 | Statement workload | Groups completed initial requests in `system.query_log` by `normalized_query_hash` where the query's native `databases` list names the selected database |
+| Variation and network waits | The elapsed-time deviation covers the same terminal requests as the total. The network wait measures thread time sending results and is available only when every request recorded its profile. |
 | Distributed queries | Counted once at the initiating node; `read_rows` counts ClickHouse rows read and elapsed duration can include remote shard work |
 | Timelines & comparison | Time-bucketed execution and latency series plus two-period comparisons across logged initial requests |
 | SQL sample redaction | Bounded SQL samples pass through Culprit's SQL literal redactor before export; oversized statements retain their exact counters with an explicit truncation note |
@@ -87,16 +94,25 @@ Schema inspection reads `system.databases`, `system.tables` and `system.columns`
 |---|---|
 | `system.query_log` | Recorded execution failures on the observed node—distinguishing memory limits, concurrency caps, timeouts, disk-space errors, Keeper errors and `TOO_MANY_PARTS` from benign cancellations |
 | `system.parts` & `system.merges` | Active part counts per partition and in-flight background merges to contextualize insert/merge write pressure |
+| `system.parts`, `system.tables`, `system.merge_tree_settings` & `system.replicated_merge_tree_settings` | Tables with so many active parts in one partition that ClickHouse makes inserts wait (`parts_to_delay_insert`) or soon refuses them (`parts_to_throw_insert`), with the limits of the table itself. With saved days before it, also a table that gets there within a week. The statements that write to the table most often are named |
 | `system.mutations` | Unfinished `ALTER TABLE ... UPDATE / DELETE` mutations with a recorded failed part and failure timestamp |
-| `system.replicas` & `system.replication_queue` | Read-only or expired Keeper/ZooKeeper replica sessions, queues delayed `>= 5` minutes, and tasks failing with retry exceptions |
+| `system.replicas` & `system.replication_queue` | Read-only replicas and replicas whose Keeper/ZooKeeper session expired, queues delayed `>= 5` minutes, and tasks failing with retry exceptions |
 | `system.distribution_queue` | Blocked `Distributed` table send queues with pending on-disk batch files (exported with an opaque queue identity) |
+| `system.disks` | Local disks that are 80% full. From 95% on somebody has to act. With saved days before it, also a disk that will be full within a month at the speed of these days. Inserts fail on a full disk, and large merges stop earlier |
+| `system.metric_log` | What the node did in each closed minute of the last hour, and how long its local disks took to answer the reads that the operating system's cache couldn't. From 1,000 such reads and 20 ms each on, `slow-storage` says that the storage is slow. A server that is short of CPU can make these reads look longer. Reads from object storage aren't in it |
 | `system.asynchronous_insert_log` | Parsing and flush errors (`FlushError`) for asynchronous inserts |
 | `system.query_views_log` | Failed materialized-view writes and successful writes taking at least one second, with the view, destination, and originating query ID |
-| `system.query_log` on each configured node | Secondary executions linked by database, coordinator query ID and exact start time. Distributed family regressions compare mean coordinator duration over two adjacent 15-minute windows with at least five successful executions in each, a doubling of duration, and at least one additional second |
+| `system.query_log` on each configured node | Secondary executions linked by database, coordinator query ID and exact start time. Distributed family regressions compare mean coordinator duration over two adjacent windows of 15 minutes, or of 5 or 1 on a busy server, with at least five successful executions in each, a doubling of duration, and at least one additional second |
 | `system.query_metric_log` | Recorded memory, peak memory, and sort and aggregation spill counts for the selected execution, where the server retained samples |
 | `system.query_log` & `system.part_log` | Targeted follow-up of one recorded `query_id` plus concurrent part events on a named table during the 5 minutes preceding the execution’s end |
 
-- **Per-request guardrails**: Native HTTP reads enforce an **8-second** statement timeout, **`2,000,000`** max rows read, **`128 MiB`** max bytes read / memory usage, and an **`8 MiB`** HTTP response ceiling. Unreadable tables and row caps appear explicitly in source coverage, single-node scans never claim cluster-wide health, and unconfirmed HTTP session shutdowns fence subsequent background collection.
+- **Your own statements**: A query from the editor or an agent can only read. It gets **30 seconds**, a table preview 5 and an estimated plan 10, and a result of more than 7 MiB is refused. How many rows and bytes it reads, its memory and its threads are up to the settings profile of the login.
+- **Stopping a statement**: When you leave a statement or its time is over, Culprit sends `KILL QUERY` for the random ID of that one request. A login may stop its own statements if it can read `system.processes`. If ClickHouse doesn't confirm within 5 seconds that the statement ended, Culprit says that it may still run and keeps the connection closed until you have checked. It also stays closed after you leave a statement, because nobody waited for that answer.
+- **Only the minutes that a read asks for**: ClickHouse sorts its logs by date and `event_time`. Culprit limits both, so a read of 15 minutes doesn't go over the whole day. Measured on 23.8.4 with 620,000 statements in twelve hours and 20,000 in the last 15 minutes: 40,000 rows instead of 1.24 million. 26.8.36 has an index of its own for the microseconds and read 40,000 rows either way. Versions in between weren't measured.
+- **How much of a log one statement goes over**: A busy ClickHouse logs hundreds of statements a second, so each read of a log has a limit of its own, about one second of one core. In a poll these are 2.5 million log rows for the list of statements, 6 million for their timeline, 30 million for the failures, 40 million for the workers of a distributed query, 10 million for slow executions, 8 million for distributed families that got slower, and 2 million each for views and asynchronous inserts. Each may also read 768 MiB of values. A statement has two rows in the log, and the failures go over it three times and the list twice, so the list covers 15 minutes up to about 690 statements a second and the failures up to about 5,500.
+- **A shorter time instead of no answer**: If a log has more than that, or the server doesn't answer in time, the read asks again for the last 5 minutes and then for the last one. A longer window goes through 24 hours, 6 hours, one hour and 15 minutes first. The answer is complete for the time that was read, and the coverage says since when that is, for each part on its own. The limits for incidents stay the same, so a failure that happens rarely can be missed there. If even the last minute has too much, the coverage names the limit, and `/ready` of a collector names the source under [`source-unread`](../collector.md#overdue-and-failing-reads).
+- **What it was measured with**: A made-up log of 1, 5 and 20 million statements within 15 minutes, with one thread. On 26.8.36 with 1 million, the list took 0.5 seconds of CPU and the timeline 0.1. With 5 million, the failures took 0.7, distributed families 0.5 and the timeline 1.2. With 20 million, the last minute alone had 1.8 million statements, and its failures took 0.2 seconds and its workers 0.04. 23.8.4 needs up to three times as much, so the limits go by it: with 5 million statements, the last 5 minutes of the list took 3.7 seconds for 9.7 million log rows, the failures of all 15 minutes 1.0 for 30 million, the timeline 1.5 and distributed families 1.2 for 10 million each. One GiB of values took a second or more there.
+- **Per-request guardrails**: Culprit's own HTTP reads enforce an **8-second** statement timeout, **`128 MiB`** max memory usage, and an **`8 MiB`** HTTP response ceiling. Reads of the server's present state go over **`2,000,000`** rows and **`128 MiB`** at most. Unreadable tables and row caps appear explicitly in source coverage, single-node scans never claim cluster-wide health, and unconfirmed HTTP session shutdowns fence subsequent background collection.
 
 ### Investigating query cost and node health
 
@@ -116,7 +132,7 @@ The macOS demo uses a local ClickHouse 26.8 server. [Top queries](../screenshots
 
 ### Background telemetry and focused investigations
 
-`culprit collect` captures a 15-minute `system.query_log` window (including resource-ranked families, successful execution examples and failed requests) alongside current MergeTree, mutation, replication and queue state:
+`culprit collect` captures the last 15 minutes of `system.query_log`, or [less on a busy server](#limits-and-evidence) (including resource-ranked families, successful execution examples and failed requests) alongside current MergeTree, mutation, replication and queue state:
 
 ```sh
 culprit collect outbox init ./outbox
@@ -125,9 +141,11 @@ culprit collect once analytics --collection operational --outbox ./outbox
 
 A fleet target scheduled for operational collection can automatically investigate a recorded query failure, a distributed family regression or a successful execution with substantial temporary writes or internal waits. The collector reports this follow-up as `clickhouse.recorded-execution`. It uses the original database incarnation, node, query ID and microsecond timestamps to look up the run. The capture links back to that incident. It includes the terminal query record, up to five minutes of retained execution samples and, when one table can be identified, recent part events. An expired execution retains its original incident and an explicit outcome. Missing optional logs have independent coverage. For a parts-limit or disk-space failure on one identified table, the follow-up can record up to 16 inactive parts from that table for which cleanup attempted removal. Each row retains the disk bytes, part name, native cleanup decision and last attempt time. Studio labels this as a later observation. A shared reference can explain retained storage, while identifying an individual reader requires separate evidence.
 
-For a distributed query regression, the original capture identifies the longest successful coordinator execution in each of two adjacent 15-minute windows. The follow-up reads the recorded plans for exactly those two requests when available. Archives shows whether the ordered operator types changed, with step, join, sort and aggregation counts for each execution. The comparison retains fingerprints and counts. The raw plan, predicates and SQL stay out of the archive. A different operator tree is evidence about the two samples. Establishing the cause of a family-wide slowdown also requires their runtime measurements.
+A replica that takes no writes opens an incident once it has been read-only for 5 minutes. After a restart of Keeper every replica is read-only for a moment, and that is normal. The server says since when in `system.replicas.readonly_start_time`. ClickHouse has this column from version 24.10 on, and in later releases of 24.6 to 24.9. An older server doesn't say for how long. There the state is recorded, and it opens an incident once the replica is also 5 minutes behind. Writes that fail because of it count like all other failures.
 
-For a successful initial query lasting at least one second, Studio can show which operation wrote temporary data or what the execution waited for. The operational reader looks back 15 minutes on the connected node and considers executions attributed to the selected database.
+For a distributed query regression, the original capture identifies the longest successful coordinator execution in each of the two adjacent windows. The follow-up reads the recorded plans for exactly those two requests when available. Archives shows whether the ordered operator types changed, with step, join, sort and aggregation counts for each execution. The comparison retains fingerprints and counts. The raw plan, predicates and SQL stay out of the archive. A different operator tree is evidence about the two samples. Establishing the cause of a family-wide slowdown also requires their runtime measurements.
+
+For a successful initial query lasting at least one second, Studio can show which operation wrote temporary data or what the execution waited for. The operational reader looks back 15 minutes at most on the connected node and considers executions attributed to the selected database.
 
 | Evidence on one execution | Threshold | What to inspect |
 | --- | --- | --- |
@@ -136,9 +154,15 @@ For a successful initial query lasting at least one second, Studio can show whic
 | Memory-overcommit wait | 1 second of recorded wait | Check node memory headroom and the limits in effect during the execution. |
 | Global thread-pool lock or heavy read/write lock wait | 1 second of recorded wait | Check the lock mode and concurrent operations. Identifying a holder, object or physical page requires separate evidence. |
 
-The incident retains the query family, execution, counter, unit and node. Wait time can accumulate across threads. Coverage depends on the server version and enabled profiling. A terminal scheduling failure or deadlock-avoidance exception opens an investigation from its own error record. Culprit excludes its reads using the reserved query ID format and SQL marker, including when the server rewrites parameterized SQL. [ClickHouse query log](https://clickhouse.com/docs/operations/system-tables/query_log) · [Native counter definitions](https://github.com/ClickHouse/ClickHouse/blob/26.11/src/Common/ProfileEvents.cpp)
+The incident retains the query family, execution, counter, unit and node. Wait time can accumulate across threads. Coverage depends on the server version and enabled profiling. 23.8 doesn't count what a join writes to disk, so such a join isn't seen there. A terminal scheduling failure or deadlock-avoidance exception opens an investigation from its own error record. Culprit excludes its reads using the reserved query ID format and SQL marker, including when the server rewrites parameterized SQL. [ClickHouse query log](https://clickhouse.com/docs/operations/system-tables/query_log) · [Native counter definitions](https://github.com/ClickHouse/ClickHouse/blob/26.11/src/Common/ProfileEvents.cpp)
 
-A fleet target with an **Activity** schedule can also investigate a query while it is running. After the long-running threshold (60 seconds by default), `clickhouse.current-request-work` reads `system.processes` again for that user and query ID. The original and follow-up samples retain elapsed time, rows and bytes read and written, and available memory and CPU counters. Culprit checks the database, server and overlap with the originally observed execution before attaching the second sample. A missing row means the reader could no longer see that request. Other users’ queries require native visibility on the connected node.
+A fleet target with an **Activity** schedule can also investigate a query while it is running. After the long-running threshold (5 minutes by default), `clickhouse.current-request-work` reads `system.processes` again for that user and query ID. The original and follow-up samples retain elapsed time, rows and bytes read and written, and available memory and CPU counters. Culprit checks the database, server and overlap with the originally observed execution before attaching the second sample. A missing row means the reader could no longer see that request.
+
+The incident of such a query ends when a poll no longer has the query and has the requests of every login on the connected node. A login with `SELECT` on `system.processes` sees all of them, unless a row policy hides some. Each poll asks for the plan of `SELECT user FROM system.processes`, which has a filter then. In that case the poll names the missing right, and the incident stays open as [the collector's rule](../collector.md#when-no-read-can-show-the-end) says. This policy lets the reader see everybody. Create it only if `system.processes` has a row policy already, because on ClickHouse 23.8 the first one hides everything from the logins without a policy:
+
+```sql
+CREATE ROW POLICY culprit_reader_sees_all ON system.processes USING 1 TO culprit_reader;
+```
 
 For shared node incidents, run `culprit collect resources analytics --kind node --json` and use the returned identity as the resource of one shared fleet target. Schedule its `operational` collection once per node. The collector evaluates the five most recent completed UTC minutes from the current server lifetime. A CPU warning requires average utilization of at least 90% of cgroup quota in each minute. A memory warning requires at most 5% average cgroup headroom in each minute. A replicated-merge backlog must grow every minute, by at least eight tasks overall, and reach at least sixteen. The archive retains the measured values. A restart, missing metric or missing minute prevents the corresponding warning. Studio shows the same warnings in node health.
 
@@ -169,7 +193,7 @@ Sealed ClickHouse captures publish to either **Azure Data Explorer (ADX)** or a 
 
 To measure SQL collection overhead, run `python3 dev/benchmark-clickhouse-source.py --baseline REVISION` with the Git revision you want to compare. It alternates both query sets on the same disposable node and synthetic query log, enforces the provider's query limits, and checks independent ranking winners. The reported latency sums serial server execution times. Network, outbox and warehouse delivery have separate costs.
 
-`dev/smoke-clickhouse-source.py` boots a disposable ClickHouse container and verifies query-family aggregation, `TOO_MANY_PARTS` insert refusals, failed mutations, malformed asynchronous inserts, memory/group-by limit exceptions and spills from deliberately disk-backed queries, two concurrent queries sharing one CPU slot and a write waiting for a table lock. It then exercises the HTTP provider, archive recipe, focused lookup, read-only editor and plan parser through the library tests, which it builds first (`--provider-test` names a compiled test program instead; pass `--image` to test specific ClickHouse versions).
+`dev/smoke-clickhouse-source.py` boots a disposable ClickHouse container and verifies query-family aggregation, `TOO_MANY_PARTS` insert refusals, failed mutations, malformed asynchronous inserts, memory/group-by limit exceptions and spills from deliberately disk-backed queries, two concurrent queries sharing one CPU slot and a write waiting for a table lock. It then exercises the HTTP provider, archive recipe, focused lookup, read-only editor, the stop of a statement, the question about a lost read and plan parser through the library tests, which it builds first (`--provider-test` names a compiled test program instead; pass `--image` to test specific ClickHouse versions).
 
 Two more tools are for manual runs only. `dev/benchmark-clickhouse-latency.py` measures how much scheduled catalog reads slow an application's requests on a disposable two-CPU node. `dev/smoke-clickhouse-worker-pressure.py` fills the worker pools of a CPU-limited local node and checks that the automatic queue incident is reported.
 

@@ -1,6 +1,13 @@
 use super::*;
+use crate::capture_fixtures::clickhouse::clickhouse_repeated_failures;
 use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
-use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
+use crate::capture_fixtures::diagnostic_originals::{
+    diagnostic_original_evidence, ysql_storage_wait, ysql_storage_wait_row,
+};
+use culprit_clickhouse_knowledge::evidence::{ClickHouseObservation, ClickhouseFact};
+use culprit_core::ObservationBody;
+use culprit_core::facts::EngineFact;
+use culprit_core::telemetry::EngineConditionSource;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{
@@ -11,16 +18,18 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::IncidentFamily;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TimescaleMaterialization, TimescaleMaterializationObjective,
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     SourcePartition,
+    blocking::{CaseLink, PollWatch, ShortWaits, SpokenFor, WatchMark},
 };
 use culprit_yugabyte_knowledge::{
     evidence::{YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, ysql_operational_source},
-    storage_wait::YsqlStorageWaitEvidence,
+    storage_wait::{YsqlStorageOperation, YsqlStorageWaitEvidence},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -38,6 +47,17 @@ fn observe(
     source: &CollectionDescription,
     rows: &[TelemetryRecord],
     previous: Option<&DiagnosticCheckpoint>,
+    id: &str,
+) -> DiagnosticObservationUpdate {
+    observe_knowing(source, rows, previous, &std::collections::BTreeMap::new(), id)
+}
+/// `known` has the last incident of each recorded trouble, as the collector's queue and the archive have it. The collector
+/// leaves out those that its checkpoint still has.
+fn observe_knowing(
+    source: &CollectionDescription,
+    rows: &[TelemetryRecord],
+    previous: Option<&DiagnosticCheckpoint>,
+    known: &std::collections::BTreeMap<String, DiagnosticEpisode>,
     id: &str,
 ) -> DiagnosticObservationUpdate {
     let capture = original_capture(id);
@@ -61,10 +81,14 @@ fn observe(
         .collect::<Vec<_>>();
     let parent = DiagnosticCaptureRef {
         capture,
-        manifest_sha256: manifest,
+        manifest_sha256: manifest.into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
-    observe_diagnostic_original(source, &parent, &original, previous, &[], "2020-01-01T12:01:00Z").unwrap()
+    let read = DiagnosticOriginalEvidence::new(source, &parent, &original).unwrap();
+    let is_kept = |id: &str| previous.is_some_and(|checkpoint| checkpoint.episodes.iter().any(|kept| kept.id == id));
+    let known = read.group_keys().unwrap().into_iter().filter_map(|key| known.get(&key));
+    let known: Vec<_> = known.filter(|episode| !is_kept(&episode.id)).cloned().collect();
+    observe_diagnostic_original(source, &parent, &original, previous, &known, "2020-01-01T12:01:00Z").unwrap()
 }
 fn source_at(source: &mut CollectionDescription, second: u32) {
     let from = format!("2020-01-01T12:00:{second:02}Z");
@@ -83,18 +107,26 @@ fn source_at(source: &mut CollectionDescription, second: u32) {
     }
 }
 
+/// The query log is asked about one failed query, as ClickHouse's own recipe does it.
+fn asks_about_failed_queries() -> DiagnosticPolicies {
+    let selector = RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution);
+    planning::policies(vec![RecipeDescriptor { selector, ..planning::recipe() }])
+}
+
 #[test]
 fn qualified_positive_source_conditions_keep_exact_originals_without_creating_a_focus_or_current_owner() {
     for (case, count) in [
-        (Case::Memory, 2),
-        (Case::MysqlError, 4),
+        // Both rows are about the same moment.
+        (Case::Memory, 1),
+        (Case::MemoryPool, 1),
+        // Three entries of the same time with the same code, and one without a code.
+        (Case::MysqlError, 1),
         (Case::PostgresFailure, 2),
-        (Case::MssqlExtendedEvent, 3),
-        (Case::MssqlDatabaseExtendedEvent, 3),
+        // A client that gave up once is no incident.
+        (Case::MssqlExtendedEvent, 2),
+        (Case::MssqlDatabaseExtendedEvent, 2),
         (Case::Cleanup, 1),
         (Case::Temporary, 2),
-        (Case::HistoryException, 1),
-        (Case::HistoryAborted, 1),
     ] {
         let (source, rows) = diagnostic_original_evidence(case);
         let original = rows.clone();
@@ -107,10 +139,18 @@ fn qualified_positive_source_conditions_keep_exact_originals_without_creating_a_
             assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
             assert!(episode.issue.is_none(), "policy planning has not run or admitted native work");
             assert!(matches!(episode.report, Some(DiagnosticReport::OriginalObservation { .. })));
-            if case != Case::Cleanup {
-                assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
-                assert!(episode.recovery.is_none());
-            }
+            // A read lists the transaction and the space for as long as somebody holds them. What a server wrote into
+            // its log is over.
+            let expected = match case {
+                Case::Cleanup | Case::Temporary => DiagnosticLifecycle::Active,
+                _ => DiagnosticLifecycle::Happened,
+            };
+            assert_eq!(episode.lifecycle, expected, "{case:?}");
+            assert_eq!(
+                episode.moments.as_ref().map(|moments| moments.times),
+                (expected == DiagnosticLifecycle::Happened).then_some(1)
+            );
+            assert!(episode.recovery.is_none());
             assert!(episode.is_valid());
         }
         assert_eq!(rows, original);
@@ -129,6 +169,9 @@ fn genuine_zero_unknown_usage_native_regular_or_unknown_outcome_and_explicit_neg
         Case::TemporaryZero,
         Case::TemporaryUnknown,
         Case::TemporaryNegativePeer,
+        // The hours of the statement decide about its failures.
+        Case::HistoryException,
+        Case::HistoryAborted,
         Case::HistoryRegular,
         Case::HistoryUnknown,
         Case::HistoryZero,
@@ -139,94 +182,6 @@ fn genuine_zero_unknown_usage_native_regular_or_unknown_outcome_and_explicit_neg
         assert!(update.checkpoint.episodes.is_empty(), "{case:?}");
         assert!(update.focuses.is_empty());
     }
-}
-
-#[test]
-fn reobserved_native_failure_slots_and_replaced_values_revise_existing_groups_without_inventing_new_occurrences() {
-    let (mut source, rows) = diagnostic_original_evidence(Case::Memory);
-    let first = observe(&source, &rows, None, "original-buffer");
-    source_at(&mut source, 2);
-    let repeated = observe(&source, &rows, Some(&first.checkpoint), "repeated-buffer");
-    assert_eq!(repeated.checkpoint.episodes.len(), 2);
-    for episode in &repeated.checkpoint.episodes {
-        let before = first.checkpoint.episodes.iter().find(|old| old.id == episode.id).unwrap();
-        assert_eq!(episode.first, before.first);
-        assert_eq!(episode.revision.get(), 2);
-        let record = rows.iter().find(|record| record.native_identity() == episode.latest.native_key).unwrap();
-        let first = ExportedRecord::new(&source, &before.latest.capture, record.clone()).unwrap();
-        let latest = ExportedRecord::new(&source, &episode.latest.capture, record.clone()).unwrap();
-        assert_eq!(first.record, latest.record, "the exact native body and slot are unchanged");
-        assert_eq!(before.latest.payload_sha256, first.payload_sha256().unwrap());
-        assert_eq!(episode.latest.payload_sha256, latest.payload_sha256().unwrap());
-        assert_ne!(
-            episode.latest.payload_sha256, before.latest.payload_sha256,
-            "receipts bind distinct capture/batch identities"
-        );
-        assert_ne!(episode.latest.record_id, before.latest.record_id);
-        assert_ne!(episode.latest.capture, before.latest.capture);
-    }
-    let (_, changed) = diagnostic_original_evidence(Case::MemoryChanged);
-    source_at(&mut source, 4);
-    let replacement = observe(&source, &changed, Some(&repeated.checkpoint), "changed-slot-values");
-    assert_eq!(replacement.checkpoint.episodes.len(), 2);
-    let mut changed_bodies = 0;
-    for episode in &replacement.checkpoint.episodes {
-        let original = rows.iter().find(|record| record.native_identity() == episode.first.native_key).unwrap();
-        let later = changed.iter().find(|record| record.native_identity() == episode.latest.native_key).unwrap();
-        changed_bodies += usize::from(original != later);
-        assert_eq!(
-            episode.first.payload_sha256,
-            ExportedRecord::new(&source, &episode.first.capture, original.clone()).unwrap().payload_sha256().unwrap()
-        );
-        assert_eq!(
-            episode.latest.payload_sha256,
-            ExportedRecord::new(&source, &episode.latest.capture, later.clone()).unwrap().payload_sha256().unwrap()
-        );
-    }
-    assert_eq!(changed_bodies, 1, "one changed native slot body, independent of capture-bound receipt changes");
-    assert!(
-        replacement
-            .checkpoint
-            .episodes
-            .iter()
-            .all(|episode| episode.lifecycle == DiagnosticLifecycle::Uncertain && episode.recovery.is_none())
-    );
-    let (mut empty, rows) = diagnostic_original_evidence(Case::MemoryEmpty);
-    source_at(&mut empty, 6);
-    let absent = observe(&empty, &rows, Some(&replacement.checkpoint), "buffer-retention-empty");
-    assert_eq!(absent.checkpoint.episodes.len(), 2);
-    assert!(absent.checkpoint.episodes.iter().all(|episode| episode.recovery.is_none()));
-}
-
-#[test]
-fn same_query_store_native_interval_plan_outcome_reconciles_all_original_fragments_without_summing_or_counting_executions()
- {
-    let (mut source, rows) = diagnostic_original_evidence(Case::HistoryException);
-    let first = observe(&source, &rows, None, "history-first");
-    let first_episode = &first.checkpoint.episodes[0];
-    let (_, mut corrected) = diagnostic_original_evidence(Case::HistoryMultipleFragments);
-    source_at(&mut source, 2);
-    let second = observe(&source, &corrected, Some(&first.checkpoint), "history-active-flush");
-    let episode = &second.checkpoint.episodes[0];
-    assert_eq!(second.checkpoint.episodes.len(), 1);
-    assert_eq!(episode.id, first_episode.id);
-    assert_eq!(episode.first, first_episode.first);
-    let Some(DiagnosticReport::OriginalObservation { peers, .. }) = &episode.report else { panic!() };
-    assert_eq!(peers.len(), 1, "both native fragments are retained rather than selecting or summing one");
-    assert_eq!(second.revisions[0].inputs.len(), 2);
-    let TelemetryRecord::QueryRuntime(row) = &mut corrected[0] else { unreachable!() };
-    row.key.native.id = "9998".into();
-    row.executions = culprit_model::Counter::new(2);
-    source_at(&mut source, 4);
-    let third = observe(&source, &corrected, Some(&second.checkpoint), "history-correction");
-    assert_eq!(third.checkpoint.episodes.len(), 1);
-    assert_eq!(third.checkpoint.episodes[0].id, first_episode.id);
-    assert_eq!(third.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Uncertain);
-    assert!(third.checkpoint.episodes[0].recovery.is_none());
-    source_at(&mut source, 6);
-    let empty = observe(&source, &[], Some(&third.checkpoint), "history-retention-empty");
-    assert_eq!(empty.checkpoint.episodes.len(), 1);
-    assert!(empty.checkpoint.episodes[0].recovery.is_none());
 }
 
 #[test]
@@ -310,38 +265,42 @@ async fn actual_original_queue_commits_classified_facts_once_and_preserves_resol
 
 #[tokio::test]
 async fn actual_queue_reconciles_repeated_memory_and_history_sources_and_healthy_negatives_with_no_native_reopen() {
-    for (case, expected) in [(Case::Memory, 2), (Case::HistoryException, 1)] {
+    let (mut failed, failures) = clickhouse_repeated_failures(&[941_122]);
+    source_at(&mut failed, 0);
+    let evidence = [
+        (diagnostic_original_evidence(Case::Memory), 1, false),
+        (diagnostic_original_evidence(Case::MemoryPool), 1, false),
+        ((failed, failures), 1, true),
+    ];
+    for ((source, records), expected, asks) in evidence {
         let mut harness = Harness::new().await;
-        let (source, records) = diagnostic_original_evidence(case);
-        let first = harness.capture(Frame { source: source.clone(), records: records.clone() }).await;
-        assert_eq!(harness.work(1).await, 1);
-        let checkpoint = harness.checkpoint().await;
-        if case == Case::Memory {
-            assert!(checkpoint.episodes.is_empty())
-        } else {
-            assert_eq!(checkpoint.episodes.len(), expected);
-            assert!(checkpoint.episodes.iter().all(DiagnosticEpisode::has_owed_question));
+        if asks {
+            harness.policies = asks_about_failed_queries();
         }
+        let budget = CollectionBudget { max_queries: 2, ..Default::default() };
+        let frame = Frame { source: source.clone(), records: records.clone() };
+        let first = harness.capture_with_budget(frame, budget.clone()).await;
+        assert_eq!(harness.work(1).await, 1);
+        let ongoing = harness.checkpoint().await.episodes;
+        assert_eq!(ongoing.len(), if asks { expected } else { 0 });
+        assert!(ongoing.iter().all(DiagnosticEpisode::has_owed_question));
         let original = harness.revisions(&first).await.into_iter().map(|revision| revision.episode).collect::<Vec<_>>();
         let mut next = source;
         source_at(&mut next, 2);
-        let repeated = harness.capture(Frame { source: next, records }).await;
+        let repeated = harness.capture_with_budget(Frame { source: next, records }, budget).await;
         assert_eq!(harness.work(1).await, 1);
-        let checkpoint = harness.checkpoint().await;
-        if case == Case::Memory {
-            assert!(checkpoint.episodes.is_empty())
-        } else {
-            assert_eq!(checkpoint.episodes.len(), expected);
-            assert!(checkpoint.episodes.iter().all(DiagnosticEpisode::has_owed_question));
-        }
+        let ongoing = harness.checkpoint().await.episodes;
+        assert_eq!(ongoing.len(), if asks { expected } else { 0 });
+        assert!(ongoing.iter().all(DiagnosticEpisode::has_owed_question));
         let repeated_episodes = harness.revisions(&repeated).await;
-        assert_eq!(repeated_episodes.len(), expected);
+        // The same moment read once more says nothing new, and the failures of a query can go on.
+        assert_eq!(repeated_episodes.len(), if asks { expected } else { 0 });
         for episode in repeated_episodes.into_iter().map(|revision| revision.episode) {
             assert!(original.iter().any(|before| before.id == episode.id && before.first == episode.first));
             assert_eq!(episode.revision.get(), 2);
         }
         assert_eq!(harness.revisions(&first).await.len(), expected);
-        assert_eq!(harness.revisions(&repeated).await.len(), expected);
+        assert_eq!(harness.revisions(&repeated).await.len(), if asks { expected } else { 0 });
         assert_eq!(harness.work(1).await, 0);
         assert_eq!(harness.calls.counts(), [2, 2, 2, 2]);
     }
@@ -362,7 +321,7 @@ fn an_empty_original_still_requires_the_capture_for_that_source() {
     assert!(rows.is_empty());
     let mut parent = DiagnosticCaptureRef {
         capture: original_capture("empty-memory"),
-        manifest_sha256: digest(b"memory"),
+        manifest_sha256: digest(b"memory").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     DiagnosticOriginalEvidence::new(&source, &parent, &[]).unwrap();
@@ -371,7 +330,8 @@ fn an_empty_original_still_requires_the_capture_for_that_source() {
 }
 
 fn original_fragments() -> (CollectionDescription, Vec<ExportedRecord>, DiagnosticObservationUpdate) {
-    let (source, rows) = diagnostic_original_evidence(Case::HistoryMultipleFragments);
+    let (mut source, rows) = clickhouse_repeated_failures(&[941_122]);
+    source_at(&mut source, 0);
     let update = observe(&source, &rows, None, "complete-original-fragments");
     let capture = &update.checkpoint.episodes[0].first.capture;
     let exports = rows.into_iter().map(|row| ExportedRecord::new(&source, capture, row).unwrap()).collect();
@@ -382,7 +342,7 @@ fn original_fragments() -> (CollectionDescription, Vec<ExportedRecord>, Diagnost
 fn a_reopened_group_preserves_its_source_positions_when_fragments_arrive_in_reverse() {
     let (source, rows, expected) = original_fragments();
     let revision = &expected.revisions[0];
-    assert_eq!(revision.inputs.len(), 2);
+    assert_eq!(revision.inputs.len(), 5);
     let reversed = rows
         .iter()
         .zip(&revision.inputs)
@@ -402,7 +362,7 @@ fn a_reopened_group_preserves_its_source_positions_when_fragments_arrive_in_reve
 fn different_query_fragments_cannot_share_the_same_original_position() {
     let (source, rows, update) = original_fragments();
     let mut references = update.revisions[0].inputs.clone();
-    assert_eq!(references.len(), 2);
+    assert_eq!(references.len(), 5);
     assert_eq!(references[0].batch_id, references[1].batch_id);
     assert_ne!(references[0].record_id, references[1].record_id);
     references[1].row_ordinal = references[0].row_ordinal;
@@ -439,8 +399,12 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
     assert!(omitted.is_valid(), "individual references remain structurally valid");
     assert!(!evidence.matches_episode(&omitted), "the complete same-input population owns group admission");
     let mut changed = exports;
-    let TelemetryRecord::QueryRuntime(row) = &mut changed[0].record else { unreachable!() };
-    row.executions = culprit_model::Counter::new(8);
+    let TelemetryRecord::Operational(row) = &mut changed[0].record else { unreachable!() };
+    let ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) = &mut row.body else {
+        unreachable!()
+    };
+    let ClickHouseObservation::Failure(failure) = point.as_mut() else { unreachable!() };
+    failure.read_rows += 1;
     let originals = changed
         .iter()
         .zip(&update.revisions[0].inputs)
@@ -518,19 +482,24 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
 }
 
 #[test]
-fn shared_failures_require_the_exact_original_instance_member_and_epoch_while_pool_rows_remain_explicitly_unqualified()
-{
-    let (source, rows) = diagnostic_original_evidence(Case::Memory);
-    assert!(source.target.database().is_none());
-    assert_eq!(
-        diagnostic_original_input_qualification(Some(&source)),
-        DiagnosticInputQualification::Qualified { source: DiagnosticSourceKind::MemoryFailures }
-    );
-    let original = observe(&source, &rows, None, "shared-instance-original");
-    for episode in &original.checkpoint.episodes {
+fn shared_failures_belong_to_one_start_of_an_instance_or_a_pool_and_a_pool_without_that_start_opens_nothing() {
+    use culprit_model::MeasurementScope;
+    for (case, scope) in [(Case::Memory, MeasurementScope::Server), (Case::MemoryPool, MeasurementScope::Pool)] {
+        let (source, rows) = diagnostic_original_evidence(case);
+        assert!(source.target.database().is_none());
+        assert_eq!(
+            diagnostic_original_input_qualification(Some(&source)),
+            DiagnosticInputQualification::Qualified {
+                source: DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(IncidentFamily::MemoryFailures))
+            }
+        );
+        let original = observe(&source, &rows, None, "shared-original");
+        assert_eq!(rows.len(), 2);
+        let [episode] = &original.checkpoint.episodes[..] else { panic!("both rows are about the same moment") };
         assert_eq!(episode.scope.target, source.target);
-        assert_eq!(episode.scope.measurement_scope, culprit_model::MeasurementScope::Server);
+        assert_eq!(episode.scope.measurement_scope, scope);
     }
+    let (source, rows) = diagnostic_original_evidence(Case::Memory);
     for case in ["target-only", "missing-epoch", "foreign-member", "foreign-target"] {
         let mut changed = source.clone();
         match case {
@@ -563,7 +532,7 @@ fn shared_failures_require_the_exact_original_instance_member_and_epoch_while_po
     assert_eq!(
         diagnostic_original_input_qualification(Some(&pool)),
         DiagnosticInputQualification::Ineligible {
-            reason: culprit_protocol::DiagnosticInputIneligibility::SharedOwnershipUnavailable
+            reason: culprit_protocol::DiagnosticInputIneligibility::NativeEpochUnavailable
         }
     );
     assert!(culprit_core::telemetry::diagnostic_custody::eligible_source(&pool, None).is_ok_and(|eligible| !eligible));
@@ -571,47 +540,8 @@ fn shared_failures_require_the_exact_original_instance_member_and_epoch_while_po
     let SourceObservation::Snapshot { snapshot, .. } = &mut partial.observation else { unreachable!() };
     snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 2, false);
     let update = observe(&partial, &rows, None, "partial-shared-buffer");
-    assert_eq!(update.checkpoint.episodes.len(), 2);
-    assert!(update.checkpoint.episodes.iter().all(|episode| episode.lifecycle == DiagnosticLifecycle::Uncertain));
-}
-
-#[test]
-fn a_shared_process_reset_or_changed_retained_slot_never_establishes_event_continuity_or_recovers_old_groups() {
-    let (mut source, rows) = diagnostic_original_evidence(Case::Memory);
-    let first = observe(&source, &rows, None, "before-shared-process-reset");
-    source_at(&mut source, 2);
-    let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { unreachable!() };
-    *epoch = Some(digest(b"new original native process"));
-    let reset = observe(&source, &rows, Some(&first.checkpoint), "after-shared-process-reset");
-    assert_eq!(reset.checkpoint.episodes.len(), 4);
-    let retained = reset
-        .checkpoint
-        .episodes
-        .iter()
-        .filter(|episode| first.checkpoint.episodes.iter().any(|before| before.id == episode.id))
-        .count();
-    assert_eq!(retained, 2);
-    assert!(
-        reset
-            .checkpoint
-            .episodes
-            .iter()
-            .all(|episode| { episode.lifecycle == DiagnosticLifecycle::Uncertain && episode.recovery.is_none() })
-    );
-    let mut rolled = rows;
-    let TelemetryRecord::Operational(row) = &mut rolled[0] else { unreachable!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
-    )) = &mut row.body
-    else {
-        unreachable!()
-    };
-    failure.position = 2;
-    row.key = failure.key().unwrap();
-    source_at(&mut source, 4);
-    let rollover = observe(&source, &rolled, Some(&reset.checkpoint), "different-retained-slot");
-    assert_eq!(rollover.checkpoint.episodes.len(), 5);
-    assert!(rollover.checkpoint.episodes.iter().all(|episode| episode.recovery.is_none()));
+    assert_eq!(update.checkpoint.episodes.len(), 1);
+    assert_eq!(update.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Happened);
 }
 
 #[tokio::test]
@@ -685,7 +615,10 @@ fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_mis
     assert!(!culprit_core::telemetry::diagnostic_custody::eligible_manifest(&unresolved, None, &incomplete).unwrap());
 }
 
+mod busy_day;
+mod failed_jobs;
 mod history_reconciliation;
+mod moments;
 mod replication;
 
 fn require_original_dataset(source: &CollectionDescription, rows: &[TelemetryRecord], other: SnapshotDataset) {
@@ -730,12 +663,12 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
     let ended = "2020-01-01T11:59:59Z";
     let reason = culprit_yugabyte_portable::reports::TerminationReason::TempFileLimit;
     let source = ysql_source(node, YB_TERMINATED_QUERIES_SOURCE);
-    let row_for = |emitter: &str, reason: culprit_yugabyte_portable::reports::TerminationReason| {
+    let ended_as = |emitter: &str, query: &str, reason: culprit_yugabyte_portable::reports::TerminationReason| {
         let point = YsqlTerminationObservation {
             node: node.into(),
             database_oid: 16384,
             emitter_node: Some(emitter.into()),
-            query_id: Some("537".into()),
+            query_id: Some(query.into()),
             started_at: None,
             ended_at: ended.into(),
             reason,
@@ -749,8 +682,8 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
             )),
         ))
     };
+    let row_for = |emitter, reason| ended_as(emitter, "537", reason);
     for reason in [
-        reason,
         culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
         culprit_yugabyte_portable::reports::TerminationReason::Sigsegv,
     ] {
@@ -767,13 +700,33 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
         let mut later = source.clone();
         source_at(&mut later, 2);
         let repeat = observe(&later, &rows, Some(&update.checkpoint), "ysql-replay");
-        assert_eq!(repeat.revisions[0].episode.id, episode.id);
+        assert!(repeat.revisions.is_empty() && repeat.refusals.is_empty(), "it ended once");
+        assert_eq!(repeat.checkpoint.episodes[0].id, episode.id);
     }
     for record in
         [row_for("different", reason), row_for(node, culprit_yugabyte_portable::reports::TerminationReason::Other)]
     {
         assert!(observe(&source, &[record], None, "ysql-quiet").revisions.is_empty());
     }
+    // The limit that somebody chose ends a query now and then. Again and again it is one incident of its node.
+    let limited: Vec<_> = (0..5).map(|query| ended_as(node, &(537 + query).to_string(), reason)).collect();
+    let holding = |rows: u32| {
+        let mut source = source.clone();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.records = rows;
+        snapshot.sources = vec![StateSourceCoverage::observed(YB_TERMINATED_QUERIES_SOURCE.into(), rows, false)];
+        source
+    };
+    let quiet = observe(&holding(4), &limited[..4], None, "ysql-four");
+    assert!(quiet.revisions.is_empty() && quiet.focuses.is_empty());
+    let update = observe(&holding(5), &limited, None, "ysql-five");
+    let [revision] = &update.revisions[..] else { panic!("{} revisions", update.revisions.len()) };
+    assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Happened);
+    assert_eq!(revision.episode.moments.as_ref().unwrap().times, 5);
+    let mut later = holding(5);
+    source_at(&mut later, 2);
+    let repeat = observe(&later, &limited, Some(&update.checkpoint), "ysql-five-again");
+    assert!(repeat.revisions.is_empty() && repeat.refusals.is_empty(), "the same five");
 }
 
 fn ysql_source(node: &str, input: &str) -> CollectionDescription {
@@ -859,7 +812,6 @@ mod thread_pool;
 fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conflict_evidence() {
     let (source, rows) = crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
-    let evidence = YsqlStorageWaitEvidence::from_original(&source, row).unwrap();
     let first = observe(&source, &rows, None, "ysql-storage");
     let [episode] = &first.checkpoint.episodes[..] else { panic!("expected an incident for the request") };
     let DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } =
@@ -868,9 +820,9 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
         panic!()
     };
     assert!(incident.original_detail(&source, &rows[0]).unwrap().contains("conflicting transaction"));
-    let evidence = YsqlStorageWaitEvidence { transaction_conflict: false, ..evidence };
-    let repeated =
-        [TelemetryRecord::Operational(evidence.observation("2020-01-01T11:55:01Z", "2020-01-01T12:00:01Z").unwrap())];
+    let without_conflict = YsqlStorageWaitEvidence { transaction_conflict: false, ..ysql_storage_wait() };
+    let repeated = ysql_storage_wait_row(&without_conflict, "2020-01-01T11:55:01Z", "2020-01-01T12:00:01Z");
+    let repeated = [TelemetryRecord::Operational(repeated)];
     let second = observe(&source, &repeated, Some(&first.checkpoint), "ysql-storage-again");
     assert_eq!(second.checkpoint.episodes.len(), 1);
     assert_eq!(second.checkpoint.episodes[0].id, episode.id);
@@ -889,15 +841,77 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
                 point.properties.insert("coincident-tserver-event".into(), "other".into());
             }
             "too-short" => {
-                point.properties.insert("last-sample".into(), "2020-01-01T11:59:25Z".into());
+                point.properties.insert("middle-sample".into(), "2020-01-01T11:59:00Z".into());
+                point.properties.insert("last-sample".into(), "2020-01-01T11:59:02Z".into());
             }
             _ => {
                 point.properties.insert("middle-sample".into(), point.properties["first-sample"].clone());
             }
         }
         invalid.key = point.key().unwrap();
-        assert!(YsqlStorageWaitEvidence::from_original(&source, &invalid).is_none(), "{change}");
+        let invalid = TelemetryRecord::Operational(invalid);
+        assert!(DiagnosticOriginalCondition::from_record(&source, &invalid).is_none(), "{change}");
     }
+}
+
+/// What the polls remember: in a case of theirs, this process waited for a lock at that time.
+fn polls_saw(process: u32, at: &str, is_named: bool) -> PollWatch {
+    let at = culprit_model::UtcInstant::parse(at).unwrap();
+    let generation = "2020-01-01T11:00:00Z".to_owned();
+    let request = culprit_model::ActivityKey {
+        session: culprit_model::NativeActivityIdentity {
+            id: format!("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/{process}"),
+            generation: generation.clone(),
+        },
+        request: Some(culprit_model::NativeActivityIdentity { id: "statement".into(), generation }),
+        transaction: None,
+    };
+    let case = CaseLink { id: "c".repeat(64), first_seen_at: at.clone(), is_named };
+    PollWatch {
+        scope_id: "5".repeat(64),
+        at: at.clone(),
+        reached: WatchMark { polls: 1, covered_ms: culprit_model::Counter::new(0) },
+        ended: vec![],
+        short: ShortWaits::default(),
+        pausing: vec![],
+        long: vec![],
+        texts: vec![],
+        spoken_for: vec![SpokenFor { request, from: at.clone(), until: at, case }],
+    }
+}
+
+/// The fixture has samples of process 4711 from 11:58:58 to 11:59:28. It writes a single row.
+#[test]
+fn a_sampled_storage_wait_opens_no_second_incident_for_a_wait_that_has_one() {
+    let (source, rows) = crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
+    let opened = observe(&source, &rows, None, "storage-alone");
+    let [alone] = &opened.checkpoint.episodes[..] else { panic!("without the lock view it is the only sign") };
+    assert_eq!(alone.goes_on_in, None);
+    let after = |watch: PollWatch, rows: &[TelemetryRecord]| {
+        let before = DiagnosticCheckpoint { watch: Some(watch), episodes: vec![], ..opened.checkpoint.clone() };
+        observe(&source, rows, Some(&before), "storage-after-a-poll").checkpoint.episodes.len()
+    };
+    let between = "2020-01-01T11:59:10Z";
+    assert_eq!(after(polls_saw(4711, between, true), &rows), 0, "the poll named who holds the lock");
+    assert_eq!(after(polls_saw(4711, between, false), &rows), 0, "the server counted this wait without a name");
+    assert_eq!(after(polls_saw(4712, between, true), &rows), 1, "another session waited for that lock");
+    assert_eq!(after(polls_saw(4711, "2020-01-01T11:58:57Z", true), &rows), 1, "that wait was over by then");
+
+    let mut reading = ysql_storage_wait();
+    reading.request.operation = YsqlStorageOperation::Read;
+    let read = ysql_storage_wait_row(&reading, "2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z");
+    let read = [TelemetryRecord::Operational(read)];
+    assert_eq!(after(polls_saw(4711, between, true), &read), 0);
+    assert_eq!(after(polls_saw(4711, between, false), &read), 1, "a statement that reads has a name in the lock view");
+
+    // The poll came after the samples had opened an incident. That one ends with the name of the other.
+    let before = DiagnosticCheckpoint { watch: Some(polls_saw(4711, between, true)), ..opened.checkpoint.clone() };
+    let next = observe(&source, &rows, Some(&before), "storage-again");
+    let [same] = &next.checkpoint.episodes[..] else { panic!("no second incident") };
+    assert_eq!((&same.id, same.goes_on_in.as_ref().map(|case| case.id.clone())), (&alone.id, Some("c".repeat(64))));
+    let without = DiagnosticCheckpoint { watch: None, ..next.checkpoint.clone() };
+    let later = observe(&source, &rows, Some(&without), "storage-once-more");
+    assert_eq!(later.checkpoint.episodes[0].goes_on_in, same.goes_on_in, "it stays");
 }
 
 #[test]
@@ -910,9 +924,9 @@ fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline
             snapshot,
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
-                    metadata,
-                })),
+                Some(culprit_core::facts::EngineFact::Postgres(
+                    culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobsScope { metadata },
+                )),
         } = &mut source.observation
         else {
             panic!()
@@ -923,7 +937,7 @@ fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline
         metadata.run_window.until = snapshot.observed_from.clone();
         let [TelemetryRecord::Operational(row)] = rows.as_mut_slice() else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(point),
         )) = &mut row.body
         else {
             panic!()

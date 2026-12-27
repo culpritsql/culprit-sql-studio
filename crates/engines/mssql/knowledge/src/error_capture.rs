@@ -21,7 +21,7 @@ fn capture_errors(server: &ServerInfo) -> Fix {
             Ok(SuggestedSql::advice(statement.build()))
         })
         .ok();
-    Fix { summary: t!("check.failing_query.fix.capture_errors"), sql, cost: None }
+    Fix { summary: t!("core.engines.mssql.query_store.capture_errors"), sql, cost: None }
 }
 
 /// Only the two registered event definitions can appear in the generated DDL.

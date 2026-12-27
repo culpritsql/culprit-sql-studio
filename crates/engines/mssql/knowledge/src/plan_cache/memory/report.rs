@@ -120,7 +120,7 @@ fn render_population(
         },
         limitations,
         context_differences: if context.has_qualified_local_owner() { differences(entries) } else { vec![] },
-        entries: entries.iter().map(|(key, entry)| render(key, entry)).collect(),
+        entries: (1..).zip(entries).map(|(number, (key, entry))| render(number, key, entry)).collect(),
         comparison: None,
     }
 }
@@ -158,7 +158,7 @@ fn validate<'a>(
         let at = canonical_time(&row.entry.observed_at)?;
         if !bounds.contains(&row.entry.observed_at)
             || !keys.insert(row.key)
-            || !handles.insert(row.entry.plan_handle.to_ascii_lowercase())
+            || !handles.insert(row.entry.plan_handle.canonical())
             || point.as_ref().is_some_and(|point| point != &at)
         {
             return Err(locate_error!(invalid()));
@@ -170,11 +170,12 @@ fn validate<'a>(
     Ok(entries)
 }
 
-fn render(observation_key: &str, entry: &MssqlCacheEntryMemory) -> CacheEntryMemoryExplanation {
+/// `number` is its place in the list. Its handle can tell somebody a value of the text.
+fn render(number: usize, observation_key: &str, entry: &MssqlCacheEntryMemory) -> CacheEntryMemoryExplanation {
     let (summary, investigation) = entry_words(entry);
     CacheEntryMemoryExplanation {
         observation_key: observation_key.to_owned(),
-        title: t!("view.cache_entry_memory.entry.title", plan_handle = &entry.plan_handle),
+        title: t!("view.cache_entry_memory.entry.title", number = format::digits(number.to_string())),
         explanation: format!(
             "{} {}",
             summary,
@@ -237,8 +238,8 @@ fn same_cache_keys_except(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryM
 
 fn differences(entries: &[Entry<'_>]) -> Vec<CacheEntryContextDifference> {
     let mut differences = Vec::new();
-    for (index, (left_key, left)) in entries.iter().enumerate() {
-        for (right_key, right) in &entries[index + 1..] {
+    for (number, (left_key, left)) in (1..).zip(entries) {
+        for (later, (right_key, right)) in (number + 1..).zip(&entries[number..]) {
             if !known_keys(left) || !known_keys(right) || !same_native_statement(left, right) {
                 continue;
             }
@@ -260,7 +261,7 @@ fn differences(entries: &[Entry<'_>]) -> Vec<CacheEntryContextDifference> {
                         t!("view.cache_entry_memory.context.investigation"),
                     )
                 },
-                |difference| difference.render(),
+                |difference| difference.render([number, later]),
             );
             differences.push(CacheEntryContextDifference {
                 left_observation_key: (*left_key).to_owned(),
@@ -275,7 +276,7 @@ fn differences(entries: &[Entry<'_>]) -> Vec<CacheEntryContextDifference> {
 }
 
 fn same_native_statement(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory) -> bool {
-    left.sql_handle.eq_ignore_ascii_case(&right.sql_handle)
+    left.sql_handle.is_same(&right.sql_handle)
         && left.statements.iter().any(|left| right.statements.iter().any(|right| same_native_range(left, right)))
 }
 
@@ -337,6 +338,7 @@ mod tests {
                 context: CachedStatementContext {
                     database_id: 5,
                     identity: CachedStatementIdentity {
+                        twin: 0,
                         plan_handle: plan_handle.into(),
                         sql_handle: "0x0304".into(),
                         statement_start_bytes: 0,

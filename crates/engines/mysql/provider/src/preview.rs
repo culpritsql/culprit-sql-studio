@@ -20,7 +20,7 @@ mod tests {
         rows::tagged,
     };
     use culprit_model::limits::PREVIEW_TIMEOUT;
-    use culprit_protocol::SourceShutdown;
+    use culprit_protocol::{CollectionStop, SourceShutdown};
     use mysql_async::{Conn, prelude::Queryable};
     use std::time::{Duration, Instant};
     use tokio::sync::oneshot;
@@ -193,7 +193,8 @@ mod tests {
         }
         assert_eq!(active(&connector, id).await, 1, "query never became active");
         drop(owner);
-        assert_eq!(task.await.unwrap().unwrap_err().code, ErrorCode::Timeout);
+        let stopped = CollectionStop::from_error(&task.await.unwrap().unwrap_err());
+        assert_eq!(stopped, CollectionStop::Cancelled);
         assert_eq!(active(&connector, id).await, 0, "caller cancellation left a server query running");
         assert_eq!(read(connector, "SELECT 42".into(), 1).await.unwrap().rows[0][0], serde_json::json!(42));
     }
@@ -221,7 +222,7 @@ mod tests {
                 &mut control,
                 id,
                 &marker(),
-                &crate::read::accounting::Accounting::new(Default::default())
+                &crate::read::accounting::Accounting::new(Default::default(), Default::default())
             )
             .await,
             cancellation::ControlCompletion::Settled,

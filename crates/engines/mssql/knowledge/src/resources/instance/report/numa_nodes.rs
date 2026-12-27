@@ -1,6 +1,6 @@
 //! Current source positions, not physical-topology joins, CPU percentages or memory pressure causes.
 
-use crate::resources::{numa_nodes::NumaNodeRead, sample::ResourceSample};
+use crate::resources::numa_nodes::NumaNodeRead;
 use std::collections::BTreeSet;
 
 use culprit_model::{
@@ -23,25 +23,7 @@ pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
 
 const DISPLAY_NODES: usize = 256;
 
-pub fn explain_rows<'a, Row: ResourceSample + 'a>(
-    context: NativeReadContext,
-    coverages: &[StateSourceCoverage],
-    observations: impl IntoIterator<Item = &'a Row>,
-    total_records: u32,
-    complete: bool,
-) -> Result<InstanceResourceReport> {
-    let mut samples = Vec::new();
-    for row in observations {
-        if samples.len() >= total_records as usize || !row.is_valid() {
-            return Err(locate_error!(invalid()));
-        }
-        let counters = row.counter_set().ok_or_else(|| locate_error!(invalid()))?;
-        samples.push((row.sample_identity().source.as_str(), counters));
-    }
-    explain_populations(context, coverages, &samples, total_records, complete)
-}
-
-fn explain_populations(
+pub(super) fn explain_populations(
     context: NativeReadContext,
     coverages: &[StateSourceCoverage],
     rows: &[(&str, &NativeCounterSet)],
@@ -65,16 +47,16 @@ fn explain_populations(
             return Err(locate_error!(invalid()));
         }
         let mut unique = BTreeSet::new();
-        let mut entries = Vec::new();
+        let mut points = Vec::new();
         for (_, sample) in &native_rows {
             let point = MssqlNumaNodePoint::from_sample(sample)?;
             if point.kind() != kind || !unique.insert(point.node_id()) {
                 return Err(locate_error!(invalid()));
             }
-            if entries.len() < DISPLAY_NODES {
-                entries.push(entry(&point)?);
-            }
+            points.push(point);
         }
+        points.sort_by_key(MssqlNumaNodePoint::urgency);
+        let entries = points.iter().take(DISPLAY_NODES).map(entry).collect::<Result<Vec<_>>>()?;
         let state = if !complete && matches!(coverage.state, SourceState::Collected | SourceState::Empty) {
             SourceState::Partial
         } else {

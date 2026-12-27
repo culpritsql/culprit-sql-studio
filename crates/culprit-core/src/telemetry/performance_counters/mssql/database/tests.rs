@@ -1,18 +1,26 @@
-use super::{CollectionDescription, NativeCounterSet, Result, SourceObservation};
-use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
-use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
+use crate::telemetry::{
+    CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, NativeDataset, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
+};
 use culprit_model::{
-    CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+    CaptureIdentity, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    StateSourceCoverage,
 };
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity, time::ResetMarker};
 use culprit_model::{
-    native_counters::{CounterNature, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSample},
+    native_counters::{
+        CounterNature, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSample, NativeCounterSet,
+    },
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
-use culprit_mssql::resources::performance::{
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
-    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, database_performance_name_is_admissible,
+use culprit_mssql::{
+    publication_references,
+    resources::performance::{
+        self, DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY,
+        PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+        database_performance_name_is_admissible,
+    },
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, TelemetryStream};
@@ -54,7 +62,10 @@ fn source() -> CollectionDescription {
                 observed_from: "2020-01-01T12:00:00.000000000Z".into(),
                 observed_until: "2020-01-01T12:00:01.000000000Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::PERFORMANCE_COUNTERS.into(), 1)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
+                    1,
+                )],
             },
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
                 native_database: Box::new(native),
@@ -104,7 +115,7 @@ fn export(source: &CollectionDescription, sample: NativeCounterSet) -> Result<Ex
         source,
         &CaptureIdentity { observation_id: "original-db-counters".into(), revision: None },
         TelemetryRecord::Operational(crate::Observation::from_counters(
-            crate::source_id::PERFORMANCE_COUNTERS,
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
             sample,
         )?),
         crate::test_support::engine(&roster, &source.target.engine()),
@@ -224,8 +235,10 @@ fn original_header_refuses_target_scope_missing_epoch_role_and_generic_snapshot_
                     "role" => *database_writable = false,
                     _ => {
                         snapshot.records = 0;
-                        snapshot.sources =
-                            vec![StateSourceCoverage::collected(crate::source_id::PERFORMANCE_COUNTERS.into(), 0)];
+                        snapshot.sources = vec![StateSourceCoverage::collected(
+                            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
+                            0,
+                        )];
                     }
                 }
             }
@@ -247,13 +260,13 @@ fn unavailable_original_header_retains_known_database_and_never_establishes_zero
     };
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::unavailable(
-        crate::source_id::PERFORMANCE_COUNTERS.into(),
+        culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
         culprit_model::error::ErrorCode::PermissionDenied,
         None,
     )];
     assert!(source.partition_is_consistent());
     assert!(source.snapshot_read_context().unwrap().has_qualified_local_owner());
-    let read = source.database_counter_read().unwrap();
+    let read = performance::recorded_read(&source).unwrap();
     assert_eq!(read.native(), &native());
     assert_eq!(read.coverage().state, culprit_model::coverage::SourceState::Unavailable);
     assert!(!read.accepts(&sample()));
@@ -261,7 +274,7 @@ fn unavailable_original_header_retains_known_database_and_never_establishes_zero
     let mut details = serde_json::to_value(sample()).unwrap();
     let reference = serde_json::json!({"key":native().key().unwrap()});
     details["identity"] = reference.clone();
-    assert!(crate::telemetry::publication::restore_database_counter(&mut details, &source).is_err());
+    assert!(publication_references::restore_database_counter(&mut details, &source).is_err());
     assert_eq!(details["identity"], reference);
     for name in ["", " shop", "shop ", "_Total", "_tOtAl", &"x".repeat(128), &"𐐀".repeat(64)] {
         assert!(!database_performance_name_is_admissible(name));

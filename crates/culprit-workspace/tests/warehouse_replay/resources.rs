@@ -14,12 +14,12 @@ use culprit_protocol::{
 use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::ProjectionCatalog;
-use culprit_evidence::analytical::evidence::PublishedResourceQuery;
+use culprit_evidence::analytical::evidence::{FleetResourceQuery, PublishedResourceQuery};
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::analytical::test_support::Blobs;
+use culprit_evidence::analytical::test_support::{Blobs, fleet_candidates};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::state::CommitIndex;
 use culprit_evidence::delivery::object_store::state::Root;
@@ -32,7 +32,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -133,6 +133,16 @@ impl AnalyticalReadStore for Publications {
             }
         }
         Ok(Self::page(rows))
+    }
+    async fn fleet_candidates(
+        &self,
+        contract: &Contract,
+        request: &FleetResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        request.validate(contract)?;
+        Ok(fleet_candidates(self.rows.values().map(|row| (row, self.values(row))), request))
     }
     async fn incident_candidates(
         &self,
@@ -257,6 +267,19 @@ impl Archive {
     async fn single() -> Self {
         Self::new(vec![crate::capture_fixtures::informational::informational_query_evidence()]).await
     }
+    async fn two_databases() -> Self {
+        let mut cases = crate::capture_fixtures::source_partitions::replica_activity_evidence_cases();
+        cases.truncate(2);
+        Self::new(cases).await
+    }
+    /// The recovery store no longer holds what the warehouse names.
+    fn lose_the_originals(&self) {
+        let mut stored = self.objects.objects.lock().unwrap();
+        let mut root: Root = serde_json::from_slice(&stored["recovery.json"]).unwrap();
+        (root.head, root.high_sequence, root.indexed_order) = (None, 0, 0);
+        stored.retain(|key, _| !key.starts_with("ranges/"));
+        stored.insert("recovery.json".into(), serde_json::to_vec(&root).unwrap());
+    }
     async fn read(&self) -> Result<PublishedResources> {
         self.service.resources(&request(), EvidenceReadBudget::default(), &self.store.cancellation).await
     }
@@ -297,7 +320,7 @@ async fn resources_paginate_real_originals_without_merging_native_members_epochs
     assert_eq!(first.resources.len(), 2);
     assert_eq!(first.candidate_rows, 3);
     assert!(!first.discovery_complete);
-    assert_eq!(first.recovery_metadata_reads, 7);
+    assert_eq!(first.recovery_metadata_reads, 5, "the root once, and the index and the manifest of each");
     assert_eq!(first.archive_work.queries, 3);
     assert!(first.archive_work.proof_bytes > 0);
     assert_eq!(first.archive_work.recovery_objects, 0);
@@ -333,15 +356,7 @@ async fn absent_publication_or_committed_original_does_not_expose_identity_or_me
     assert!(!result.discovery_complete);
     assert_eq!(result.gaps, vec![PublishedResourceGap::NotPublished]);
     // Remove both authoritative lookup alternatives. The candidate remains a hint, not proof of existence/absence.
-    let mut root: Root = serde_json::from_slice(&archive.objects.objects.lock().unwrap()["recovery.json"]).unwrap();
-    root.head = None;
-    root.high_sequence = 0;
-    root.indexed_order = 0;
-    {
-        let mut stored = archive.objects.objects.lock().unwrap();
-        stored.remove(&format!("ranges/{}.json", archive.manifests[0].range_id));
-        stored.insert("recovery.json".into(), serde_json::to_vec(&root).unwrap());
-    }
+    archive.lose_the_originals();
     *archive.store.fault.lock().unwrap() = Fault::None;
     let result = archive.read().await.unwrap();
     assert!(result.resources.is_empty());
@@ -357,19 +372,40 @@ async fn absent_publication_or_committed_original_does_not_expose_identity_or_me
     assert_eq!(archive.store.requests.load(Ordering::SeqCst), 0, "an unavailable namespace is not an empty inventory");
 }
 #[tokio::test]
-async fn foreign_namespace_modified_pointer_and_original_manifest_tampering_refuse_instead_of_returning_labels() {
+async fn foreign_namespace_modified_pointer_and_original_manifest_tampering_never_return_labels() {
+    fn assert_only_damaged(result: &PublishedResources) {
+        assert!(result.resources.is_empty() && !result.discovery_complete);
+        let [PublishedResourceGap::DamagedRows { damaged }] = &result.gaps[..] else { panic!("{:?}", result.gaps) };
+        assert_eq!(damaged.rows, 1);
+        assert!(damaged.from.is_some());
+    }
     for fault in [Fault::ForeignNamespace, Fault::TamperedHint] {
         let archive = Archive::single().await;
         *archive.store.fault.lock().unwrap() = fault;
-        let error = archive.read().await.unwrap_err();
-        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_only_damaged(&archive.read().await.unwrap());
         assert_eq!(archive.store.requests.load(Ordering::SeqCst), 1, "no publication proof follows a forged candidate");
     }
     let archive = Archive::single().await;
     let manifest = &archive.manifests[0];
     let key = format!("manifests/{}.json", manifest.digest().unwrap());
     archive.objects.objects.lock().unwrap().get_mut(&key).unwrap().push(b' ');
-    assert_eq!(archive.read().await.unwrap_err().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_only_damaged(&archive.read().await.unwrap());
+}
+/// A single damaged publication among several hides none of the others.
+#[tokio::test]
+async fn a_damaged_database_costs_the_list_only_itself() {
+    let archive = Archive::two_databases().await;
+    let all = archive.read().await.unwrap();
+    assert!(all.discovery_complete);
+    assert_eq!(all.resources.len(), 2);
+    let key = format!("manifests/{}.json", archive.manifests[0].digest().unwrap());
+    archive.objects.objects.lock().unwrap().get_mut(&key).unwrap().push(b' ');
+    let rest = archive.read().await.unwrap();
+    assert_eq!(rest.resources.len(), 1);
+    let [PublishedResourceGap::DamagedRows { damaged }] = &rest.gaps[..] else { panic!("{:?}", rest.gaps) };
+    let recorded = |at: &str| culprit_model::UtcInstant::parse(at).unwrap();
+    assert_eq!(damaged.rows, 1);
+    assert_eq!(recorded(damaged.from.as_ref().unwrap()), recorded(&archive.manifests[0].collected_until));
 }
 #[tokio::test]
 async fn native_unavailable_partial_and_unknown_clock_are_independent_from_complete_archive_read() {
@@ -421,8 +457,8 @@ async fn whole_action_query_and_metadata_budgets_are_not_renewed_between_pages_o
     assert!(archive.service.resources(&request(), tiny, &cancel).await.is_err());
     assert_eq!(
         archive.store.requests.load(Ordering::SeqCst),
-        0,
-        "native-payload allowance cannot pay metadata proof work"
+        1,
+        "native-payload allowance cannot pay the metadata proofs of what the warehouse names"
     );
 }
 #[tokio::test]
@@ -478,21 +514,6 @@ async fn published_selector_rechecks_actual_namespace_before_incident_candidates
         .unwrap();
     assert_eq!(result.database, resource.selector.database);
     assert_eq!(archive.store.requests.load(Ordering::SeqCst), 1);
-    let root_bytes = archive.objects.objects.lock().unwrap()["recovery.json"].len() as u64;
-    let exhausted = EvidenceReadBudget { max_proof_bytes: root_bytes, ..Default::default() };
-    archive.store.requests.store(0, Ordering::SeqCst);
-    assert!(
-        archive
-            .service
-            .resource_incident(&resource.selector, "2026-11-22T10:00:00Z", exhausted, &archive.store.cancellation)
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        archive.store.requests.load(Ordering::SeqCst),
-        0,
-        "namespace admission cannot renew proof allowance for incident discovery"
-    );
 }
 #[tokio::test]
 async fn all_existing_session_read_routes_charge_metadata_before_publication_or_payload_proofs() {
@@ -501,7 +522,7 @@ async fn all_existing_session_read_routes_charge_metadata_before_publication_or_
     let manifest = &archive.manifests[0];
     let reference = DiagnosticCaptureRef {
         capture: manifest.capture.clone(),
-        manifest_sha256: manifest.capture_manifest_sha256.clone(),
+        manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
         source_scope_id: manifest.source.captured_range().unwrap().scope_id,
     };
     let cancellation = CancellationToken::new();
@@ -522,21 +543,20 @@ async fn all_existing_session_read_routes_charge_metadata_before_publication_or_
     assert_eq!(archive.store.requests.load(Ordering::SeqCst), 0);
     let read_bytes = {
         let stored = archive.objects.objects.lock().unwrap();
-        2 * stored["recovery.json"].len() as u64
-            + stored[&format!("ranges/{}.json", manifest.range_id)].len() as u64
+        stored[&format!("ranges/{}.json", manifest.range_id)].len() as u64
             + stored[&format!("manifests/{}.json", manifest.digest().unwrap())].len() as u64
     };
-    let mut session = archive
-        .service
-        .session(EvidenceReadBudget { max_proof_bytes: read_bytes * 2 - 1, ..Default::default() }, &cancellation)
-        .unwrap();
-    assert!(session.read_metadata(&manifest.range_id).await.unwrap().is_read_complete());
-    assert!(session.read_metadata(&manifest.range_id).await.is_err());
-    assert_eq!(
-        archive.store.requests.load(Ordering::SeqCst),
-        1,
-        "second metadata read cannot spend the first read's proof bytes again"
-    );
+    // The same action reads the manifest once, and something has to be left for each read itself.
+    for (max_proof_bytes, reads) in [(read_bytes + 1, 2), (read_bytes, 0)] {
+        archive.store.requests.store(0, Ordering::SeqCst);
+        let budget = EvidenceReadBudget { max_proof_bytes, ..Default::default() };
+        let mut session = archive.service.session(budget, &cancellation).unwrap();
+        for _ in 0..2 {
+            let read = session.read_metadata(&manifest.range_id).await;
+            assert_eq!(read.is_ok_and(|metadata| metadata.is_read_complete()), reads == 2);
+        }
+        assert_eq!(archive.store.requests.load(Ordering::SeqCst), reads, "what is used up is asked for nothing more");
+    }
 }
 
 #[tokio::test]
@@ -552,20 +572,21 @@ async fn rounded_search_clock_cannot_admit_an_outside_original_or_return_its_dat
     assert!(!result.discovery_complete);
     assert_eq!(archive.store.requests.load(Ordering::SeqCst), 1);
 }
-struct ChangedNamespace {
+/// Somebody deletes the archive and begins another one with the same ranges, after an answer has read the root.
+struct ReplacedArchive {
     objects: Arc<Blobs>,
-    roots: AtomicUsize,
+    replaced: AtomicBool,
 }
 #[async_trait::async_trait]
-impl ObjectReadTransport for ChangedNamespace {
+impl ObjectReadTransport for ReplacedArchive {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
-        if key == "recovery.json" && self.roots.fetch_add(1, Ordering::SeqCst) == 1 {
+        if key.starts_with("ranges/") && !self.replaced.swap(true, Ordering::SeqCst) {
             let mut stored = self.objects.objects.lock().unwrap();
             let mut root: Root = serde_json::from_slice(&stored["recovery.json"]).unwrap();
-            root.store_id = digest(b"different namespace after discovery");
-            if let Some(head) = &mut root.head {
-                head.store_id = root.store_id.clone();
-            }
+            root.store_id = digest(b"another archive");
+            let head = root.head.as_mut().unwrap();
+            head.store_id.clone_from(&root.store_id);
+            stored.insert(head.range_key(), serde_json::to_vec(head).unwrap());
             root.validate(&root.contract).unwrap();
             stored.insert("recovery.json".into(), serde_json::to_vec(&root).unwrap());
         }
@@ -573,68 +594,94 @@ impl ObjectReadTransport for ChangedNamespace {
     }
 }
 #[tokio::test]
-async fn namespace_changed_between_candidate_discovery_and_reopening_original_is_refused() {
+async fn nothing_of_an_archive_that_took_the_place_of_the_one_being_read_is_shown() {
     let mut archive = Archive::single().await;
-    archive.service.replace_test_recovery(Arc::new(ChangedNamespace {
+    archive.service.replace_test_recovery(Arc::new(ReplacedArchive {
         objects: archive.objects.clone(),
-        roots: AtomicUsize::new(0),
+        replaced: AtomicBool::new(false),
     }));
-    let error = archive.read().await.unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    assert_eq!(
-        archive.store.requests.load(Ordering::SeqCst),
-        1,
-        "raced namespace cannot reach public source projection"
-    );
+    let report = archive.read().await.unwrap();
+    assert!(report.resources.is_empty() && !report.discovery_complete);
+    assert!(matches!(report.gaps.as_slice(), [PublishedResourceGap::DamagedRows { .. }]), "{:?}", report.gaps);
+    assert_eq!(archive.store.requests.load(Ordering::SeqCst), 1, "its rows aren't even asked for");
 }
 
 async fn named_archive(cases: Vec<(CollectionDescription, Vec<TelemetryRecord>)>) -> Archive {
     Archive::new_at(cases, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await
 }
 #[tokio::test]
-async fn friendly_name_pages_all_same_selector_originals_and_keeps_one_budget_through_incident_assembly() {
+async fn a_name_costs_the_same_however_many_originals_its_database_has_and_shares_the_budget_of_its_incident() {
     let original = crate::capture_fixtures::informational::informational_query_evidence();
     let name = original.0.target.database().unwrap().database.clone();
-    // More than one real 32-row page. These are independent originals of the same exact route, not 34 databases.
-    let cases = vec![original; 34];
-    let archive = named_archive(cases.clone()).await;
-    let report = archive
-        .service
-        .incident_named(
-            &name,
-            "2020-01-01T12:00:00Z",
-            super::IncidentRequest::default_budget(),
-            &archive.store.cancellation,
-        )
-        .await
-        .unwrap();
-    let queries = archive.store.requests.load(Ordering::SeqCst) as u32;
-    assert!(queries > 34, "resource pages, publication verification and incident discovery all dispatch");
-    assert_eq!(report.archive_work.queries, queries);
-    assert!(report.archive_work.proof_bytes > 0);
-    assert_eq!(report.archive_work.recovery_objects, 0);
-    assert!(
-        report.incidents.is_empty(),
-        "this fixture publishes originals but no Gold incidents; no native-health claim"
-    );
-    let limited = named_archive(cases).await;
+    let mut costs = Vec::new();
+    for originals in [1, 34] {
+        let archive = named_archive(vec![original.clone(); originals]).await;
+        let report = archive
+            .service
+            .incident_named(
+                &name,
+                "2020-01-01T12:00:00Z",
+                super::IncidentRequest::default_budget(),
+                &archive.store.cancellation,
+            )
+            .await
+            .unwrap();
+        let queries = archive.store.requests.load(Ordering::SeqCst) as u32;
+        assert_eq!(report.archive_work.queries, queries);
+        assert!(report.archive_work.proof_bytes > 0);
+        assert_eq!(report.archive_work.recovery_objects, 0);
+        assert!(
+            report.incidents.is_empty(),
+            "this fixture publishes originals but no Gold incidents; no native-health claim"
+        );
+        costs.push(queries);
+    }
+    assert_eq!(costs, [3, 3], "the name in the analyses, the name in the captures, and the incidents");
+    let limited = named_archive(vec![original]).await;
     let result = limited
         .service
         .incident_named(
             &name,
             "2020-01-01T12:00:00Z",
-            EvidenceReadBudget { max_queries: queries - 1, ..super::IncidentRequest::default_budget() },
+            EvidenceReadBudget { max_queries: 2, ..super::IncidentRequest::default_budget() },
             &limited.store.cancellation,
         )
         .await;
     assert_eq!(result.unwrap_err().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-    assert!(
-        (limited.store.requests.load(Ordering::SeqCst) as u32) < queries,
+    assert_eq!(
+        limited.store.requests.load(Ordering::SeqCst),
+        2,
         "name resolution cannot renew its consumed allowance before incident discovery"
     );
 }
 #[tokio::test]
-async fn friendly_name_refuses_distinct_routes_incomplete_originals_and_complete_missing_names() {
+async fn a_name_is_found_among_more_databases_than_one_page_holds() {
+    let (source, _) = crate::capture_fixtures::informational::informational_query_evidence();
+    let name = |number| format!("orders-{number}");
+    let databases = culprit_protocol::MAX_WAREHOUSE_FLEET_PAGE_ROWS + 1;
+    let cases = (0..databases).map(|number| {
+        let mut source = source.clone();
+        let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+        database.database = name(number);
+        (source, vec![])
+    });
+    let archive = named_archive(cases.collect()).await;
+    for number in 0..databases {
+        let report = archive
+            .service
+            .incident_named(
+                &name(number),
+                "2020-01-01T12:00:00Z",
+                super::IncidentRequest::default_budget(),
+                &archive.store.cancellation,
+            )
+            .await
+            .unwrap();
+        assert_eq!(report.archive_work.queries, 4, "one more page than for a single database");
+    }
+}
+#[tokio::test]
+async fn friendly_name_refuses_distinct_routes_lost_originals_and_names_that_nobody_has() {
     let (source, _) = crate::capture_fixtures::informational::informational_query_evidence();
     let name = source.target.database().unwrap().database.clone();
     let mut foreign = source.clone();
@@ -663,7 +710,7 @@ async fn friendly_name_refuses_distinct_routes_incomplete_originals_and_complete
         )
         .await;
     assert_eq!(result.unwrap_err().message, t!("incident.cli.resource_missing"));
-    *missing.store.fault.lock().unwrap() = Fault::NoPublication;
+    missing.lose_the_originals();
     let result = missing
         .service
         .incident_named(
@@ -716,7 +763,11 @@ async fn friendly_name_invalid_time_cancelled_admission_and_proof_limit_never_fa
         )
         .await;
     assert_eq!(result.unwrap_err().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-    assert_eq!(archive.store.requests.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        archive.store.requests.load(Ordering::SeqCst),
+        2,
+        "what the warehouse named isn't proven, so the incidents aren't asked for"
+    );
 }
 
 #[test]

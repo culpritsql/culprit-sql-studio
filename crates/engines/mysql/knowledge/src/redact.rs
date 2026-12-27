@@ -5,7 +5,7 @@ use culprit_model::{hide_secrets, message};
 use culprit_protocol::redact::FactShareDisposition;
 
 use crate::facts::MysqlFact;
-use crate::jobs::ScheduledEventRecord;
+use crate::facts::rows::OwnRow;
 use crate::native_failures::error_log::MysqlErrorLogSnapshot;
 use crate::reads::sources::SESSION_MEMORY;
 use crate::session_memory::SessionMemorySnapshot;
@@ -26,18 +26,20 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MysqlScheduledEvent(_)
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
+            | Self::GroupMemberLog(_)
             | Self::SessionMemory(_)
             | Self::CurrentRequestWork(_)
             | Self::MysqlEventsScope { .. }
             | Self::GroupReplicationScope { .. }
             | Self::GaleraScope { .. }
+            | Self::SourceQuestion(_)
             | Self::MetadataLockContextScope(_) => FactShareDisposition::OutsideSnapshot,
         }
     }
 
     pub fn redact_for_sharing(&mut self) -> FactShareDisposition
     where
-        Row: ScheduledEventRecord,
+        Row: OwnRow,
     {
         match self {
             Self::ScheduledEvents { snapshot, read_complete } if !snapshot.is_valid_read(*read_complete) => {
@@ -67,11 +69,13 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MysqlScheduledEvent(_)
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
+            | Self::GroupMemberLog(_)
             | Self::SessionMemory(_)
             | Self::CurrentRequestWork(_)
             | Self::MysqlEventsScope { .. }
             | Self::GroupReplicationScope { .. }
             | Self::GaleraScope { .. }
+            | Self::SourceQuestion(_)
             | Self::MetadataLockContextScope(_) => return FactShareDisposition::OutsideSnapshot,
         }
         FactShareDisposition::Keep

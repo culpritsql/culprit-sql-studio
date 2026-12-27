@@ -285,7 +285,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -380,6 +380,9 @@
         "native_source": {
           "complete_scope": false,
           "error_code": "permission_denied",
+          "missing_right": {
+            "kind": "not-known"
+          },
           "records": 0,
           "source": "processor topology",
           "state": "unavailable",
@@ -687,7 +690,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -1114,7 +1117,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -1542,7 +1545,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -3969,6 +3972,9 @@
               "native_source": {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "mssql-process-cpu-history",
                 "state": "unavailable",
@@ -4176,6 +4182,9 @@
               "native_source": {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "mssql-process-cpu-history",
                 "state": "unavailable",
@@ -14302,7 +14311,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -14489,6 +14498,9 @@
       "source": {
         "complete_scope": false,
         "error_code": "permission_denied",
+        "missing_right": {
+          "kind": "not-known"
+        },
         "records": 0,
         "source": "instance-resources",
         "state": "unavailable",
@@ -14546,6 +14558,9 @@
       "native_source": {
         "complete_scope": false,
         "error_code": "permission_denied",
+        "missing_right": {
+          "kind": "not-known"
+        },
         "records": 0,
         "source": "instance-resources",
         "state": "unavailable",
@@ -14849,7 +14864,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -14971,6 +14986,9 @@
             "native_source": {
               "complete_scope": false,
               "error_code": "permission_denied",
+              "missing_right": {
+                "kind": "not-known"
+              },
               "records": 0,
               "source": "cpu-node-state",
               "state": "unavailable",
@@ -14989,6 +15007,9 @@
             "native_source": {
               "complete_scope": false,
               "error_code": "permission_denied",
+              "missing_right": {
+                "kind": "not-known"
+              },
               "records": 0,
               "source": "memory-node-state",
               "state": "unavailable",
@@ -15030,6 +15051,9 @@
               {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "cpu-node-state",
                 "state": "unavailable",
@@ -15038,6 +15062,9 @@
               {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "memory-node-state",
                 "state": "unavailable",
@@ -15149,6 +15176,9 @@
             "native_source": {
               "complete_scope": false,
               "error_code": "permission_denied",
+              "missing_right": {
+                "kind": "not-known"
+              },
               "records": 0,
               "source": "cpu-node-state",
               "state": "unavailable",
@@ -15320,6 +15350,9 @@
               {
                 "complete_scope": false,
                 "error_code": "permission_denied",
+                "missing_right": {
+                  "kind": "not-known"
+                },
                 "records": 0,
                 "source": "cpu-node-state",
                 "state": "unavailable",
@@ -54988,7 +55021,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -55329,7 +55362,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -55429,6 +55462,9 @@
         "native_source": {
           "complete_scope": false,
           "error_code": "permission_denied",
+          "missing_right": {
+            "kind": "not-known"
+          },
           "records": 0,
           "source": "schedulers",
           "state": "unavailable",
@@ -55735,7 +55771,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -56996,7 +57032,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -166716,7 +166752,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -167959,7 +167995,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -169198,7 +169234,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -170450,7 +170486,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -171712,7 +171748,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -172973,7 +173009,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -174216,7 +174252,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -175459,7 +175495,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -176720,7 +176756,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -177981,7 +178017,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "257"
             },
             {
@@ -178323,7 +178359,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -178665,7 +178701,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {
@@ -179006,7 +179042,7 @@
           "fields": [
             {
               "key": "io_wait_population_rows",
-              "label": "Sampled native waiting-task rows",
+              "label": "Sampled tasks with an I/O-related or unknown wait",
               "value": "0"
             },
             {

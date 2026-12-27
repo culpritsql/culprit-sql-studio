@@ -62,8 +62,8 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
     let ids = originals.keys().cloned().collect::<Vec<_>>();
     for count in CARDINALITIES {
         measured_selection(fixture, &ids[..count], &originals, directory, count, cancellation).await?;
-        measured_snapshot(fixture, directory, count, cancellation).await?;
     }
+    measured_snapshot(fixture, directory, cancellation).await?;
     expired_deadline(fixture, &ids, directory, cancellation).await?;
     cancel_template(fixture, &ids, directory, cancellation).await?;
     Ok(())
@@ -164,29 +164,22 @@ async fn measured_selection(
 async fn measured_snapshot(
     fixture: &OwnedSourceFixture,
     directory: &Path,
-    limit: usize,
     cancellation: &CancellationToken,
 ) -> Result<()> {
     let started = Instant::now();
-    let mut reader = open(fixture, budget(), cancellation, directory, &format!("compilation-snapshot-{limit}")).await?;
-    // The real streamed recipe asks for one overflow witness beyond the caller's retained population cap.
+    let mut reader = open(fixture, budget(), cancellation, directory, "compilation-snapshot").await?;
+    let limit = costs::RECORDED_COMPILATIONS;
     let witness_limit = limit + 1;
-    let rows = until_cancelled(
-        cancellation,
-        reader.read(&costs::compilation_snapshot_sql(), vec![Parameter::Integer(witness_limit as i64)], witness_limit),
-    )
-    .await;
+    let rows =
+        until_cancelled(cancellation, reader.read(&costs::compilation_snapshot_sql(), vec![], witness_limit)).await;
     let mut receipt = settle(&mut reader, started, &rows).await;
     receipt["caller_row_cap"] = json!(limit);
     receipt["native_witness_limit"] = json!(witness_limit);
     receipt["observed_rows"] = json!(rows.as_ref().ok().map(|rows| rows.len()));
     receipt["limited"] = json!(rows.as_ref().ok().map(|rows| rows.len() > limit));
-    save_cost_receipt(directory, &format!("compilation-snapshot-{limit}"), &receipt)?;
+    save_cost_receipt(directory, "compilation-snapshot", &receipt)?;
     let rows = rows?;
-    assert!(rows.len() <= witness_limit, "the actual fixed snapshot projection honors its witness bound");
-    if limit < CARDINALITIES[2] {
-        assert_eq!(rows.len(), witness_limit, "the already-retained64 probes supply a real overflow witness");
-    }
+    assert!((CARDINALITIES[2]..=witness_limit).contains(&rows.len()), "every seeded query is there: {}", rows.len());
     let mut identities = std::collections::BTreeSet::new();
     for row in rows {
         let point = costs::Compilation::decode(&row)?.observation();

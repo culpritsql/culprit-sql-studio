@@ -19,7 +19,7 @@ Each read records native feature and permission gaps. Availability and productio
 ## Main entry points
 
 - [`MysqlProvider`](src/lib.rs): native acquisition and sessions.
-- [Workspace registration](../../../culprit-workspace/src/registry/mysql.rs) declares and selects the installed telemetry routes.
+- [The adapter for a host](../host/src/lib.rs) declares and selects the installed telemetry routes.
 - [Portable plan parser](../portable/src/plan/mod.rs) interprets MySQL and MariaDB plans.
 - [`read`](src/read.rs): bounded native reads, accounting and response retirement.
 - [`sources`](src/sources.rs): native sources and their permissions.

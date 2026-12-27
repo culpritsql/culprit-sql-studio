@@ -4,6 +4,7 @@ import type { TableStat } from "../../gen/TableStat";
 import {
   fuzzy, isIndexAddition, isIndexCleanup, type Match, tableFindings, tableKey, tableLabel,
 } from "../../lib/schema-model";
+import { largestKnownFirst } from "../../lib/known-order";
 
 export const TABLE_SORTS = ["size", "rows", "findings", "name"] as const;
 export type TableSort = typeof TABLE_SORTS[number];
@@ -55,12 +56,12 @@ function matchName(table: TableStat, query: string): Match | null {
 }
 
 function largestFirst(a: TableRow, b: TableRow): number {
-  return (b.table.total_bytes ?? 0) - (a.table.total_bytes ?? 0);
+  return largestKnownFirst(a.table.total_bytes, b.table.total_bytes);
 }
 
 const compare: Record<TableSort, (a: TableRow, b: TableRow) => number> = {
   size: largestFirst,
-  rows: (a, b) => (b.table.rows ?? 0) - (a.table.rows ?? 0),
+  rows: (a, b) => largestKnownFirst(a.table.rows, b.table.rows),
   findings: (a, b) =>
     b.titles.length - a.titles.length ||
     (SEVERITY_RANK[b.worst ?? "low"] ?? 0) - (SEVERITY_RANK[a.worst ?? "low"] ?? 0) ||

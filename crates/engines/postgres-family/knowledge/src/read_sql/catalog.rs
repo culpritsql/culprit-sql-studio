@@ -2,9 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use crate::rights;
 use culprit_model::{
-    Counter, Result,
+    Bounded, Counter, Result,
     catalog::{ColumnInfo, ConstraintIssue, ConstraintKind, ForeignKey},
+    error::Held,
 };
 
 pub use culprit_protocol::CatalogDefinitionKind as DefinitionKind;
@@ -48,7 +50,6 @@ pub struct DefinitionRead {
     kind: DefinitionKind,
     version: u32,
     text: DefinitionText,
-    sql_rows: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,12 +59,12 @@ pub enum DefinitionText {
 }
 
 impl DefinitionRead {
-    pub fn new(kind: DefinitionKind, version: u32, text: DefinitionText, sql_rows: usize) -> Self {
-        Self { kind, version, text, sql_rows }
+    pub fn new(kind: DefinitionKind, version: u32, text: DefinitionText) -> Self {
+        Self { kind, version, text }
     }
 
-    pub fn sql(self) -> String {
-        definitions(self.kind, self.version, self.text == DefinitionText::Observed, self.sql_rows)
+    pub fn sql(self, limit: usize) -> String {
+        definitions(self.kind, self.version, self.text == DefinitionText::Observed, limit)
     }
 
     pub fn decode(self, row: &impl culprit_protocol::NativeRow) -> Result<CatalogRow> {
@@ -79,6 +80,7 @@ impl DefinitionRead {
             };
             properties.insert(name, value);
         }
+        let digests = take_digests(&mut properties, [("definition_md5", "definition"), ("condition_md5", "condition")]);
         let definition = row.value("definition").ok_or_else(invalid)?.map(str::to_owned);
         if self.text == DefinitionText::Withheld && definition.is_some() {
             return Err(invalid());
@@ -94,37 +96,36 @@ impl DefinitionRead {
         {
             return Err(invalid());
         }
-        Ok(CatalogRow { native_id, properties, definition, has_definition })
+        Ok(CatalogRow { native_id, properties, digests, definition, has_definition })
     }
 
-    pub async fn acquire<R, F>(self, query: impl FnOnce(String, usize) -> F) -> Result<Vec<CatalogRow>>
+    /// The rows in the order of their tables. The read asks for no more rows than a session takes: one more would stop the
+    /// statement, and end its connection.
+    pub async fn acquire<R, F>(self, query: impl FnOnce(String, usize) -> F) -> Result<Bounded<CatalogRow>>
     where
         R: culprit_protocol::NativeRow,
         F: std::future::Future<Output = Result<Vec<R>>>,
     {
         let limit = culprit_model::limits::MAX_RESULT_ROWS;
-        let rows = query(self.sql(), limit).await?;
+        let rows = query(self.sql(limit), limit).await?;
         if rows.len() > limit {
             return Err(culprit_protocol::CollectionStop::RowLimit.error());
         }
-        rows.iter().map(|row| self.decode(row)).collect()
+        let rows = rows.iter().map(|row| self.decode(row)).collect::<Result<_>>()?;
+        Ok(Bounded::of_groups(rows, limit - 1, |a: &CatalogRow, b| {
+            a.relation().is_some() && a.relation() == b.relation()
+        }))
     }
+}
 
-    /// The lookahead is a coverage witness. It is never interpreted as an observed row.
-    pub async fn acquire_prefix<R, F>(
-        self,
-        limit: usize,
-        query: impl FnOnce(String, usize) -> F,
-    ) -> Result<crate::session::ReadRows<CatalogRow>>
-    where
-        R: culprit_protocol::NativeRow,
-        F: std::future::Future<Output = Result<Vec<R>>>,
-    {
-        let rows = query(self.sql(), limit.saturating_add(1)).await?;
-        let complete = rows.len() <= limit;
-        let rows = rows.iter().take(limit).map(|row| self.decode(row)).collect::<Result<_>>()?;
-        Ok(crate::session::ReadRows { rows, complete })
-    }
+/// Moves what the server digested out of the names, flags and numbers of a row. `columns` pairs the column of a digest
+/// with what it covers.
+pub fn take_digests<const N: usize>(
+    properties: &mut BTreeMap<String, String>,
+    columns: [(&str, &str); N],
+) -> BTreeMap<String, culprit_model::OriginalDigest> {
+    let digests = columns.map(|(column, covers)| Some((covers.to_owned(), properties.remove(column)?.into())));
+    digests.into_iter().flatten().collect()
 }
 
 fn required<'a>(row: &'a impl culprit_protocol::NativeRow, field: &str) -> Result<&'a str> {
@@ -174,11 +175,19 @@ pub struct IndexRow {
 pub struct CatalogRow {
     pub native_id: String,
     pub properties: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(as = "Option<std::collections::BTreeMap<String, culprit_model::OriginalDigest>>", optional)]
+    pub digests: std::collections::BTreeMap<String, culprit_model::OriginalDigest>,
     pub definition: Option<String>,
     pub has_definition: bool,
 }
 
 impl CatalogRow {
+    /// The table that the row belongs to.
+    fn relation(&self) -> Option<&str> {
+        self.properties.get("relation_oid").map(String::as_str)
+    }
+
     /// Bind one selected family row to its admitted database. Retained catalogs never carry private DDL.
     pub fn bind(
         self,
@@ -203,6 +212,7 @@ impl CatalogRow {
             properties: self.properties,
             definition,
             predicate: None,
+            digests: self.digests,
         };
         value.is_valid().then_some(value).ok_or_else(invalid)
     }
@@ -362,29 +372,74 @@ fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) 
             JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname=s.attname
             WHERE s.schemaname NOT IN ('pg_catalog','information_schema')".into(),
     };
+    // Two reads that end at the limit have the same first rows.
+    let order = match kind {
+        DefinitionKind::Columns => "a.attrelid,a.attnum",
+        DefinitionKind::ForeignKeys => "c.conrelid,c.oid",
+        DefinitionKind::Checks | DefinitionKind::UnvalidatedChecks | DefinitionKind::UnvalidatedConstraints => {
+            "k.conrelid,k.oid"
+        }
+        DefinitionKind::Objects | DefinitionKind::Partitions => "c.oid",
+        DefinitionKind::Triggers => "t.tgrelid,t.oid",
+        DefinitionKind::Statistics => "c.oid,a.attnum,s.inherited",
+    };
     format!(
-        "SELECT native_id,native_values::text,definition,has_definition FROM ({relation}) native_catalog LIMIT {limit}"
+        "SELECT native_id,native_values::text,definition,has_definition
+         FROM ({relation} ORDER BY {order} LIMIT {limit}) native_catalog"
     )
 }
 
-pub fn statistics_visibility_sql() -> String {
+/// The objects of this database about which the server says less to this login, and doesn't say that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Withheld {
+    tables: bool,
+    /// Of tables that it may read, but not each of their rows.
+    filtered: bool,
+    sequences: bool,
+}
+
+/// One question for all lists. A name that isn't a sequence would be an error for `has_sequence_privilege`.
+pub fn withheld_sql() -> String {
     format!(
-        "SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA}
-        AND (NOT pg_catalog.has_table_privilege(c.oid,'SELECT') OR pg_catalog.row_security_active(c.oid))) AS visible"
+        "SELECT COALESCE(pg_catalog.bool_or(NOT o.readable) FILTER (WHERE o.relkind<>'S'),false) AS tables,
+        COALESCE(pg_catalog.bool_or(o.readable AND pg_catalog.row_security_active(o.oid)) FILTER (WHERE o.relkind<>'S'),false) AS filtered,
+        COALESCE(pg_catalog.bool_or(NOT o.readable) FILTER (WHERE o.relkind='S'),false) AS sequences
+        FROM (SELECT c.oid,c.relkind,CASE WHEN c.relkind='S' THEN pg_catalog.has_sequence_privilege(c.oid,'SELECT,USAGE')
+            ELSE pg_catalog.has_table_privilege(c.oid,'SELECT') END AS readable
+          FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+          WHERE c.relkind IN ('r','p','m','S') AND {USER_SCHEMA}) o"
     )
 }
 
-/// A visibility probe cannot enlarge the covered population. Both owners
-/// call it before collecting and again after the held statistics read.
-pub async fn statistics_visible<R, F>(query: impl FnOnce(String, usize) -> F) -> Result<bool>
-where
-    R: culprit_protocol::NativeRow,
-    F: std::future::Future<Output = Result<Vec<R>>>,
-{
-    let rows = query(statistics_visibility_sql(), 2).await?;
-    let [row] = rows.as_slice() else { return Err(invalid()) };
-    flag(row, "visible")
+impl Withheld {
+    pub async fn read<R, F>(query: impl FnOnce(String, usize) -> F) -> Result<Self>
+    where
+        R: culprit_protocol::NativeRow,
+        F: std::future::Future<Output = Result<Vec<R>>>,
+    {
+        let rows = query(withheld_sql(), 2).await?;
+        let [row] = rows.as_slice() else { return Err(invalid()) };
+        Ok(Self { tables: flag(row, "tables")?, filtered: flag(row, "filtered")?, sequences: flag(row, "sequences")? })
+    }
+
+    /// Whether the login has this right on every object.
+    pub fn held(self, right: &str) -> Held {
+        match right {
+            rights::EVERY_TABLE if self.tables => Held::No,
+            rights::EVERY_TABLE if self.filtered => Held::Lacks(rights::PAST_POLICIES),
+            rights::EVERY_SEQUENCE if self.sequences => Held::No,
+            rights::EVERY_TABLE | rights::EVERY_SEQUENCE => Held::Yes,
+            _ => Held::NotKnown,
+        }
+    }
+}
+
+pub fn project_columns(rows: Vec<CatalogRow>) -> Result<Vec<ColumnInfo>> {
+    rows.into_iter().map(|row| project_column(&row.properties, row.definition).ok_or_else(invalid)).collect()
+}
+
+pub fn project_foreign_keys(rows: Vec<CatalogRow>) -> Result<Vec<ForeignKey>> {
+    rows.iter().map(|row| project_foreign_key(&row.properties).ok_or_else(invalid)).collect()
 }
 
 /// Project a column with its explicitly supplied definition, if available.
@@ -502,21 +557,23 @@ mod tests {
 
     #[test]
     fn one_declared_acquisition_decodes_live_and_withheld_catalog_rows() {
-        let scan = DefinitionRead::new(DefinitionKind::Columns, 160_000, DefinitionText::Observed, 1_000);
-        let capture = DefinitionRead::new(DefinitionKind::Columns, 160_000, DefinitionText::Withheld, 1_000);
+        let scan = DefinitionRead::new(DefinitionKind::Columns, 160_000, DefinitionText::Observed);
+        let capture = DefinitionRead::new(DefinitionKind::Columns, 160_000, DefinitionText::Withheld);
         let values =
             r#"{"ordinal":"1","schema_name":"public","table_name":"items","column_name":"id","collation_oid":null}"#;
         let native = ready(scan.acquire(|sql, limit| {
             assert!(sql.contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
-            assert!(sql.ends_with("LIMIT 1000"));
+            assert!(sql.ends_with("ORDER BY a.attrelid,a.attnum LIMIT 10000) native_catalog"));
             assert_eq!(limit, culprit_model::limits::MAX_RESULT_ROWS);
             std::future::ready(Ok(vec![WireRow { values, definition: Some("private-default") }]))
         }))
         .unwrap()
+        .into_parts()
+        .0
         .pop()
         .unwrap();
 
-        assert!(!capture.sql().contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
+        assert!(!capture.sql(1_000).contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
         let selected = capture.decode(&WireRow { values, definition: None }).unwrap();
         assert_eq!(native.properties, selected.properties);
         assert!(native.definition.is_some() && selected.definition.is_none() && selected.has_definition);
@@ -529,20 +586,28 @@ mod tests {
     }
 
     #[test]
-    fn the_prefix_and_native_failure_do_not_fabricate_complete_coverage() {
+    fn a_list_that_was_cut_has_whole_tables_and_a_failed_read_has_nothing() {
         use culprit_protocol::CollectionStop;
-        let read = DefinitionRead::new(DefinitionKind::UnvalidatedConstraints, 150_000, DefinitionText::Withheld, 2);
-        let batch = ready(read.acquire_prefix(1, |sql, limit| {
-            assert!(sql.ends_with("LIMIT 2"));
-            assert_eq!(limit, 2);
-            std::future::ready(Ok(vec![
-                WireRow { values: r#"{"name":"amount"}"#, definition: None },
-                WireRow { values: "invalid unseen row", definition: None },
-            ]))
-        }))
-        .unwrap();
-        assert!(!batch.complete);
-        assert_eq!(batch.rows.len(), 1);
+        let read = DefinitionRead::new(DefinitionKind::UnvalidatedConstraints, 150_000, DefinitionText::Withheld);
+        let of = |table: &'static str| WireRow { values: table, definition: None };
+        let [orders, lines] = [r#"{"relation_oid":"42"}"#, r#"{"relation_oid":"43"}"#].map(|table| move || of(table));
+        let limit = culprit_model::limits::MAX_RESULT_ROWS;
+        let kept = |rows: Vec<WireRow<'static>>| {
+            ready(read.acquire(|_, _| std::future::ready(Ok(rows)))).map(|rows| {
+                let (rows, more) = rows.into_parts();
+                (rows.len(), more)
+            })
+        };
+        let sent = |first: usize, second: usize| {
+            std::iter::repeat_with(orders).take(first).chain(std::iter::repeat_with(lines).take(second)).collect()
+        };
+        assert_eq!(kept(sent(limit - 1, 0)).unwrap(), (limit - 1, false));
+        assert_eq!(kept(sent(limit - 1, 1)).unwrap(), (limit - 1, true), "the last row only says that there are more");
+        assert_eq!(kept(sent(limit - 3, 3)).unwrap(), (limit - 3, true), "the second table can have a fourth row");
+        assert_eq!(
+            kept(sent(limit, 1)).map_err(|error| CollectionStop::from_error(&error)),
+            Err(CollectionStop::RowLimit)
+        );
         for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
             let error =
                 ready(read.acquire(|_, _| std::future::ready(Err::<Vec<WireRow<'_>>, _>(stop.error())))).unwrap_err();
@@ -554,26 +619,44 @@ mod tests {
         assert_eq!(CollectionStop::from_error(&malformed), CollectionStop::InvalidPage);
     }
 
-    #[test]
-    fn statistics_visibility_requires_one_known_read_result() {
-        struct Visibility(Option<&'static str>);
-        impl culprit_protocol::NativeRow for Visibility {
-            fn value(&self, field: &str) -> Option<Option<&str>> {
-                (field == "visible").then_some(self.0)
-            }
+    struct Told(&'static [(&'static str, Option<&'static str>)]);
+    impl culprit_protocol::NativeRow for Told {
+        fn value(&self, field: &str) -> Option<Option<&str>> {
+            self.0.iter().find(|(name, _)| *name == field).map(|(_, value)| *value)
         }
-        let visible = |rows| {
-            ready(statistics_visible(|sql, limit| {
-                assert!(sql.contains("pg_catalog.has_table_privilege(c.oid,'SELECT')"));
-                assert!(sql.contains("pg_catalog.row_security_active(c.oid)"));
-                assert_eq!(limit, 2);
-                std::future::ready(Ok(rows))
-            }))
-        };
-        assert!(visible(vec![Visibility(Some("t"))]).unwrap());
-        assert!(!visible(vec![Visibility(Some("f"))]).unwrap());
-        for rows in [vec![], vec![Visibility(None)], vec![Visibility(Some("t")), Visibility(Some("t"))]] {
-            let error = visible(rows).unwrap_err();
+    }
+
+    fn withheld(rows: Vec<Told>) -> Result<Withheld> {
+        ready(Withheld::read(|sql, limit| {
+            assert_eq!((sql, limit), (withheld_sql(), 2));
+            std::future::ready(Ok(rows))
+        }))
+    }
+
+    #[test]
+    fn one_answer_says_what_the_server_keeps_back_and_which_right_is_missing() {
+        use culprit_model::error::Held::*;
+        for (tables, filtered, sequences, of_tables, of_sequences) in [
+            ("f", "f", "f", Yes, Yes),
+            ("t", "f", "f", No, Yes),
+            ("f", "t", "f", Lacks("BYPASSRLS"), Yes),
+            ("t", "t", "f", No, Yes),
+            ("f", "f", "t", Yes, No),
+        ] {
+            let row = [("tables", Some(tables)), ("filtered", Some(filtered)), ("sequences", Some(sequences))];
+            let withheld = withheld(vec![Told(Box::leak(Box::new(row)))]).unwrap();
+            assert_eq!(withheld.held("SELECT ON ALL TABLES"), of_tables, "{row:?}");
+            assert_eq!(withheld.held("SELECT ON ALL SEQUENCES"), of_sequences, "{row:?}");
+            assert_eq!(withheld.held("pg_read_all_stats"), NotKnown, "that isn't what the question is about");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_nobody_can_read_proves_nothing() {
+        const NOTHING: &[(&str, Option<&str>)] =
+            &[("tables", Some("f")), ("filtered", Some("f")), ("sequences", Some("f"))];
+        for rows in [vec![], vec![Told(&NOTHING[..2])], vec![Told(NOTHING), Told(NOTHING)]] {
+            let error = withheld(rows).unwrap_err();
             assert_eq!(
                 culprit_protocol::CollectionStop::from_error(&error),
                 culprit_protocol::CollectionStop::InvalidPage
@@ -588,7 +671,6 @@ mod tests {
             ("column_name".into(), "user_id".into()),
             ("schema_name".into(), "public".into()),
             ("table_name".into(), "events".into()),
-            ("definition_md5".into(), "checked-only".into()),
             ("nullable".into(), "false".into()),
             ("validated".into(), "false".into()),
             ("inheritance_child".into(), "true".into()),
@@ -648,13 +730,13 @@ pub fn archived_index_opclasses(
     )
 }
 
+/// `name` is asked for the number of each column that isn't an expression. Without an answer there is no index.
 pub(crate) fn resolve_index_columns(
-    table_oid: &str,
     key_nums: &[i32],
     key_count: usize,
     options: &[i32],
-    expressions_md5: Option<&str>,
-    col_names_by_oid: &std::collections::BTreeMap<(String, u32), String>,
+    expressions: Option<&str>,
+    name: impl Fn(u32) -> Option<String>,
 ) -> Option<(Vec<String>, Vec<String>)> {
     if !(1..=key_nums.len()).contains(&key_count)
         || key_nums.iter().any(|&attnum| attnum < 0)
@@ -667,10 +749,10 @@ pub(crate) fn resolve_index_columns(
     let mut include_cols = Vec::new();
     for (pos, &attnum) in key_nums.iter().enumerate() {
         let col_name = if attnum == 0 {
-            let digest = expressions_md5.filter(|value| !value.is_empty())?;
-            format!("(expr:{digest}:{pos})")
+            // Two indexes with the same expressions have the same label, so their keys still compare.
+            format!("({}:{pos})", expressions.filter(|label| !label.is_empty())?)
         } else {
-            col_names_by_oid.get(&(table_oid.to_owned(), attnum as u32))?.clone()
+            name(u32::try_from(attnum).ok()?)?
         };
         if pos < key_count {
             let desc = (options[pos] & 1) == 1;
@@ -694,18 +776,19 @@ mod retained_index_tests {
             (("42".into(), 2), "amount".into()),
             (("73".into(), 3), "unrelated".into()),
         ]);
+        let name = |number: u32| columns.get(&("42".to_owned(), number)).cloned();
         assert_eq!(
-            resolve_index_columns("42", &[1, 0, 2], 2, &[1, 0], Some("recorded"), &columns),
-            Some((vec!["tenant_id DESC".into(), "(expr:recorded:1)".into()], vec!["amount".into()])),
+            resolve_index_columns(&[1, 0, 2], 2, &[1, 0], Some("[expression]#1"), name),
+            Some((vec!["tenant_id DESC".into(), "([expression]#1:1)".into()], vec!["amount".into()])),
         );
-        assert!(resolve_index_columns("42", &[3], 1, &[0], None, &columns).is_none());
-        assert!(resolve_index_columns("42", &[1], 1, &[], None, &columns).is_none());
+        assert!(resolve_index_columns(&[3], 1, &[0], None, name).is_none());
+        assert!(resolve_index_columns(&[1], 1, &[], None, name).is_none());
     }
 
     #[test]
     fn expression_keys_require_the_original_expression_identity() {
         for digest in [None, Some("")] {
-            assert!(resolve_index_columns("42", &[0], 1, &[0], digest, &BTreeMap::new()).is_none());
+            assert!(resolve_index_columns(&[0], 1, &[0], digest, |_| None).is_none());
         }
     }
 }
@@ -734,10 +817,12 @@ mod family_catalog_tests {
             properties: [("column_name".into(), "status".into())].into(),
             definition: None,
             has_definition: true,
+            digests: [("definition".to_owned(), "9e107d9d372bb6826bd81d3542a419d6".into())].into(),
         };
         let bound = row.clone().bind(DefinitionKind::Columns, "12").unwrap();
         assert_eq!(bound.identity, NativeIdentity::new("42:1").qualified("database_oid", "12"));
         assert_eq!(bound.object_type, "column");
+        assert_eq!(bound.digests, row.digests);
         let expression = bound.definition.unwrap();
         assert!(expression.native_sha256.is_none());
         assert_eq!(expression.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });

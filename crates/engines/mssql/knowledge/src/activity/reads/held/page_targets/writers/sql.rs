@@ -4,7 +4,7 @@ use super::*;
 pub fn requests(metadata: bool, availability: crate::activity::reads::held::page_server_reads::Availability) -> String {
     let columns = if metadata {
         format!(
-            ",{},{} AS request_page_server_read_capability,CONVERT(varchar(40),SYSDATETIME(),126) AS native_observed_at,0 AS no_current_request,CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,CAST(NULL AS bigint) AS transaction_id,CAST(NULL AS varchar(40)) AS transaction_start",
+            ",{},{} AS request_page_server_read_capability,CONVERT(varchar(40),SYSDATETIME(),126) AS native_observed_at,0 AS no_current_request,CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis",
             crate::activity::reads::held::sql::request_columns(availability),
             crate::activity::reads::held::page_server_reads::CAPABILITY,
         )
@@ -26,9 +26,10 @@ pub(super) fn payload_selectors(focus: &WriterLookup, before: &BTreeMap<usize, R
             continue;
         }
         let Some((_, Some(plan))) = point.check.identities(&point.check) else { continue };
+        let plan = plan.for_the_server().ok_or_else(invalid_data)?;
         let locator = RequestLocator::from_identity(&selected.statement_identity).ok_or_else(invalid_data)?;
         let request = selected.key.request.as_ref().ok_or_else(invalid_data)?;
-        xml.push_str(&format!("<row ordinal=\"{index}\" session=\"{}\" login=\"{}\" request=\"{}\" started=\"{}\" handle=\"{}\" begin=\"{}\" end=\"{}\" database=\"{}\" plan=\"{}\"/>",selected.key.session.id,crate::sql_time::native_time(&selected.key.session.generation)?,request.id,crate::sql_time::native_time(&request.generation)?,locator.handle,locator.start,locator.end,locator.database,plan.id));
+        xml.push_str(&format!("<row ordinal=\"{index}\" session=\"{}\" login=\"{}\" request=\"{}\" started=\"{}\" handle=\"{}\" begin=\"{}\" end=\"{}\" database=\"{}\" plan=\"{}\"/>",selected.key.session.id,crate::sql_time::native_time(&selected.key.session.generation)?,request.id,crate::sql_time::native_time(&request.generation)?,locator.handle,locator.start,locator.end,locator.database,plan));
         count += 1;
     }
     xml.push_str("</writers>");

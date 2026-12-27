@@ -3,7 +3,7 @@ use crate::catalog::{
     CatalogRow, INDEX_USAGE_SQL, INNODB_PAGE_SIZE_SQL, IndexPages, InnoDbDictionary, InnoDbLeaf, TABLE_ENGINES,
     TABLE_FULL_SCAN_SQL, TABLE_IO_SUMMARY_SQL, USERSTAT_INDEX_SQL, USERSTAT_TABLE_SQL, WARNING_COUNT_SQL,
     index_definition_sql, innodb_analyze_times_query, innodb_dictionary_limited_query, innodb_index_pages_query,
-    innodb_leaves_query, innodb_schema_path,
+    innodb_leaves_query, innodb_schema_path, schema_parameters,
 };
 use crate::reads::session::Value;
 use crate::{
@@ -13,13 +13,15 @@ use crate::{
     reads::native::catalog::{self, Kind},
     reads::session::{QueryRead, SameConnection},
     reads::session::{Rec, query, query_one, query_with},
+    reads::sources,
     reads::variables as vars,
 };
 use culprit_model::{
-    Capability, MissingCapability, Result,
+    Capability, Coverage, MissingCapability, Result,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
     message,
 };
+use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 
@@ -32,19 +34,27 @@ fn unique_measurements<K: Eq + Hash, V>(rows: impl Iterator<Item = (K, Option<V>
     measurements
 }
 
-pub async fn tables(conn: &mut impl crate::reads::session::QueryRead, db: &str) -> Result<Vec<TableStat>> {
-    let rows = query_with(conn, &catalog::tables_query(), vec![Value::from(db)]).await?;
+/// The counters come from performance_schema. A table without them is still listed, and `coverage` says why.
+pub async fn tables(
+    conn: &mut impl crate::reads::session::QueryRead,
+    db: &str,
+    coverage: &mut Coverage,
+) -> Result<Vec<TableStat>> {
+    let sql = catalog::tables_query();
+    let rows = query_with(conn, &sql, schema_parameters(&sql, db)).await?;
+    let io = query_with(conn, TABLE_IO_SUMMARY_SQL, vec![Value::from(db)]).await;
     let io = unique_measurements(
-        query_with(conn, TABLE_IO_SUMMARY_SQL, vec![Value::from(db)])
-            .await
+        coverage
+            .read_rows(&sources::TABLE_WRITES, io)
             .unwrap_or_default()
             .into_iter()
             .map(|r| (r.string("name"), Some(r))),
     );
     // Rows read without any index: performance_schema files full scans under a NULL index name.
+    let scans = query_with(conn, TABLE_FULL_SCAN_SQL, vec![Value::from(db)]).await;
     let scans = unique_measurements(
-        query_with(conn, TABLE_FULL_SCAN_SQL, vec![Value::from(db)])
-            .await
+        coverage
+            .read_rows(&sources::FULL_SCANS, scans)
             .unwrap_or_default()
             .into_iter()
             .map(|r| (r.string("name"), r.number("read_rows"))),
@@ -92,6 +102,8 @@ pub async fn tables(conn: &mut impl crate::reads::session::QueryRead, db: &str) 
                 overflow_bytes: None,
                 partition_of: None,
                 counters_since: None,
+                counted_from: None,
+                unfinished_index_operation: None,
             })
         })
         .collect()
@@ -139,11 +151,18 @@ struct IndexUsage {
 
 type UsageByIndex = HashMap<(String, String), Option<IndexUsage>>;
 
-/// An index catalog remains useful when the separate read of its usage counters fails.
+/// All writes that the server counted on these tables. Two tables can differ only in the case of their names.
+pub(super) fn writes_by_table(tables: &[TableStat]) -> HashMap<&str, f64> {
+    let writes = |table: &TableStat| Some(table.inserts? + table.updates? + table.deletes?);
+    tables.iter().filter_map(|table| Some((table.name.as_str(), writes(table)?))).collect()
+}
+
+/// An index catalog remains useful when the separate read of its usage counters fails. `writes` has those of each table.
 pub async fn indexes(
     conn: &mut impl crate::reads::session::QueryRead,
     db: &str,
     probe: &Probe,
+    writes: &HashMap<&str, f64>,
 ) -> Result<(Vec<IndexStat>, Option<MissingCapability>)> {
     let sql = catalog::indexes_query(probe.flavor, &probe.version, true);
     let rows = query_with(conn, &sql, vec![Value::from(db)]).await?;
@@ -158,7 +177,8 @@ pub async fn indexes(
             Ok(rows) => (
                 unique_measurements(rows.into_iter().map(|row| {
                     let key = (row.string("t"), row.string("i").to_ascii_lowercase());
-                    (key, Some(IndexUsage { reads: row.number("read_count"), writes: row.number("write_count") }))
+                    let writes = writes.get(key.0.as_str()).copied();
+                    (key, Some(IndexUsage { reads: row.number("read_count"), writes }))
                 })),
                 None,
             ),
@@ -195,12 +215,11 @@ pub async fn indexes(
             .map(|p| {
                 let col = p.text("column_name");
                 let expr = p.text("expression");
-                let collation = p.text("collation");
                 crate::catalog::index_key_part(
                     col.as_deref(),
                     expr.as_deref(),
                     p.number("sub_part").map(|n| n as u64),
-                    collation.as_deref(),
+                    p.text("collation").as_deref() == Some("D"),
                     "?",
                 )
             })
@@ -213,6 +232,7 @@ pub async fn indexes(
         let definition = index_definition_sql(db, &table, &name, &columns, primary, unique);
         out.push(IndexStat {
             filter_facts: None,
+            missing_parts: None,
             schema: db.to_string(),
             kind: first.string("index_type").to_ascii_lowercase(),
             include: Vec::new(),
@@ -240,6 +260,7 @@ pub async fn indexes(
             name,
             columns,
             created_at_latest: None,
+            unread_days: None,
             partition_of: None,
             opclasses: None,
             counters_since: None,
@@ -254,33 +275,46 @@ pub async fn measure_innodb_catalog(
     probe: &Probe,
     tables: &mut [TableStat],
     indexes: &mut [IndexStat],
+    coverage: &mut Coverage,
 ) {
     if tables.is_empty() && indexes.is_empty() {
         return;
     }
-    let Some(generation) = conn.connection_generation() else { return };
-    let Ok(mut conn) = SameConnection::new(conn, generation) else { return };
-    let Ok(Some((schema, mut keys))) = innodb_keys(&mut conn, probe).await else { return };
-    if !tables.is_empty()
-        && let Ok(analyzed) = analyze_times(&mut conn, &schema, &keys).await
-    {
+    let generation = conn.connection_generation().ok_or_else(|| CollectionStop::SourceChanged.error());
+    let mut conn = match generation.and_then(|generation| SameConnection::new(conn, generation)) {
+        Ok(conn) => conn,
+        Err(error) => return coverage.source_failed(&sources::INNODB_STATISTICS, &error),
+    };
+    let keys = innodb_keys(&mut conn, probe, coverage).await;
+    let Some((schema, mut keys)) = coverage.read(&sources::INNODB_STATISTICS, keys).flatten() else { return };
+    if !tables.is_empty() {
+        let analyzed = analyze_times(&mut conn, &schema, &keys).await;
+        let reads = message!("provider.mysql.source.innodb_analyzed");
+        let analyzed = coverage.read_value(&sources::INNODB_STATISTICS, reads, analyzed).unwrap_or_default();
         for table in tables {
             table.last_analyze = analyzed.get(&table.name).cloned().flatten();
         }
     }
-    if !indexes.is_empty()
-        && let Ok(Some(page_size)) = index_pages(&mut conn, &schema, &mut keys).await
-    {
+    if !indexes.is_empty() {
+        let page_size = index_pages(&mut conn, &schema, &mut keys).await;
+        let reads = message!("provider.mysql.source.innodb_index_sizes");
+        let Some(page_size) = coverage.read_value(&sources::INNODB_STATISTICS, reads, page_size).flatten() else {
+            return;
+        };
         for index in indexes {
             index.size_bytes = keys.bytes(&index.table, &index.name, page_size).map(|bytes| bytes as f64);
         }
     }
 }
 
-async fn innodb_keys(conn: &mut impl QueryRead, probe: &Probe) -> Result<Option<(String, IndexPages)>> {
+async fn innodb_keys(
+    conn: &mut impl QueryRead,
+    probe: &Probe,
+    coverage: &mut Coverage,
+) -> Result<Option<(String, IndexPages)>> {
     // The transport refuses the entire response on overflow. A matching SQL cap also bounds server output.
     let sql = innodb_leaves_query(culprit_model::limits::MAX_RESULT_ROWS + 1);
-    let rows = query_with(conn, &sql, vec![Value::from(probe.database.as_str())]).await?;
+    let rows = query_with(conn, &sql, schema_parameters(&sql, &probe.database)).await?;
     let mut schema = None;
     let mut leaves = Vec::new();
     for row in rows {
@@ -303,7 +337,10 @@ async fn innodb_keys(conn: &mut impl QueryRead, probe: &Probe) -> Result<Option<
     let dictionary = if leaves.iter().any(InnoDbLeaf::needs_dictionary)
         && let Some(path) = innodb_schema_path(&schema)
     {
-        read_innodb_dictionary(conn, probe, &path).await.ok().filter(|dictionary| dictionary.covers(&leaves))
+        let dictionary = read_innodb_dictionary(conn, probe, &path).await.and_then(|dictionary| {
+            if dictionary.covers(&leaves) { Ok(dictionary) } else { Err(crate::reads::native::invalid()) }
+        });
+        coverage.read_value(&sources::INNODB_STATISTICS, message!("provider.mysql.source.innodb_names"), dictionary)
     } else {
         None
     };
@@ -410,7 +447,8 @@ async fn userstat_usage(
 }
 
 pub async fn foreign_keys(conn: &mut impl crate::reads::session::QueryRead, db: &str) -> Result<Vec<ForeignKey>> {
-    let rows = query_with(conn, &catalog::foreign_keys_query(), vec![Value::from(db)]).await?;
+    let sql = catalog::foreign_keys_query();
+    let rows = query_with(conn, &sql, schema_parameters(&sql, db)).await?;
     let mut out: Vec<ForeignKey> = Vec::new();
     for r in &rows {
         let CatalogRow::ForeignKey {
@@ -441,8 +479,11 @@ pub async fn foreign_keys(conn: &mut impl crate::reads::session::QueryRead, db: 
 
 /// "replica" when this server replicates from another: its replication status has a row, or, where this login can't
 /// read that status, it is read-only (how replicas and Aurora's readers run). Its usage counters count the reads run on
-/// it (and the replication applier's), not the primary's workload.
-pub async fn replica_role(conn: &mut impl crate::reads::session::QueryRead, probe: &Probe) -> Option<&'static str> {
+/// it (and the replication applier's), not the primary's workload. An error where neither could be read.
+pub async fn replica_role(
+    conn: &mut impl crate::reads::session::QueryRead,
+    probe: &Probe,
+) -> Result<Option<&'static str>> {
     let command = ReplicationStatusQuery::for_server(probe.flavor, &probe.version);
     let generation = conn.connection_generation();
     let mut status = query(conn, command.preferred).await;
@@ -453,7 +494,11 @@ pub async fn replica_role(conn: &mut impl crate::reads::session::QueryRead, prob
     {
         status = query(&mut held, alternate).await;
     }
-    status.map_or(probe.read_only, |rows| !rows.is_empty()).then_some("replica")
+    let replica = match status {
+        Ok(rows) => !rows.is_empty(),
+        Err(_) => probe.read_only.clone()?,
+    };
+    Ok(replica.then_some("replica"))
 }
 
 pub async fn settings(conn: &mut impl crate::reads::session::QueryRead, flavor: Flavor) -> Result<Vec<Setting>> {

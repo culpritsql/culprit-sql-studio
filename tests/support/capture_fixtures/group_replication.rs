@@ -1,10 +1,10 @@
 //! One exact original group/member corpus drives SDK, stores and local consumers without a provider.
 use super::{
     CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord, group_replication_context,
+    TelemetryRecord, replication::reads_a_cluster_member,
 };
-use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::GroupReplicationCase;
+use culprit_core::{ObservationBody, facts::EngineFact, telemetry::NativeDataset};
 use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity,
@@ -15,17 +15,83 @@ use culprit_model::{
 };
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_mysql_knowledge::group_replication::{
     MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE,
 };
 use culprit_mysql_knowledge::group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
 };
+use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport;
 use culprit_protocol::{CollectionTarget, SourcePartition};
+
+const GROUP: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+
+fn member_point(id: &str, host: &str, state: &str, has_role: bool) -> MysqlGroupReplicationPoint {
+    MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
+        group_id: GROUP.into(),
+        member_id: id.into(),
+        address: Some(format!("{host}.example:3306")),
+        channel: "group_replication_applier".into(),
+        observed_at: "2020-01-01T00:00:00.4Z".into(),
+        state: state.into(),
+        role: has_role.then(|| "SECONDARY".into()),
+        version: Some("8.4.7".into()),
+    }))
+}
+
+fn sample(point: MysqlGroupReplicationPoint) -> TelemetryRecord {
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        point.source(),
+        point.key().unwrap(),
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlGroupReplication(Box::new(point)))),
+    ))
+}
+
+/// The group as one of its servers lists it, with the ID and the state of each member.
+pub fn group_members_evidence(members: &[(&str, &str)]) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, own) = group_replication_evidence(GroupReplicationCase::OnlineZero);
+    let is_statistics = |row: &TelemetryRecord| matches!(row, TelemetryRecord::Operational(row) if row.source == MYSQL_GROUP_STATISTICS_SOURCE);
+    let mut records: Vec<_> = members.iter().map(|(id, state)| sample(member_point(id, id, state, true))).collect();
+    records.extend(own.into_iter().filter(is_statistics));
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    snapshot.records = records.len() as u32;
+    let listed = StateSourceCoverage::observed(MYSQL_GROUP_MEMBERS_SOURCE.into(), members.len() as u32, true);
+    *snapshot.sources.iter_mut().find(|read| read.source == MYSQL_GROUP_MEMBERS_SOURCE).unwrap() = listed;
+    (source, records)
+}
+
+/// The same read of a group between two other times.
+pub fn group_read_at(
+    (mut source, mut records): (CollectionDescription, Vec<TelemetryRecord>),
+    [from, until]: [String; 2],
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let SourceObservation::Snapshot {
+        snapshot,
+        scope: Some(EngineFact::Mysql(MysqlFact::GroupReplicationScope { metadata })),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
+    (snapshot.observed_from, snapshot.observed_until) = (from, until);
+    metadata.observed_at.clone_from(&snapshot.observed_from);
+    for record in &mut records {
+        let TelemetryRecord::Operational(row) = record else { unreachable!() };
+        let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlGroupReplication(point))) = &mut row.body else {
+            unreachable!()
+        };
+        let observed_at = match point.as_mut() {
+            MysqlGroupReplicationPoint::Member(member) => &mut member.observed_at,
+            MysqlGroupReplicationPoint::Statistics(statistics) => &mut statistics.observed_at,
+        };
+        observed_at.clone_from(&metadata.observed_at);
+    }
+    (source, records)
+}
 
 pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
-    let group = "aaaaaaaa-0000-4000-8000-000000000001";
     let member = "bbbbbbbb-0000-4000-8000-000000000002";
     let instance = SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MYSQL,
@@ -35,7 +101,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
     };
     let mut metadata = MysqlGroupReplicationMetadata {
         observed_at: "2020-01-01T00:00:00Z".into(),
-        group_id: Some(group.into()),
+        group_id: Some(GROUP.into()),
         plugin_status: Some("ACTIVE".into()),
         members_layout: true,
         statistics_layout: true,
@@ -57,15 +123,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
             GroupReplicationCase::Unreachable => "UNREACHABLE",
             _ => "ONLINE",
         };
-        points.push(MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
-            group_id: group.into(),
-            member_id: member.into(),
-            channel: "group_replication_applier".into(),
-            observed_at: "2020-01-01T00:00:00.4Z".into(),
-            state: state.into(),
-            role: (case != GroupReplicationCase::NativeNulls).then(|| "SECONDARY".into()),
-            version: Some("8.4.7".into()),
-        })));
+        points.push(member_point(member, "db-1", state, case != GroupReplicationCase::NativeNulls));
     }
     if !unavailable && !matches!(case, GroupReplicationCase::Empty | GroupReplicationCase::StatisticsDenied) {
         let value = |n: u64| {
@@ -78,7 +136,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
             }
         };
         points.push(MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
-            group_id: group.into(),
+            group_id: GROUP.into(),
             member_id: member.into(),
             channel: "group_replication_applier".into(),
             observed_at: "2020-01-01T00:00:00.5Z".into(),
@@ -93,18 +151,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
             local_rollback: value(1),
         })));
     }
-    let records = points
-        .into_iter()
-        .map(|point| {
-            TelemetryRecord::Operational(culprit_core::Observation::sample(
-                point.source(),
-                point.key().unwrap(),
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
-                )),
-            ))
-        })
-        .collect::<Vec<_>>();
+    let records = points.into_iter().map(sample).collect::<Vec<_>>();
     let sources = [MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE]
         .into_iter()
         .map(|name| {
@@ -145,10 +192,10 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
                 records: records.len() as u32,
                 sources,
             },
-            culprit_core::facts::MysqlFact::GroupReplicationScope { metadata: Box::new(metadata) },
+            culprit_mysql_knowledge::facts::MysqlFact::GroupReplicationScope { metadata: Box::new(metadata) },
         ),
     };
-    assert!(group_replication_context(&description).is_ok());
+    assert!(reads_a_cluster_member(&description));
     for record in &records {
         assert!(
             ExportedRecord::new_in(
@@ -161,4 +208,37 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
         );
     }
     (description, records)
+}
+
+/// What the engine's rule makes of the evidence by itself, without a capture, an archive or a scan.
+pub fn group_replication_report(source: &CollectionDescription, records: &[TelemetryRecord]) -> GroupReplicationReport {
+    use culprit_core::{ObservationBody, facts::EngineFact};
+    use culprit_mysql_knowledge::{
+        facts::MysqlFact,
+        replication_reports::{MemberRead, MemberRow, group_replication::explain},
+    };
+    let SourceObservation::Snapshot {
+        snapshot,
+        scope: Some(EngineFact::Mysql(MysqlFact::GroupReplicationScope { metadata })),
+        ..
+    } = &source.observation
+    else {
+        panic!("a read with the scope of its engine")
+    };
+    let rows = records.iter().map(|record| {
+        let TelemetryRecord::Operational(row) = record else { panic!("only rows of the engine") };
+        let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlGroupReplication(point))) = &row.body else {
+            panic!("only rows of the engine")
+        };
+        MemberRow { source: row.source.as_str(), key: &row.key, point: point.as_ref() }
+    });
+    explain(MemberRead {
+        context: source.snapshot_read_context().unwrap(),
+        metadata,
+        sources: &snapshot.sources,
+        native_rows: snapshot.records,
+        observations: &rows.collect::<Vec<_>>(),
+        read_complete: true,
+    })
+    .unwrap()
 }

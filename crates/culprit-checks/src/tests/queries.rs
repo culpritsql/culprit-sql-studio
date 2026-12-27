@@ -8,14 +8,16 @@ use culprit_check_kit::{
     workload_family::FamilyPolicy,
 };
 use culprit_model::{
-    Counter, Severity,
+    Counter, Profile, Severity,
     finding::Finding,
     key,
     plan::{NodeKind, PortablePlan},
+    profile::{ConnectValues, ConnectionDisplay, ConnectionProfile},
     statement_metrics::ReadUnit,
+    t,
     waits::{WaitClass, WaitStat},
     workload::{
-        PlanVariant, QueryFamily, QueryTrend, RequestEvidence, RuntimeDistribution, RuntimeDuration,
+        PlanVariant, QueryFamily, QueryStat, QueryTrend, RequestEvidence, RuntimeDistribution, RuntimeDuration,
         RuntimeHistogramBucket, Spread, Timeline, TimelineSource,
     },
 };
@@ -132,7 +134,7 @@ fn two_plans_in(runs: f64, slow_ms: f64, slow_runs: f64) -> Vec<Finding> {
     parameter_sensitive(&fixture)
 }
 
-fn parameter_sensitive(fixture: &FixtureScan) -> Vec<Finding> {
+pub(crate) fn parameter_sensitive(fixture: &FixtureScan) -> Vec<Finding> {
     findings_prepared(fixture, |fixture| {
         run(fixture, &ParameterSensitiveDiagnosis::bind(fixture.base(), fixture.policies(), |_| Ok(None)))
     })
@@ -177,7 +179,11 @@ fn copies(copies: f64) -> Vec<Finding> {
 
 /// A statement that `requests` requests each sent `calls` times.
 fn repeated(requests: u32, calls: u32) -> Vec<Finding> {
-    let fixture = ScanFixture::healthy()
+    repeated_on(&profile::PROFILE, requests, calls)
+}
+
+fn repeated_on(engine: &'static Profile, requests: u32, calls: u32) -> Vec<Finding> {
+    let fixture = ScanFixture::of(engine)
         .query("item", "SELECT name FROM app.items WHERE id = 7", |query| {
             query.requests = Some(RequestEvidence {
                 requests: 10,
@@ -190,27 +196,53 @@ fn repeated(requests: u32, calls: u32) -> Vec<Finding> {
     findings(&fixture, &RepeatedRequestDiagnosis)
 }
 
+/// An application that opens the file itself pays for no network, so fewer calls save less there.
+#[test]
+fn only_a_database_in_a_file_is_said_to_need_no_network() {
+    static SERVED: ConnectionProfile = ConnectionProfile {
+        connect: ConnectValues { file: None, ..profile::PROFILE.connection.connect },
+        display: ConnectionDisplay::STANDARD,
+        connection_security: None,
+        ..*profile::PROFILE.connection
+    };
+    static SERVER: Profile = Profile { connection: &SERVED, ..profile::PROFILE };
+    let fix = |engine| repeated_on(engine, 5, 20).remove(0).fix.unwrap().summary;
+    let shared = t!("check.repeated_request.fix");
+    assert_eq!(fix(&SERVER), shared);
+    assert_eq!(fix(&profile::PROFILE), format!("{shared} {}", t!("check.repeated_request.fix.file")));
+}
+
 /// 100,000 runs of 1 ms, of which `slow` took two seconds.
 fn slow_runs(slow: f64) -> Vec<Finding> {
     slow_runs_of("SELECT total FROM app.orders WHERE id = 7", None, slow)
 }
 
 fn slow_runs_of(text: &str, plan: Option<PortablePlan>, slow: f64) -> Vec<Finding> {
-    let (runs, slow_ms) = (100_000.0, 2_000.0);
-    let owners = plan.iter().map(|plan| (0, plan.engine.clone())).collect();
-    let fixture = ScanFixture::healthy()
+    let scan = ScanFixture::healthy()
         .table("orders", |_| {})
         .query("report", text, |query| {
             query.plan = plan;
-            query.executions = runs;
-            query.total_time_ms = (runs - slow) + slow * slow_ms;
-            query.mean_time_ms = query.total_time_ms / runs;
-            query.max_time_ms = Some(slow_ms);
-            let mean = query.mean_time_ms;
-            let squares = (runs - slow) * (1.0 - mean).powi(2) + slow * (slow_ms - mean).powi(2);
-            query.stddev_time_ms = Some((squares / runs).sqrt());
+            recorded_durations(query, 100_000.0, slow);
         })
         .admit();
+    unstable(&scan)
+}
+
+/// Every execution finished in one millisecond except the `slow` executions that took two seconds.
+pub(crate) fn recorded_durations(query: &mut QueryStat, runs: f64, slow: f64) {
+    let slow_ms = 2_000.0;
+    query.executions = runs;
+    query.total_time_ms = (runs - slow) + slow * slow_ms;
+    query.mean_time_ms = query.total_time_ms / runs;
+    query.max_time_ms = Some(slow_ms);
+    let mean = query.mean_time_ms;
+    let squares = (runs - slow) * (1.0 - mean).powi(2) + slow * (slow_ms - mean).powi(2);
+    query.stddev_time_ms = Some((squares / runs).sqrt());
+}
+
+pub(crate) fn unstable(fixture: &FixtureScan) -> Vec<Finding> {
+    let plans = fixture.base().queries().iter().enumerate();
+    let owners = plans.filter_map(|(position, query)| Some((position, query.plan.as_ref()?.engine.clone()))).collect();
     // The source kept what each interval waited for, so slow runs too rare to catch can be looked up.
     let history = IntervalHistoryPolicy {
         prefers_interval_waits_fix: true,
@@ -223,7 +255,7 @@ fn slow_runs_of(text: &str, plan: Option<PortablePlan>, slow: f64) -> Vec<Findin
         None,
         history,
     );
-    findings(&fixture, &check)
+    findings(fixture, &check)
 }
 
 fn documents() -> Vec<Finding> {

@@ -1,7 +1,10 @@
 //! Native allocation dimensions remain separate exact gauges, without pressure or statement ownership.
 use std::collections::BTreeSet;
 
-use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
+use culprit_check_kit::{
+    own_reports::ReportContext,
+    sections::{GenericDecl, SectionTitle, read_between},
+};
 use culprit_model::{
     Counter, Error, GenericSection, LocalizedText, MeasurementScope, ResetMarker, Result, SectionBody, SectionCell,
     SectionEntry, SectionProvenance, SectionValue, SourceOutcome, SourceState, StateSourceCoverage, catalog_key,
@@ -14,10 +17,13 @@ use culprit_model::{
     plan::digest,
     t,
 };
-use culprit_protocol::{CollectionBudget, NativeReadContext};
+use culprit_protocol::{CollectionBudget, NativeReadContext, own_rows::HostRow, saved_report::OwnRead};
 
 use super::{MSSQL_MEMORY_CLERK_OBJECT, memory_clerk_candidate, memory_clerk_source_is_valid, owns_population};
-use crate::labelled::{Authority, LabelledRead, ScannedRows};
+use crate::{
+    facts::{scan::OwnScan, snapshot::FactIn},
+    resources::{performance::report::counter_set, pool::operational::lent_pool},
+};
 
 pub const SECTION: GenericDecl = GenericDecl {
     id: "memory_clerks",
@@ -42,31 +48,32 @@ pub const SECTION: GenericDecl = GenericDecl {
 
 pub const MAX_MEMORY_CLERK_ENTRIES: usize = 256;
 
-pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
-    let pool = match read.authority {
-        Some(Authority::Pool(pool)) => pool.native.as_deref().map(|native| (pool, native)),
-        _ => None,
-    };
+pub(crate) fn explain_saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<GenericSection> {
+    let pool = lent_pool::<Row>(read)?.and_then(|pool| Some((pool, pool.native.as_deref()?)));
     if !owns_population(&read.context.target, pool.map(|(pool, _)| pool)) {
         return Err(locate_error!(invalid()));
     }
-    let samples = read.counters()?.into_iter().map(|(_, sample)| sample).collect::<Vec<_>>();
-    let mut section = explain_captured_samples(&read.context, read.coverage, &samples, read.read_complete)?;
+    let samples = read.rows.iter().map(counter_set).collect::<Result<Vec<_>>>()?;
+    let mut section = explain_captured_samples(&read.context, read.only_source()?, &samples, read.is_complete())?;
     if let Some((_, native)) = pool {
         section.header.limitations.extend(native.before.limitations().into_iter().map(Into::into));
     }
     Ok(section)
 }
 
-pub(crate) fn explain_scanned(scanned: &ScannedRows<'_>) -> Result<Option<GenericSection>> {
-    let samples = scanned.counters.iter().filter(|sample| memory_clerk_candidate(sample)).collect::<Vec<_>>();
-    if scanned.attached {
-        return if samples.is_empty() { Ok(None) } else { Err(locate_error!(invalid())) };
-    }
-    if samples.is_empty() && scanned.outcome.is_none() {
+/// The clerks that the scan read itself.
+pub(crate) fn explain_scanned(context: &ReportContext<'_>, scan: &impl OwnScan) -> Result<Option<GenericSection>> {
+    let samples = of_the_scan(scan.counters());
+    let outcome = context.source(SECTION.source);
+    if samples.is_empty() && outcome.is_none() {
         return Ok(None);
     }
-    explain_snapshot_samples(&samples, scanned.outcome, scanned.scan.clone()).map(Some)
+    explain_snapshot_samples(&samples, outcome, context.section_origin()?).map(Some)
+}
+
+/// A saved read beside these would count every clerk twice.
+pub(crate) fn of_the_scan(counters: &[NativeCounterSet]) -> Vec<&NativeCounterSet> {
+    counters.iter().filter(|sample| memory_clerk_candidate(sample)).collect()
 }
 
 fn explain_captured_samples(

@@ -1,44 +1,41 @@
 //! Bind the protocol's native admission rules to the installed capture types.
+use crate::retained_synthesis::collected_evidence::{captures_of, every_engine};
 use crate::telemetry::{
-    ActivityRequestFocus, CurrentRequestWorkProfile, FocusedRequestResult, NativeDataset, NativeSettingsContext,
+    ActivityObservation, ActivityRequestFocus, NativeDataset, NativeSettingsContext, RequestFocusPolicy,
     SnapshotDataset, StateSnapshotDescription,
 };
-use culprit_model::{EngineId, Result};
+use culprit_check_kit::own_settings::OwnSettings;
+use culprit_model::EngineId;
 use culprit_protocol::{
     CollectionTarget, NativeReadContext, SourcePartition,
-    source_observation::{AcquisitionPolicy, RequestReceipt},
+    source_observation::{AcquisitionPolicy, FollowedRequests},
 };
 
 impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
     fn accepts_local_resource(snapshot: &StateSnapshotDescription) -> bool {
-        super::super::state::local_resource_read(snapshot).is_some()
+        // The place of the capture is judged with its target, once both are known.
+        snapshot.is_valid() && every_engine().any(|engine| engine.reads_one_member(snapshot.dataset))
     }
-    fn accepts_local_catalog(dataset: SnapshotDataset, execution: &NativeReadContext) -> bool {
-        use culprit_mssql::dataset::LocalResourceRead;
-        dataset.try_map_native(NativeDataset::mssql).and_then(LocalResourceRead::for_dataset).is_some_and(|read| {
-            read == LocalResourceRead::Catalog && read.accepts_partition(&execution.target, &execution.partition)
-        })
+    fn accepts_local_read(dataset: SnapshotDataset, execution: &NativeReadContext) -> bool {
+        captures_of(&execution.target.engine()).names_member(dataset, &execution.target, &execution.partition)
     }
     fn owns_database_replication(engine: &EngineId) -> bool {
-        <dyn crate::NativeReplication>::for_engine(engine).known_property().is_some()
+        crate::engines::replication::policy(engine).is_some_and(|own| own.known_property.is_some())
+    }
+    fn servers_have_role(engine: &EngineId) -> bool {
+        crate::engines::statement_report(engine).is_none_or(|report| report.has_role())
     }
     fn settings_partition<'a>(
         execution: &'a NativeReadContext,
         settings: &NativeSettingsContext,
     ) -> Option<&'a SourcePartition> {
-        let engine = execution.target.engine();
-        let local = crate::engines::native_spec_for_id(&engine).settings()?.uses_execution_partition();
-        settings.is_valid_for(engine).then_some(if local { &execution.partition } else { &SourcePartition::Target })
+        settings.is_valid_for(execution.target.engine()).then(|| settings.format.partition(execution))?
     }
 }
 
-impl RequestReceipt<SnapshotDataset, CurrentRequestWorkProfile> for FocusedRequestResult {
-    fn focus_key(&self) -> Result<Option<String>> {
-        self.focus.as_deref().map(ActivityRequestFocus::key).transpose()
-    }
-    fn accepts_header(&self, snapshot: &StateSnapshotDescription, profile: Option<&CurrentRequestWorkProfile>) -> bool {
-        self.is_valid_header(snapshot)
-            && profile.is_none_or(|profile| self.focus.as_deref().is_none_or(|focus| profile.accepts_focus(focus)))
+impl FollowedRequests<ActivityObservation> for NativeDataset {
+    fn follows(request: &ActivityRequestFocus) -> bool {
+        request.is_current_request_work_focus()
     }
 }
 
@@ -73,5 +70,12 @@ mod tests {
         let owns = NativeDataset::owns_database_replication;
         assert_eq!([engine_ids::POSTGRES, engine_ids::MYSQL].map(|engine| owns(&engine)), [true; 2]);
         assert_eq!([engine_ids::MSSQL, engine_ids::SQLITE].map(|engine| owns(&engine)), [false; 2]);
+    }
+
+    #[test]
+    fn only_the_servers_of_a_cluster_that_writes_everywhere_have_no_role() {
+        let has_role = NativeDataset::servers_have_role;
+        let engines = [engine_ids::POSTGRES, engine_ids::MYSQL, engine_ids::MSSQL, engine_ids::YUGABYTE];
+        assert_eq!(engines.map(|engine| has_role(&engine)), [true, true, true, false]);
     }
 }

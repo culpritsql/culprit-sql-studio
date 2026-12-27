@@ -110,7 +110,7 @@ fn s5_cut_class_and_unrecognized_leads_never_echo_secrets() {
             ("EXEC dbo.p 'secret'", "secret"),
             ("USE prod_db", "prod_db"),
             ("GRANT SELECT ON t TO alice_admin", "alice_admin"),
-            ("CREATE USER table_admin IDENTIFIED BY 'pw'", "table_admin"),
+            ("CREATE USER table_admin IDENTIFIED BY 'pw'", "'pw'"),
             ("CREATE PUBLICATION p FOR TABLE t", "PUBLICATION"),
             ("ATTACH '/var/db' AS vault", "vault"),
             ("CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO CALL log_secret(NOT char(83))", "log_secret"),
@@ -118,10 +118,11 @@ fn s5_cut_class_and_unrecognized_leads_never_echo_secrets() {
             assert_sql_clean(&engine, sql, &[canary]);
         }
 
-        // Unrecognized first tokens are NEVER echoed: bare `…`.
+        // Unrecognized first tokens are NEVER echoed: bare `…`. In T-SQL this one calls a procedure, whose name is shown.
+        let is_call = engine == culprit_portable_roster::engine_ids::MSSQL;
         assert_eq!(
-            assert_sql_clean(&engine, "secret_db.dbo.login_user alice_admin, tok_999", &["secret_db", "alice_admin"]),
-            "…",
+            assert_sql_clean(&engine, "secret_db.dbo.login_user alice_admin, tok_999", &["alice_admin", "tok_999"]),
+            if is_call { "secret_db.dbo.login_user ?, ?" } else { "…" },
             "{engine:?}"
         );
         assert_eq!(assert_sql_clean(&engine, "alice_password_123", &["alice_password_123"]), "…", "{engine:?}");
@@ -133,9 +134,9 @@ fn s5_cut_class_and_unrecognized_leads_never_echo_secrets() {
         assert_sql_clean(
             &culprit_portable_roster::engine_ids::MYSQL,
             "CREATE DEFINER = alice@prod-host VIEW v AS SELECT 1",
-            &["alice", "prod-host", "DEFINER"],
+            &["alice", "prod-host"],
         ),
-        "CREATE …"
+        "CREATE DEFINER = … VIEW v AS SELECT ?"
     );
     assert_eq!(
         assert_sql_clean(

@@ -111,7 +111,7 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
                 row.clone()
             })
             .collect();
-        let read = source.wait_counter_snapshot(rows, true).unwrap();
+        let read = source.wait_counters(rows, true).unwrap();
         let expected = culprit_core::analysis::wait_counters::explain(&read, source.target.engine()).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(&expected).unwrap());
         for (actual, original) in capture.records().iter().zip(&records) {
@@ -194,8 +194,8 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
                 row.clone()
             })
             .collect();
-        let read = source.wait_counter_snapshot(rows, true).unwrap();
-        assert!(read.pool_current.is_some());
+        let read = source.wait_counters(rows, true).unwrap();
+        assert!(read.scope.is_some());
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.id = format!("pool-waits-{case:?}");

@@ -1,5 +1,6 @@
 use super::{BTreeMap, IndexNative, ResourceMeasurement, TableNative};
 use culprit_model::{catalog, resources as portable_resources};
+use culprit_protocol::WithOwn;
 
 pub(super) fn split_tables(rows: Vec<crate::TableStat>) -> (Vec<catalog::TableStat>, BTreeMap<usize, TableNative>) {
     let mut native = BTreeMap::new();
@@ -104,4 +105,23 @@ pub(super) fn join_resources(
     mut native: BTreeMap<usize, Box<ResourceMeasurement>>,
 ) -> Vec<crate::ResourceSample> {
     rows.into_iter().enumerate().map(|(slot, row)| row.map_measurement(|()| native.remove(&slot))).collect()
+}
+
+/// A saved row with what only its own engine knows about it.
+impl<Own> From<WithOwn<catalog::TableStat, Own>> for crate::TableStat
+where
+    crate::NativeTableFacts: From<Own>,
+{
+    fn from(table: WithOwn<catalog::TableStat, Own>) -> Self {
+        Self { native: Some(table.native.into()), ..table.row.into() }
+    }
+}
+
+impl<Own> From<WithOwn<catalog::IndexStat, Option<Own>>> for crate::IndexStat
+where
+    crate::NativeIndexFacts: From<Own>,
+{
+    fn from(index: WithOwn<catalog::IndexStat, Option<Own>>) -> Self {
+        Self { native: index.native.map(Into::into), ..index.row.into() }
+    }
 }

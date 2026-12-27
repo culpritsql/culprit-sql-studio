@@ -1,5 +1,5 @@
 //! SQLite owns revision allocation, artifact receipts and exact-range heads in one transaction.
-use super::records::{connection_control, diagnostics, file_feeds, outputs, queue};
+use super::records::{answers, connection_control, diagnostics, file_feeds, heads, outputs, queue};
 use super::{
     CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, problem, room::Space, storage,
     valid_id, validate_limits,
@@ -17,12 +17,15 @@ use culprit_model::{
     valid_digest,
 };
 use culprit_protocol::{
-    CapturedRange, DiagnosticCaptureRef, DiscardedQuarantine, OutboxCaptureState, OutboxLimits, RecoveredQuarantine,
-    SourceWorkState, TelemetryCollection,
+    CapturedRange, DiagnosticCaptureRef, DiscardedQuarantine, HeldCaptures, OutboxCaptureState, OutboxLimits,
+    QuarantinedCapture, SourceWorkState, TelemetryCollection,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::marker::PhantomData;
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 pub mod pins;
 pub mod retention;
@@ -72,11 +75,12 @@ pub struct Inventory<D: CaptureDomain> {
     pub unfinished: u32,
     pub connection_controls_pending: u32,
     pub charged_bytes: u64,
+    pub dropped_context: BTreeMap<String, u32>,
     pub entries: Vec<CaptureRecord<D>>,
     pub next_cursor: Option<String>,
 }
 
-const JOURNAL_VERSION: i64 = 43;
+pub const JOURNAL_VERSION: i64 = 47;
 const APPLICATION_ID: i64 = 0x43554c54;
 const _: () = assert!(MAX_REQUEST_BYTES == 131_072);
 
@@ -337,10 +341,13 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             preflight.pragma_query_value(None, "user_version", |row| row.get(0)).map_err(failed_here!())?;
         let app: i64 =
             preflight.pragma_query_value(None, "application_id", |row| row.get(0)).map_err(failed_here!())?;
-        if version != JOURNAL_VERSION || app != APPLICATION_ID {
-            let error = problem(OutboxProblem::UnsupportedFormat)
-                .with_message(culprit_model::t!("outbox.journal.unsupported_format"));
-            return Err(locate_error!(error, "outbox.journal.format_supported"));
+        let refused = problem(OutboxProblem::UnsupportedFormat);
+        if app != APPLICATION_ID {
+            return Err(locate_error!(refused, "outbox.journal.is_an_outbox"));
+        }
+        if version != JOURNAL_VERSION {
+            let refused = refused.with_message(crate::journal_open::other_version(path, version, JOURNAL_VERSION));
+            return Err(locate_error!(refused, "outbox.journal.format_supported"));
         }
         let conn = if owner {
             drop(preflight);
@@ -581,7 +588,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                     capture.identity.observation_id,
                     encode(&file.stream)?,
                     file.file,
-                    file.sha256,
+                    file.sha256.as_deref(),
                     file.rows,
                     file.bytes
                 ],
@@ -690,11 +697,14 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                 bytes_to_sql(bytes)?,
                 capture.identity.observation_id,
                 terminal_manifest_sha,
-                rule.map(NamedRule::as_str),
+                rule.map(NamedRule::to_string),
                 (state == OutboxCaptureState::Quarantined).then(|| culprit_collector::clock::now().to_rfc3339())
             ],
         )
         .map_err(failed_here!())?;
+        if state == OutboxCaptureState::Quarantined {
+            answers::output_is_lost(&CaptureTx::new(&tx), &capture.identity.observation_id)?;
+        }
         Ok(tx)
     }
     pub fn acknowledge(&mut self, id: &str) -> Result<()> {
@@ -753,6 +763,25 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                 |row| row.get(0),
             )
             .map_err(failed_here!())
+    }
+    /// The captures that wait for an operator, for each connection that has one.
+    pub fn held(&self) -> Result<BTreeMap<String, HeldCaptures>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT connection,sum(source_work=?1),sum(state=?2) FROM captures
+                 WHERE source_work=?1 OR state=?2 GROUP BY connection",
+            )
+            .map_err(failed_here!())?;
+        let held = stmt
+            .query_map(
+                params![encode(&SourceWorkState::Unconfirmed)?, encode(&OutboxCaptureState::Quarantined)?],
+                |row| Ok((row.get(0)?, HeldCaptures { unconfirmed: row.get(1)?, quarantined: row.get(2)? })),
+            )
+            .map_err(failed_here!())?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(failed_here!())?;
+        Ok(held)
     }
     pub fn head(&self, key: &CapturedRange) -> Result<Option<CaptureIdentity>> {
         let id: Option<String> = self
@@ -825,16 +854,11 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             oldest_unarchived_ms,
             quarantine_rules: read_quarantines(&tx, 0)?.quarantine_rules,
             source_debts: self.debts()?,
-            unconfirmed_sources: tx
-                .query_row(
-                    "SELECT count(*) FROM captures WHERE source_work=?1",
-                    [encode(&SourceWorkState::Unconfirmed)?],
-                    |row| row.get(0),
-                )
-                .map_err(failed_here!())?,
+            unconfirmed_sources: self.held()?.values().map(|held| held.unconfirmed).sum(),
             unfinished,
             connection_controls_pending: connection_control::pending_count(&JournalRead(&tx))?,
             charged_bytes,
+            dropped_context: heads::dropped_for_each_connection(&JournalRead(&tx))?,
             entries,
             next_cursor: if has_more { last.map(|cursor| encode(&cursor)).transpose()? } else { None },
         })
@@ -996,13 +1020,69 @@ pub fn held_for_diagnoses(conn: &JournalRead<'_>) -> Result<Space> {
         .query_row(
             "SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures WHERE observation_id IN
              (SELECT observation_id FROM diagnostic_pins
-              WHERE substr(owner,1,length(?1))=?1 OR substr(owner,1,length(?2))=?2)",
-            [super::records::diagnostics::INPUT_OWNER, super::records::queue::JOB_OWNER],
+              WHERE substr(owner,1,length(?1))=?1 OR substr(owner,1,length(?2))=?2 OR substr(owner,1,length(?3))=?3)",
+            [super::records::diagnostics::INPUT_OWNER, queue::JOB_OWNER, queue::PLAN_OWNER],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(failed_here!())?;
     let bytes = bytes_from_sql(charged)?.checked_add(metadata_bytes(conn.db())?);
     Ok(Space { captures, bytes: bytes.ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))? })
+}
+
+/// Which of the captures `c` leave as soon as the archive confirms its copy and nobody holds them.
+const ARCHIVED: &str = "c.state=?1 AND c.source_work=?2 AND c.archive_range IS NOT NULL";
+const PINS: &str = "(SELECT count(*) FROM diagnostic_pins AS p WHERE p.observation_id=c.observation_id)";
+
+pub fn leaving(conn: &JournalRead<'_>) -> Result<Space> {
+    let (captures, charged) = conn
+        .db()
+        .query_row(
+            &format!("SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures AS c WHERE {ARCHIVED} AND {PINS}=0"),
+            [encode(&OutboxCaptureState::Ready)?, encode(&SourceWorkState::Quiescent)?],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(failed_here!())?;
+    Ok(Space { captures, bytes: bytes_from_sql(charged)? })
+}
+
+/// What an entry of another record store has to know about the capture that it holds.
+pub struct HeldCapture {
+    pub connection: String,
+    pub collected_until_ms: i64,
+    /// Whether the capture leaves once this entry lets it go.
+    pub alone: bool,
+}
+pub fn held_capture(conn: &JournalRead<'_>, id: &str) -> Result<HeldCapture> {
+    let query = format!(
+        "SELECT connection,coalesce(collected_until_ms,0),{ARCHIVED} AND {PINS}=1 FROM captures AS c
+         WHERE observation_id=?3"
+    );
+    let mut query = conn.db().prepare_cached(&query).map_err(failed_here!())?;
+    let parameters = params![encode(&OutboxCaptureState::Ready)?, encode(&SourceWorkState::Quiescent)?, id];
+    query
+        .query_row(parameters, |row| {
+            Ok(HeldCapture { connection: row.get(0)?, collected_until_ms: row.get(1)?, alone: row.get(2)? })
+        })
+        .map_err(failed_here!())
+}
+
+pub fn charge_of(conn: &JournalRead<'_>, id: &str) -> Result<i64> {
+    conn.db()
+        .query_row("SELECT charged_bytes FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
+        .map_err(failed_here!())
+}
+
+pub fn rows_of(conn: &JournalRead<'_>, id: &str) -> Result<u32> {
+    conn.db()
+        .query_row("SELECT coalesce(sum(rows),0) FROM batches WHERE observation_id=?1", [id], |row| row.get(0))
+        .map_err(failed_here!())
+}
+
+/// The limits that the journal was last opened with or set to.
+pub fn limits(conn: &JournalRead<'_>) -> Result<OutboxLimits> {
+    let stored: String =
+        conn.db().query_row("SELECT limits_json FROM metadata", [], |row| row.get(0)).map_err(failed_here!())?;
+    decode(&stored)
 }
 
 /// What the journal's limits count: every capture and every record store's rows.
@@ -1019,6 +1099,12 @@ fn metadata_bytes(conn: &Connection) -> Result<u64> {
 impl<D: CaptureDomain> CaptureJournal<D> {
     /// One request and one journal own both the quoted allowance and its allocated revision.
     /// Preflight only sees the read view. Enrollment failure rolls back every participant.
+    ///
+    /// A capture gets its number here, before its read begins, and none is given while another capture is still open. So
+    /// a read with a later number also began after the earlier one had ended, whatever the server's clock says.
+    /// `CaptureIdentity::was_taken_after` relies on this order, and by it an incident ends when another copy of the
+    /// database has taken over, or while the server's clock is behind. The fleet's test `read_order` fails if it no
+    /// longer holds.
     pub fn commit_reservation(
         &mut self,
         connection: &str,
@@ -1052,9 +1138,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         let capture_tx = CaptureTx::new(&tx);
         f(&capture_tx, &current)?;
         // Validate the final state after every store has compacted and enrolled its own payloads.
-        let stored: String =
-            tx.query_row("SELECT limits_json FROM metadata", [], |row| row.get(0)).map_err(failed_here!())?;
-        if decode::<OutboxLimits>(&stored)? != limits {
+        if self::limits(&capture_tx)? != limits {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         Self::check_commit_capacity(&tx, &limits)?;
@@ -1153,12 +1237,10 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         let (ready, quiescent) = (encode(&OutboxCaptureState::Ready)?, encode(&SourceWorkState::Quiescent)?);
         let mut statement = self
             .conn
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT observation_id, archive_range, archive_digest, charged_bytes FROM captures AS c
-                 WHERE state=?1 AND source_work=?2 AND archive_range IS NOT NULL
-                   AND NOT EXISTS (SELECT 1 FROM diagnostic_pins AS p WHERE p.observation_id=c.observation_id)
-                 ORDER BY epoch,sequence LIMIT ?3",
-            )
+                 WHERE {ARCHIVED} AND {PINS}=0 ORDER BY epoch,sequence LIMIT ?3",
+            ))
             .map_err(failed_here!())?;
         let archived = statement
             .query_map(params![ready, quiescent, limit], |row| {
@@ -1324,7 +1406,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             forget(&capture_tx, capture)?;
             tx.execute(
                 "INSERT INTO discarded_quarantines VALUES(?1,?2,?3)",
-                params![id, capture.quarantine_rule.as_ref().map(NamedRule::as_str), capture.quarantined_at],
+                params![id, capture.quarantine_rule.as_ref().map(NamedRule::to_string), capture.quarantined_at],
             )
             .map_err(failed_here!())?;
             tx.execute("DELETE FROM range_heads WHERE observation_id=?1", [id]).map_err(failed_here!())?;
@@ -1338,6 +1420,35 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         Ok(())
+    }
+
+    /// Forgets a reservation for which nothing was sent. Its files are gone already.
+    pub fn withdraw(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction().map_err(failed_here!())?;
+        let capture_tx = CaptureTx::new(&tx);
+        if connection_control::pending(&JournalRead(&tx), id)?.is_some() {
+            connection_control::withdraw(&capture_tx, id)?;
+        }
+        Self::release_terminal_focus(&tx, id)?;
+        file_feeds::abandon(&capture_tx, id)?;
+        if is_pinned(&capture_tx, id)? {
+            return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.withdraw.still_referenced"));
+        }
+        let removed = tx
+            .execute(
+                "DELETE FROM captures WHERE observation_id=?1 AND state=?2 AND source_work IN (?3,?4)",
+                params![
+                    id,
+                    encode(&OutboxCaptureState::Capturing)?,
+                    encode(&SourceWorkState::NotStarted)?,
+                    encode(&SourceWorkState::Quiescent)?
+                ],
+            )
+            .map_err(failed_here!())?;
+        if removed != 1 {
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
+        }
+        tx.commit().map_err(failed_here!())
     }
 
     /// Quarantined captures that an operator gave up and that no collector has logged yet.
@@ -1418,15 +1529,18 @@ impl<D: CaptureDomain> CaptureJournal<D> {
 
 fn read_quarantines(conn: &Connection, detail_limit: usize) -> Result<OutboxQuarantines> {
     let mut statement = conn
-        .prepare("SELECT quarantine_rule,observation_id FROM captures WHERE state=?1 ORDER BY rowid")
+        .prepare("SELECT quarantine_rule,observation_id,connection FROM captures WHERE state=?1 ORDER BY rowid")
         .map_err(failed_here!())?;
     let mut rows = statement.query([encode(&OutboxCaptureState::Quarantined)?]).map_err(failed_here!())?;
     let mut report = OutboxQuarantines::default();
     while let Some(row) = rows.next().map_err(failed_here!())? {
         let rule = quarantine::read_rule(row.get_ref(0).map_err(failed_here!())?);
         if report.entries.len() < detail_limit {
-            let observation_id = row.get(1).map_err(failed_here!())?;
-            report.entries.push(RecoveredQuarantine { observation_id, rule: rule.clone() });
+            report.entries.push(QuarantinedCapture {
+                observation_id: row.get(1).map_err(failed_here!())?,
+                connection: row.get(2).map_err(failed_here!())?,
+                rule: rule.clone(),
+            });
         } else {
             report.omitted += 1;
         }

@@ -8,7 +8,7 @@ use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderRelation;
-use culprit_protocol::{SourcePartition, TelemetryStream};
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -142,6 +142,7 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
     for field in ["page-receipt", "activity-receipt", "role", "member", "epoch", "database", "pointer", "payload"] {
         let mut changed_source = source.clone();
         let mut record = records[0].clone();
+        let mut asked_of_another = None;
         match field {
             "role" => {
                 let SourceObservation::Snapshot {
@@ -191,8 +192,13 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                 else {
                     panic!()
                 };
-                let reference = if field == "page-receipt" { &mut focus.page } else { &mut focus.participant.parent };
-                reference.manifest_sha256 = digest(b"another original sealed capture");
+                let (asked, key) = (focus.clone(), focus.key().unwrap());
+                receipt(focus, field).manifest_sha256 = digest(b"another original sealed capture").into();
+                assert_eq!(focus.key().unwrap(), key, "a reader sees the key, so it can't cover the digest");
+                assert_ne!(*focus, asked, "the original itself still counts");
+                *focus = asked;
+                receipt(focus, field).row_ordinal += 1;
+                asked_of_another = Some(focus.key().unwrap());
             }
             _ => {
                 let TelemetryRecord::Operational(culprit_core::Observation {
@@ -213,12 +219,37 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                         sha256: culprit_model::Digest::sha256(b"different original"),
                         redaction_version: REDACTION_VERSION,
                         recompile_on_execution: None,
+                        is_cut: false,
                     };
                 }
             }
         }
-        assert!(ExportedRecord::new(&changed_source, &capture, record).is_err(), "{field}");
+        assert!(ExportedRecord::new(&changed_source, &capture, record.clone()).is_err(), "{field}");
+        if let Some(key) = asked_of_another {
+            let TelemetryRecord::Operational(culprit_core::Observation {
+                key: name,
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::PageTaskHolders(row),
+                    )),
+                ..
+            }) = &mut record
+            else {
+                panic!()
+            };
+            row.focus_key = key;
+            // The question is in the row's name too.
+            *name = row.key().unwrap();
+            assert!(
+                ExportedRecord::new(&changed_source, &capture, record).is_ok(),
+                "{field}: nothing else than its question refuses the row"
+            );
+        }
     }
+}
+
+fn receipt<'a>(focus: &'a mut PageTaskHolderFocus, field: &str) -> &'a mut DiagnosticEvidenceRef {
+    if field == "page-receipt" { &mut focus.page } else { &mut focus.participant.parent }
 }
 
 fn native<'a>(

@@ -144,7 +144,7 @@ fn optional_catalog_references_compile_only_in_the_selected_typed_native_layout(
         assert!(sql.contains(&format!("@culprit_index_major>={minimum}")));
         assert!(sql.contains(&format!("N'{field}',N'COLUMN'")));
     }
-    assert!(sql.contains("SELECT TOP (@P1) DB_ID() AS database_id"));
+    assert!(sql.contains(" TOP (@P1) DB_ID() AS database_id"));
     assert!(sql.contains("SELECT TOP(1025) ic.index_column_id"));
     assert!(sql.contains("ic.object_id=i.object_id AND ic.index_id=i.index_id"));
     assert!(sql.contains("FOR JSON PATH,INCLUDE_NULL_VALUES"));

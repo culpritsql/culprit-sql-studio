@@ -282,23 +282,6 @@ impl<'a, T> CapturedRows<'a, T> {
         .map_err(reports::invalid_receipt)
     }
 
-    /// Select the declared dataset before replay. The reconstruction validates the full native
-    /// population, including the sources and row keys of every retained sibling.
-    pub fn reconstruct_selected<D>(
-        capture: &'a EvidenceCapture<D>,
-        dataset: <D::Source as SnapshotEnvelope>::Dataset,
-    ) -> Result<VerifiedSnapshotRead<D::Source, T>>
-    where
-        D: EvidenceDomain,
-        D::Source: SnapshotEnvelope + CapturedPopulation<T, Record = D::Row>,
-        D::Row: From<T>,
-        T: SnapshotRow<D::Row> + Clone,
-    {
-        super::references::validate_capture(capture)?;
-        Self::declared_snapshot(capture, dataset)?;
-        CapturedRows::<T>::reconstruct(&capture.verified_original()?)
-    }
-
     /// Reconstruct an owned snapshot for native consumers that must retain it. Sparse selections
     /// preserve their original positions and can never change the declared stream population.
     pub fn reconstruct<Row>(original: &'a OriginalProjection<'a, Row>) -> Result<VerifiedSnapshotRead<Row::Source, T>>
@@ -503,18 +486,30 @@ pub fn complete_catalog<Row: RetainedRecord>(original: &OriginalProjection<'_, R
 where
     Row::Source: SnapshotEnvelope,
 {
-    let Some(native) = original.source().snapshot() else { return false };
-    let Some(&stream) = native.dataset.snapshot_streams().first() else { return false };
+    let state = original.source().snapshot().map(|native| native.coverage_state());
+    matches!(state, Some(Ok(SourceState::Collected | SourceState::Empty))) && delivered_sources(original).is_some()
+}
+
+/// What a capture says about its sources, if every row that they count arrived and belongs to one of them. A source
+/// that wasn't read in full is among them.
+pub(super) fn delivered_sources<'a, Row: RetainedRecord>(
+    original: &OriginalProjection<'a, Row>,
+) -> Option<&'a [StateSourceCoverage]>
+where
+    Row::Source: SnapshotEnvelope,
+{
+    let native = original.source().snapshot().filter(|native| native.is_valid())?;
+    let &stream = native.dataset.snapshot_streams().first()?;
     if !original.is_read_complete()
         || original.captured_rows(stream) != Some(native.records)
         || original.records().len() != native.records as usize
-        || !matches!(native.coverage_state(), Ok(SourceState::Collected | SourceState::Empty))
     {
-        return false;
+        return None;
     }
-    let Ok(mut population) = SourcePopulation::new(&native.sources) else { return false };
+    let mut population = SourcePopulation::new(&native.sources).ok()?;
     let mut seen = HashSet::with_capacity(original.records().len());
-    original.records().iter().all(|row| {
+    let mut rows = original.records().iter();
+    let all_belong = rows.all(|row| {
         let identity = row.row().record.native_identity();
         let source = match &identity {
             NativeRecordIdentity::Operational { source, .. }
@@ -523,7 +518,8 @@ where
             _ => return false,
         };
         identity.stream() == stream && population.claim(source).is_ok() && seen.insert(identity)
-    })
+    });
+    all_belong.then_some(native.sources.as_slice())
 }
 
 /// Project native coverage in declaration order. A gap may lower a collected

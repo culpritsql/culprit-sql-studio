@@ -7,8 +7,9 @@ pub mod providers;
 use async_trait::async_trait;
 use culprit_model::error::HttpFailure;
 use culprit_model::{
-    Roster,
+    Profile, Roster,
     error::{Error, ErrorCode, Result},
+    profile::FlexibleIoMetric,
     t,
 };
 pub use discovery::{Cloud, DiscoveredDatabase, DiscoveryResult};
@@ -31,7 +32,28 @@ pub struct CloudConnection {
 #[derive(Clone, Copy, Debug)]
 pub struct CloudHostPolicy {
     pub entra_suffixes: &'static [&'static str],
-    pub azure_resource_type: Option<&'static str>,
+    /// Azure's own service for this engine.
+    pub azure: Option<AzureService>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AzureService {
+    pub resource_type: &'static str,
+    /// Such as `Azure Database for MySQL`.
+    pub label: &'static str,
+    /// `None` unless the service runs flexible servers.
+    pub flexible_io: Option<FlexibleIoMetric>,
+}
+
+impl CloudHostPolicy {
+    pub fn new(profile: &Profile) -> Self {
+        let azure = profile.azure_discovery().map(|azure| AzureService {
+            resource_type: azure.resource_type,
+            label: profile.azure_database_label(),
+            flexible_io: azure.flexible.map(|flexible| flexible.io_metric),
+        });
+        Self { entra_suffixes: profile.entra_allowed_host_suffixes(), azure }
+    }
 }
 
 pub struct JsonReply {
@@ -72,11 +94,25 @@ pub trait MetricsProvider: Send + Sync {
     async fn resolve(&self, connection: &CloudConnection) -> Result<Value>;
     async fn read(&self, metadata: &Value, start: f64, end: f64) -> Result<culprit_model::cloud::CloudSignals>;
 }
+/// What a cloud's own interface says about a server.
+#[derive(Clone, Debug, Default)]
+pub struct CloudPosture {
+    pub facts: culprit_model::posture::PostureSnapshot,
+    /// The reads that the cloud can answer in place of the database, each with why it had no answer.
+    pub sources: Vec<culprit_model::coverage::SourceOutcome>,
+}
+
+impl From<culprit_model::posture::PostureSnapshot> for CloudPosture {
+    fn from(facts: culprit_model::posture::PostureSnapshot) -> Self {
+        Self { facts, sources: Vec::new() }
+    }
+}
+
 #[async_trait]
 pub trait PostureProvider: Send + Sync {
     fn name(&self) -> &str;
     fn recognizes(&self, connection: &CloudConnection) -> bool;
-    async fn read_posture(&self, connection: &CloudConnection) -> Result<culprit_model::posture::PostureSnapshot>;
+    async fn read_posture(&self, connection: &CloudConnection) -> Result<CloudPosture>;
 }
 pub trait MetricsCache: Send + Sync {
     fn read(&self) -> Option<Vec<u8>>;
@@ -145,7 +181,7 @@ impl CloudServices {
         self.posture.push(provider);
         self
     }
-    pub async fn posture(&self, connection: &CloudConnection) -> Result<culprit_model::posture::PostureSnapshot> {
+    pub async fn posture(&self, connection: &CloudConnection) -> Result<CloudPosture> {
         let provider = self.posture.iter().find(|provider| provider.recognizes(connection)).ok_or_else(|| {
             Error::new(ErrorCode::Unsupported, t!("engine.cloud.not_cloud", name = &connection.name))
                 .with_hint(t!("engine.cloud.not_cloud_hint"))

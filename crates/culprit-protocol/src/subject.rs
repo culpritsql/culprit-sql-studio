@@ -3,9 +3,10 @@
 use std::time::SystemTime;
 
 use culprit_model::{
-    EngineId, Error, ErrorCode, MeasurementScope, Result,
+    EngineId, Error, ErrorCode, MeasurementScope, Result, ServerInfo,
     identity::{ConfiguredConnectionIdentity, DatabaseIdentity, SharedResourceIdentity, SharedResourceKind},
     parse_utc_instant, t,
+    time::{Comparison, ComparisonReason},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -127,6 +128,13 @@ impl CollectionTarget {
         }
     }
 
+    pub fn shared(&self) -> Option<&SharedResourceIdentity> {
+        match self {
+            Self::Shared(resource) => Some(resource),
+            Self::Database(_) | Self::ConfiguredConnection(_) => None,
+        }
+    }
+
     /// Compare qualified owners, allowing a server rename when the engine retains
     /// the same native database incarnation. Missing identities never establish equality.
     pub fn same_resource(&self, other: &Self) -> bool {
@@ -141,6 +149,40 @@ impl CollectionTarget {
             }
             _ => false,
         }
+    }
+
+    /// Compare the database that a read names with the one that a scan is about. An unknown identity establishes
+    /// neither whose read it is nor that it goes on from an earlier one. A read that stands on its own needs no scan.
+    pub fn compare_with_scan(&self, server: &ServerInfo, identity: Option<&DatabaseIdentity>) -> Comparison {
+        if self.engine() != server.engine {
+            return Comparison::Incompatible(ComparisonReason::DifferentEngine);
+        }
+        let Some(database) = self.database() else {
+            return Comparison::Incompatible(ComparisonReason::UnknownIdentity);
+        };
+        if database.database != server.database {
+            return Comparison::Incompatible(ComparisonReason::DifferentDatabase);
+        }
+        identity
+            .map_or(Comparison::Incompatible(ComparisonReason::UnknownIdentity), |scanned| scanned.comparison(database))
+    }
+
+    /// Is this the database that a scan is about, by the identity that the server itself gave it? It can have another
+    /// address or a new name. An unknown identity never establishes a match. Whoever owns the read checks its rows.
+    pub fn is_scanned_database(&self, server: &ServerInfo, identity: Option<&DatabaseIdentity>) -> bool {
+        let known = |database: &DatabaseIdentity| {
+            database.incarnation.as_deref().is_some_and(|incarnation| !incarnation.trim().is_empty())
+        };
+        let (Some(original), Some(scanned)) = (self.database(), identity) else {
+            return false;
+        };
+        scanned.engine == server.engine
+            && scanned.database == server.database
+            && original.engine == scanned.engine
+            && !scanned.database.trim().is_empty()
+            && known(original)
+            && known(scanned)
+            && matches!((original.telemetry_id(), scanned.telemetry_id()), (Ok(one), Ok(other)) if one == other)
     }
 
     /// The canonical target key used in immutable records and checkpoint indexes.
@@ -183,6 +225,7 @@ impl From<DatabaseIdentity> for CollectionTarget {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[expect(clippy::large_enum_variant, reason = "a capture has one")]
 pub enum SourcePartition {
     /// The source-owned target namespace. This does not establish a physical compute member.
     Target,
@@ -262,7 +305,13 @@ impl SourcePartition {
                 Self::Target => true,
                 Self::InstanceLocal { member, .. } => {
                     !matches!(target, CollectionTarget::ConfiguredConnection(_))
-                        && member.as_ref().is_none_or(|member| member.engine == target.engine())
+                        && member.as_ref().is_none_or(|member| match member.kind {
+                            // A pool is a process only for what it owns. It never stands in for a database's server.
+                            SharedResourceKind::Pool => {
+                                matches!(target, CollectionTarget::Shared(owner) if owner == member)
+                            }
+                            _ => member.engine == target.engine(),
+                        })
                 }
             }
     }
@@ -271,9 +320,8 @@ impl SourcePartition {
         match self {
             Self::Target => true,
             Self::InstanceLocal { member, epoch } => {
-                member.as_ref().is_none_or(|member| {
-                    member.is_valid() && matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
-                }) && epoch.as_deref().is_none_or(valid_key)
+                member.as_ref().is_none_or(|member| member.is_valid() && member.kind != SharedResourceKind::Cluster)
+                    && epoch.as_deref().is_none_or(valid_key)
             }
         }
     }
@@ -283,11 +331,19 @@ impl SourcePartition {
         !matches!(target, CollectionTarget::ConfiguredConnection(_)) && self.is_valid_for(target) && self.is_qualified()
     }
 
+    /// The process that was read, if the source names it.
+    pub fn member(&self) -> Option<&SharedResourceIdentity> {
+        match self {
+            Self::Target => None,
+            Self::InstanceLocal { member, .. } => member.as_ref(),
+        }
+    }
+
     /// What a question about one native process lacks here. A target namespace never names a process.
     pub fn missing_part(&self) -> Option<MissingIdentity> {
         match self {
-            Self::InstanceLocal { epoch: None, .. } => Some(MissingIdentity::Epoch),
             Self::Target | Self::InstanceLocal { member: None, .. } => Some(MissingIdentity::Member),
+            Self::InstanceLocal { epoch: None, .. } => Some(MissingIdentity::Epoch),
             Self::InstanceLocal { .. } => None,
         }
     }
@@ -368,13 +424,25 @@ impl NativeReadContext {
     /// Exact known owner/updateability and ordered native observation bounds. Matching endpoints do not prove that the
     /// process, role or participant remained continuously unchanged between those observations.
     pub fn matches_earlier_scope(&self, original: &Self) -> bool {
-        self.same_qualified_owner(original) && ordered_bounds(&original.observed_until, &self.observed_from)
+        original.database_writable.is_some() && self.follows(original)
+    }
+
+    /// Like [`Self::matches_earlier_scope`], but two reads that both don't know the role match too. The caller knows
+    /// whether its servers have one.
+    pub fn follows(&self, original: &Self) -> bool {
+        self.same_owner_and_role(original) && ordered_bounds(&original.observed_until, &self.observed_from)
     }
 
     /// Confirm one already-acquired read owner while preserving its original start. This is neither data
     /// namespace qualification nor permission to run a source question on that member.
     pub fn completes_read(&self, original: &Self) -> bool {
-        self.same_qualified_owner(original) && self.preserves_read_window(original)
+        original.database_writable.is_some() && self.ends_read(original)
+    }
+
+    /// Like [`Self::completes_read`], but two reads that both don't know the role match too. The caller knows whether the
+    /// server has one.
+    pub(crate) fn ends_read(&self, original: &Self) -> bool {
+        self.same_owner_and_role(original) && self.preserves_read_window(original)
     }
 
     /// The caller checks owner continuity under its own logical, local or shared authority.
@@ -383,10 +451,9 @@ impl NativeReadContext {
             && ordered_bounds(&original.observed_until, &self.observed_until)
     }
 
-    fn same_qualified_owner(&self, original: &Self) -> bool {
+    fn same_owner_and_role(&self, original: &Self) -> bool {
         self.has_qualified_local_owner()
             && original.has_qualified_local_owner()
-            && original.database_writable.is_some()
             && self.target == original.target
             && self.partition == original.partition
             && self.database_writable == original.database_writable
@@ -409,6 +476,30 @@ impl NativeReadContext {
         self.is_valid()
             && matches!(self.partition, SourcePartition::InstanceLocal { .. })
             && self.partition.is_qualified()
+    }
+
+    /// The read came from an instance that is known, not only from a member of some shared resource.
+    pub fn names_its_instance(&self) -> bool {
+        self.has_qualified_local_owner()
+            && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
+                if member.kind == SharedResourceKind::Instance)
+    }
+
+    /// The read says which server ran it, and in which role. A server that `has_role` is an instance, and it can hold a
+    /// copy that nobody may write to. Otherwise it's a node of a cluster in which every node writes.
+    pub fn names_its_server(&self, has_role: bool) -> bool {
+        let expected = if has_role { SharedResourceKind::Instance } else { SharedResourceKind::Node };
+        self.has_qualified_local_owner()
+            && self.database_writable.is_some() == has_role
+            && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
+                if member.kind == expected)
+    }
+
+    /// A service that hides its instances. The database is known by its own incarnation.
+    pub fn names_only_its_database(&self) -> bool {
+        self.is_valid()
+            && self.partition == SourcePartition::Target
+            && self.target.database().is_some_and(|database| database.incarnation.is_some())
     }
 
     /// Exact source-owned local database/member/generation, without requiring a globally portable namespace.

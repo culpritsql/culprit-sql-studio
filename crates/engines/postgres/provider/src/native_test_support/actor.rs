@@ -216,6 +216,9 @@ impl Actor {
         }));
         Ok(())
     }
+    pub(crate) fn is_at_work(&self) -> bool {
+        self.task.is_some()
+    }
     pub async fn settle(&mut self) -> Result<()> {
         self.settle_for(CONTROL_TIMEOUT).await
     }

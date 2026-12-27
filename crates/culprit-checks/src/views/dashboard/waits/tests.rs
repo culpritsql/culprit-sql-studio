@@ -107,11 +107,10 @@ fn contention_needs_a_share_and_an_amount() {
 #[test]
 fn counters_shared_by_the_server_never_need_a_look() {
     let waits = waited(WaitScope::SinceStartup, Some(1e9), &[(WaitClass::Lock, 1.0)]);
-    let up = || scan().pressure(|pressure| pressure.uptime_hours = Some(24.0));
-    let shared = tile_of(up(), COUNTERS, Some(&waits));
+    let shared = tile_of(scan(), COUNTERS, Some(&waits));
     assert_eq!(shared.status, TileStatus::Info);
     assert_eq!(shared.detail.as_deref(), Some("the server's counters."));
-    let own = tile_of(up(), WaitCounters { database_only: |_| true }, Some(&waits));
+    let own = tile_of(scan(), WaitCounters { database_only: |_| true }, Some(&waits));
     assert_eq!(own.status, TileStatus::Watch);
 }
 

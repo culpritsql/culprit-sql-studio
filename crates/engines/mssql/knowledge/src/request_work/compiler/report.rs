@@ -1,12 +1,19 @@
 //! Explanations reference raw compiler facts once. A waiting request is affected, never a named memory holder.
+use std::cmp::Reverse;
+
 use culprit_check_kit::sections::memory_source_limitation;
 use culprit_model::i18n::ReportText;
 use culprit_model::message;
 use culprit_model::{ActivityKey, Error, Result, SourceOutcome, format, locate_error, t};
 
-use super::{CompilerGatewayFacts, focus::CompilerEvidence, snapshot::valid_rows};
+use super::{CompilerGatewayFacts, CompilerWaiterObservation, focus::CompilerEvidence, snapshot::valid_rows};
 use crate::{operations::compiler_receipts::CompilerInput, request_work::participant::RequestObservation};
-use culprit_protocol::{NativeReadContext, derived_diagnosis::explanation::IncidentExplanation};
+use culprit_model::derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeReadContext,
+    activity::{ActivityLock, CodeContent, NativeSessionDetails, RequestPoint},
+    derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant},
+};
 
 pub use culprit_mssql_portable::reports::admission::{
     CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation,
@@ -36,7 +43,15 @@ pub fn from_observations<'a, Row: CompilerEvidence + 'a>(
     for row in observations {
         let key = row.sample_identity().key;
         let admitted = match row.compiler_sample() {
-            Some(CompilerInput::Waiter(waiter)) => CompilerAdmissionRow::Waiter { key, activity: waiter.request.key() },
+            Some(CompilerInput::Waiter(waiter)) => CompilerAdmissionRow::Waiter {
+                key,
+                activity: waiter.request.key(),
+                waited_ms: waiter.request.waited_ms(),
+                whole_batch: waiter
+                    .request
+                    .code()
+                    .is_some_and(|code| matches!(code.content, CodeContent::Batch { .. })),
+            },
             Some(CompilerInput::Gateway(_)) => {
                 CompilerAdmissionRow::Gateway { key, facts: row.compiler_gateway_facts()? }
             }
@@ -48,20 +63,49 @@ pub fn from_observations<'a, Row: CompilerEvidence + 'a>(
 }
 
 /// Gateways describe shared limits. Only the exact affected waiter can supply an incident.
-pub fn incident<Q>(report: CompilerAdmissionReport, key: &str) -> IncidentExplanation<Q> {
+pub fn incident<N: NativeSessionDetails, L: ActivityLock>(
+    report: CompilerAdmissionReport,
+    key: &str,
+    waiter: Option<&CompilerWaiterObservation<RequestPoint<N, L>>>,
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<IncidentExplanation> {
     let mut answer = report
         .waiters
         .iter()
         .find(|entry| entry.observation_key == key)
-        .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .map(|entry| {
+            IncidentExplanation::words(
+                DerivedClaimKind::Observed,
+                &entry.explanation,
+                &entry.investigation,
+                &entry.verify,
+            )
+        })
         .unwrap_or_default();
     answer.add_limits(report.limitations);
-    answer
+    if let Some(waiter) = waiter {
+        let (role, at) = ([Role::Affected], &waiter.observed_at);
+        answer.participants.add(DerivedParticipant::from_activity(&waiter.request, role, at, None, receipt.clone()))?;
+    }
+    Ok(answer)
 }
 
 enum CompilerAdmissionRow<'a> {
-    Waiter { key: &'a str, activity: &'a ActivityKey },
+    Waiter { key: &'a str, activity: &'a ActivityKey, waited_ms: Option<u64>, whole_batch: bool },
     Gateway { key: &'a str, facts: CompilerGatewayFacts<'a> },
+}
+
+impl CompilerAdmissionRow<'_> {
+    /// First who has waited longest. Of the gateways, first the one at which most compilers wait, then the fullest one.
+    fn urgency(&self) -> Reverse<(Option<u64>, Option<u64>)> {
+        Reverse(match self {
+            Self::Waiter { waited_ms, .. } => (*waited_ms, None),
+            Self::Gateway { facts, .. } => {
+                let per_million = facts.active_compilers.saturating_mul(1_000_000);
+                (Some(facts.waiting_compilers), per_million.checked_div(facts.maximum_compilers))
+            }
+        })
+    }
 }
 
 fn invalid() -> Error {
@@ -75,19 +119,27 @@ fn explain_rows(
 ) -> Result<CompilerAdmissionReport> {
     let mut waiters = Vec::new();
     let mut gateways = Vec::new();
-    for row in rows {
+    let mut worst_first: Vec<_> = rows.iter().collect();
+    worst_first.sort_by_key(|row| row.urgency());
+    for row in worst_first {
         match row {
-            CompilerAdmissionRow::Waiter { key, activity } => waiters.push(CompilerWaiterExplanation {
-                observation_key: (*key).to_owned(),
-                activity: (*activity).clone(),
-                title: t!(
-                    "view.compiler_admission.waiter.title",
-                    request = &activity.request.as_ref().ok_or_else(|| locate_error!(invalid()))?.id
-                ),
-                explanation: ReportText::from(message!("view.compiler_admission.waiter.explanation")),
-                investigation: ReportText::from(message!("view.compiler_admission.waiter.investigate")),
-                verify: ReportText::from(message!("view.compiler_admission.waiter.verify")),
-            }),
+            CompilerAdmissionRow::Waiter { key, activity, whole_batch, .. } => {
+                waiters.push(CompilerWaiterExplanation {
+                    observation_key: (*key).to_owned(),
+                    activity: (*activity).clone(),
+                    title: t!(
+                        "view.compiler_admission.waiter.title",
+                        request = &activity.request.as_ref().ok_or_else(|| locate_error!(invalid()))?.id
+                    ),
+                    explanation: ReportText::from(message!("view.compiler_admission.waiter.explanation")),
+                    investigation: ReportText::from(if *whole_batch {
+                        message!("view.compiler_admission.waiter.investigate_batch")
+                    } else {
+                        message!("view.compiler_admission.waiter.investigate")
+                    }),
+                    verify: ReportText::from(message!("view.compiler_admission.waiter.verify")),
+                })
+            }
             CompilerAdmissionRow::Gateway { key, facts } => {
                 let mut explanation = vec![t!(
                     "view.compiler_admission.gateway.counts",
@@ -214,9 +266,57 @@ mod tests {
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "2026-01-01T00:00:01Z".into() }),
             transaction: None,
         };
-        let with_waiter =
-            explain_rows(&[CompilerAdmissionRow::Waiter { key: "k2", activity: &waiter_key }], true, None).unwrap();
+        let waiter = |whole_batch| CompilerAdmissionRow::Waiter {
+            key: "k2",
+            activity: &waiter_key,
+            waited_ms: None,
+            whole_batch,
+        };
+        let with_waiter = explain_rows(&[waiter(false)], true, None).unwrap();
         assert_eq!(with_waiter.summary, t!("view.compiler_admission.summary.waiter"));
         assert_eq!(with_waiter.waiters.len(), 1);
+        assert_eq!(with_waiter.waiters[0].investigation, t!("view.compiler_admission.waiter.investigate"));
+        let batch = explain_rows(&[waiter(true)], true, None).unwrap();
+        assert_eq!(batch.waiters[0].investigation, t!("view.compiler_admission.waiter.investigate_batch"));
+    }
+
+    #[test]
+    fn of_hundreds_the_longest_wait_the_longest_queue_and_the_fullest_gateway_come_first() {
+        let identity = NativeIdentity::new("Small Gateway");
+        let keys: Vec<_> = (0..300).map(|row| row.to_string()).collect();
+        let gateways = keys.iter().enumerate().map(|(row, key)| {
+            let (maximum_compilers, active_compilers, waiting_compilers) = match row {
+                100 => (100, 60, 0),
+                200 => (4, 3, 0),
+                250 => (100, 100, 2),
+                299 => (4, 4, 7),
+                _ => (4, 0, 0),
+            };
+            let facts = CompilerGatewayFacts {
+                identity: &identity,
+                resource_pool_id: "2",
+                maximum_compilers,
+                active_compilers,
+                waiting_compilers,
+                threshold_bytes: None,
+                threshold_factor: 8,
+                required: true,
+            };
+            CompilerAdmissionRow::Gateway { key, facts }
+        });
+        let activity = ActivityKey {
+            session: NativeActivityIdentity { id: "51".into(), generation: "2026-01-01T00:00:00Z".into() },
+            request: Some(NativeActivityIdentity { id: "0".into(), generation: "2026-01-01T00:00:01Z".into() }),
+            transaction: None,
+        };
+        let waiter =
+            |key, waited_ms| CompilerAdmissionRow::Waiter { key, activity: &activity, waited_ms, whole_batch: false };
+        let waiters = [waiter("unknown", None), waiter("short", Some(3)), waiter("long", Some(9_000))];
+        let report = explain_rows(&gateways.chain(waiters).collect::<Vec<_>>(), true, None).unwrap();
+        let first: Vec<_> = report.gateways.iter().take(6).map(|gateway| gateway.observation_key.as_str()).collect();
+        assert_eq!(first, ["299", "250", "200", "100", "0", "1"]);
+        let waiters: Vec<_> = report.waiters.iter().map(|waiter| waiter.observation_key.as_str()).collect();
+        assert_eq!(waiters, ["long", "short", "unknown"]);
+        assert_eq!(report.gateways.len(), 300, "the report keeps all of them");
     }
 }

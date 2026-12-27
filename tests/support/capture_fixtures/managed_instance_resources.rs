@@ -1,7 +1,6 @@
 //! Controlled original MI history; this corpus executes no SQL and claims no live platform or cost proof.
 use super::{
-    CollectionDescription, ExportedRecord, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, ResourceSampleRecord,
-    SourceObservation, TelemetryRecord,
+    CollectionDescription, EngineInterval, ExportedRecord, ResourceSampleRecord, SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::fixture;
 use culprit_model::{
@@ -10,22 +9,37 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
-use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHistory;
-use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
+use culprit_mssql::{
+    read_sources::resources::MANAGED_INSTANCE_RESOURCES,
+    resources::managed_instance::{
+        MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample, recorded_history,
+    },
+};
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
-use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;
+use culprit_mssql_portable::reports::managed_instance::{
+    ManagedInstanceResourceReport, MssqlManagedInstanceResourceLayout,
+};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
-pub fn managed_instance_resource_report(
-    case: ManagedInstanceResourceCase,
-) -> culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport {
-    use culprit_protocol::captured_snapshot::CapturedPopulation;
+pub fn managed_instance_resource_report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
     let (source, records) = managed_instance_resource_case(case);
-    let observations = records.iter().map(|record| {
-        let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(row)) = record else { panic!() };
-        row.as_ref()
-    });
-    source.validate_population(observations, true).unwrap().explain()
+    explained(&source, records.iter().map(own_interval), true).unwrap()
+}
+
+/// What the engine makes of these intervals if a capture of `source` holds them.
+pub fn explained<'a>(
+    source: &'a CollectionDescription,
+    rows: impl IntoIterator<Item = &'a MssqlManagedInstanceResourceSample>,
+    complete: bool,
+) -> culprit_model::Result<ManagedInstanceResourceReport> {
+    Ok(recorded_history(source)?.intervals(rows, complete)?.explain())
+}
+
+pub fn own_interval(record: &TelemetryRecord) -> &MssqlManagedInstanceResourceSample {
+    match record {
+        TelemetryRecord::ResourceSample(ResourceSampleRecord::Engine(EngineInterval::Mssql(own))) => own,
+        _ => panic!("expected the original interval of a managed instance"),
+    }
 }
 
 pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -53,7 +67,7 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
             observed_until: "2020-01-01T06:10:00Z".into(),
             database_writable: None,
         })),
-        coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
+        coverage: StateSourceCoverage::collected(MANAGED_INSTANCE_RESOURCES.id.into(), 1),
         native_rows: 1,
         layout: MssqlManagedInstanceResourceLayout {
             interval: available,
@@ -72,7 +86,7 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
     };
     let source = CollectionDescription {
         target: history.current_reader.as_ref().unwrap().target.clone(),
-        source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
+        source: MANAGED_INSTANCE_RESOURCES.id.into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::bounded_samples(
@@ -129,14 +143,14 @@ pub fn managed_instance_resource_case(
     match case {
         ManagedInstanceResourceCase::Complete => {}
         ManagedInstanceResourceCase::Partial => {
-            history.coverage = StateSourceCoverage::observed(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1, false);
+            history.coverage = StateSourceCoverage::observed(MANAGED_INSTANCE_RESOURCES.id.into(), 1, false);
             history.coverage.stopped = Some(CollectionStop::RowLimit);
             history.native_rows = 2;
         }
         ManagedInstanceResourceCase::Denied | ManagedInstanceResourceCase::Unsupported => {
             let denied = case == ManagedInstanceResourceCase::Denied;
             history.coverage = StateSourceCoverage::unavailable(
-                MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
+                MANAGED_INSTANCE_RESOURCES.id.into(),
                 if denied { culprit_model::ErrorCode::PermissionDenied } else { culprit_model::ErrorCode::Unsupported },
                 None,
             );
@@ -147,12 +161,14 @@ pub fn managed_instance_resource_case(
             rows.clear();
         }
         ManagedInstanceResourceCase::NoRows => {
-            history.coverage = StateSourceCoverage::observed(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 0, false);
+            history.coverage = StateSourceCoverage::observed(MANAGED_INSTANCE_RESOURCES.id.into(), 0, false);
             history.native_rows = 0;
             rows.clear();
         }
         ManagedInstanceResourceCase::NativeNull | ManagedInstanceResourceCase::CpuUnsupported => {
-            let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(native)) = &mut rows[0] else {
+            let TelemetryRecord::ResourceSample(ResourceSampleRecord::Engine(EngineInterval::Mssql(native))) =
+                &mut rows[0]
+            else {
                 panic!()
             };
             native.avg_cpu_percent = None;

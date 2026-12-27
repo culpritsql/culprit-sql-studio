@@ -1,5 +1,13 @@
 use culprit_core::telemetry::publication::project_record;
 use culprit_core::telemetry::*;
+use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
+use culprit_postgres_knowledge::secondary_recovery::PostgresRecoveryEndpoint;
+use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
+
+/// PostgreSQL's two reads of a replica, as the host saves them.
+type ReplicaPoint =
+    SecondaryRecoveryPoint<ActivityRequestFocus, PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>>;
+
 #[test]
 fn public_recovery_context_keeps_values_without_copying_private_request_or_source_authority() {
     use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase as Case;
@@ -17,7 +25,7 @@ fn public_recovery_context_keeps_values_without_copying_private_request_or_sourc
             prepared.get("DefinitionPayloads").unwrap().as_array().unwrap().is_empty(),
             "the withheld private focus cannot leave a dangling public SQL locator"
         );
-        assert!(serde_json::from_value::<PostgresReadableSecondaryRecoveryPoint>(details.clone()).is_err());
+        assert!(serde_json::from_value::<ReplicaPoint>(details.clone()).is_err());
         assert!(serde_json::from_value::<MssqlReadableSecondaryRecoveryPoint>(details.clone()).is_err());
         assert_eq!(serde_json::to_value(&records[0]).unwrap(), original, "curation does not mutate native receipts");
     }
@@ -53,7 +61,8 @@ fn public_worker_details_retain_values_and_clocks_without_native_target_member_o
             "public locators are not native authority"
         );
         assert_eq!(point.as_ref(), &original);
-        assert!(culprit_core::telemetry::worker_point_fits_source(point, &source));
+        let capture = culprit_model::CaptureIdentity { observation_id: "worker-context".into(), revision: None };
+        ExportedRecord::new(&source, &capture, records[0].clone()).unwrap();
     }
 }
 
@@ -64,8 +73,9 @@ fn recovery_points_preserve_the_original_wire_order_and_require_two_settled_endp
     };
     use culprit_core::{
         ObservationBody,
-        facts::{EngineFact, MssqlFact, PostgresFact},
+        facts::{EngineFact, MssqlFact},
     };
+    use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_protocol::secondary_recovery::{RecoveryEndpoint, SecondaryRecoveryPoint};
     use serde::{Serialize, Serializer, ser::SerializeStruct};
 

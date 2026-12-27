@@ -4,7 +4,7 @@ use super::*;
 use culprit_model::i18n::recipe;
 use culprit_model::message;
 
-pub(super) fn deep_pagination(cx: &Cx) -> Vec<Draft> {
+pub(super) fn deep_pagination(cx: &Cx) -> Vec<InsightDraft> {
     let Some(offset) = cx
         .plan
         .statement
@@ -20,7 +20,7 @@ pub(super) fn deep_pagination(cx: &Cx) -> Vec<Draft> {
         .copied()
         .find(|n| n.op.to_ascii_lowercase().starts_with("limit") || n.op == "Top")
         .unwrap_or(&cx.plan.root);
-    let mut d = Draft::new(PortablePlanRule::DeepPagination.id(), InsightArea::Query, cx.subtree(n), vec![n.id]);
+    let mut d = InsightDraft::new(PortablePlanRule::DeepPagination.id(), InsightArea::Query, cx.subtree(n), vec![n.id]);
     d.subtree = true;
     d.cap = Severity::Medium;
     d.title = recipe(|| t!("insight.deep_pagination.title", n = offset, count = format::count(offset)));

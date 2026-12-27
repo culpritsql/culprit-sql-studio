@@ -1,17 +1,20 @@
-use super::{
-    CollectionDescription, CollectionDescriptionFields, READ, SnapshotDataset, SuspectPageSample, SuspectPagesRead,
-    SuspectPagesScope, retained_suspect_pages, suspect_page_observation, suspect_page_sample,
+use crate::telemetry::{
+    CollectionDescription, ExportedRecord, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{Counter, UtcInstant};
 use culprit_model::{SharedResourceKind, coverage::SourceState};
-use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
-use culprit_mssql::suspect_pages::{SuspectPageRow, sample, valid_sample};
+use culprit_mssql::suspect_pages::{
+    self, CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE, READ, SuspectPageRow, SuspectPageSample, SuspectPagesRead,
+    SuspectPagesScope, sample, valid_sample,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::{CapturedReadFields, CollectionTarget, ObservationFrame, SourcePartition};
+use culprit_protocol::{
+    CapturedReadFields, CollectionDescriptionFields, CollectionTarget, ObservationFrame, SourcePartition,
+    captured_snapshot::CapturedPopulation,
+};
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")
         .qualified("kind", "sql-server-local-database-recovery-epoch")
@@ -49,7 +52,7 @@ fn fixture_source() -> CollectionDescription {
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::SUSPECT_PAGES.into(), 1)],
+                sources: vec![StateSourceCoverage::collected(culprit_mssql::suspect_pages::SOURCE.into(), 1)],
             },
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
                 native_database: Box::new(native),
@@ -67,6 +70,7 @@ fn point() -> SuspectPageSample {
             active_rows: Counter::new(0),
             retained_rows: Counter::new(3),
             last_reported_time_without_offset: None,
+            pages: Vec::new(),
         },
         UtcInstant::parse("2020-01-01T00:00:00.5000000Z").unwrap(),
     )
@@ -74,7 +78,8 @@ fn point() -> SuspectPageSample {
 }
 fn row(point: SuspectPageSample) -> crate::Observation {
     let point = sample(point.row, point.observed_at).unwrap();
-    suspect_page_observation(point)
+    let (source, key) = (point.source.as_str().to_owned(), point.key.clone());
+    crate::Observation::engine_sample(source, key, crate::facts::MssqlFact::SuspectPages(Box::new(point)).into())
 }
 #[test]
 fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_id() {
@@ -82,7 +87,7 @@ fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_
     let source = fixture_source();
     let row = row(point());
     assert!(row.is_valid());
-    let read = retained_suspect_pages(&source, &[&row], true).unwrap();
+    let read = suspect_pages::read_rows(&source, &[&row], true).unwrap();
     assert_eq!(read.rows[0].row.active_rows.get(), 0);
     assert_eq!(read.rows[0].row.retained_rows.get(), 3);
     assert!(source.partition_is_consistent());
@@ -151,6 +156,21 @@ fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_or
     }
 }
 #[test]
+fn a_saved_row_has_nothing_but_its_own_key_and_belongs_to_this_read() {
+    let source = fixture_source();
+    let plain = row(point());
+    source.validate_population([&plain], true).unwrap();
+    let mut named = plain.clone();
+    named.identity = Some(culprit_model::NativeIdentity::new("another server"));
+    assert!(source.validate_population([&named], true).is_err());
+    let mut ordinary = source;
+    ordinary.source = "operational-state".into();
+    let SourceObservation::Snapshot { snapshot, scope, .. } = &mut ordinary.observation else { unreachable!() };
+    snapshot.dataset = SnapshotDataset::Operational;
+    *scope = None;
+    assert!(ordinary.validate_population([&plain], true).is_err(), "no scope says which database it was");
+}
+#[test]
 fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_rejected() {
     let mut source = fixture_source();
     let SourceObservation::Snapshot {
@@ -163,17 +183,17 @@ fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_reje
     };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::unavailable(
-        crate::source_id::SUSPECT_PAGES.into(),
+        culprit_mssql::suspect_pages::SOURCE.into(),
         culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
-    let read = retained_suspect_pages(&source, &[], true).unwrap();
+    let read = suspect_pages::read_rows(&source, &[], true).unwrap();
     assert!(read.rows.is_empty());
     let source = fixture_source();
     let row = row(point());
-    assert!(retained_suspect_pages(&source, &[&row, &row], true).is_err());
-    assert!(retained_suspect_pages(&source, &[], true).is_err());
-    let partial = retained_suspect_pages(&source, &[], false).unwrap();
+    assert!(suspect_pages::read_rows(&source, &[&row, &row], true).is_err());
+    assert!(suspect_pages::read_rows(&source, &[], true).is_err());
+    let partial = suspect_pages::read_rows(&source, &[], false).unwrap();
     assert!(partial.rows.is_empty());
     assert!(!partial.read_complete);
     for (active, retained) in [(4, 3), (0, i64::MAX as u64 + 1)] {
@@ -189,20 +209,20 @@ fn retained_custody_preserves_the_typed_payload_and_original_key() {
     let source = fixture_source();
     let original = row(point());
     let json = serde_json::to_value(&original).unwrap();
-    let declared = &json["body"]["data"];
-    let sample = &declared["sample"];
+    let fact = &json["body"]["data"]["fact"];
+    let sample = &fact["data"];
     assert_eq!(original.key, digest(br#"["shop","7","2020-01-01T00:00:00.5000000Z"]"#));
-    assert_eq!(json["body"]["kind"], "declared-sample");
-    assert_eq!(declared["read"], "suspect-pages");
-    assert_eq!(sample["source"], crate::source_id::SUSPECT_PAGES);
+    assert_eq!(json["body"]["kind"], "engine");
+    assert_eq!(fact["kind"], "suspect-pages");
+    assert_eq!(sample["source"], culprit_mssql::suspect_pages::SOURCE);
     assert_eq!(sample["row"]["native_database_id"], 7);
     assert_eq!(sample["row"]["active_rows"], "0");
     assert_eq!(sample["observed_at"], "2020-01-01T00:00:00.5000000Z");
     let stored: crate::Observation = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(serde_json::to_value(&stored).unwrap(), json);
-    let read = retained_suspect_pages(&source, &[&stored], true).unwrap();
+    let read = suspect_pages::read_rows(&source, &[&stored], true).unwrap();
     assert_eq!(read.rows, [point()]);
-    assert_eq!(suspect_page_sample(&stored).unwrap(), &point());
+    assert_eq!(suspect_pages::recorded_sample(&stored).unwrap(), &point());
     let mut obsolete = json.clone();
     obsolete["body"] = serde_json::json!({
         "kind": "engine",
@@ -214,14 +234,14 @@ fn retained_custody_preserves_the_typed_payload_and_original_key() {
     assert!(serde_json::from_value::<crate::Observation>(obsolete).is_err());
     let mut wrong_key = stored;
     wrong_key.key = digest(b"another-original");
-    assert!(retained_suspect_pages(&source, &[&wrong_key], true).is_err());
+    assert!(suspect_pages::read_rows(&source, &[&wrong_key], true).is_err());
     let mut wrong_sample_key = json;
-    wrong_sample_key["body"]["data"]["sample"]["key"] = serde_json::json!(digest(b"another-original"));
+    wrong_sample_key["body"]["data"]["fact"]["data"]["key"] = serde_json::json!(digest(b"another-original"));
     let wrong_sample_key = serde_json::from_value(wrong_sample_key).unwrap();
-    assert!(retained_suspect_pages(&source, &[&wrong_sample_key], true).is_err());
+    assert!(suspect_pages::read_rows(&source, &[&wrong_sample_key], true).is_err());
     let mut wrong_source = source;
     wrong_source.source = "another-capture".into();
-    assert!(retained_suspect_pages(&wrong_source, &[&original], true).is_err());
+    assert!(suspect_pages::read_rows(&wrong_source, &[&original], true).is_err());
 }
 
 fn scan_read(target: culprit_model::identity::DatabaseIdentity) -> SuspectPagesRead {
@@ -305,12 +325,12 @@ fn publication_and_selected_replay_require_the_same_original_authority() {
             "data": {"snapshot": source.observation.snapshot().unwrap(), "database_writable": true}
         })
     );
-    let read = retained_suspect_pages(&source, &[&sample], true).unwrap();
+    let read = suspect_pages::read_rows(&source, &[&sample], true).unwrap();
     assert_eq!(read.rows, [point()]);
     assert_eq!(serde_json::to_vec(&source).unwrap(), original);
 
     let reject = |source: CollectionDescription| {
-        assert!(retained_suspect_pages(&source, &[&sample], true).is_err());
+        assert!(suspect_pages::read_rows(&source, &[&sample], true).is_err());
         assert!(published(&source).is_err());
     };
     let mut foreign_target = source.clone();
@@ -342,17 +362,17 @@ fn unavailable_history_can_publish_without_a_row_but_an_empty_aggregate_is_not_a
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::unavailable(
-        crate::source_id::SUSPECT_PAGES.into(),
+        culprit_mssql::suspect_pages::SOURCE.into(),
         culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
     let public = published(&source).unwrap();
     assert_eq!(public["data"]["snapshot"], serde_json::to_value(source.observation.snapshot().unwrap()).unwrap());
-    assert!(retained_suspect_pages(&source, &[], true).unwrap().rows.is_empty());
+    assert!(suspect_pages::read_rows(&source, &[], true).unwrap().rows.is_empty());
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
-    snapshot.sources[0] = StateSourceCoverage::collected(crate::source_id::SUSPECT_PAGES.into(), 0);
+    snapshot.sources[0] = StateSourceCoverage::collected(culprit_mssql::suspect_pages::SOURCE.into(), 0);
     assert_eq!(snapshot.sources[0].state, SourceState::Empty);
-    assert!(retained_suspect_pages(&source, &[], true).is_err());
+    assert!(suspect_pages::read_rows(&source, &[], true).is_err());
     assert!(published(&source).is_err());
 }
 

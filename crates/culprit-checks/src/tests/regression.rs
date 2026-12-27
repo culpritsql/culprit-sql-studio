@@ -11,7 +11,7 @@ use culprit_model::{
 };
 
 use super::queries::plan;
-use crate::regression::RegressionDiagnosis;
+use crate::regression::{RegressionDiagnosis, regression_timeline_message_with};
 
 /// A statement that ran 100 times in each of the ten buckets before the scan, for `averages` milliseconds a run,
 /// beside `others` milliseconds of other work a bucket.
@@ -198,6 +198,25 @@ fn a_timeline_says_how_exact_its_start_is() {
     // A log of the slow runs says nothing about the typical one.
     assert_eq!(from(TimelineSource::SlowLog), None);
     assert_eq!(from(TimelineSource::TerminalQueryLog), None);
+}
+
+/// A finding from another source takes the step in, so its sentence names where the timeline came from.
+#[test]
+fn a_step_told_by_another_finding_names_the_source_of_its_timeline() {
+    let told = |source: TimelineSource| {
+        let averages = std::array::from_fn(|day| if day < 5 { 1_000.0 } else { 6_000.0 });
+        let scan = slower(24.0, averages, 0.0).workload(|workload| workload.timeline.as_mut().unwrap().source = source);
+        let admitted = scan.admit();
+        let workload = admitted.base().fields().workload.as_ref().unwrap();
+        regression_timeline_message_with(workload, None, "orders", workload.queries.iter(), "time".to_owned().into())
+            .unwrap()
+            .render()
+    };
+    let history = told(TimelineSource::IntervalHistory);
+    assert!(history.starts_with("Timeline from fixture-workload: until "), "{history}");
+    // A source that only keeps totals has no timeline: Culprit's scans made it.
+    let compared = told(TimelineSource::Scans);
+    assert!(compared.starts_with("Timeline from Culprit's own scans: until "), "{compared}");
 }
 
 #[test]

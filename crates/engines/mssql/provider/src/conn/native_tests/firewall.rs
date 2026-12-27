@@ -51,6 +51,21 @@ fn a_denied_database_context_reports_missing_access_without_disclosing_the_princ
     assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(916)));
     assert!(!error.message.contains("private principal"));
     assert_eq!(error.hint, Some(t!("provider.mssql.error.database.hint")));
+    // The right that a read declares wouldn't open the database, so it isn't named instead.
+    let error = culprit_read::name_missing_right(error, rights::STATE);
+    assert_eq!(error.hint, Some(t!("provider.mssql.error.database.hint")));
+    let access = culprit_model::error::SourceRefusal::missing_right(rights::DATABASE_ACCESS);
+    assert_eq!(error.diagnostic().unwrap().refusal, Some(access));
+}
+
+#[test]
+fn a_denied_view_names_the_right_that_the_read_declares_instead_of_a_grant_on_the_whole_server() {
+    for code in [229, 230, 262, 297, 300, 371, 15247] {
+        let named = culprit_read::name_missing_right(server_error(code, "private principal".into()), rights::STATE);
+        let refusal = culprit_model::error::SourceRefusal::missing_right(rights::STATE);
+        assert_eq!(named.hint, Some(refusal.message().render()), "{code}");
+        assert_eq!(named.diagnostic().unwrap().refusal, Some(refusal), "{code}");
+    }
 }
 
 #[tokio::test]
@@ -94,6 +109,7 @@ async fn a_login_the_server_refuses_for_any_reason_admits_the_next_read() {
         // Only a limit makes the whole pool wait, and then no other statement of the same read may follow.
         let stop = CollectionStop::from_error(&error);
         assert_eq!(stop == CollectionStop::Pressure, full.contains(&code), "{code}");
+        assert_eq!(stop == CollectionStop::DatabaseUnavailable, code == 40613, "{code}: the others of its pool go on");
         if full.contains(&code) {
             assert!(culprit_mssql_knowledge::session::stops_remaining_reads(&error), "{code}");
             assert_eq!(error.summary_message(), unavailable.summary_message());
@@ -137,16 +153,22 @@ async fn send_and_close(client: &mut tokio::net::TcpStream, lost: Lost) {
     }
 }
 
+/// No statement of ours has been sent by then, whatever the server would have said.
 #[tokio::test]
-async fn a_login_without_a_complete_answer_closes_the_pool() {
+async fn a_login_without_a_complete_answer_admits_the_next_read() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pool = pool(&listener);
+    let server = tokio::spawn(async move {
+        for lost in [Lost::Nothing, Lost::PartOfTheAnswer] {
+            send_and_close(&mut login(&listener).await, lost).await;
+        }
+    });
     for lost in [Lost::Nothing, Lost::PartOfTheAnswer] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let pool = pool(&listener);
-        let server = tokio::spawn(async move { send_and_close(&mut login(&listener).await, lost).await });
-        assert_eq!(CollectionStop::from_error(&read_error(&pool).await), CollectionStop::CancellationUnconfirmed);
-        assert_eq!(pool.source_shutdown(), SourceShutdown::Unconfirmed, "{lost:?}");
-        server.await.unwrap();
+        let error = read_error(&pool).await;
+        assert_ne!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed, "{lost:?}");
+        assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent, "{lost:?}");
     }
+    server.await.unwrap();
 }
 
 #[tokio::test]

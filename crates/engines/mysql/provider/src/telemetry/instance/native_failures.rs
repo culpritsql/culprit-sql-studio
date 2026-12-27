@@ -10,6 +10,7 @@ use crate::{
     },
     read::test_support::Read,
 };
+use culprit_mysql_knowledge::reads::session::SESSION_SETUP_QUERIES;
 use culprit_protocol::{CollectionReadFields, CollectionStop};
 use culprit_read::FrozenStream;
 
@@ -56,11 +57,10 @@ async fn constructing_a_native_failure_capture_does_not_connect_or_run_setup() {
 
 #[tokio::test]
 async fn final_verification_cannot_bypass_the_caller_budget_after_owned_setup() {
-    const SETUP_QUERIES: u32 = 7;
     for limit in [24, 17] {
         let limits = native_failures::bounded_budget(&CollectionBudget { max_queries: limit, ..budget() });
         let mut reader = reader(1);
-        reader.io = reader.io.with_query_budget(limits.max_queries, SETUP_QUERIES).with_native_phases();
+        reader.io = reader.io.with_query_budget(limits.max_queries, SESSION_SETUP_QUERIES).with_native_phases();
         let mut source = reader;
         source.limit = limits.max_snapshot_rows as usize;
         assert!(source.observe().await.is_ok());

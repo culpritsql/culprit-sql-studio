@@ -7,12 +7,15 @@ use crate::{
     backup_history::BackupHistoryRead,
     columnstore_rowgroups::ColumnstoreRowgroupRead,
     dataset::MssqlDataset,
+    facts::snapshot::{FactIn, OwnSource},
     operations::{full_text_populations::FullTextPopulationRead, table_memory::TableMemoryRead},
 };
 use culprit_model::{Result, SourceContinuity};
 use culprit_protocol::{
-    DatasetFields, StateSnapshotDescription,
+    CollectionStop, DatasetFields, NativeReadContext, StateSnapshotDescription,
     activity::{ActivityLock, RequestPoint, RequestSession},
+    own_rows::HostRow,
+    saved_report::OwnRead,
     source_observation::CollectionSource,
 };
 
@@ -29,15 +32,25 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
         source: &impl CollectionSource,
     ) -> Result<SelectedRead<'a>> {
+        let (target, partition) = source.target_partition();
+        let context = snapshot.read_context(target, partition, self.scope_database_writable());
+        self.bound(snapshot, context, source.source_name(), source.continuity())
+    }
+
+    fn bound<'a, D: From<MssqlDataset> + PartialEq>(
+        &'a self,
+        snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
+        context: NativeReadContext,
+        source: &str,
+        continuity: &SourceContinuity,
+    ) -> Result<SelectedRead<'a>> {
         let [coverage] = snapshot.sources.as_slice() else { return invalid() };
-        if coverage.source != source.source_name()
-            || *source.continuity() != SourceContinuity::Unverified
+        if coverage.source != source
+            || *continuity != SourceContinuity::Unverified
             || !self.snapshot_scope_covers_request(snapshot)
         {
             return invalid();
         }
-        let (target, partition) = source.target_partition();
-        let context = snapshot.read_context(target, partition, self.scope_database_writable());
         match self {
             Self::BackupHistoryScope { scope, .. } => {
                 BackupHistoryRead::from_original(context, scope, coverage).map(SelectedRead::BackupHistory)
@@ -69,4 +82,22 @@ impl SelectedRead<'_> {
             _ => false,
         }
     }
+}
+
+/// The one source that a capture asked, with the scope that it recorded.
+pub fn selected_read<Source: OwnSource>(source: &Source) -> Result<SelectedRead<'_>> {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    let (Some(scope), Some(snapshot)) = (scope, source.operational_header()) else {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    scope.selected_read(snapshot, source)
+}
+
+/// The same for a capture that the host lends. What `explain` makes of the read outlives it.
+pub(crate) fn lent_read<Row: HostRow, Made>(
+    read: &OwnRead<'_, FactIn<Row>>,
+    explain: impl FnOnce(SelectedRead<'_>) -> Result<Made>,
+) -> Result<Made> {
+    let Some(scope) = read.scope else { return invalid() };
+    explain(scope.bound(&read.header(), read.context.clone(), read.source, read.continuity)?)
 }

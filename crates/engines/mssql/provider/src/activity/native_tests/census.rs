@@ -10,6 +10,7 @@ use crate::{
     },
 };
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, identity::SessionLifecycle};
+use culprit_mssql_knowledge::activity::reads::held::telemetry::participants::MAX_POLL_QUERIES;
 use culprit_protocol::activity::ActivityFrame as NativeActivityFrame;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -18,7 +19,6 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 const OWNED_IDLE_SESSIONS: usize = 3;
-const SOURCE_QUERY_LIMIT: u32 = 7;
 const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 const IDENTIFY_OWNED_SESSION: &str = r#"SELECT /* culprit census fixture */
@@ -75,7 +75,7 @@ async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     }
     let budget = CollectionBudget {
         max_snapshot_rows: 256,
-        max_queries: SOURCE_QUERY_LIMIT,
+        max_queries: MAX_POLL_QUERIES,
         statement_timeout_ms: 1500,
         total_timeout_ms: 12_000,
         page_bytes: 8 * 1024 * 1024,
@@ -135,7 +135,7 @@ async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
     }
     let metrics = reader.session().source_metrics().ok_or_else(invalid_data)?;
     let metadata_template =
-        digest(sql::metadata(IdentityDetail::Endpoint, reader.fixture_page_server_capability()).as_bytes());
+        digest(sql::chosen_sessions(IdentityDetail::Endpoint, reader.fixture_request_fields()).as_bytes());
     if !metrics.client.templates.iter().any(|template| {
         template.template_id == metadata_template
             && template.completed_tasks == 1
@@ -148,7 +148,7 @@ async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
         .client
         .templates
         .iter()
-        .any(|template| template.template_id == digest(sql::details(true, sql::QueryPolicy::Activity).as_bytes()))
+        .any(|template| template.template_id == digest(culprit_mssql_knowledge::statement_texts::query().as_bytes()))
     {
         return Err(invalid_data());
     }

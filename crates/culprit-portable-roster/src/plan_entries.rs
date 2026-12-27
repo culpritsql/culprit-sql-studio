@@ -90,13 +90,31 @@ impl NativePlanFacts for AnyNativePlan {
     }
 }
 
+impl From<owner_mssql::plan::MssqlPlanFacts> for AnyNativePlan {
+    fn from(facts: owner_mssql::plan::MssqlPlanFacts) -> Self {
+        Self::Mssql(Box::new(facts))
+    }
+}
+
+impl From<owner_yugabyte::plan::YugabytePlanFacts> for AnyNativePlan {
+    fn from(facts: owner_yugabyte::plan::YugabytePlanFacts) -> Self {
+        Self::Yugabyte(Box::new(facts))
+    }
+}
+
+impl From<owner_clickhouse::plan::ClickHousePlanFacts> for AnyNativePlan {
+    fn from(facts: owner_clickhouse::plan::ClickHousePlanFacts) -> Self {
+        Self::ClickHouse(Box::new(facts))
+    }
+}
+
 struct MssqlLift;
 impl Lift for MssqlLift {
     type Facts = owner_mssql::plan::OwnerFacts;
     const HOOKS: Option<&'static PlanContributions<Self::Facts>> = owner_mssql::plan::PLAN_HOOKS;
 
     fn wrap(facts: Self::Facts) -> AnyNativePlan {
-        AnyNativePlan::Mssql(Box::new(facts))
+        facts.into()
     }
 
     fn project(facts: &AnyNativePlan) -> Option<&Self::Facts> {
@@ -132,7 +150,7 @@ impl Lift for YugabyteLift {
     const HOOKS: Option<&'static PlanContributions<Self::Facts>> = owner_yugabyte::plan::PLAN_HOOKS;
 
     fn wrap(facts: Self::Facts) -> AnyNativePlan {
-        AnyNativePlan::Yugabyte(Box::new(facts))
+        facts.into()
     }
 
     fn project(facts: &AnyNativePlan) -> Option<&Self::Facts> {
@@ -185,7 +203,7 @@ impl Lift for ClickHouseLift {
     const HOOKS: Option<&'static PlanContributions<Self::Facts>> = owner_clickhouse::plan::PLAN_HOOKS;
 
     fn wrap(facts: Self::Facts) -> AnyNativePlan {
-        AnyNativePlan::ClickHouse(Box::new(facts))
+        facts.into()
     }
 
     fn project(facts: &AnyNativePlan) -> Option<&Self::Facts> {

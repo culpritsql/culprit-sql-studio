@@ -1,13 +1,10 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
-use crate::family::maintenance_command::MaintenanceCommand;
+use culprit_check_kit::incident_limit::Extent;
 use culprit_model::dialect::GrammarProfile;
-use culprit_model::i18n::ReportText;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, hide_secrets, plan::digest,
     waits::ActivityHistory,
 };
-use culprit_model::{Error, locate_error};
-use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, redact::FactShareDisposition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -18,6 +15,8 @@ use culprit_yugabyte_portable::reports::{
 };
 
 pub mod incidents;
+pub mod rows;
+pub mod scan;
 
 pub const YSQL_OPERATIONAL_SOURCE_PREFIX: &str = "ysql-operational-";
 pub const YB_TERMINATED_QUERIES_SOURCE: &str = "yb_terminated_queries";
@@ -48,6 +47,17 @@ pub struct YsqlTerminationObservation {
 }
 
 impl YsqlTerminationObservation {
+    /// The record as a scan's history has it.
+    pub fn event(&self) -> QueryTermination {
+        QueryTermination {
+            query_id: self.query_id.clone(),
+            node: self.emitter_node.clone(),
+            started_at: self.started_at.clone(),
+            ended_at: self.ended_at.clone(),
+            reason: self.reason,
+        }
+    }
+
     /// Retain the selected local record without treating an evictable history as a complete log.
     pub fn from_local_event(node: &str, database_oid: u32, event: QueryTermination) -> Result<Self> {
         let observation = Self {
@@ -180,14 +190,20 @@ pub fn project_resources(row: &crate::docdb::NodeResourceRow, partial: &mut bool
         || entry.cpu_system_fraction.is_some()
         || entry.host_memory_total_bytes.is_some()
         || tracked_bytes.is_some();
-    let name = culprit_model::message!("provider.yugabyte.resources.root_tracker");
-    entry.process_memory = Some(ProcessMemory {
-        name: LocalizedText::new(name),
-        tracked_bytes,
-        hard_limit: memory_limit(row.hard_limit.as_deref(), partial),
-        soft_limit: memory_limit(row.soft_limit.as_deref(), partial),
-    });
+    let hard_limit = memory_limit(row.hard_limit.as_deref(), partial);
+    let soft_limit = memory_limit(row.soft_limit.as_deref(), partial);
+    entry.process_memory = Some(root_tracker(tracked_bytes, hard_limit, soft_limit));
     entry
+}
+
+/// What the server's own process keeps, as it counts that itself.
+pub fn root_tracker(
+    tracked_bytes: Option<f64>,
+    hard_limit: Option<MemoryLimit>,
+    soft_limit: Option<MemoryLimit>,
+) -> ProcessMemory {
+    let name = LocalizedText::new(culprit_model::message!("provider.yugabyte.resources.root_tracker"));
+    ProcessMemory { name, tracked_bytes, hard_limit, soft_limit }
 }
 
 /// Closed catalog of YugabyteDB facts across live scans, captures, and warehouse storage.
@@ -206,6 +222,19 @@ pub enum YugabyteFact<Read> {
 }
 
 impl<Read> YugabyteFact<Read> {
+    pub fn termination_history(&self) -> Option<&TerminationHistory> {
+        if let Self::TerminationHistory(history) = self { Some(history) } else { None }
+    }
+
+    pub fn node_resources(&self) -> Option<&NodeResources> {
+        if let Self::NodeResources(resources) = self { Some(resources) } else { None }
+    }
+
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        if matches!(self, Self::Termination(_)) { Extent::times(1) } else { Extent::default() }
+    }
+
     pub fn singleton_envelope(
         &self,
         maintenance_source: impl FnOnce(&Read) -> &str,
@@ -246,10 +275,6 @@ impl<Read> YugabyteFact<Read> {
             | Self::NodeResources(_)
             | Self::MaintenanceProgressRead(_) => FactShareDisposition::Keep,
         }
-    }
-
-    pub fn commit_context_summary(&self) -> Option<ReportText> {
-        matches!(self, Self::MaintenanceProgress(_)).then(crate::maintenance_progress::commit_context)
     }
 
     pub fn render_messages(&mut self) {
@@ -303,24 +328,15 @@ impl<Read> YugabyteFact<Read> {
         }
     }
 
-    pub fn maintenance_progress_entry<Wait>(
-        &self,
+    /// Index builds are all that YugabyteDB reports, so the source can't contradict the point.
+    pub fn maintenance_point_from(&self, _source: &str) -> Option<&YsqlMaintenanceProgressObservation> {
+        self.maintenance_point()
+    }
+
+    pub(crate) fn collect_maintenance_limitations<'a>(
+        facts: impl IntoIterator<Item = &'a Self>,
         limitations: &mut Vec<String>,
-    ) -> culprit_model::Result<MaintenanceProgressEntry<MaintenanceCommand, Wait>> {
-        let row = self
-            .maintenance_point()
-            .ok_or_else(|| locate_error!(Error::invalid(culprit_model::t!("view.maintenance_progress.invalid"))))?;
-        let entry = row.entry()?;
-        Self::collect_maintenance_limitations([self], limitations);
-        Ok(entry)
-    }
-
-    pub fn is_commit_observation(&self) -> bool {
-        self.maintenance_point().is_some()
-    }
-
-    pub fn collect_maintenance_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
-    where
+    ) where
         Self: 'a,
     {
         if facts.into_iter().any(|fact| fact.maintenance_point().is_some()) {
@@ -395,6 +411,10 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
             _ => false,
         }
     }
+
+    fn is_named_by_its_read(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -436,25 +456,6 @@ mod tests {
         assert!(replayed.matches_sample_key(key));
         assert!(replayed.valid_sample_from(YB_TERMINATED_QUERIES_SOURCE));
         assert!(!replayed.valid_sample_from(YB_SERVERS_METRICS_SOURCE));
-        assert!(replayed.commit_context_summary().is_none());
-
-        let maintenance: YugabyteFact<()> =
-            YugabyteFact::MaintenanceProgress(Box::new(YsqlMaintenanceProgressObservation {
-                observed_at: ENDED.into(),
-                actor: culprit_model::ActivityKey {
-                    session: culprit_model::NativeActivityIdentity { id: "42".into(), generation: ENDED.into() },
-                    request: None,
-                    transaction: None,
-                },
-                statement: None,
-                database_oid: "16384".into(),
-                relation_oid: "16385".into(),
-                index_oid: Some("16386".into()),
-                command: crate::family::maintenance_command::MaintenanceCommand::CreateIndex,
-                phase: "backfilling".into(),
-                progress: Box::default(),
-            }));
-        assert_eq!(maintenance.commit_context_summary(), Some(crate::maintenance_progress::commit_context()));
     }
 
     #[test]
@@ -467,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn yugabyte_commit_observation_and_maintenance_limitations_require_maintenance_progress_variant() {
+    fn a_report_on_maintenance_says_its_limitation_once_and_only_beside_an_index_build() {
         let termination = YugabyteFact::<()>::Termination(Box::new(
             YsqlTerminationObservation::from_local_event(NODE, 13, local_event()).unwrap(),
         ));
@@ -486,9 +487,6 @@ mod tests {
             phase: "backfilling".into(),
             progress: Default::default(),
         }));
-
-        assert!(!termination.is_commit_observation());
-        assert!(maintenance.is_commit_observation());
 
         let mut none = Vec::new();
         YugabyteFact::<()>::collect_maintenance_limitations([&termination], &mut none);

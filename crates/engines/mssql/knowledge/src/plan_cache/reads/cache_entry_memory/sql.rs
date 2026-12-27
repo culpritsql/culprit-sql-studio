@@ -1,4 +1,5 @@
 //! Only supplied handles invoke the native attribute function. No cache discovery, ranking or plan XML read.
+use crate::changing_modules;
 use crate::plan_cache::reads::cached_statements;
 
 pub fn selected() -> String {
@@ -14,7 +15,7 @@ INSERT @statements SELECT CONVERT(varbinary(64),n.x.value('@plan[1]','varchar(13
  CONVERT(varbinary(64),n.x.value('@sql[1]','varchar(130)'),1),n.x.value('@start[1]','int'),n.x.value('@end[1]','int'),
  CONVERT(datetime,n.x.value('@created[1]','varchar(64)'),126),n.x.value('@generation[1]','bigint'),n.x.value('@database[1]','int')
 FROM @selection.nodes('/statements/statement') n(x);
-DECLARE @handles TABLE(plan_handle varbinary(64) PRIMARY KEY);
+{probe}DECLARE @handles TABLE(plan_handle varbinary(64) PRIMARY KEY);
 INSERT @handles SELECT DISTINCT plan_handle FROM @statements;
 DECLARE @attributes TABLE(plan_handle varbinary(64),name varchar(128),native_type varchar(128),
  native_value sql_variant,is_cache_key bit);
@@ -30,7 +31,7 @@ JOIN sys.dm_exec_query_stats qs ON qs.plan_handle=selected.plan_handle AND qs.sq
  AND qs.statement_start_offset=selected.start_offset AND qs.statement_end_offset=selected.end_offset
  AND qs.creation_time=selected.created AND qs.plan_generation_num=selected.generation
 JOIN @attributes db ON db.plan_handle=selected.plan_handle AND db.name='dbid'
-OUTER APPLY sys.dm_exec_sql_text(qs.sql_handle) st
+OUTER APPLY sys.dm_exec_sql_text(CASE WHEN {readable} THEN qs.sql_handle END) st
 WHERE CONVERT(int,db.native_value)=DB_ID() AND selected.database_id=DB_ID()
 OPTION(MAXDOP 1,LOOP JOIN);
 SELECT /* culprit */ 'entry' AS row_kind,CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
@@ -48,6 +49,8 @@ SELECT /* culprit */ 'key' AS row_kind,CONVERT(varchar(130),a.plan_handle,1) AS 
    THEN N'0x'+CONVERT(varchar(510),CONVERT(varbinary(max),a.native_value),2)
   WHEN a.native_type IN('char','varchar','nchar','nvarchar') AND DATALENGTH(CONVERT(nvarchar(max),a.native_value))<=256
    THEN CONVERT(nvarchar(128),a.native_value) END AS attribute_value
-FROM @attributes a WHERE a.is_cache_key=1 OPTION(MAXDOP 1,LOOP JOIN);"#
+FROM @attributes a WHERE a.is_cache_key=1 OPTION(MAXDOP 1,LOOP JOIN);"#,
+        probe = changing_modules::probe("SELECT CONVERT(varchar(130),sql_handle,2) AS handle FROM @statements"),
+        readable = changing_modules::readable("CONVERT(varchar(130),qs.sql_handle,2)"),
     )
 }

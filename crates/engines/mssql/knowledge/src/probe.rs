@@ -3,8 +3,10 @@ pub mod reads;
 use crate::platform::{Deployment, ENGINE_EDITION_AZURE_SQL_DATABASE, PlatformCapabilities};
 use crate::query_store::QueryStoreReadMode;
 use crate::row::NativeRow;
+use crate::{rights, sources};
 use culprit_model::{
-    Capability, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, format, i18n::Message, message, t,
+    Capability, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, Source, error::Held, format,
+    i18n::Message, message, t,
 };
 use culprit_protocol::CollectionStop;
 
@@ -113,7 +115,8 @@ pub struct Probe {
     pub can_view_definition: Option<bool>,
     pub login: String,
     pub user: String,
-    pub started_at: Option<String>,
+    /// An error where this login can't read it.
+    pub started_at: culprit_model::Result<Option<String>>,
     pub query_store: QueryStoreProbe,
 }
 
@@ -142,16 +145,62 @@ impl Probe {
         }
     }
 
-    /// Whether this login can read the database-scoped DMVs Culprit relies on.
+    /// Whether this login can read what the database says about itself. A scan then asks for the state of the whole
+    /// server too: the server shows some of it to a login with a right on one database.
     pub fn can_read_dmvs(&self) -> bool {
         self.can_view_database_state == Some(true) || self.can_view_server_state == Some(true)
     }
 
-    pub fn missing_dmv_capability(&self, capability: Capability, denial: Message) -> MissingCapability {
-        if !self.can_read_dmvs() && (self.can_view_database_state.is_none() || self.can_view_server_state.is_none()) {
-            MissingCapability::new(capability, permission_unknown("VIEW DATABASE STATE / VIEW SERVER STATE"))
+    /// What the server said about a right without which it leaves rows out.
+    pub fn held(&self, right: &str) -> Held {
+        match self.can_view_definition {
+            Some(true) if right == rights::EVERY_OBJECT => Held::Yes,
+            Some(false) if right == rights::EVERY_OBJECT => Held::No,
+            _ => Held::NotKnown,
+        }
+    }
+
+    /// Whether the login has the right that `source` needs, before anybody asks for the source itself.
+    fn may_read(&self, source: &Source) -> bool {
+        let needs_no_server = [rights::DATABASE_STATE, rights::OBJECT_STATE].contains(&source.needs)
+            || self.is_azure_sql_database() && source.needs == rights::STATE;
+        if needs_no_server { self.can_read_dmvs() } else { self.can_view_server_state == Some(true) }
+    }
+
+    /// The server didn't say whether the login may read its state. Then nobody can name what the login lacks.
+    pub fn state_is_unknown(&self) -> bool {
+        !self.can_read_dmvs()
+            && (self.can_view_database_state.is_none()
+                || self.can_view_server_state.is_none() && !self.is_azure_sql_database())
+    }
+
+    /// Why this login doesn't read `source`.
+    pub fn closed_message(&self, source: &Source) -> Message {
+        if self.state_is_unknown() {
+            permission_unknown("VIEW DATABASE STATE / VIEW SERVER STATE")
         } else {
-            MissingCapability::sql(capability, denial, self.monitoring_action())
+            source.closed_message(rights::platforms(self.capabilities))
+        }
+    }
+
+    /// Why this login doesn't get `capability` from `source`, and the statement that changes it.
+    pub fn closed(&self, capability: Capability, source: &Source) -> MissingCapability {
+        let reason = self.closed_message(source);
+        if self.state_is_unknown() {
+            MissingCapability::new(capability, reason)
+        } else {
+            MissingCapability::sql(capability, reason, self.monitoring_action())
+        }
+    }
+
+    /// What `source` gives to a scan of this login.
+    fn expect(&self, source: &Source, have: &mut Vec<Capability>, missing: &mut Vec<MissingCapability>) {
+        for capability in source.delivers {
+            if self.may_read(source) {
+                have.push(*capability);
+            } else {
+                missing.push(self.closed(*capability, source));
+            }
         }
     }
 
@@ -204,11 +253,7 @@ pub fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingCapabili
     let dmv = p.can_read_dmvs();
 
     match &p.query_store {
-        QueryStoreProbe::Present(qs) if qs.readable() && dmv => have.push(Capability::IntervalHistory),
-        QueryStoreProbe::Present(qs) if qs.readable() => missing.push(p.missing_dmv_capability(
-            Capability::IntervalHistory,
-            message!("provider.mssql.capability.query_store_unreadable"),
-        )),
+        QueryStoreProbe::Present(qs) if qs.readable() => p.expect(&sources::QUERY_STORE, &mut have, &mut missing),
         QueryStoreProbe::Present(qs) => missing.push(MissingCapability::sql(
             Capability::IntervalHistory,
             qs.unavailable_message(),
@@ -219,30 +264,21 @@ pub fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingCapabili
             message!("provider.mssql.capability.query_store_missing"),
         )),
         QueryStoreProbe::Failed(error) => {
-            missing.push(if error.code == ErrorCode::PermissionDenied {
-                MissingCapability::sql(Capability::IntervalHistory, error.message_source(), p.monitoring_action())
+            missing.push(if error.is_about_a_right() {
+                let reason = sources::QUERY_STORE.closed_message(rights::platforms(p.capabilities));
+                MissingCapability::sql(Capability::IntervalHistory, reason, p.monitoring_action())
             } else {
                 MissingCapability::new(Capability::IntervalHistory, error.message_source())
             });
         }
     }
-    if !p.query_store_readable() && dmv {
-        have.push(Capability::PlanCache);
+    if !p.query_store_readable() {
+        p.expect(&sources::PLAN_CACHE, &mut have, &mut missing);
     }
-
-    let dmv_backed = [
-        Capability::TableStats,
-        Capability::IndexUsage,
-        Capability::MissingIndexes,
-        Capability::WaitStats,
-        Capability::Sessions,
-    ];
-    for capability in dmv_backed {
-        if dmv {
-            have.push(capability);
-            continue;
-        }
-        missing.push(p.missing_dmv_capability(capability, message!("provider.mssql.capability.no_server_state")));
+    for source in
+        [sources::TABLES, sources::index_usage(), sources::MISSING_INDEXES, sources::WAITS, sources::sessions()]
+    {
+        p.expect(&source, &mut have, &mut missing);
     }
     have.push(Capability::Statistics);
     if dmv {
@@ -278,7 +314,7 @@ pub fn server_info(
         platform: p.platform(),
         database: p.database.clone(),
         database_size_bytes: p.data_bytes,
-        started_at: p.started_at.clone(),
+        started_at: p.started_at.clone().unwrap_or_default(),
         read_only_session: false,
         capabilities,
         missing,
@@ -292,6 +328,90 @@ pub fn permission_hint() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        platform::{EngineEdition, ServiceObjective},
+        session::scripted::FakeRead,
+    };
+    use culprit_model::coverage::HiddenRows;
+
+    fn probe_of(edition: i64, objective: Option<ServiceObjective>, database: bool, server: bool) -> Probe {
+        let capabilities = PlatformCapabilities {
+            deployment: Deployment::from_observation(edition, None, false, None),
+            edition: EngineEdition::from_native(edition).unwrap(),
+            major: Some(16),
+            database_writable: Some(true),
+            objective,
+        };
+        Probe {
+            version: "16.0".into(),
+            capabilities,
+            edition: String::new(),
+            database: "shop".into(),
+            data_bytes: None,
+            can_view_database_state: Some(database),
+            can_view_server_state: Some(server),
+            can_showplan: Some(true),
+            can_view_definition: Some(true),
+            login: "reader".into(),
+            user: "reader".into(),
+            started_at: Ok(None),
+            query_store: QueryStoreProbe::UnsupportedVersion,
+        }
+    }
+
+    /// What Culprit promises for a login by the two answers of the server, with the right that each missing part names.
+    fn promised(edition: i64, objective: Option<ServiceObjective>, database: bool, server: bool) -> Vec<String> {
+        let probe = probe_of(edition, objective, database, server);
+        let (have, missing) = expected_capabilities(&probe);
+        assert_eq!(have.iter().filter(|have| missing.iter().any(|missing| missing.capability == **have)).count(), 0);
+        let state = |missing: &&MissingCapability| missing.capability != Capability::IntervalHistory;
+        let words = missing.iter().filter(state).map(|missing| missing.reason.text().to_owned());
+        words
+            .map(|words| words.split(" in full needs ").last().unwrap().replace(", which this login lacks.", ""))
+            .collect()
+    }
+
+    /// The catalog of a login that sees half of the tables looks like that of a small database.
+    #[test]
+    fn every_list_of_objects_waits_for_the_right_that_shows_them_all() {
+        let probe = |can_view_definition| Probe { can_view_definition, ..probe_of(5, None, true, false) };
+        for (told, held) in [(Some(true), Held::Yes), (Some(false), Held::No), (None, Held::NotKnown)] {
+            assert_eq!(probe(told).held("VIEW DEFINITION"), held);
+            assert_eq!(probe(told).held("VIEW DATABASE STATE"), Held::NotKnown, "the server refuses such a read");
+        }
+        for source in sources::SCHEMA.iter().chain([&sources::PARTITIONS, &sources::TRIGGERS, &sources::OBJECTS]) {
+            let platforms = rights::platforms(probe(None).capabilities);
+            let hidden = HiddenRows::of(source.needs, platforms, |right| probe(Some(false)).held(right));
+            assert_eq!(hidden, Some(HiddenRows::Lacks("VIEW DEFINITION")), "{}", source.name);
+        }
+    }
+
+    #[test]
+    fn a_right_on_the_database_promises_only_what_the_database_says_about_itself() {
+        const SERVER: &str = "VIEW SERVER PERFORMANCE STATE";
+        const DATABASE: &str = "VIEW DATABASE PERFORMANCE STATE";
+        // Cached plans, the use of indexes, missing indexes, waits and sessions belong to the whole server.
+        assert_eq!(promised(3, None, true, false), [SERVER; 5]);
+        assert_eq!(promised(3, None, false, false), [SERVER, DATABASE, SERVER, SERVER, SERVER, SERVER]);
+        assert_eq!(promised(3, None, true, true), [""; 0]);
+        // In an elastic pool the databases share their server, so some views want a role there.
+        let pool = Some(ServiceObjective::ElasticPool);
+        assert_eq!(promised(5, pool, true, false), ["##MS_ServerStateReader##"; 2]);
+        assert_eq!(promised(5, Some(ServiceObjective::Single), true, true), [""; 0]);
+        assert_eq!(promised(5, pool, false, false)[1], "VIEW DATABASE STATE");
+    }
+
+    /// Culprit proposes exactly this right, so the probe has to notice it.
+    #[tokio::test]
+    async fn the_probe_asks_for_the_rights_that_the_views_check() {
+        let mut native = FakeRead::new(vec![Ok(vec![])]);
+        assert!(reads::run(&mut native).await.is_err());
+        let sql = &native.calls[0].sql;
+        for right in rights::SERVER_STATE.iter().chain(rights::DATABASE_STATE) {
+            assert!(sql.contains(right.right), "{right}");
+        }
+    }
+
     #[test]
     fn principal_names_cannot_break_out_of_the_grant() {
         let sql = grant(advice::GRANT_SHOWPLAN, "app]; DROP LOGIN sa; --");

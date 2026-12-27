@@ -2,7 +2,7 @@ import { actionLabel, isActionable } from "../lib/findings";
 import { ArrowUpRight, Bot, Copy, EyeOff, Flame, History, SquarePen } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SignalEvidence } from "./report-evidence";
-import { CachedGrantStatement } from "./engine-panels";
+import { OriginalRowEvidence } from "./engine-panels";
 import { FindingShareMenu, VerifyButton, VerifyResult, useVerify } from "../components/FindingShare";
 import {
   estRows,
@@ -14,6 +14,7 @@ import {
   stepShare,
 } from "@culpritsql/plan-viewer";
 import { PlanView } from "../components/PlanView";
+import { WhoIsResponsible } from "../components/WhoIsResponsible";
 import { queryLookup, type QueryStat } from "../lib/report-workload";
 import type { Finding } from "../gen/Finding";
 import type { Plan } from "../gen/Plan";
@@ -109,9 +110,11 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
 
         {finding.metrics.length > 0 && <FindingMetrics metrics={finding.metrics} />}
 
+        <WhoIsResponsible answer={finding.facts?.case} />
+
         <SignalEvidence report={report} finding={finding} />
 
-        {finding.facts?.statement_grant && <CachedGrantStatement snapshot={report.snapshot} reference={finding.facts.statement_grant} />}
+        {finding.facts?.original_row && <OriginalRowEvidence snapshot={report.snapshot} reference={finding.facts.original_row} />}
 
         {queries.length > 0 && (
           <section>

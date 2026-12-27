@@ -1,37 +1,11 @@
-//! Same native progress envelope for both wire family members.
+//! How a progress view of PostgreSQL and of YugabyteDB names a request and its objects.
 
 use crate::maintenance_command::MaintenanceCommand;
-use culprit_model::StateSourceCoverage;
 use culprit_model::{ActivityKey, Metric, NativeIdentity, Result, i18n::ReportText, message, t, time::canonical_time};
+use culprit_protocol::CollectionStop;
 use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
-use culprit_protocol::{CollectionStop, NativeReadContext};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 pub const MAX_MAINTENANCE_PROGRESS_PHASE_BYTES: usize = 512;
-
-/// One route may search several views. Only the view that returned a
-/// point can supply a positive count. An empty search may name its route.
-pub struct ProgressSources {
-    pub owner: culprit_model::EngineId,
-    pub route: &'static str,
-    pub views: &'static [&'static str],
-    pub empty: &'static str,
-}
-
-impl ProgressSources {
-    pub fn recognizes(&self, source: &str) -> bool {
-        source == self.route || self.views.contains(&source)
-    }
-
-    pub fn admits(&self, coverage: &StateSourceCoverage) -> bool {
-        self.views.contains(&coverage.source.as_str()) || coverage.records == 0 && coverage.source == self.empty
-    }
-
-    pub fn matches_header(&self, route: &str, coverage: &StateSourceCoverage) -> bool {
-        (route == self.route || route == coverage.source) && self.admits(coverage)
-    }
-}
 
 /// The two native progress readers name objects with OIDs in one observed database.
 pub struct ProgressPoint<'a> {
@@ -106,11 +80,11 @@ impl QualifiedProgress<'_> {
         ))
     }
 
-    pub fn entry<Wait>(
+    pub fn entry<Command: From<MaintenanceCommand>, Wait>(
         self,
         (explanation, metrics): (ReportText, Vec<Metric>),
         wait: Option<ProgressWait<Wait>>,
-    ) -> Result<MaintenanceProgressEntry<MaintenanceCommand, Wait>> {
+    ) -> Result<MaintenanceProgressEntry<Command, Wait>> {
         let observation_key = self.key()?;
         let point = self.point;
         let (wait, explanation, investigation, verify) = match wait {
@@ -128,7 +102,7 @@ impl QualifiedProgress<'_> {
             database_oid: point.database_oid.to_owned(),
             relation: point.relation_reference(),
             index: point.index_reference(),
-            command: point.command,
+            command: point.command.into(),
             phase: point.phase.to_owned(),
             wait,
             title: t!("view.maintenance_progress.entry.title", session = &point.actor.session.id),
@@ -150,119 +124,4 @@ pub fn canonical_counter(value: &str) -> bool {
 
 pub fn oid(value: &str) -> bool {
     canonical_counter(value) && value.parse::<u32>().is_ok()
-}
-
-/// Authenticating a collection header and matching the exact original request use the host's receipts.
-pub trait ProgressCapture<Row> {
-    fn accepts_readback(
-        &self,
-        context: &NativeReadContext,
-        coverage: &StateSourceCoverage,
-        observed: usize,
-        read_complete: bool,
-    ) -> bool;
-    fn accepts_point(&self, context: &NativeReadContext, source: &str, row: &Row) -> bool;
-
-    fn accepts_progress(
-        &self,
-        context: &NativeReadContext,
-        coverage: &StateSourceCoverage,
-        rows: &[Row],
-        read_complete: bool,
-    ) -> bool {
-        self.accepts_readback(context, coverage, rows.len(), read_complete)
-            && rows.iter().all(|row| self.accepts_point(context, &coverage.source, row))
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-#[serde(deny_unknown_fields)]
-pub struct MaintenanceProgressSnapshot<Focus, Row> {
-    pub source: String,
-    pub context: NativeReadContext,
-    pub coverage: StateSourceCoverage,
-    pub result: Focus,
-    pub observations: Vec<Row>,
-}
-
-impl<Focus: ProgressCapture<Row>, Row> MaintenanceProgressSnapshot<Focus, Row> {
-    pub fn is_valid(&self) -> bool {
-        self.is_valid_read(true)
-    }
-
-    /// The original membership rules survive a partial warehouse readback.
-    pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        self.coverage.source == self.source
-            && self.result.accepts_progress(&self.context, &self.coverage, &self.observations, read_complete)
-    }
-}
-
-impl<Request, Row> MaintenanceProgressSnapshot<culprit_protocol::request_work::FocusedRequestResult<Request>, Row> {
-    pub fn redact_for_sharing(
-        &mut self,
-        source: &str,
-        rows: &mut impl culprit_protocol::redact::ShareRows<Row = Row>,
-        mut redact_request: impl FnMut(&mut Request, Option<&NativeIdentity>),
-        mut redact_row_statement: impl FnMut(&mut Row, &dyn Fn(&mut NativeIdentity)),
-    ) -> Result<()>
-    where
-        culprit_protocol::request_work::FocusedRequestResult<Request>: ProgressCapture<Row>,
-    {
-        use culprit_model::{hide_secrets, redact::redact_native_identity};
-        use culprit_protocol::redact::{redact_partition, redact_read_context, redact_target};
-
-        if source != self.source || !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        hide_secrets([&mut self.source]);
-        self.coverage.source.clone_from(&self.source);
-        redact_read_context(&mut self.context);
-        if let Some(focus) = &mut self.result.focus {
-            redact_target(&mut focus.target);
-            redact_partition(&mut focus.partition);
-            hide_secrets([&mut focus.epoch]);
-            if let Some(statement) = &mut focus.statement_identity {
-                redact_native_identity(statement);
-            }
-            redact_request(&mut focus.original, focus.statement_identity.as_ref());
-        }
-        for row in &mut self.observations {
-            rows.observation(row);
-            redact_row_statement(row, &|id| redact_native_identity(id));
-        }
-        self.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
-    }
-}
-
-/// Validate a maintenance-progress read against its focused request outcome and assemble the protocol read.
-pub fn prepare_progress_read<Row, Request, Entry>(
-    context: NativeReadContext,
-    coverage: &StateSourceCoverage,
-    result: &culprit_protocol::request_work::FocusedRequestResult<Request>,
-    rows: &[Row],
-    read_complete: bool,
-    invalid: impl Fn() -> culprit_model::Error,
-    mut entry: impl FnMut(&Row, &mut Vec<String>) -> Result<Entry>,
-) -> Result<(culprit_protocol::request_work::FocusedRequestRead<Entry>, Vec<String>)>
-where
-    culprit_protocol::request_work::FocusedRequestResult<Request>: ProgressCapture<Row>,
-{
-    if !result.accepts_progress(&context, coverage, rows, read_complete) {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let mut native_limits = Vec::new();
-    let observations = rows.iter().map(|row| entry(row, &mut native_limits)).collect::<Result<_>>()?;
-    Ok((
-        culprit_protocol::request_work::FocusedRequestRead {
-            context,
-            coverage: coverage.clone(),
-            outcome: culprit_protocol::request_work::FocusedRequestOutcome {
-                binding: result.binding,
-                membership: result.membership,
-            },
-            observations,
-        },
-        native_limits,
-    ))
 }

@@ -74,8 +74,8 @@ impl CulpritMcp {
         for resource in &report.resources {
             self.roster().require(&resource.engine)?;
         }
-        let value = presentation::value(&report)?;
+        let value = Disclosed::from_archive(delegation, self.roster(), || presentation::value(&report))?;
         check(&cancellation)?;
-        Ok(Disclosed::from_archive(delegation, value)?)
+        Ok(value)
     }
 }

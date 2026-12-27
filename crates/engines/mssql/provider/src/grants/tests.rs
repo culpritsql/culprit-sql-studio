@@ -36,8 +36,8 @@ async fn exact_cache_entries_remain_separate_with_their_native_owner_and_origina
     assert!(read.context.partition.is_qualified());
     assert_eq!(read.observations.len(), 2, "one hash is not one native cache incarnation");
     assert_ne!(
-        read.observations[0].context.identity.key().unwrap(),
-        read.observations[1].context.identity.key().unwrap()
+        read.observations[0].context.identity.row_name().unwrap().into_text(),
+        read.observations[1].context.identity.row_name().unwrap().into_text()
     );
     assert_eq!(read.observations[0].total_grant_kibibytes, Some(Counter::new(20)));
     assert_eq!(read.observations[1].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
@@ -180,7 +180,7 @@ async fn a_scan_without_workload_selectors_keeps_a_source_gap_without_opening_ca
         can_view_definition: Some(true),
         login: "fixture".into(),
         user: "fixture".into(),
-        started_at: None,
+        started_at: Ok(None),
         query_store: crate::probe::QueryStoreProbe::Failed(crate::read::invalid_data()),
     };
     let mut coverage = Coverage::default();

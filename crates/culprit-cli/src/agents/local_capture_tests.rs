@@ -19,6 +19,7 @@ use super::*;
 use clap::Parser;
 use culprit_core::telemetry::*;
 use culprit_model::{AuthKind, coverage::SourceState};
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
 use culprit_workspace::fixture_admission::recorded::page_server_read_evidence_cases;
@@ -42,6 +43,11 @@ fn local_originals_require_one_explicit_startup_directory_and_never_per_tool_sou
     let cli = crate::Cli::try_parse_from(["culprit", "mcp"]).unwrap();
     let crate::Command::Mcp(args) = cli.command else { panic!("MCP startup") };
     assert!(args.evidence_outbox.is_none());
+}
+
+/// A report that only SQL Server has, as an agent asks for it.
+fn own(kind: MssqlReportKind) -> LocalCaptureAnalysisKind {
+    LocalCaptureAnalysisKind::Engine(culprit_core::EngineReportKind::Mssql(kind))
 }
 
 /// These cases submit original observation IDs and compare the original bounded fields.
@@ -112,6 +118,7 @@ fn server_and_workspace(
         "mssql" => "Server=localhost,14333;Database=fixture",
         "postgres" => "postgres://reader@localhost/fixture",
         "mysql" => "mysql://reader@localhost/fixture",
+        "yugabyte" => "yugabyte://reader@localhost/fixture",
         _ => panic!("the local capture fixture needs a saved {engine:?} connection"),
     };
     let workspace = Workspace::create_in(
@@ -320,7 +327,8 @@ fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription,
             set.identity.qualifiers.insert("memory_node_id".into(), node.to_string());
             set.properties.insert("memory_node_id".into(), node.to_string());
             TelemetryRecord::Operational(
-                culprit_core::Observation::from_counters(culprit_core::source_id::MEMORY_CLERKS, set).unwrap(),
+                culprit_core::Observation::from_counters(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id, set)
+                    .unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -334,13 +342,13 @@ fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription,
     header.records = rows.len() as u32;
     header.sources[0] = if state == SourceState::Unavailable {
         StateSourceCoverage::unavailable(
-            culprit_core::source_id::MEMORY_CLERKS.into(),
+            culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
             culprit_model::error::ErrorCode::PermissionDenied,
             None,
         )
     } else {
         StateSourceCoverage::observed(
-            culprit_core::source_id::MEMORY_CLERKS.into(),
+            culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
             groups as u32,
             state != SourceState::Partial,
         )
@@ -354,7 +362,6 @@ fn section_cell(values: &serde_json::Value, key: &str) -> Option<serde_json::Val
 
 #[tokio::test]
 async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_coverage_and_bounded_private_output() {
-    use culprit_workspace::LocalCaptureAnalysisKind;
     for (groups, state) in [(2, SourceState::Collected), (7, SourceState::Partial), (0, SourceState::Unavailable)] {
         let (source, rows) = clerk_originals(groups, state);
         let native = source.snapshot_read_context().unwrap();
@@ -364,13 +371,7 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         let server = server(&fixture, calls.clone());
         let (error, value) = culprit_model::i18n::scope_async(
             "fr",
-            analyze(
-                &server,
-                &fixture.manifest.capture.observation_id,
-                LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-                )),
-            ),
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::MemoryClerks)),
         )
         .await;
         assert!(!error, "{value}");
@@ -413,14 +414,8 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         }
         assert!(text.len() <= 64 * 1024);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        let (error, repeated) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-            )),
-        )
-        .await;
+        let (error, repeated) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::MemoryClerks)).await;
         assert!(!error);
         assert_eq!(repeated, value);
     }
@@ -434,10 +429,7 @@ async fn selecting_the_wrong_local_family_never_returns_an_empty_success_or_cons
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
     let id = &fixture.manifest.capture.observation_id;
-    let expected =
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
-        ));
+    let expected = own(MssqlReportKind::MemoryClerks);
     let (error, control) = analyze(&server, id, expected).await;
     assert!(!error && control["memory_clerks"].is_object(), "{control}");
     let (error, value) = call(&server, id).await;
@@ -469,12 +461,8 @@ async fn temporal_table_configuration_uses_original_local_action_and_canonical_f
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableTemporal),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::TableTemporal)).await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["historical_context"], true);
         let report = &value["table_temporal"];

@@ -3,15 +3,16 @@
 const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[crate::ID];
 
 mod config;
-pub use config::ConfigDiagnosis;
+pub use config::bind_config;
 #[cfg(test)]
 pub(crate) use config::words as config_words;
 
 pub mod diagnoses;
 
+use crate::foreign_keys::BrokenForeignKey;
 use culprit_check_kit::Words;
 use culprit_model::{
-    CheckId, Fix, Severity, UtcInstant,
+    Fix, Severity, UtcInstant,
     catalog::{IndexStat, TableStat},
     finding::{Actionability, Subject, SubjectKind},
     format,
@@ -25,10 +26,6 @@ const FREE_SHARE_AT_LEAST: f64 = 0.25;
 const LARGE_TABLE_ROWS: f64 = 10_000.0;
 const WAL_BYTES_AT_LEAST: f64 = 64.0 * 1024.0 * 1024.0;
 const WAL_GROWTH_AT_LEAST: f64 = 16.0 * 1024.0 * 1024.0;
-
-pub fn supports_wal_finding(check: &CheckId) -> bool {
-    check == &diagnoses::WAL.id
-}
 
 fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
     Subject { kind, name: name.into() }
@@ -93,13 +90,13 @@ pub enum ConfigCase<'s> {
     NoStatistics { secondary: usize, rows_known: bool },
     /// Pages deleted rows left behind: their bytes, their share of the file, and whether it vacuums incrementally.
     FreePages { free_bytes: f64, share: f64, incremental: bool },
-    /// This many foreign keys declared while PRAGMA foreign_keys is off.
-    ForeignKeysOff { count: usize },
+    /// Declared foreign keys that rows break.
+    BrokenForeignKeys(Vec<BrokenForeignKey>),
     /// A table whose indexes lack statistics while sqlite_stat1 exists.
     IndexStatistics { table: &'s TableStat, missing: Vec<&'s IndexStat> },
 }
 
-pub struct ConfigInput<'a> {
+pub struct ConfigInput<'a, 'k> {
     pub has_statistics: bool,
     pub tables: &'a [TableStat],
     pub indexes: &'a [IndexStat],
@@ -107,12 +104,10 @@ pub struct ConfigInput<'a> {
     pub free_pages: Option<f64>,
     pub page_size: Option<f64>,
     pub auto_vacuum: Option<u8>,
-    pub foreign_keys: usize,
-    /// This belongs to the current connection; it is not a file setting.
-    pub foreign_keys_enabled: Option<bool>,
+    pub broken_foreign_keys: &'k [BrokenForeignKey],
 }
 
-pub fn decide_config<'a>(input: &ConfigInput<'a>) -> Vec<ConfigCase<'a>> {
+pub fn decide_config<'a>(input: &ConfigInput<'a, '_>) -> Vec<ConfigCase<'a>> {
     let mut cases = Vec::new();
     if !input.has_statistics {
         let secondary = input.indexes.iter().filter(|index| !index.is_primary_key).count();
@@ -136,8 +131,8 @@ pub fn decide_config<'a>(input: &ConfigInput<'a>) -> Vec<ConfigCase<'a>> {
             cases.push(ConfigCase::FreePages { free_bytes, share, incremental: input.auto_vacuum == Some(2) });
         }
     }
-    if input.foreign_keys > 0 && input.foreign_keys_enabled == Some(false) {
-        cases.push(ConfigCase::ForeignKeysOff { count: input.foreign_keys });
+    if !input.broken_foreign_keys.is_empty() {
+        cases.push(ConfigCase::BrokenForeignKeys(input.broken_foreign_keys.to_vec()));
     }
     if input.has_statistics {
         for table in input.tables.iter().filter(|table| !table.is_virtual()) {

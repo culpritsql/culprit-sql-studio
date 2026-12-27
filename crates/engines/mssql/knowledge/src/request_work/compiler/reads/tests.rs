@@ -42,6 +42,17 @@ async fn shared_gateway_policy_is_exact_and_never_becomes_a_database_allocation_
 }
 
 #[tokio::test]
+async fn gateways_are_ordered_here_and_not_on_a_server_that_lacks_memory() {
+    let gateway = |pool, name: &str| replace(&row(), &[("pool_id", Val::Int(pool)), ("name", Val::Text(name.into()))]);
+    let mut reader = FakeRead::new(vec![Ok(vec![gateway(10, "a"), gateway(2, "b"), gateway(2, "a")])]);
+    let samples = read(&mut reader, 10).await.unwrap();
+    let order = samples.iter().map(|sample| sample.counters().identity);
+    let order: Vec<_> = order.map(|id| (id.qualifiers["resource_pool_id"].clone(), id.id)).collect();
+    assert_eq!(order, [("2".into(), "a".into()), ("2".into(), "b".into()), ("10".into(), "a".to_owned())]);
+    assert!(!reader.calls[0].sql.contains("ORDER BY"));
+}
+
+#[tokio::test]
 async fn truncated_duplicate_invalid_and_failed_gateway_reads_never_publish_partial_or_healthy_counts() {
     for reply in [
         Ok(vec![row(), row()]),

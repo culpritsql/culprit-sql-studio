@@ -2,7 +2,10 @@
 mod headers;
 mod priority;
 mod versions;
-use crate::query_store::definitions::{ReferencedPlan, StoredDefinition, StoredPlan, StoredQuery};
+use crate::query_store::definitions::{
+    BATCH_HANDLE, CompiledWith, OBJECT_NAME, ReferencedPlan, STATEMENT_HANDLE, StoredDefinition, StoredPlan,
+    StoredQuery,
+};
 use crate::query_store::fragment::QueryStoreFragment;
 use crate::query_store::history::{HistoryPage, HistoryRow};
 use crate::query_store::identity::{plan_identity, query_identity};
@@ -14,7 +17,8 @@ use crate::row::{integer, invalid_data as malformed, text};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result};
+use culprit_model::{NativePlanIdentity, NativeQueryIdentity, NativeValue, Result};
+use culprit_mssql_portable::Handle;
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_CURSOR_BYTES, TelemetryStream};
 use culprit_protocol::{NativeReadContext, query_definitions::hydration::HistoryDefinitions};
 use serde::{Deserialize, Serialize};
@@ -103,8 +107,10 @@ impl Definitions {
             return Err(CollectionStop::RowLimit.error());
         }
         let Some(identity) = plan_identity(row)? else {
-            if self.plans.contains_key(&id) {
-                return Err(CollectionStop::SourceChanged.error());
+            // It was there for an earlier row of this read, and Query Store never gives its number to another plan.
+            if let Some(known) = self.plans.get(&id).cloned() {
+                self.rank(&known, measurement)?;
+                return Ok(ReferencedPlan::Identified(known));
             }
             self.missing.insert(id);
             return Ok(ReferencedPlan::Missing(id));
@@ -118,11 +124,16 @@ impl Definitions {
             return Err(CollectionStop::SourceChanged.error());
         }
         self.queries.entry(query_id).or_insert_with(|| identity.query.clone());
-        let plan = self.plans.entry(id).or_insert_with(|| Arc::new(identity));
-        if let (Some(versions), QueryStoreFragment::QueryRuntime(runtime)) = (&mut self.versions, measurement) {
-            versions.rank(&plan.query.query_id, runtime)?;
+        let plan = Arc::clone(self.plans.entry(id).or_insert_with(|| Arc::new(identity)));
+        self.rank(&plan, measurement)?;
+        Ok(ReferencedPlan::Identified(plan))
+    }
+
+    fn rank(&mut self, plan: &NativePlanIdentity, measurement: &QueryStoreFragment) -> Result<()> {
+        match (&mut self.versions, measurement) {
+            (Some(versions), QueryStoreFragment::QueryRuntime(runtime)) => versions.rank(&plan.query.query_id, runtime),
+            _ => Ok(()),
         }
-        Ok(ReferencedPlan::Identified(Arc::clone(plan)))
     }
 
     pub(super) async fn page<R: SqlServerSession>(
@@ -229,10 +240,14 @@ impl Definitions {
             let grammar = session.engine().grammar();
             let mut definitions = Vec::with_capacity(count);
             for ((row, id), expected) in rows.iter().zip(selected).zip(sizes) {
-                if optional_size(row)? != *expected {
-                    return Err(ReadError::Stopped(CollectionStop::SourceChanged));
-                }
-                definitions.push(self.decode((row, id), batch.stream, space.limit, variant_families, grammar)?);
+                let definition = match self.removed(row, *id, batch.stream)? {
+                    Some(removed) => removed,
+                    None if optional_size(row)? != *expected => {
+                        return Err(ReadError::Stopped(CollectionStop::SourceChanged));
+                    }
+                    None => self.decode((row, id), batch.stream, space.limit, variant_families, grammar)?,
+                };
+                definitions.push(definition);
             }
             if let Some(versions) = &self.versions {
                 versions.attach(rows, &mut definitions, space.limit).await?;
@@ -246,6 +261,22 @@ impl Definitions {
         Ok(records)
     }
 
+    /// A row that has only its number is of a query or a plan that Query Store has removed since the counters named it.
+    fn removed(&self, row: &NativeRow, id: i64, stream: TelemetryStream) -> Result<Option<StoredDefinition>> {
+        if integer(row, "id")? != id {
+            return Err(malformed());
+        }
+        Ok(match stream {
+            TelemetryStream::QueryDefinitions if row.str("query_id").is_none() => {
+                self.queries.get(&id).cloned().map(StoredDefinition::removed_query)
+            }
+            TelemetryStream::PlanDefinitions if plan_identity(row)?.is_none() => {
+                self.plans.get(&id).map(|plan| StoredDefinition::removed_plan(plan.as_ref().clone()))
+            }
+            _ => None,
+        })
+    }
+
     fn decode(
         &self,
         (row, &id): (&NativeRow, &i64),
@@ -254,9 +285,6 @@ impl Definitions {
         variant_families: bool,
         grammar: &GrammarProfile,
     ) -> Result<StoredDefinition> {
-        if integer(row, "id")? != id {
-            return Err(malformed());
-        }
         let bytes = optional_size(row)?;
         match stream {
             TelemetryStream::QueryDefinitions => {
@@ -264,20 +292,6 @@ impl Definitions {
                 if self.queries.get(&id) != Some(&identity) {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                let context = [
-                    "set_options",
-                    "language_id",
-                    "date_format",
-                    "date_first",
-                    "status",
-                    "required_cursor_options",
-                    "acceptable_cursor_options",
-                    "merge_action_type",
-                    "default_schema_id",
-                ]
-                .into_iter()
-                .filter_map(|name| row.str(name).map(|value| (name.into(), value)))
-                .collect();
                 let native = native_payload(row, bytes, limit);
                 let provenance = crate::statement_origin::read_in(row, native.text(), grammar);
                 let variant_family =
@@ -287,7 +301,7 @@ impl Definitions {
                     origin: provenance.origin,
                     monitoring_template_id: provenance.template_id,
                     identity,
-                    context,
+                    context: compilation_context(row),
                     context_available: row.str("observed_context_settings_id").is_some(),
                     source_text_bytes: bytes,
                     sql: payload(native, stream, grammar),
@@ -300,9 +314,11 @@ impl Definitions {
                 }
                 Ok(StoredDefinition::Plan(StoredPlan {
                     identity,
-                    engine_version: text(row, "engine_version")?,
-                    compatibility_level: u16::try_from(integer(row, "compatibility_level")?)
-                        .map_err(|_| malformed())?,
+                    compiled_with: Some(CompiledWith {
+                        engine_version: text(row, "engine_version")?,
+                        compatibility_level: u16::try_from(integer(row, "compatibility_level")?)
+                            .map_err(|_| malformed())?,
+                    }),
                     source_text_bytes: bytes,
                     plan: payload(native_payload(row, bytes, limit), stream, grammar),
                 }))
@@ -310,6 +326,28 @@ impl Definitions {
             _ => Err(malformed()),
         }
     }
+}
+
+/// What Query Store recorded with the compiled statement. A column without a value is left out: a statement without a
+/// batch handle uses no temporary table and no table variable.
+fn compilation_context(row: &NativeRow) -> BTreeMap<String, NativeValue> {
+    let handles =
+        [STATEMENT_HANDLE, BATCH_HANDLE].map(|name| (name, row.str(name).map(|value| Handle::from(value).into())));
+    let settings = [
+        OBJECT_NAME,
+        "set_options",
+        "language_id",
+        "date_format",
+        "date_first",
+        "status",
+        "required_cursor_options",
+        "acceptable_cursor_options",
+        "merge_action_type",
+        "default_schema_id",
+    ];
+    let settings = settings.map(|name| (name, row.str(name).map(NativeValue::from)));
+    let known = handles.into_iter().chain(settings).filter_map(|(name, value)| Some((name.into(), value?)));
+    known.collect()
 }
 
 fn kind(stream: TelemetryStream) -> Result<Kind> {
@@ -419,6 +457,29 @@ mod tests {
     }
     fn export_row(row: &NativeRow, stream: TelemetryStream, bytes: Option<usize>, limit: usize) -> DefinitionPayload {
         payload(native_payload(row, bytes, limit), stream, culprit_mssql_portable::PROFILE.grammar())
+    }
+
+    #[test]
+    fn a_definition_names_its_procedure_and_the_handles_that_a_running_statement_is_matched_by() {
+        let row = NativeRow::of(&[
+            (STATEMENT_HANDLE, Val::Text("0900AB".into())),
+            (BATCH_HANDLE, Val::Text("0200CD".into())),
+            (OBJECT_NAME, Val::Text("sales.add_order".into())),
+            ("language_id", Val::Int(0)),
+        ]);
+        let expected = |fields: &[(&str, NativeValue)]| {
+            fields.iter().map(|(name, value)| ((*name).to_owned(), value.clone())).collect::<BTreeMap<_, _>>()
+        };
+        let handle = |name, digits| (name, NativeValue::from(Handle::from(digits)));
+        let (batch, object) = (handle("batch_sql_handle", "0200CD"), ("object_name", "sales.add_order".into()));
+        let shared = [handle("statement_sql_handle", "0900AB"), ("language_id", "0".into())];
+        let without = |name| compilation_context(&replace(&row, &[(name, Val::Null)]));
+        assert_eq!(
+            compilation_context(&row),
+            expected(&[shared[0].clone(), batch.clone(), object.clone(), shared[1].clone()])
+        );
+        assert_eq!(without(BATCH_HANDLE), expected(&[shared[0].clone(), object, shared[1].clone()]));
+        assert_eq!(without(OBJECT_NAME), expected(&[shared[0].clone(), batch, shared[1].clone()]));
     }
 
     #[test]

@@ -2,14 +2,18 @@
 
 use crate::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql::plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext};
+use culprit_mssql::{
+    facts::scan::edit_statement_grants,
+    plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext},
+};
 
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
-use crate::{SnapshotDraft as Snapshot, source_id, telemetry::*};
+use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
+    finding::OriginalRow,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
     workload::StatementOrigin,
@@ -23,6 +27,7 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
     let row = StatementGrantStatistics {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x0102".into(),
                 sql_handle: "0x0304".into(),
                 statement_start_bytes: 0,
@@ -69,7 +74,7 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
         max_used_kibibytes: Some(Counter::new(80_u64 * 1024)),
         reset: ResetMarker::Unknown,
     };
-    let source = source_id::GRANTS.to_string();
+    let source = culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.to_string();
     StatementGrantSnapshot {
         capture: CaptureIdentity { observation_id: "grant-read-a".into(), revision: None },
         description: CollectionDescription {
@@ -97,13 +102,27 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
     }
 }
 
+/// How a finding names the first row of this read.
+pub(crate) fn original_row(read: &StatementGrantSnapshot) -> OriginalRow {
+    let identity = &read.observations[0].context.identity;
+    OriginalRow {
+        engine: culprit_portable_roster::engine_ids::MSSQL,
+        source: culprit_model::SourceId::from_static(culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id),
+        capture: read.capture.clone(),
+        named_by: identity.columns(),
+        snapshot_key: read.key().unwrap(),
+        observation_key: identity.row_name().unwrap().into_text(),
+    }
+}
+
 pub(crate) fn install(snapshot: &mut Snapshot) {
     let read = read(snapshot);
     assert!(read.is_valid());
-    snapshot.pressure.get_or_insert_default().native.grants = vec![read];
-    snapshot.sources.retain(|source| source.source != source_id::GRANTS);
+    edit_statement_grants(snapshot, |reads| *reads = vec![read]);
+    snapshot.sources.retain(|source| source.source != culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id);
     snapshot.sources.push(culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)
+            .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_model::LocalizedText::engine("Bounded native cache selection")),
     });

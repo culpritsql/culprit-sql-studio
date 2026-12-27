@@ -1,10 +1,14 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
 use crate::capture_fixtures::observations::request_memory_evidence;
+use crate::capture_fixtures::own_reports::request_memory as own;
 use crate::capture_fixtures::request_memory::maintenance_memory_evidence_cases;
 use crate::capture_fixtures::request_memory::request_memory_evidence_cases;
 use crate::capture_fixtures::request_memory::reservation_demand_evidence_cases;
-use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_core::{
+    SnapshotDraft as Snapshot, collected_resource_analysis::CollectedResourceAnalysis, evidence::EvidenceCapture,
+    telemetry::*,
+};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
@@ -13,12 +17,21 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable},
+    reports::memory_participants::MemoryParticipantsReport,
 };
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
-use culprit_workspace::collected_resources;
+
+fn scanned(sections: &culprit_core::SectionSet) -> MemoryParticipantsReport {
+    own::section(sections).expect("a report about query memory").as_ref().clone()
+}
+
+pub(super) fn request_memory(capture: &EvidenceCapture) -> CollectedResourceAnalysis<MemoryParticipantsReport> {
+    let read = own::replayed(capture);
+    CollectedResourceAnalysis { context: read.context, report: own::only(&read.report).clone() }
+}
 
 fn observations(rows: &[TelemetryRecord]) -> Vec<&ExecutionGrantObservation> {
     rows.iter()
@@ -48,15 +61,11 @@ async fn authenticated_workload_group_tempdb_replays_shared_history_without_a_qu
         let snapshot = scan(&source, &rows);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-    }
-    .sections
-    .request_memory()
-    .cloned()
-    .unwrap();
+        scanned(&culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap().sections)
+    };
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+    let result = request_memory(&capture);
     assert_eq!(result.context.source, source);
     assert_eq!(result.report, expected);
     assert_eq!(result.report.entries.len(), 2);
@@ -108,12 +117,13 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
         state: coverage.state,
         reason: None,
     });
-    scan.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
+    let read = RequestMemorySnapshot {
         context: source.snapshot_read_context().unwrap(),
         source: coverage.source.clone(),
         observed_at: native.observed_from.clone(),
         observations: observations(rows).into_iter().cloned().collect(),
-    });
+    };
+    culprit_mssql::facts::scan::set_request_memory(&mut scan, Some(read)).unwrap();
     scan
 }
 
@@ -127,18 +137,13 @@ async fn authenticated_request_memory_reuses_scan_explanations_and_keeps_native_
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-        }
-        .sections
-        .request_memory()
-        .cloned()
-        .unwrap();
+            scanned(&culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap().sections)
+        };
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let recovery_before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-        let result =
-            collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+        let result = request_memory(&capture);
         assert_eq!(result.report, expected);
         assert_eq!(result.context.source, source);
         assert_eq!(result.context.records.len(), rows.len());
@@ -161,7 +166,7 @@ async fn authenticated_request_memory_reuses_scan_explanations_and_keeps_native_
         } = &source.observation
         {
             let raw = observations(&rows);
-            assert_eq!(focused.peers.len(), 3);
+            assert_eq!(focused.peers, 3);
             assert!(focused.matches_observations(raw.iter().copied()));
             assert_eq!(result.report.admission_resources.len(), 1);
             let resource = &result.report.admission_resources[0];
@@ -200,7 +205,7 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(capture.is_read_complete());
-    let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+    let result = request_memory(&capture);
     let entry =
         result.report.entries.iter().find(|entry| entry.observation_identity == original_waiter.identity).unwrap();
     assert!(entry.explanation.contains(&culprit_model::t!(
@@ -227,20 +232,12 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
         })
         .unwrap();
     assert_eq!(original, original_waiter);
-    assert_eq!(
-        result.report,
-        {
-            let snapshot = scan(&source, &rows);
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-        }
-        .sections
-        .request_memory()
-        .cloned()
-        .unwrap()
-    );
+    assert_eq!(result.report, {
+        let snapshot = scan(&source, &rows);
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        scanned(&culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap().sections)
+    });
     assert!(
         result
             .report
@@ -262,8 +259,7 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
         fixture.remove_first_row(TelemetryStream::OperationalSamples);
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(!capture.is_read_complete());
-        let result =
-            collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+        let result = request_memory(&capture);
         assert_eq!(result.context.source, source);
         assert_eq!(result.report.source_state, Some(SourceState::Partial));
         assert_eq!(
@@ -287,7 +283,7 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
         };
         assert_eq!(snapshot.records, 4);
         assert_eq!(snapshot.sources[0].state, SourceState::Collected);
-        assert_eq!(focused.peers.len(), 3);
+        assert_eq!(focused.peers, 3);
         let native = result
             .context
             .records
@@ -330,7 +326,7 @@ async fn missing_rows_and_publication_preserve_partial_readback_separately_from_
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+    let result = request_memory(&capture);
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
     assert!(result.report.source_reason.is_some());
     assert_eq!(result.report.entries.len(), 1);
@@ -343,7 +339,7 @@ async fn missing_rows_and_publication_preserve_partial_readback_separately_from_
     assert!(result.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
     fixture.unpublish();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+    let result = request_memory(&capture);
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
     assert_eq!(result.context.read_gaps[0].reason, EvidenceGapReason::NotPublished);
@@ -382,8 +378,7 @@ async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_b
             assert!(grant.is_valid());
             let fixture = Fixture::new(source, rows).await;
             let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-            let result =
-                collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+            let result = request_memory(&capture);
             assert_eq!(result.context.source.observation.snapshot().unwrap().records, 1);
             if recovery_only {
                 assert!(result.report.entries.is_empty());
@@ -481,8 +476,7 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
                 .await
             }
         };
-        let error =
-            collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap_err();
+        let error = own::explain(&capture).unwrap_err();
         let problem = if matches!(shape, "shared-target" | "dataset" | "wrong-family") {
             DeliveryProblem::UnsupportedSchema
         } else {
@@ -509,7 +503,7 @@ async fn native_local_request_times_remain_independent_from_authenticated_utc_ob
     row.key = grant.key().unwrap();
     let fixture = Fixture::new(source, rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+    let result = request_memory(&capture);
     assert_eq!(result.report.entries.len(), 1);
     assert!(
         result
@@ -533,18 +527,13 @@ async fn authenticated_reservation_sizes_replay_the_original_waiter_without_glob
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-        }
-        .sections
-        .request_memory()
-        .cloned()
-        .unwrap();
+            scanned(&culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap().sections)
+        };
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let recovery_before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete());
-        let result =
-            collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+        let result = request_memory(&capture);
         assert_eq!(result.report, expected);
         assert_eq!(result.context.source, source);
         assert_eq!(result.context.records.len(), rows.len());
@@ -602,17 +591,12 @@ async fn authenticated_memory_rebuild_roles_keep_the_original_request_and_reserv
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-        }
-        .sections
-        .request_memory()
-        .cloned()
-        .unwrap();
+            scanned(&culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap().sections)
+        };
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let recovery_before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let result =
-            collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+        let result = request_memory(&capture);
         assert_eq!(result.report, expected);
         assert_eq!(result.context.source, source);
         let native = observations(&rows);

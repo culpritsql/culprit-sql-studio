@@ -48,6 +48,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
             scope: MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 2,
+            counted: Default::default(),
             observations: 2,
             coverage: StateSourceCoverage::collected("mysql-current-activity".into(), 2),
         }),
@@ -72,6 +73,9 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
                         request_schema: request_schema.clone(),
                         thread_type: Some("FOREGROUND".into()),
                         thread_name: Some("thread/sql/one_connection".into()),
+                        last_statement_ms: None,
+                        unseen_owners: Default::default(),
+                        unnamed_waiters: None,
                     }))),
                 })),
                 blocking_status: ActivityBlockingStatus::Unknown,
@@ -90,6 +94,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
                 request_counters: current.then(ActivityCounters::default),
                 wait: None,
                 query_hash: None,
+                code: None,
                 statement_identity: None,
                 client: Some(ActivityClient {
                     application: None,
@@ -97,6 +102,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
                     host: Some("shared-client".into()),
                 }),
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                previous: None,
                 statement_maintenance: None,
             })
         })

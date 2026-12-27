@@ -1,6 +1,6 @@
 use super::{
-    ActivityRequestFocus, EngineFact, MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint,
-    SecondaryRecoveryPoint, SourceReadFocus, SourceReadQuestion, recovery_source_read,
+    ActivityRequestFocus, EngineFact, MssqlReadableSecondaryRecoveryPoint, SecondaryRecoveryPoint, SourceReadFocus,
+    SourceReadQuestion, recovery_source_read,
 };
 use crate::telemetry::{
     CurrentRequestWorkSnapshot, SourceReadPrerequisite,
@@ -8,6 +8,7 @@ use crate::telemetry::{
     publication::project_record,
 };
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
+use culprit_postgres_knowledge::facts::PostgresFact;
 
 /// The reader left the replica before the endpoints could be read.
 fn departed_reader<Endpoint>(
@@ -30,18 +31,23 @@ fn departed_reader<Endpoint>(
 
 #[test]
 fn a_reader_that_left_the_replica_is_published_by_reference_and_answers_only_its_own_question() {
-    let postgres: PostgresReadableSecondaryRecoveryPoint = departed_reader(postgres::copy_snapshot());
+    let postgres = departed_reader(postgres::copy_snapshot());
     let mssql: MssqlReadableSecondaryRecoveryPoint = departed_reader(mssql::input());
     let requests = [postgres.focus.clone(), mssql.focus.clone()];
-    for (fact, request) in [EngineFact::from(postgres), EngineFact::from(mssql)].into_iter().zip(requests) {
+    for (fact, request) in [PostgresFact::ReadableSecondaryRecovery(Box::new(postgres)).into(), EngineFact::from(mssql)]
+        .into_iter()
+        .zip(requests)
+    {
         let engine = fact.engine();
         let question = SourceReadFocus {
             basis: Box::new(request.parent.clone()),
             target: request.target.clone(),
             question: SourceReadQuestion::ReadableSecondaryRecovery,
-            prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader { request: request.clone() },
+            prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(
+                culprit_protocol::secondary_recovery::SecondaryReader { request: request.clone() },
+            ),
         };
-        let (source, record) = recovery_source_read(fact.clone(), &question).unwrap();
+        let (source, record) = recovery_source_read(fact.clone(), &question, Vec::new()).unwrap();
         assert!(fact.recovery_reader(&source).is_some_and(|window| !window.observed()), "{engine:?}");
         let mut other = request.clone();
         other.epoch = "another-process".into();

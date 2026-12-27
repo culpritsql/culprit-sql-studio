@@ -15,12 +15,12 @@ use culprit_model::profile::{
 #[cfg(feature = "native-profile")]
 use culprit_model::profile::{
     WaitPolicyPeriod, default_missing_connection_signal_reason, default_missing_unfinished_runs_reason,
-    no_storage_latency_samples, storage_file_name,
+    no_storage_latency_samples,
 };
 use culprit_model::{
-    Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, DateCastIndexUse, EngineAbilities, Fix,
-    IndexState, IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanCoverageWording,
-    PlanPolicy, PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
+    Capability, CleanupEvidence, ConstraintValidation, DateCastIndexUse, EngineAbilities, Fix, IndexState,
+    IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanCoverageWording, PlanPolicy,
+    PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
     SequenceAllocationAdvice, ServerPolicyInput, SessionIdFormat, SettingChange, StatisticsFreshness,
     StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key, key, t,
 };
@@ -99,8 +99,9 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "DELETE", "UPDATE", "VALUES"],
-    redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "LIVE", "WINDOW"],
-    declares_parameters: None,
+    redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "LIVE", "WINDOW", "NAMED", "SETTINGS"],
+    redact_definition_kinds: &["FUNCTION", "DATABASE", "DICTIONARY", "USER", "ROLE", "QUOTA", "COLLECTION", "PROFILE"],
+    own_syntax: None,
     redact_explain_forms: &[
         &["AST"],
         &["SYNTAX"],
@@ -113,28 +114,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     ],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[
-        &["CREATE", "USER"],
-        &["CREATE", "ROLE"],
-        &["CREATE", "DATABASE"],
-        &["CREATE", "DICTIONARY"],
-        &["CREATE", "FUNCTION"],
-        &["CREATE", "QUOTA"],
-        &["CREATE", "NAMED"],
-        &["CREATE", "SETTINGS"],
-        &["ALTER", "USER"],
-        &["ALTER", "ROLE"],
-        &["ALTER", "DATABASE"],
-        &["ALTER", "QUOTA"],
-        &["ALTER", "NAMED"],
-        &["ALTER", "SETTINGS"],
-        &["DROP", "USER"],
-        &["DROP", "ROLE"],
-        &["DROP", "DATABASE"],
-        &["DROP", "DICTIONARY"],
-        &["DROP", "FUNCTION"],
-        &["DROP", "QUOTA"],
-        &["DROP", "NAMED"],
-        &["DROP", "SETTINGS"],
         &["CREATE"],
         &["ALTER"],
         &["DROP"],
@@ -163,6 +142,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         &["RESTORE"],
         &["CHECK"],
         &["BEGIN"],
+        &["BEGIN", "TRANSACTION"],
         &["COMMIT"],
         &["ROLLBACK"],
         &["WATCH"],
@@ -236,17 +216,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         saved_product: None,
         external_history_hint: None,
         url_schemes: &["clickhouse:"],
-        semicolon_jdbc_schemes: &[],
-        jtds_jdbc_schemes: &[],
-        supports_libpq_properties: false,
-        supports_ado_server_properties: false,
-        ado_host_keyword_selects_engine: false,
+        address_formats: &[],
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[],
         inferred_host_tokens: &[],
-        passwordless_cloud_host_promotes_to_entra: false,
-        ads_default_provider: false,
-        ads_providers: &[],
+        cloud_sign_in: None,
+        ads_matches_provider: culprit_model::profile::no_provider_match,
         dbeaver_matches_driver: culprit_model::profile::no_driver_match,
         datagrip_matches_driver: culprit_model::profile::no_driver_match,
         parse_server_endpoint: None,
@@ -376,16 +351,15 @@ static PLAN: PlanProfile = PlanProfile {
     native_plan_extension: None,
     native_plan_save_label: key!("ui.plans.share.save_native"),
     native_plan_save_hint: key!("ui.plans.share.save_native_hint"),
-    at_prefixed_compiled_parameters: false,
+    captured_parameters: None,
     primary_key_size_note: None,
     distributed_query_workers: true,
     plans_may_be_generic: false,
     plan_omits_filter_predicates: false,
     supports_plan_trigger_timings: false,
-    deadlock_key_lookup_uses_rcsi: false,
+    deadlock_key_lookup_avoided_by_row_versions: false,
     deadlock_write_lock_hint_sql: "SELECT … FROM … WHERE … FOR UPDATE;",
     has_uncosted_plan_sort_and_temp_steps: false,
-    supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: false,
     preserve_subplan_references: false,
     redact_parameter_type: None,
@@ -411,6 +385,7 @@ static PLAN: PlanProfile = PlanProfile {
 static CATALOG: CatalogProfile = CatalogProfile {
     tables_dataset_proves_statistics_coverage: false,
     inactive_index_state: |_| IndexState::Active,
+    before_an_index_change: |_, _| None,
     hide_index: |_, _, _, _| None,
     unused_index_advice,
     change_setting,
@@ -437,7 +412,10 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         generic_plan_context: key!("ui.plan_surface.generic_settings"),
         statistics_freshness: StatisticsFreshness::Unavailable,
         statistics_absence_known: false,
-        workload_windowed_by_default: true,
+        windowed_history: Some(key!("provider.clickhouse.history")),
+        spill_hint: None,
+        reads_hint: None,
+        large_values_hint: None,
         deadlock_source: key!("core.engines.clickhouse.inspect_query"),
         wait_history: key!("core.engines.clickhouse.waits"),
         deadlock_time_window: false,
@@ -466,6 +444,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     refusals: &[],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
+    every_index_matters: false,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
     counts_per_index_writes: false,
     enforces_integer_column_bounds: true,
@@ -483,7 +462,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         planning: PlanningStep::Planning,
         planning_label: key!("core.engines.planning.planning"),
         planning_setting: None,
-        compilation_history: false,
+        statement_history: None,
         reads: PLAN_POLICY.read_unit,
         reads_label: PLAN_POLICY.read_per_run_key,
         write_rows: None,
@@ -505,7 +484,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         signal_rules: &[],
         constraints: None,
         scoped_signal_label: |_, _| None,
-        storage_file_label: storage_file_name,
+        storage_file_label: local_disks,
         wait_report_scope_and_source,
         missing_storage_latency_reason: no_storage_latency_samples,
         missing_connection_signal_reason: default_missing_connection_signal_reason,
@@ -520,13 +499,11 @@ static REPORTING: ReportingProfile = ReportingProfile {
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,
-    per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::ServerRestart,
     counter_start_override: |_| None,
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("provider.clickhouse.batch"), args: &[] },
     sequence_allocation_advice,
-    deadlocks_keep_latest_only: false,
+    undated_latest_deadlock: None,
     unstable_query_guidance: UnstableQueryGuidance {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("core.engines.clickhouse.inspect_query"),
@@ -536,18 +513,21 @@ static REPORTING: ReportingProfile = ReportingProfile {
     },
     replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
     replica_table_write_counters_unavailable: false,
-    storage_file_grouping: StorageFileGrouping::NamedFiles,
+    storage_file_grouping: StorageFileGrouping::LocalDisks,
     connection_slot_uses_processes: None,
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: TextSpec {
         key: catalog_key!("core.engines.clickhouse.inspect_query"),
         args: &[],
     },
-    reader_lock_rcsi_advice: None,
+    prepared_transaction_advice: None,
+    reader_lock_advice: None,
     session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: culprit_model::profile::no_lock_kind,
     is_lock_wait_type: culprit_model::profile::no_wait_match,
     is_reader_lock_wait: culprit_model::profile::no_wait_match,
+    start_times_round_to_ms: 0,
+    lock_can_belong_to_session: culprit_model::profile::no_session_lock,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.engines.clickhouse.waits"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.engines.clickhouse.waits"), args: &[] },
     explain_aggregate_run_variation: false,
@@ -613,6 +593,12 @@ fn wait_not_per_statement(_: ServerPolicyInput<'_>, _: &str) -> String {
     t!("core.engines.clickhouse.waits")
 }
 
+/// The server gives one time for all its local disks.
+#[cfg(feature = "native-profile")]
+fn local_disks(_: culprit_model::FileKind, _: Option<&str>, _: &str) -> String {
+    t!("view.dashboard.storage.file.local_disks")
+}
+
 #[cfg(feature = "native-profile")]
 fn wait_report_scope_and_source(
     _period: WaitPolicyPeriod<'_>,
@@ -631,8 +617,17 @@ fn sequence_allocation_advice(_server: ServerPolicyInput<'_>) -> SequenceAllocat
 
 #[cfg(feature = "native-profile")]
 fn classify_maintenance(tokens: &[SqlToken<'_>]) -> culprit_model::Result<Option<MaintenanceKind>> {
-    Ok((word(tokens, 0, "OPTIMIZE") && word(tokens, 1, "TABLE") && tokens.len() > 2)
-        .then_some(MaintenanceKind::TableOptimize))
+    Ok(if tokens.len() < 3 {
+        None
+    } else if word(tokens, 0, "OPTIMIZE") && word(tokens, 1, "TABLE") {
+        Some(MaintenanceKind::TableOptimize)
+    } else if word(tokens, 0, "BACKUP") {
+        Some(MaintenanceKind::Backup)
+    } else if word(tokens, 0, "CHECK") && (word(tokens, 1, "TABLE") || word(tokens, 1, "ALL")) {
+        Some(MaintenanceKind::IntegrityCheck)
+    } else {
+        None
+    })
 }
 
 fn leading_wildcard_wording(_: bool, _: &str) -> Message {
@@ -672,6 +667,56 @@ fn has_established_session_generation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "native-profile")]
+    #[test]
+    fn maintenance_is_named_by_its_first_two_words() {
+        for (sql, kind) in [
+            ("OPTIMIZE TABLE shop.orders FINAL", Some(MaintenanceKind::TableOptimize)),
+            ("CHECK TABLE shop.orders", Some(MaintenanceKind::IntegrityCheck)),
+            ("CHECK ALL TABLES", Some(MaintenanceKind::IntegrityCheck)),
+            ("DROP TABLE shop.orders", None),
+        ] {
+            let named = culprit_model::sql::maintenance_statement_for_grammar(sql, &GRAMMAR).unwrap();
+            assert_eq!(named, kind, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_definition_shows_its_name_and_hides_its_body() {
+        for (sql, shown) in [
+            ("CREATE FUNCTION close_day AS (x) -> x || 'secret' || 7", "CREATE FUNCTION close_day …"),
+            ("CREATE OR REPLACE VIEW shop.v AS SELECT 7", "CREATE OR REPLACE VIEW shop.v AS SELECT ?"),
+            ("DROP FUNCTION close_day", "DROP FUNCTION close_day"),
+            ("CREATE DATABASE shop", "CREATE DATABASE shop"),
+            ("CREATE DATABASE shop ENGINE = MySQL('host', 'db', 'ada', 'secret')", "CREATE DATABASE shop …"),
+            ("CREATE USER IF NOT EXISTS ada IDENTIFIED BY 'secret'", "CREATE USER IF NOT EXISTS ada …"),
+            ("ALTER ROLE reader SETTINGS max_threads = 7", "ALTER ROLE reader …"),
+            ("CREATE DICTIONARY shop.rates (id UInt64) SOURCE(HTTP(URL 'secret'))", "CREATE DICTIONARY shop.rates …"),
+            ("CREATE QUOTA daily FOR INTERVAL 1 day MAX queries = 7", "CREATE QUOTA daily …"),
+            ("ALTER NAMED COLLECTION backup SET password = 'secret'", "ALTER NAMED COLLECTION backup …"),
+            ("CREATE SETTINGS PROFILE small SETTINGS max_threads = 7", "CREATE SETTINGS PROFILE small …"),
+            ("DROP DATABASE IF EXISTS shop SYNC", "DROP DATABASE IF EXISTS shop SYNC"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
+
+    #[test]
+    fn a_statement_about_a_transaction_keeps_its_keywords_and_hides_every_value() {
+        for (sql, shown) in [
+            ("COMMIT", "COMMIT"),
+            ("begin transaction;", "BEGIN TRANSACTION;"),
+            ("BEGIN /* secret */ TRANSACTION", "BEGIN TRANSACTION …"),
+            ("SET TRANSACTION SNAPSHOT 4711; COMMIT", "SET …; COMMIT"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
 
     #[test]
     fn grammar_and_session_advice_keep_clickhouse_rules() {

@@ -1,7 +1,7 @@
 //! Decide whether a catalog already serves a key shape, can be widened, or needs a new index.
 //! The caller supplies qualified filter observations and owns the SQL it may safely write.
 use crate::index_findings::lower_set;
-use culprit_model::catalog::IndexStat;
+use culprit_model::catalog::{ForeignKey, IndexStat};
 use culprit_model::{Fix, ResolvedServer, ServerInfo, format, t};
 
 mod selection;
@@ -21,6 +21,8 @@ pub trait IndexCatalog<'a>: Send + Sync {
     fn scan_rows(&self, node: &culprit_model::plan::PlanNode, schema: &str, table: &str) -> Option<f64>;
     fn leading_index(&self, schema: &str, table: &str, equality: &[String], keys: &[String]) -> Option<&'a IndexStat>;
     fn serving(&self, shape: IndexShape<'_>) -> Option<(&'a IndexStat, Vec<String>)>;
+    /// Whether an index finds the rows that refer to one key, so that a change of the key reads no whole table.
+    fn serves_foreign_key(&self, key: &ForeignKey) -> bool;
 
     fn remedy(
         &self,
@@ -28,7 +30,17 @@ pub trait IndexCatalog<'a>: Send + Sync {
         linked: &[&culprit_model::workload::QueryStat],
         policies: &crate::engine_policy::AnalysisPolicies,
     ) -> IndexFix;
-    fn new_index_cost(&self, schema: &str, table: &str) -> Option<String>;
+    /// The same choice for a table that the scan has, with its [`Self::write_cost`].
+    fn remedy_costing(
+        &self,
+        shape: IndexShape<'_>,
+        linked: &[&culprit_model::workload::QueryStat],
+        policies: &crate::engine_policy::AnalysisPolicies,
+        writes: Option<crate::index_findings::write_cost::IndexWriteCost>,
+    ) -> IndexFix;
+    /// What one more index costs the writes of a table. Every finding and every advice takes it from here, so that
+    /// they count the same writes over the same period.
+    fn write_cost(&self, schema: &str, table: &str) -> Option<crate::index_findings::write_cost::IndexWriteCost>;
 }
 
 pub enum ExistingIndexAdvice {
@@ -79,9 +91,6 @@ impl<'a> ExistingIndexChange<'a> {
         }
         if self.index.is_clustered {
             return Some(t!("common.widen_index.clustered", index = &self.index.name));
-        }
-        if self.index.is_primary_key {
-            return Some(t!("common.widen_index.primary_key", index = &self.index.name));
         }
         None
     }
@@ -190,6 +199,10 @@ pub struct IndexFix {
 }
 
 impl IndexFix {
+    fn unchanged(existing: &CatalogIndex<'_>, summary: String) -> Self {
+        Self::widen(existing, Fix { summary, sql: None, cost: None })
+    }
+
     fn widen(existing: &CatalogIndex<'_>, fix: Fix) -> Self {
         Self {
             rebuilt_row: fix.sql.as_ref().map(|_| existing.row),
@@ -279,15 +292,12 @@ fn word_remedy(
             }
             IndexFix { fix: create(&keys, shape.include, summary.join(" ")), widens: None, rebuilt_row: None }
         }
-        Remedy::Starts(existing) => IndexFix {
-            fix: Fix {
-                summary: t!("check.missing_index.fix.starts", index = &existing.definition.name),
-                sql: None,
-                cost: None,
-            },
-            widens: Some(existing.definition.name.clone()),
-            rebuilt_row: None,
-        },
+        Remedy::Starts(existing) => {
+            IndexFix::unchanged(existing, t!("check.missing_index.fix.starts", index = &existing.definition.name))
+        }
+        Remedy::Building(existing) => {
+            IndexFix::unchanged(existing, t!("check.missing_index.fix.building", index = &existing.definition.name))
+        }
     }
 }
 
@@ -302,6 +312,8 @@ enum Remedy<I> {
     Create { refused: Option<String>, note: Option<CreateNote<I>> },
     /// An index already starts with its columns.
     Starts(I),
+    /// Somebody is building one that will.
+    Building(I),
 }
 
 /// What a new index's fix says of an index already on the table.
@@ -351,6 +363,25 @@ mod tests {
         assert!(!shape.matches_prefix(&["status", "tenant", "due"]));
         assert!(!shape.matches_prefix(&["tenant", "tenant", "due", "id"]));
         assert!(!shape.matches_prefix(&["tenant", "due", "status", "id"]));
+    }
+
+    #[test]
+    fn only_the_engine_says_why_the_index_of_a_primary_key_stays_as_it_is() {
+        let scan = crate::test_support::ScanFixture::healthy().admit();
+        let server = ResolvedServer::open(&scan.base().fields().server, scan.engine()).unwrap();
+        let answer = |change: fn(&mut IndexStat), requested: &str| {
+            let mut index = test_index("pk_invoice", &["id"], None);
+            index.is_primary_key = true;
+            change(&mut index);
+            let requested = [requested.to_owned()];
+            let change = ExistingIndexChange::new(server, &index, &requested);
+            change.separate_index(|| "the engine's own reason".into()).into_fix().summary
+        };
+        assert_eq!(answer(|_| (), "amount"), "the engine's own reason");
+        // On every engine, there is nothing to add to an index that holds the column already.
+        assert_eq!(answer(|_| (), "id"), t!("common.widen_index.held", index = "pk_invoice", columns = "id"));
+        let clustered = answer(|index| index.is_clustered = true, "amount");
+        assert_eq!(clustered, t!("common.widen_index.clustered", index = "pk_invoice"));
     }
 
     #[test]

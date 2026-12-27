@@ -1,53 +1,81 @@
 //! The original stream fixes the primary row, peer order and lifetime of a grouped observation.
-use super::{DiagnosticReport, EpisodeHistory, OriginalAcquisition, RevisionEpisode, RevisionSignal};
+use super::{
+    DiagnosticReport, EpisodeHistory, GoodRun, Miss, Moment, OriginalAcquisition, RevisionEpisode, RevisionSignal,
+    WorkRow, history::observed_lifecycle, moments, runs::Work,
+};
 use crate::{
     DiagnosticCaptureRef, DiagnosticRecoveryProof,
+    blocking::SampledWait,
     replication_pressure::{ReplicationPressurePoint, ReplicationPressureTrigger},
 };
 use crate::{
-    DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginalRow, DiagnosticOriginals, MAX_DIAGNOSTIC_INPUTS,
+    DiagnosticEvidenceRef, DiagnosticOriginalRow, DiagnosticOriginals, MAX_DIAGNOSTIC_INPUTS, NativeRecordIdentity,
     RetainedRecord, capture_digest,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
 };
-use culprit_model::{Result, error_detail::DeliveryProblem};
-use std::collections::{BTreeMap, btree_map::Entry};
+use culprit_model::Result;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+};
 
-/// Counters end at an exact observation. A confirmed condition can continue after its opening receipt.
+/// A report lists so many rows of one read. The other half of what a revision can refer to is left for the questions and
+/// their answers.
+const MAX_LISTED: usize = MAX_DIAGNOSTIC_INPUTS / 2;
+
+/// The rows with the largest shares, in the order in which they came. Without that order the same read could give another
+/// report the next time.
+fn largest<Row>(mut rows: Vec<Row>, share: impl Fn(&Row) -> u64) -> Vec<Row> {
+    if rows.len() > MAX_LISTED {
+        let mut places: Vec<_> = (0..rows.len()).collect();
+        places.sort_by_key(|place| Reverse(share(&rows[*place])));
+        let kept: BTreeSet<_> = places.into_iter().take(MAX_LISTED).collect();
+        let mut place = 0..;
+        rows.retain(|_| place.next().is_some_and(|place| kept.contains(&place)));
+    }
+    rows
+}
+
+/// A confirmed condition can continue after its opening receipt.
 #[derive(Clone, Copy)]
 pub enum OriginalSpan<'a> {
     Historical,
     Current,
-    Interval { after: &'a DiagnosticEvidenceRef },
     Confirmed { confirmation: &'a DiagnosticEvidenceRef },
 }
 
 impl OriginalSpan<'_> {
     pub fn is_point(self) -> bool {
-        matches!(self, Self::Historical | Self::Interval { .. })
+        matches!(self, Self::Historical)
     }
 
-    pub(super) fn accepts<S, Signal, Report, Stages>(
+    pub(super) fn accepts<S, Signal: RevisionSignal, Report, Stages>(
         self,
         history: &EpisodeHistory<S, Signal, Report, Stages>,
     ) -> bool {
         if self.is_point()
             && (history.peak.is_some()
-                || history.lifecycle != DiagnosticLifecycle::Uncertain
+                || history.lifecycle != observed_lifecycle(&history.signal)
                 || history.recovery.is_some())
         {
             return false;
         }
         match self {
             Self::Historical | Self::Current => true,
-            Self::Interval { after } => after == &history.first && history.latest == history.first,
             Self::Confirmed { confirmation } => confirmation == &history.first && history.peak.is_none(),
         }
     }
 }
 
-fn group_key(scope: &str, signal: &str) -> Result<String> {
-    capture_digest(&("diagnostic-original-group-v1", scope, signal))
+/// `key` is that of the signal.
+fn group_key(
+    scope: &DiagnosticScope<impl DiagnosticSource>,
+    signal: &impl RevisionSignal,
+    key: &str,
+) -> Result<String> {
+    let scope = if signal.is_moment() { scope.records_key()? } else { scope.key()? };
+    capture_digest(&("diagnostic-original-group-v1", scope, key))
 }
 
 impl<S: DiagnosticSource, Signal: RevisionSignal, Report, Stages> EpisodeHistory<S, Signal, Report, Stages> {
@@ -55,7 +83,7 @@ impl<S: DiagnosticSource, Signal: RevisionSignal, Report, Stages> EpisodeHistory
         if !matches!(self.signal.original_span(), Some(OriginalSpan::Historical)) {
             return Ok(None);
         }
-        group_key(&self.scope.key()?, &self.signal.key()?).map(Some)
+        group_key(&self.scope, &self.signal, &self.signal.key()?).map(Some)
     }
 }
 
@@ -63,7 +91,18 @@ impl<S: DiagnosticSource, Signal: RevisionSignal, Report, Stages> EpisodeHistory
 pub enum OriginalState<Signal> {
     Healthy,
     Signal(Signal),
+    /// It was over by then, and this is when it happened.
+    Happened(Signal, Moment),
+    /// The row is about the work whose failures have this key.
+    Work(String, WorkRow),
     Unclassified,
+}
+
+/// A row whose counters show something only together with those of the read before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comparison {
+    pub observation: DiagnosticEvidenceRef,
+    pub compared_with: DiagnosticEvidenceRef,
 }
 
 /// Transport order, acquisition time and recovery evidence all belong to one authenticated input.
@@ -71,13 +110,113 @@ pub struct OriginalGroups<Signal, Verdict> {
     input: DiagnosticCaptureRef,
     acquisition: OriginalAcquisition,
     groups: BTreeMap<String, Group<Signal, Verdict>>,
+    /// The work of this read, by the key that its failures have.
+    work: BTreeMap<String, Work>,
+    /// What this read, together with the one before it, shows to be over.
+    improved: BTreeMap<String, Comparison>,
+    /// Whether anybody has compared its counters with those of the read before.
+    is_compared: bool,
+}
+
+pub struct GroupReport<'a, Signal, Verdict, Native> {
+    pub key: &'a str,
+    pub signal: &'a Signal,
+    pub opens_a_case: bool,
+    /// How many new moments it takes.
+    pub least_times: usize,
+    pub sampled: Option<&'a SampledWait>,
+    /// When it happened, the earliest first. Empty for everything that lasts.
+    pub moments: &'a [Moment],
+    pub report: DiagnosticReport<Verdict, Native>,
+}
+
+/// What all rows of a group say together. One row alone can't say how often something happened.
+pub struct GroupExtent {
+    /// It reaches the limit of its trigger. Below it a group only goes on with a case that is already open.
+    pub opens_a_case: bool,
+    /// Each row is a moment of its own, also at the same time, and it takes so many new ones. `None` if one is enough: rows
+    /// of the same time then describe the same moment.
+    pub least_times: Option<usize>,
+    /// Many wait for the same thing at once. That opens a case only if the complete read before showed it too.
+    pub is_crowd: bool,
+    /// Its rows are samples of a wait that the polls can have seen as well.
+    pub sampled: Option<SampledWait>,
 }
 
 struct Group<Signal, Verdict> {
     signal: Signal,
     observation: DiagnosticEvidenceRef,
     peers: Vec<DiagnosticEvidenceRef>,
+    left_out: u32,
     verdict: Option<Verdict>,
+    opens_a_case: bool,
+    least_times: usize,
+    /// The source that shows many who wait at once, if the read has all of it.
+    crowd_in: Option<String>,
+    sampled: Option<SampledWait>,
+    moments: Vec<Moment>,
+    compared_with: Option<DiagnosticEvidenceRef>,
+}
+
+impl<Signal, Verdict: Copy> Group<Signal, Verdict> {
+    /// One that whoever compared the reads has found, and not the rows of one read by themselves.
+    fn found_elsewhere(signal: Signal, observation: DiagnosticEvidenceRef, opens_a_case: bool) -> Self {
+        Self {
+            signal,
+            observation,
+            peers: Vec::new(),
+            left_out: 0,
+            verdict: None,
+            opens_a_case,
+            least_times: 1,
+            crowd_in: None,
+            sampled: None,
+            moments: Vec::new(),
+            compared_with: None,
+        }
+    }
+
+    fn report<Native>(&self) -> DiagnosticReport<Verdict, Native> {
+        DiagnosticReport::OriginalObservation {
+            verdict: self.verdict,
+            observation: self.observation.clone(),
+            peers: self.peers.clone(),
+            left_out: self.left_out,
+            definitions: Vec::new(),
+            compared_with: self.compared_with.clone().map(Box::new),
+        }
+    }
+}
+
+type Rows<'a, 'row, Signal, Row> = Vec<(Signal, &'a DiagnosticOriginalRow<'row, Row>)>;
+
+/// The rows of one read that show the same trouble.
+struct Found<'a, 'row, Signal, Row> {
+    rows: Rows<'a, 'row, Signal, Row>,
+    /// One for each row, or none at all.
+    moments: Vec<Moment>,
+}
+
+impl<Signal, Row> Default for Found<'_, '_, Signal, Row> {
+    fn default() -> Self {
+        Self { rows: Vec::new(), moments: Vec::new() }
+    }
+}
+
+impl<'a, 'row, Signal, Row> Found<'a, 'row, Signal, Row> {
+    /// The report of a trouble that happened several times begins with the last time. The moments have no order yet.
+    fn newest_first(mut self) -> Result<(Rows<'a, 'row, Signal, Row>, Vec<Moment>)> {
+        if self.moments.is_empty() {
+            return Ok((self.rows, self.moments));
+        }
+        if self.moments.len() != self.rows.len() {
+            return Err(invalid_page());
+        }
+        let mut dated: Vec<_> = self.moments.iter().zip(self.rows.drain(..)).collect();
+        dated.sort_by(|(one, _), (other, _)| other.mark.cmp(&one.mark));
+        let rows = dated.into_iter().map(|(_, row)| row).collect();
+        Ok((rows, self.moments))
+    }
 }
 
 impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, Verdict> {
@@ -86,43 +225,80 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
     pub fn classify<Row: RetainedRecord>(
         originals: &DiagnosticOriginals<'_, Row>,
         mut acquisition: OriginalAcquisition,
-        mut classify: impl FnMut(&DiagnosticOriginalRow<'_, Row>) -> OriginalState<Signal>,
+        mut classify: impl FnMut(&DiagnosticOriginalRow<'_, Row>) -> Result<OriginalState<Signal>>,
         verdict: impl Fn(&Signal, &Row) -> Option<Verdict>,
+        extent: impl Fn(&Signal, &[&Row]) -> GroupExtent,
+        // How much of the trouble one row shows. It only decides which rows a long group lists.
+        share: impl Fn(&Row) -> u64,
     ) -> Result<Self> {
         let mut rows: Vec<_> = originals.rows().iter().collect();
         rows.sort_unstable_by_key(|row| (row.reference.batch_id.as_str(), row.reference.row_ordinal));
-        let mut groups = BTreeMap::new();
+        let mut found: BTreeMap<String, Found<'_, '_, Signal, Row>> = BTreeMap::new();
+        let mut work: BTreeMap<String, Work> = BTreeMap::new();
         for row in rows {
-            let signal = match classify(row) {
-                OriginalState::Unclassified => continue,
-                OriginalState::Healthy => {
-                    acquisition.observe_healthy(row.reference)?;
-                    continue;
+            match classify(row)? {
+                OriginalState::Unclassified => acquisition.observe_undecided(row.reference),
+                OriginalState::Healthy => acquisition.observe_healthy(row.reference)?,
+                // A moment without its time could never be told from the next one.
+                OriginalState::Signal(signal) if !signal.is_moment() => {
+                    acquisition.observe_trouble(row.reference);
+                    found.entry(signal.key()?).or_default().rows.push((signal, row));
                 }
-                OriginalState::Signal(signal) => signal,
-            };
-            match groups.entry(signal.key()?) {
-                Entry::Vacant(slot) => {
-                    slot.insert(Group {
-                        verdict: verdict(&signal, row.record),
-                        signal,
-                        observation: row.reference.clone(),
-                        peers: Vec::new(),
-                    });
+                OriginalState::Happened(signal, moment) if signal.is_moment() && moment.is_valid() => {
+                    let group = found.entry(signal.key()?).or_default();
+                    group.rows.push((signal, row));
+                    group.moments.push(moment);
                 }
-                Entry::Occupied(mut slot) => {
-                    let group = slot.get_mut();
-                    if group.observation.batch_id != row.reference.batch_id {
-                        return Err(invalid_page());
-                    }
-                    if 1 + group.peers.len() >= MAX_DIAGNOSTIC_INPUTS {
-                        return Err(DeliveryProblem::Capacity.error());
-                    }
-                    group.peers.push(row.reference.clone());
+                OriginalState::Work(key, says) if says.went_well.as_ref().is_none_or(GoodRun::is_valid) => {
+                    acquisition.observe_undecided(row.reference);
+                    work.entry(key).or_default().add(says);
+                }
+                OriginalState::Signal(_) | OriginalState::Happened(..) | OriginalState::Work(..) => {
+                    return Err(invalid_page());
                 }
             }
         }
-        Ok(Self { input: originals.input().clone(), acquisition, groups })
+        let mut groups = BTreeMap::new();
+        for (key, group) in found {
+            let (rows, moments) = group.newest_first()?;
+            let batches: BTreeSet<_> = rows.iter().map(|(_, row)| row.reference.batch_id.as_str()).collect();
+            if batches.len() != 1 {
+                return Err(invalid_page());
+            }
+            let extent = extent(&rows[0].0, &rows.iter().map(|(_, row)| row.record).collect::<Vec<_>>());
+            let all = rows.len();
+            let mut listed = largest(rows, |(_, row)| share(row.record)).into_iter();
+            let left_out = u32::try_from(all - listed.len()).unwrap_or(u32::MAX);
+            let Some((signal, first)) = listed.next() else { continue };
+            let crowd_in = match &first.reference.native_key {
+                NativeRecordIdentity::Operational { source, .. }
+                    if extent.is_crowd && acquisition.has_all_of(source) =>
+                {
+                    Some(source.clone())
+                }
+                _ => None,
+            };
+            let group = Group {
+                verdict: verdict(&signal, first.record),
+                signal,
+                observation: first.reference.clone(),
+                peers: listed.map(|(_, row)| row.reference.clone()).collect(),
+                left_out,
+                opens_a_case: extent.opens_a_case,
+                least_times: extent.least_times.unwrap_or(1),
+                crowd_in,
+                sampled: extent.sampled,
+                moments: if extent.least_times.is_some() {
+                    moments::one_by_one(moments)
+                } else {
+                    moments::in_order(moments)
+                },
+                compared_with: None,
+            };
+            groups.insert(key, group);
+        }
+        let improved = BTreeMap::new();
+        Ok(Self { input: originals.input().clone(), acquisition, groups, work, improved, is_compared: false })
     }
 
     pub fn input(&self) -> &DiagnosticCaptureRef {
@@ -133,6 +309,18 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         self.acquisition.observed_at()
     }
 
+    /// The proof that another process serves the database since then, and that the trouble ended with the one before. What
+    /// the same read shows of the new process is another trouble, even if it looks the same.
+    pub fn new_process_proof<Source: DiagnosticSource, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+    ) -> Option<DiagnosticRecoveryProof> {
+        let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return None };
+        let read_at = self.observed_at().ok()?;
+        history.ended_by_new_process(scope, &self.input, read_at, inventory.server_started_at.as_ref())
+    }
+
     pub fn recovery_proof<Source: DiagnosticSource, Report, Stages>(
         &self,
         scope: &DiagnosticScope<Source>,
@@ -140,67 +328,144 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         recovered: impl FnOnce(&ReplicationPressureTrigger<Signal::Gauge>) -> Option<ReplicationPressurePoint>,
     ) -> Option<DiagnosticRecoveryProof> {
         let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return None };
-        inventory.proof(&self.input, scope, history, recovered)
+        let key = history.signal.key().ok()?;
+        // The read shows it, even if its time was too early to go on with the incident.
+        if self.groups.contains_key(&key) {
+            return None;
+        }
+        inventory.proof(&self.input, scope, history, recovered, self.improved.get(&key))
     }
 
-    /// An interval or confirmed signal already names its exact row. It cannot
-    /// replace a group that the original population or another interval supplied.
-    pub fn record(&mut self, signal: Signal, observation: DiagnosticEvidenceRef) -> Result<()> {
-        if !observation.belongs_to(&self.input) {
+    /// What this read says about an incident that it doesn't show.
+    pub fn miss<Source: DiagnosticSource, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+        recovered: impl FnOnce(&ReplicationPressureTrigger<Signal::Gauge>) -> Option<ReplicationPressurePoint>,
+    ) -> Miss {
+        if let Some(proof) = self.recovery_proof(scope, history, recovered) {
+            return Miss::Over(proof);
+        }
+        let is_shown = history.signal.key().is_ok_and(|key| self.groups.contains_key(&key));
+        let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return Miss::Open };
+        Miss::without_proof((!is_shown).then(|| inventory.lacks(scope, history, self.is_compared)).flatten())
+    }
+
+    /// The same for one incident and what somebody else has compared.
+    pub fn improvement_proof<Source: DiagnosticSource, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+        improved: &Comparison,
+    ) -> Option<DiagnosticRecoveryProof> {
+        let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return None };
+        inventory.proof(&self.input, scope, history, |_| None, Some(improved))
+    }
+
+    /// A confirmed signal already names its exact row. Whoever compared the reads knows whether it reaches its limit.
+    pub fn record(&mut self, signal: Signal, observation: DiagnosticEvidenceRef, opens_a_case: bool) -> Result<()> {
+        self.insert(Group::found_elsewhere(signal, observation, opens_a_case))
+    }
+
+    /// A change of counters. `happened` says between which reads it was, if it doesn't last.
+    pub fn record_change(
+        &mut self,
+        signal: Signal,
+        Comparison { observation, compared_with }: Comparison,
+        happened: Option<Moment>,
+        opens_a_case: bool,
+    ) -> Result<()> {
+        if signal.is_moment() != happened.as_ref().is_some_and(Moment::is_valid) {
             return Err(invalid_page());
         }
-        let Entry::Vacant(slot) = self.groups.entry(signal.key()?) else {
+        self.insert(Group {
+            moments: happened.into_iter().collect(),
+            compared_with: Some(compared_with),
+            ..Group::found_elsewhere(signal, observation, opens_a_case)
+        })
+    }
+
+    /// It cannot replace a group that the rows of this read or another comparison supplied.
+    fn insert(&mut self, group: Group<Signal, Verdict>) -> Result<()> {
+        if !group.observation.belongs_to(&self.input) {
+            return Err(invalid_page());
+        }
+        let Entry::Vacant(slot) = self.groups.entry(group.signal.key()?) else {
             return Err(invalid_page());
         };
-        slot.insert(Group { signal, observation, peers: Vec::new(), verdict: None });
+        slot.insert(group);
         Ok(())
     }
 
+    /// The read before this one is at hand, so what only two reads show is there or it isn't.
+    pub fn compare_with_the_read_before(&mut self) {
+        self.is_compared = true;
+    }
+
+    /// The counters show that this is over.
+    pub fn record_improved(&mut self, signal: &Signal, improved: Comparison) -> Result<()> {
+        if !improved.observation.belongs_to(&self.input) {
+            return Err(invalid_page());
+        }
+        self.improved.insert(signal.key()?, improved);
+        Ok(())
+    }
+
+    /// The groups in which many wait at once: the source of each, and its key.
+    pub(super) fn crowds(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.groups.iter().filter_map(|(key, group)| Some((group.crowd_in.as_deref()?, key.as_str())))
+    }
+
+    pub(super) fn has_all_of(&self, source: &str) -> bool {
+        self.acquisition.has_all_of(source)
+    }
+
+    /// `seen_before` says whether the last complete read of the same scope showed this crowd too.
+    pub fn confirm_crowds(&mut self, seen_before: impl Fn(&str) -> bool) {
+        for (key, group) in &mut self.groups {
+            group.opens_a_case |= group.crowd_in.is_some() && seen_before(key);
+        }
+    }
+
     pub fn opens(&self, signal: &Signal, first: &DiagnosticEvidenceRef) -> Result<bool> {
-        Ok(self.groups.get(&signal.key()?).is_some_and(|group| &group.signal == signal && &group.observation == first))
+        Ok(self
+            .groups
+            .get(&signal.key()?)
+            .is_some_and(|group| group.opens_a_case && &group.signal == signal && &group.observation == first))
     }
 
-    pub fn matches(
+    /// Whether this is what the read says about this trouble.
+    pub fn matches<Native: PartialEq>(&self, signal: &Signal, report: &DiagnosticReport<Verdict, Native>) -> bool {
+        signal.key().ok().and_then(|key| self.groups.get(&key)).is_some_and(|group| group.report() == *report)
+    }
+
+    /// Whether there is a historical group that `known` says nothing about. It stays: leaving it out would keep quiet about
+    /// each further time, and only one incident can come twice this way.
+    pub fn lacks_history(
         &self,
-        signal: &Signal,
-        observation: &DiagnosticEvidenceRef,
-        peers: &[DiagnosticEvidenceRef],
-        verdict: Option<Verdict>,
-    ) -> bool {
-        signal
-            .key()
-            .ok()
-            .and_then(|key| self.groups.get(&key))
-            .is_some_and(|group| group.verdict == verdict && &group.observation == observation && group.peers == peers)
-    }
-
-    /// Leave out the historical groups that `known` says nothing about. True when there are any.
-    pub fn leave_out_unknown(
-        &mut self,
         scope: &DiagnosticScope<impl DiagnosticSource>,
         known: impl Fn(&str) -> bool,
     ) -> Result<bool> {
-        let scope = scope.key()?;
-        let mut unknown = Vec::new();
-        for (key, group) in &self.groups {
-            if matches!(group.signal.original_span(), Some(OriginalSpan::Historical))
-                && !known(&group_key(&scope, key)?)
-            {
-                unknown.push(key.clone());
-            }
-        }
-        for key in &unknown {
-            self.groups.remove(key);
-        }
-        Ok(!unknown.is_empty())
+        Ok(self.historical_keys(scope)?.iter().any(|key| !known(key)))
+    }
+
+    /// The work that failed in this read, with its last failure and the source that lists all such work.
+    pub(super) fn failed_work(&self) -> impl Iterator<Item = (&str, &'static str, &Moment)> {
+        self.groups
+            .iter()
+            .filter_map(|(key, group)| Some((key.as_str(), group.signal.failed_run()?, group.moments.last()?)))
+    }
+
+    /// What this read says about the work whose failures have this key.
+    pub(super) fn work(&self, key: &str) -> Option<&Work> {
+        self.work.get(key)
     }
 
     pub fn historical_keys(&self, scope: &DiagnosticScope<impl DiagnosticSource>) -> Result<Vec<String>> {
-        let scope = scope.key()?;
         self.groups
             .iter()
             .filter(|(_, group)| matches!(group.signal.original_span(), Some(OriginalSpan::Historical)))
-            .map(|(key, _)| group_key(&scope, key))
+            .map(|(key, group)| group_key(scope, &group.signal, key))
             .collect()
     }
 
@@ -212,7 +477,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         for episode in historical {
             let history = episode.history();
             if !matches!(history.signal.original_span(), Some(OriginalSpan::Historical))
-                || !history.scope.same_scope(scope)
+                || !history.is_known_in(scope)
                 || !self.groups.contains_key(&history.signal.key()?)
                 || episode.checkpoint_identity().is_some()
             {
@@ -222,17 +487,64 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         Ok(())
     }
 
-    pub fn reports<Native>(&self) -> impl Iterator<Item = (&str, &Signal, DiagnosticReport<Verdict, Native>)> {
-        self.groups.iter().map(|(key, group)| {
-            (
-                key.as_str(),
-                &group.signal,
-                DiagnosticReport::OriginalObservation {
-                    verdict: group.verdict,
-                    observation: group.observation.clone(),
-                    peers: group.peers.clone(),
-                },
-            )
+    pub fn reports<Native>(&self) -> impl Iterator<Item = GroupReport<'_, Signal, Verdict, Native>> {
+        self.groups.iter().map(|(key, group)| GroupReport {
+            key,
+            signal: &group.signal,
+            opens_a_case: group.opens_a_case,
+            least_times: group.least_times,
+            sampled: group.sampled.as_ref(),
+            moments: &group.moments,
+            report: group.report(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Comparison, MAX_LISTED, OriginalAcquisition, OriginalGroups, largest};
+    use crate::{
+        diagnostic_revision::Moment,
+        source_read::tests::{
+            at,
+            episode::{Signal, evidence},
+        },
+    };
+    use std::collections::BTreeMap;
+
+    /// Whoever compared the reads says when it was. A state has no such time, and a moment always has one.
+    #[test]
+    fn a_change_of_counters_says_when_it_happened_exactly_if_it_does_not_last() {
+        let mut read = OriginalGroups::<Signal, ()> {
+            input: evidence("now").capture_ref(),
+            acquisition: OriginalAcquisition::Point(Some(at(6))),
+            groups: BTreeMap::new(),
+            work: BTreeMap::new(),
+            improved: BTreeMap::new(),
+            is_compared: false,
+        };
+        let rows = |now: &str| Comparison { observation: evidence(now), compared_with: evidence("before") };
+        let happened = || Moment::between("2026-10-01T10:01:00Z", "2026-10-01T10:06:00Z").ok();
+        assert!(read.record_change(Signal::LostMoment, rows("now"), None, true).is_err());
+        assert!(read.record_change(Signal::Compared, rows("now"), happened(), true).is_err());
+        assert!(read.record_change(Signal::Compared, rows("another read"), None, true).is_err());
+        assert!(read.record_improved(&Signal::Compared, rows("another read")).is_err());
+        assert!(read.groups.is_empty() && read.improved.is_empty());
+
+        read.record_change(Signal::LostMoment, rows("now"), happened(), true).unwrap();
+        assert!(read.record_change(Signal::Compared, rows("now"), None, true).is_err(), "one trouble has one group");
+        let shown = read.groups.values().next().unwrap();
+        assert_eq!((&shown.moments, &shown.compared_with), (&vec![happened().unwrap()], &Some(evidence("before"))));
+    }
+
+    #[test]
+    fn a_long_group_lists_its_largest_rows_in_the_order_of_the_read() {
+        let all = u64::try_from(MAX_LISTED).unwrap() + 40;
+        // The last rows are the largest ones. Of the others, which are all the same, the first ones stay.
+        let rows: Vec<_> = (0..all).map(|place| (place, if place < 50 { 1 } else { place })).collect();
+        let listed = largest(rows.clone(), |(_, share)| *share);
+        let expected: Vec<_> = rows.iter().copied().filter(|(place, _)| *place < 10 || *place >= 50).collect();
+        assert_eq!(listed, expected);
+        assert_eq!(largest(rows[..MAX_LISTED].to_vec(), |_| 0), rows[..MAX_LISTED], "a short one stays as it is");
     }
 }

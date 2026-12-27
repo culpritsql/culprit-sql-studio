@@ -18,8 +18,8 @@ use culprit_model::{
     ids::valid_evidence_key as valid_key, locate_error, runtime_measurement::StatementReferences,
 };
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    NativeSourceReadScope,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
+    NativeRecordIdentity,
 };
 use culprit_protocol::{query_definitions::StatementReferencesExt, source_read::SnapshotReceipts};
 mod report;
@@ -120,10 +120,10 @@ impl QueryCompilationAnswer {
     }
 
     pub fn is_valid(&self) -> bool {
-        let scope = NativeSourceReadScope::from_context(&self.result_context);
+        let scope = LocalResourceReadScope::from_context(&self.result_context);
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.matches_runtime_population()
-            && scope.is_ok_and(|scope| scope.matches_context(&self.basis_context))
+            && scope.is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
             && valid_key(&self.original_interval.native_id)
             && ObservationBounds::new(&self.original_interval.from, &self.original_interval.until).is_some()
             && self.unresolved == QueryCompilationGap::ALL
@@ -167,7 +167,7 @@ impl QueryCompilationAnswer {
         &self,
         records: u32,
         read_complete: bool,
-        candidates: impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, CompilationCounterPoint)>>,
+        candidates: impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a MssqlQueryCompilation)>>,
     ) -> Result<()> {
         let selected = QueryCompilationSelection::from_candidates(&self.query, &self.result, records, candidates)?;
         if !read_complete && selected == QueryCompilationSelection::NotObserved {
@@ -195,7 +195,7 @@ impl QueryCompilationSelection {
         original: &NativeQueryIdentity,
         capture: &DiagnosticCaptureRef,
         records: u32,
-        candidates: impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, CompilationCounterPoint)>>,
+        candidates: impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a MssqlQueryCompilation)>>,
     ) -> Result<Self> {
         if !capture.is_valid() || records as usize > MAX_QUERY_COMPILATION_OBSERVATIONS {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
@@ -205,7 +205,12 @@ impl QueryCompilationSelection {
         let mut previous = None;
         let mut selection = Self::NotObserved;
         for candidate in candidates {
-            let (reference, counters) = candidate?;
+            let (reference, native) = candidate?;
+            if !reference.native_key.is_operational_from(QUERY_COMPILATION.id) {
+                let refused = CollectionStop::InvalidPage.error();
+                return Err(locate_error!(refused, "source_read.query_compilation.row_of_another_source"));
+            }
+            let counters = CompilationCounterPoint::from_compilation(&native.key()?, native);
             if !matches_receipt(reference, capture, &counters)
                 || reference.row_ordinal >= records
                 || previous.is_some_and(|ordinal| reference.row_ordinal <= ordinal)

@@ -4,13 +4,15 @@
 mod tests {
     use crate::error::{DatabaseCode, DatabaseFailure, local_operation_error_detail};
     use crate::{
-        Capability, Coverage, Error, ErrorCode, LocalizedText, MissingCapability, Source, SourceOutcome, SourceState,
+        Bounded, Capability, Coverage, Error, ErrorCode, LocalizedText, MissingCapability, Source, SourceOutcome,
+        SourceState,
     };
 
     const INDEXES: Source = Source {
         name: "indexes",
         reads: "index statistics",
         delivers: &[Capability::IndexUsage, Capability::TableStats],
+        needs: &[],
     };
 
     #[test]
@@ -201,8 +203,10 @@ mod tests {
         workload.delivered(Capability::IntervalHistory);
         let mut schema = Coverage::default();
         let denied = Error::new(ErrorCode::PermissionDenied, "VIEW DATABASE STATE permission denied");
-        let indexes = Source { name: "index-usage", reads: "index usage", delivers: &[Capability::IndexUsage] };
-        let history = Source { name: "query-store", reads: "query store", delivers: &[Capability::IntervalHistory] };
+        let indexes =
+            Source { name: "index-usage", reads: "index usage", delivers: &[Capability::IndexUsage], needs: &[] };
+        let history =
+            Source { name: "query-store", reads: "query store", delivers: &[Capability::IntervalHistory], needs: &[] };
         schema.source_failed(&indexes, &denied.with_hint("GRANT VIEW DATABASE STATE TO app;"));
         schema.source_failed(&history, &Error::internal("timeout"));
         workload.merge(schema);
@@ -212,12 +216,46 @@ mod tests {
         assert_eq!(missing[0].capability, Capability::IndexUsage);
         assert_eq!(missing[0].reason.text(), "This login lacks the permission to read index usage.");
         assert_eq!(missing[0].fix.as_ref().map(LocalizedText::text), Some("GRANT VIEW DATABASE STATE TO app;"));
-        assert_eq!(notes.len(), 2);
+        assert_eq!(notes.len(), 1, "a refusal is said with its right");
+    }
+
+    /// A row that a full read doesn't have is gone. One that a cut read doesn't have may still be there.
+    #[test]
+    fn a_read_that_left_rows_out_is_partial_and_says_how_many_it_kept() {
+        let read = |rows: Vec<u8>| {
+            let mut coverage = Coverage::default();
+            let (kept, more) = Bounded::of(rows.clone(), 2).into_parts();
+            assert_eq!(coverage.read_bounded(&INDEXES, Ok(Bounded::of(rows, 2))), Some(kept.clone()));
+            let outcome = coverage.outcomes().remove(0);
+            (kept, more, outcome.state, outcome.reason_text().map(str::to_owned))
+        };
+        assert_eq!(read(vec![]), (vec![], false, SourceState::Empty, None));
+        assert_eq!(read(vec![1, 2]), (vec![1, 2], false, SourceState::Collected, None));
+        let said = "Only the first 2 rows of indexes were read. There are more.".to_owned();
+        assert_eq!(read(vec![1, 2, 3]), (vec![1, 2], true, SourceState::Partial, Some(said)));
+
+        let tables = |rows: &[(char, u8)]| {
+            let whole = Bounded::of_groups(rows.to_vec(), 3, |a, b| a.0 == b.0);
+            whole.read_as(|rows| Ok::<_, Error>(rows.into_iter().map(|row| row.1).collect::<Vec<_>>())).unwrap()
+        };
+        assert_eq!(tables(&[('a', 1), ('a', 2), ('b', 1)]).into_parts(), (vec![1, 2, 1], false));
+        assert_eq!(tables(&[('a', 1), ('a', 2), ('b', 1), ('c', 1)]).into_parts(), (vec![1, 2, 1], true));
+        assert_eq!(tables(&[('a', 1), ('b', 1), ('b', 2), ('b', 3), ('c', 1)]).into_parts(), (vec![1], true));
+
+        let mut coverage = Coverage::default();
+        let read = Bounded::of(vec![1, 2, 3], 2).read_as(|_| Ok::<_, Error>(vec!["the one issue"]));
+        assert_eq!(coverage.read_bounded(&INDEXES, read).unwrap(), ["the one issue"]);
+        let said = "Only the first 2 rows of indexes were read. There are more.";
+        assert_eq!(coverage.outcomes()[0].reason_text(), Some(said), "it counts what was read");
+
+        let mut coverage = Coverage::default();
+        assert!(coverage.read_bounded::<u8>(&INDEXES, Err(Error::internal("refused"))).is_none());
+        assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
     }
 
     #[test]
     fn mixed_native_and_catalog_reasons_merge_without_losing_authority_or_changing_state() {
-        let source = Source { name: "mixed-test", reads: "test", delivers: &[] };
+        let source = Source { name: "mixed-test", reads: "test", delivers: &[], needs: &[] };
         let message = crate::message!("view.indexed_views.invalid");
         let mut coverage = Coverage::default();
         coverage.recorded(&source, SourceState::Collected, Some("native <raw> context".into()));

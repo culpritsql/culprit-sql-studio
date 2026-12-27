@@ -38,14 +38,12 @@ impl culprit_evidence::analytical::test_support::retained::FixtureBinding for Na
         };
         expected.check(&refusal);
         let profile = TelemetryRecord::original_profile(source)?;
-        let normalization_refusal = match expected {
-            OriginalRefusal::ForeignOwner => return TelemetryRecord::encode(source, capture, record, profile),
-            OriginalRefusal::ForeignUnscopedSample => OriginalRefusal::UnscopedSample,
-            OriginalRefusal::UnscopedSample | OriginalRefusal::MssqlDataset | OriginalRefusal::CachedSample => expected,
-        };
+        if expected.row_rule().is_none() {
+            return TelemetryRecord::encode(source, capture, record, profile);
+        }
         let refusal =
             record.normalize_for_source(source, profile).expect_err("the normalized sample must still fail admission");
-        normalization_refusal.check(&refusal);
+        expected.check_row(&refusal);
         assert!(record.is_valid());
         TelemetryRecord::encode_normalized(source, capture, record)
     }

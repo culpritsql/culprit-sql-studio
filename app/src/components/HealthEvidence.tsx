@@ -1,6 +1,8 @@
 import type { ComponentProps, ReactNode } from "react";
 import type { Pressure } from "../gen/Pressure";
 import type { Report } from "../gen/Report";
+import type { MemoryParticipantsReport } from "../gen/MemoryParticipantsReport";
+import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
@@ -10,7 +12,7 @@ import type { CleanupEvidence, CleanupRead } from "./CleanupEvidence";
 import { ConnectionOutcomes } from "./ConnectionOutcomes";
 import { EvidenceOrIssue } from "./EvidenceOrIssue";
 import { GroupPanels, HEALTH_GROUPS, type HealthGroup, type HealthLayout, healthGroupLabel, type SectionGroups, sectionGroup } from "./health-groups";
-import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
+import { type RequestMemoryEvidence, RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
 import { observationReadIssue } from "./ObservationList";
 import { OperationalHealth, hasOperationalHealth, type OperationalHealthPanels } from "./OperationalHealth";
 import { portableSections } from "./ReportSections";
@@ -23,6 +25,11 @@ import "./health-evidence.css";
 /** An engine-supplied Health source: whether it holds evidence, and its row. */
 export type HealthSection = { hasEvidence: boolean; content: ReactNode };
 
+/** The requests that hold or await query memory, as an engine read them, and what its report says about them. */
+export type RequestMemoryRead = { evidence: RequestMemoryEvidence; report: MemoryParticipantsReport | undefined };
+/** The sessions that an engine read with the memory of each, and what its report says about them. */
+export type SessionMemoryRead = { evidence: SessionMemorySnapshot; report: MemoryParticipantsReport | undefined };
+
 /** What the report's owner adds to Health: its own rows, its readings of shared sources, and their frames. */
 export type HealthPresentation = {
   lead?: ReactNode;
@@ -33,8 +40,10 @@ export type HealthPresentation = {
   hasReadIssue: boolean;
   failures: NativeFailureViewEvidence | null;
   failurePanel?: ReactNode;
-  sessions: SessionMemorySnapshot | null;
+  requests: RequestMemoryRead | null;
+  sessions: SessionMemoryRead | null;
   cleanupReads: CleanupRead[];
+  retention: RetentionSnapshot | null;
   renderCleanup: (props: Omit<ComponentProps<typeof CleanupEvidence>, "matchFact">) => ReactNode;
   operational?: OperationalHealthPanels;
   instance?: HealthSection;
@@ -48,17 +57,17 @@ export function readSharedHealth(report: Report, pressure: Pressure | null, pres
   const failures = presentation.failures;
   const jobsAssessed = report.sections.some((section) => section.kind === "jobs");
   const explicitFailureSource = sources.some((outcome) => outcome.source === (failures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
-  const requests = snapshot.pressure?.request_memory;
+  const requests = presentation.requests;
   const sessions = presentation.sessions;
-  const retention = pressure?.retention ?? null;
+  const retention = presentation.retention;
   const cleanupReads = presentation.cleanupReads;
   const cleanupSources = new Set([SOURCE_IDS.PERSISTENT_VERSION_STORE, SOURCE_IDS.OPEN_TRANSACTIONS, ...cleanupReads.map((read) => read.source), ...(retention?.sources.map((source) => source.source) ?? [])]);
   return {
     snapshot: snapshot.id,
-    requestMemory: requests ? { evidence: requests, report: sectionBody(report, "native", "request_memory") } : null,
-    requestIssue: observationReadIssue(requests?.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, sources, requested?.collect_request_memory === true),
-    sessionMemory: sessions ? { evidence: sessions, report: sectionBody(report, "native", "session_memory") } : null,
-    sessionIssue: observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, requested?.collect_session_memory === true),
+    requestMemory: requests,
+    requestIssue: observationReadIssue(requests?.evidence.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, sources, requested?.collect_request_memory === true),
+    sessionMemory: sessions,
+    sessionIssue: observationReadIssue(sessions?.evidence.source ?? SOURCE_IDS.SESSION_MEMORY, sources, requested?.collect_session_memory === true),
     instance: presentation.instance,
     statementWork: statementWorkOf(snapshot),
     statementWorkReport: sectionBody(report, "shared", "statement_work"),

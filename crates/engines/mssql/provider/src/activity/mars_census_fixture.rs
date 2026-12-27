@@ -6,11 +6,15 @@ use crate::read::{Parameter, ReadSession};
 use crate::read::{invalid_data, text};
 use crate::test_support::{
     OwnedSourceFixture,
+    idle_census::POLL_QUERIES,
     owned_case::{finish_case, until_cancelled},
     receipt_directory, save_cost_receipt, shutdown_state,
 };
 use culprit_model::{NativeActivityIdentity, Result};
-use culprit_mssql_knowledge::activity::{MssqlActivityPoint, session_context::MssqlIdleSessionConnection};
+use culprit_mssql_knowledge::activity::{
+    MssqlActivityPoint, reads::held::telemetry::participants::MAX_POLL_QUERIES,
+    session_context::MssqlIdleSessionConnection,
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, activity::ActivityFrame};
 use futures_util::FutureExt;
 use serde_json::json;
@@ -338,7 +342,7 @@ async fn measure<A: CensusArchive>(
 ) -> Result<()> {
     let CensusCostRound { identities, controls, population, round, controls_idle, root } = case;
     let budget = CollectionBudget {
-        max_queries: 7,
+        max_queries: MAX_POLL_QUERIES,
         max_snapshot_rows: 500,
         page_rows: 500,
         statement_timeout_ms: 1000,
@@ -380,7 +384,10 @@ async fn measure<A: CensusArchive>(
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
     saved?;
-    if reader.session().report()["measurement_complete"] != true || !valid_metrics || reader.query_count() != 7 {
+    if reader.session().report()["measurement_complete"] != true
+        || !valid_metrics
+        || reader.query_count() != POLL_QUERIES
+    {
         return Err(invalid_data());
     }
     A::validate_frame(&read)?;

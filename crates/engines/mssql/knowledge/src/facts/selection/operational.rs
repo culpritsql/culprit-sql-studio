@@ -7,12 +7,14 @@ use crate::{
     facts::{MssqlFact, snapshot::SnapshotSample},
     request_work::compiler::focus::CompilerEvidence,
     resources::{performance::DatabaseCounterRead, sample::ResourceSample},
+    suspect_pages::PageHistorySample,
 };
-use culprit_model::{ObservationBounds, Result};
+use culprit_model::{ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::{
     DatasetFields, NativeReadContext, StateSnapshotDescription,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
     captured_snapshot::OperationalSource,
+    own_rows::RowSource,
     source_observation::CollectionSource,
 };
 use serde::Serialize;
@@ -89,6 +91,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 | MssqlDataset::QueryCompilation
                 | MssqlDataset::CompilerAdmission
                 | MssqlDataset::WorkerStarvation
+                | MssqlDataset::BlockingStatements
                 | MssqlDataset::CurrentExecutionProfile
                 | MssqlDataset::CachedRuntime
                 | MssqlDataset::CachedDefinitions,
@@ -109,6 +112,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             Self::DatabaseProperties(point) => point.fits_source(source),
             Self::MssqlInstanceResources(point) => point.fits_source(source),
             Self::MssqlDatabaseFile(file) => StorageRow::DatabaseFile(file).fits_source(source),
+            Self::OperationalSpace(space) => space.fits_source(source),
             Self::Queue(_) | Self::FileIo(_) => dataset == DatasetFields::Operational,
             Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) => {
                 matches!(dataset, DatasetFields::Cleanup | DatasetFields::Operational)
@@ -125,24 +129,33 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
         source: &impl CollectionSource,
     ) -> Result<DatabaseCounterRead<'a>> {
-        let Self::DatabasePerformanceCountersScope { native_database, database_writable } = self else {
-            return invalid();
-        };
+        let (target, partition) = source.target_partition();
+        let context = snapshot.read_context(target, partition, self.scope_database_writable());
+        self.bound_database_counters(snapshot, context, &snapshot.sources)
+    }
+
+    /// `sources` are those of the snapshot, for a caller whose snapshot doesn't outlive the read.
+    pub(crate) fn bound_database_counters<'a, D: From<MssqlDataset> + PartialEq>(
+        &'a self,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+        context: NativeReadContext,
+        sources: &'a [StateSourceCoverage],
+    ) -> Result<DatabaseCounterRead<'a>> {
+        let Self::DatabasePerformanceCountersScope { native_database, .. } = self else { return invalid() };
         if !self.snapshot_scope_covers_request(snapshot) {
             return invalid();
         }
-        let (target, partition) = source.target_partition();
-        let context = snapshot.read_context(target, partition, Some(*database_writable));
-        DatabaseCounterRead::bind(context, native_database, &snapshot.sources)
+        DatabaseCounterRead::bind(context, native_database, sources)
     }
 }
 
 impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
 where
     RequestPoint<N, L>: Serialize,
-    Source: ActivityFocusSource + OperationalSource<Row>,
+    Source: ActivityFocusSource + RowSource<Row>,
     Source::NativeDataset: From<MssqlDataset> + PartialEq,
     Row: SnapshotSample<NativeFact = Self>
+        + PageHistorySample
         + ResourceSample
         + AgentObservation
         + CompilerEvidence<Request = RequestPoint<N, L>>,
@@ -151,6 +164,8 @@ where
         let Some(snapshot) = source.operational_header() else { return invalid() };
         let bounds = || ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until);
         Ok(match self {
+            // The original poll owns every participant. The reply is entirely in this header.
+            Self::BlockingStatementsScope { .. } => false,
             Self::FocusedRequestMemoryScope { result } => {
                 let Some(Self::ExecutionGrant(grant)) = row.native_fact() else { return Ok(false) };
                 result.focus.matches_capture_scope(source)
@@ -193,8 +208,18 @@ where
             Self::DatabasePerformanceCountersScope { .. } => row.counter_set().is_some_and(|sample| {
                 self.database_counter_read(snapshot, source).is_ok_and(|read| read.accepts(sample))
             }),
-            // Suspect pages are events. Settings and replication also have their own streams.
-            _ => false,
+            Self::SuspectPagesScope { native_database, database_writable } => {
+                crate::suspect_pages::scope_holds(source, native_database, *database_writable, row)?
+            }
+            // Their rows never stand among the operational samples: settings and replication have streams of their own, a
+            // history of resources has points, and a question judges its own answer.
+            Self::MssqlPoolSettingsScope { .. }
+            | Self::MssqlReplicationScope { .. }
+            | Self::MssqlReadableResources(_)
+            | Self::MssqlManagedInstanceResourcesScope(_)
+            | Self::ReadableSecondaryRecoveryScope => false,
+            // Anything else isn't a scope, or it is a new one that has no rule yet.
+            _ => return invalid(),
         })
     }
 }

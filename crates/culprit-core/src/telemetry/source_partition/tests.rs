@@ -52,6 +52,7 @@ fn source(partition: SourcePartition) -> CollectionDescription {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed("native-activity".into(), 1, complete),
         }),
@@ -120,6 +121,8 @@ fn role_is_observed_state_and_native_restart_changes_scope_without_creating_anot
 fn target_history_has_one_database_namespace_independent_of_native_replica_cohorts() {
     let mut target = source(SourcePartition::Target);
     target.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
+        recording: culprit_protocol::IntervalRecording::Throughout,
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
         population_catalog: None,
@@ -176,7 +179,7 @@ fn unknown_local_authority_keeps_partial_points_capture_local_and_denies_stable_
         let scoped = (&snapshot.epoch, snapshot.population, snapshot.scope, (&first.capture, position));
         let expected =
             native.partition.scoped_id("activity-observation-v1", &native.target, &native.source, &scoped).unwrap();
-        assert_eq!(first.record_id, Some(expected));
+        assert_eq!(first.record_id.as_deref(), Some(expected.as_str()));
         assert_ne!(first.record_id, later.record_id, "collector revisions isolate otherwise unidentified raw points");
         let query = NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() };
         assert!(query.definition_id(&native).is_err());
@@ -249,11 +252,9 @@ fn local_resource_header_requires_instance_catalog_authority_but_preserves_node_
 
 #[test]
 fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admission() {
-    use crate::{
-        facts::{EngineFact, PostgresFact},
-        telemetry::SnapshotCaptureHeader,
-    };
+    use crate::{facts::EngineFact, telemetry::SnapshotCaptureHeader};
     use culprit_model::plan::digest;
+    use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_protocol::{CollectionTarget, FileFeedPosition, FileFeedRange};
 
     let resource = SharedResourceIdentity {

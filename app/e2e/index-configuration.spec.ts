@@ -4,13 +4,13 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setConfiguration(page: Page, mode: "health" | "schema") {
   await page.evaluate(async ({ storePath, fixturePath, mode }) => {
-    const { getState, openSchema, openView, setState, sectionBody, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, openSchema, openView, setState, ownReport, setOwn } = await import(storePath) as typeof import("./report-store");
     const { selectedIndexConfiguration } = await import(fixturePath) as typeof import("../src/test/index-configuration");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
     const { report: fixture, index: selected } = selectedIndexConfiguration();
-    const view = sectionBody(fixture, "native", "index_configuration")![0]!;
+    const view = ownReport(fixture, "mssql", "index_configuration")![0]!;
     const entry = view.entries[0]!;
     const index = report.snapshot.indexes[0]!;
     if (selected.native?.engine !== "mssql") throw new Error("The selected index must be SQL Server's");
@@ -26,7 +26,7 @@ async function setConfiguration(page: Page, mode: "health" | "schema") {
       }));
       view.observed_rows = view.presented_rows = view.entries.length;
     }
-    setNative(report, { kind: "index_configuration", body: [view] });
+    setOwn(report, { engine: "mssql", report: { kind: "index_configuration", body: [view] } });
     report.snapshot.sources = [
       ...(report.snapshot.sources ?? []).filter((source) => source.source !== "indexes"),
       { source: "indexes", state: "partial", reason: null },

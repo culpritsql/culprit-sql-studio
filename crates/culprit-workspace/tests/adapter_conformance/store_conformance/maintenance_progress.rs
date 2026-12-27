@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, identity::FocusedRequestMembership};
+use culprit_model::identity::FocusedRequestMembership;
 use culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
@@ -28,7 +28,7 @@ pub async fn native_maintenance_progress_preserves_original_actor_scope_role_pha
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(point),
                         )),
                     ..
                 }) => (&point.actor, point.command, point.index_reference(), serde_json::to_string(point).unwrap()),
@@ -80,7 +80,6 @@ pub async fn changed_actor_object_or_work_is_rejected_before_recovery_can_replac
     let (source, records) =
         crate::capture_fixtures::maintenance_progress::maintenance_progress_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
-    let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -95,18 +94,6 @@ pub async fn changed_actor_object_or_work_is_rejected_before_recovery_can_replac
         let mut details: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).expect("native point field") = value;
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                FAMILY,
-                EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }

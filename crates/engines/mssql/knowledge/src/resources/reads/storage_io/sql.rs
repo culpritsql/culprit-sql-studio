@@ -66,7 +66,7 @@ N'@engine_edition int, @database_edition nvarchar(64), @replica_id nvarchar(36),
 
 pub fn database() -> String {
     format!(
-        "/* culprit */ SELECT {COUNTERS}, DB_NAME() AS database_name, df.name AS file_name,
+        "SELECT /* culprit */ {COUNTERS}, DB_NAME() AS database_name, df.name AS file_name,
 CAST(df.type AS varchar(16)) AS native_type, df.size AS logical_pages, df.max_size AS maximum_pages,
 CAST(0 AS int) AS shared, CAST(0 AS int) AS cache,
 CASE WHEN @engine_edition IN (2,3,4,8) AND DB_ID() = 2 THEN 1 ELSE 0 END AS temporary,
@@ -81,7 +81,7 @@ fn pool() -> String {
     // Resource-governance and VFS IDs share the native pool-local namespace; the logical-server catalog does not.
     // Metadata from sys.database_files is valid only for the current anchor. Other names/types/sizes stay unknown.
     format!(
-        "/* culprit */ SELECT {COUNTERS}, g.database_name, df.name AS file_name,
+        "SELECT /* culprit */ {COUNTERS}, g.database_name, df.name AS file_name,
 CAST(df.type AS varchar(16)) AS native_type, df.size AS logical_pages, df.max_size AS maximum_pages,
 CAST(0 AS int) AS shared, CAST(0 AS int) AS cache, CAST(0 AS int) AS temporary, {CONTEXT}
 FROM sys.dm_io_virtual_file_stats(NULL, NULL) vfs
@@ -95,7 +95,7 @@ pub fn tempdb() -> String {
     // current database catalog instead. This literal is compiled only in the non-Hyperscale native branch.
     // https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-master-files-transact-sql
     format!(
-        "/* culprit */ SELECT {COUNTERS}, N'tempdb' AS database_name, tf.name AS file_name,
+        "SELECT /* culprit */ {COUNTERS}, N'tempdb' AS database_name, tf.name AS file_name,
 CAST(tf.type AS varchar(16)) AS native_type, tf.size AS logical_pages, tf.max_size AS maximum_pages,
 CAST(1 AS int) AS shared, CAST(0 AS int) AS cache, CAST(1 AS int) AS temporary, {CONTEXT}
 FROM sys.dm_io_virtual_file_stats(2, NULL) vfs
@@ -107,7 +107,7 @@ WHERE vfs.database_id = 2 AND DB_ID() <> 2"
 pub fn cache() -> String {
     // database_id=0 is a Hyperscale-only interface. A WHERE predicate is not an execution guard.
     format!(
-        "/* culprit */ SELECT {COUNTERS}, CAST(NULL AS nvarchar(128)) AS database_name,
+        "SELECT /* culprit */ {COUNTERS}, CAST(NULL AS nvarchar(128)) AS database_name,
 CAST(NULL AS nvarchar(128)) AS file_name, CAST(NULL AS varchar(16)) AS native_type,
 CAST(NULL AS int) AS logical_pages, CAST(NULL AS int) AS maximum_pages,
 CAST(0 AS int) AS shared, CAST(1 AS int) AS cache, CAST(0 AS int) AS temporary, {CONTEXT}

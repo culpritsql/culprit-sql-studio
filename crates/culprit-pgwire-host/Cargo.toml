@@ -27,9 +27,12 @@ tokio-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 
 [dev-dependencies]
+culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }
+culprit-read = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-util"] }
 rustls-pki-types.workspace = true
 webpki-roots.workspace = true
 culprit-pgwire = { workspace = true, features = ["native-test-support"] }
+culprit-protocol = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }

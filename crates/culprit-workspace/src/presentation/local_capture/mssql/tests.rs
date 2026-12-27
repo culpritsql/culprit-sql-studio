@@ -1,169 +1,11 @@
 use super::*;
-use culprit_core::telemetry::*;
-use culprit_model::Counter;
-use culprit_model::i18n::ReportText;
-use culprit_model::reports::memory_participants::MemoryParticipantExplanation;
-use culprit_model::{
-    coverage::StateSourceCoverage,
-    error_detail::DeliveryProblem,
-    identity::NativeIdentity,
-    plan::{DefinitionPayload, PayloadUnavailable},
-};
-use culprit_mssql::{
-    catalog::database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead},
-    request_work::memory::{
-        ExecutionGrantQueue, ExecutionGrantResourceObservation, MssqlStoredTempdbDataLimits,
-        MssqlWorkloadGroupTempdbObservation,
-    },
+use crate::capture_fixtures::own_reports;
+use culprit_check_kit::own_reports::OwnReport;
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_mssql::catalog::database_properties::{
+    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead,
 };
 use culprit_protocol::ObservationReadContext;
-
-fn original_grant() -> ExecutionGrantObservation {
-    let grant: ExecutionGrantObservation = serde_json::from_value(json!({
-        "source":"current request memory", "identity":NativeIdentity::new("42:0"),
-        "observed_at":"2020-01-01T12:00:00Z", "state":"granted", "request_association":"generation-checked",
-        "statement_relationship":"observed-current-statement", "scope":"database",
-        "requested_without_offset":"2020-01-01T10:00:00.003", "granted_without_offset":"2020-01-01T10:00:00.006",
-        "resource_observation":null, "workload_group_tempdb":null, "queue":ExecutionGrantQueue::default(),"native_properties":{},"available_columns":[],"native_null_columns":[],
-        "request":{
-            "key":{"session":{"id":"42","generation":"native-login"},"request":{"id":"0","generation":"native-request"}},
-            "blocking_status":"known","idle":false,"scope":"request-database","state":"running","database":"db",
-            "session_counters":{},"request_counters":{},"statement_identity":NativeIdentity::new("native-statement"),
-            "statement":DefinitionPayload::Unavailable{reason:PayloadUnavailable::NotCollected}
-        }
-    })).unwrap();
-    assert!(grant.is_valid());
-    grant
-}
-fn explanation(grant: &ExecutionGrantObservation) -> MemoryParticipantExplanation {
-    MemoryParticipantExplanation {
-        observation_key: grant.key().unwrap(),
-        observation_identity: grant.identity.clone(),
-        qualified_request: grant.request.as_ref().map(|request| request.key.clone()),
-        mechanism: None,
-        title: ReportText::display_only(String::new()),
-        explanation: ReportText::display_only(String::new()),
-        investigation: ReportText::display_only(String::new()),
-        verify: ReportText::display_only(String::new()),
-        grant_admission: None,
-    }
-}
-
-#[test]
-fn an_unqualified_request_keeps_its_original_raw_fact_but_cannot_supply_positive_context() {
-    let grant = original_grant();
-    let original = grant.clone();
-    let mut entry = explanation(&grant);
-    assert!(std::ptr::eq(qualified_grant_request(&entry, &grant).unwrap().unwrap(), grant.request.as_ref().unwrap()));
-    entry.qualified_request = None;
-    assert!(qualified_grant_request(&entry, &grant).unwrap().is_none());
-    assert_eq!(grant, original);
-}
-
-#[test]
-fn a_qualified_reference_cannot_select_another_session_request_transaction_or_native_grant() {
-    let grant = original_grant();
-    for field in ["login", "request-id", "request-generation", "transaction", "grant"] {
-        let mut entry = explanation(&grant);
-        match field {
-            "login" => entry.qualified_request.as_mut().unwrap().session.generation = "foreign-login".into(),
-            "request-id" => entry.qualified_request.as_mut().unwrap().request.as_mut().unwrap().id = "1".into(),
-            "request-generation" => {
-                entry.qualified_request.as_mut().unwrap().request.as_mut().unwrap().generation =
-                    "foreign-request".into()
-            }
-            "transaction" => entry.qualified_request.as_mut().unwrap().transaction = Some("foreign-transaction".into()),
-            _ => entry.observation_identity.id = "43:0".into(),
-        }
-        assert_eq!(
-            qualified_grant_request(&entry, &grant).unwrap_err().detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{field}"
-        );
-    }
-    let entry = explanation(&grant);
-    let mut missing = grant;
-    missing.request = None;
-    assert!(qualified_grant_request(&entry, &missing).is_err());
-}
-
-#[test]
-fn compact_shared_admission_resource_keeps_signed_exact_zero_and_unknown_values_without_native_payloads() {
-    let mut grant = original_grant();
-    assert_eq!(native_grant_resource(&grant), Value::Null);
-    grant.resource = Some(NativeIdentity::new("private-resource-id"));
-    grant.resource_observation = Some(ExecutionGrantResourceObservation {
-        available_kibibytes: Some("-64".into()),
-        granted_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
-        grantee_count: Some(Counter::new(0)),
-        waiter_count: None,
-    });
-    assert!(grant.is_valid());
-    let original = grant.clone();
-    let value = native_grant_resource(&grant);
-    assert_eq!(
-        value,
-        json!({
-            "qualification":culprit_model::t!("view.request_memory.resource.limit"),
-            "available_kibibytes":"-64", "granted_kibibytes":"9007199254740993", "grantee_count":"0", "waiter_count":null,
-        })
-    );
-    assert!(!value.to_string().contains("private-resource-id"));
-    assert_eq!(grant, original);
-    grant.resource_observation.as_mut().unwrap().available_kibibytes = None;
-    assert_eq!(native_grant_resource(&grant)["available_kibibytes"], Value::Null);
-}
-
-#[test]
-fn compact_group_tempdb_keeps_shared_current_peak_reset_and_abort_history_without_private_originals() {
-    let mut grant = original_grant();
-    assert_eq!(native_workload_group_tempdb(&grant), Value::Null);
-    grant.identity.qualifiers.insert("private-native-receipt".into(), "private-source-proof-canary".into());
-    grant.resource = Some(
-        NativeIdentity::new("2")
-            .qualified("kind", "sql-server-resource-governor")
-            .qualified("private-native-pool", "private-instance-canary"),
-    );
-    grant.workload_group = Some(NativeIdentity::new("7").qualified("kind", "sql-server-resource-governor-group"));
-    grant.workload_group_tempdb = Some(MssqlWorkloadGroupTempdbObservation {
-        group_id: "7".into(),
-        pool_id: "2".into(),
-        statistics_started_without_offset: Some("2020-01-01T10:00:00.003".into()),
-        current_kibibytes: Some(Counter::new(0)),
-        peak_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
-        limit_violations: Some(Counter::new(3)),
-        stored_limits: Some(MssqlStoredTempdbDataLimits { fixed_mebibytes: None, percent: None }),
-    });
-    assert!(grant.is_valid());
-    let original = grant.clone();
-    let value = native_workload_group_tempdb(&grant);
-    assert_eq!(value["current_kibibytes"], "0");
-    assert_eq!(value["peak_kibibytes"], "9007199254740993");
-    assert_eq!(value["limit_violations"], "3");
-    assert!(value["stored_limits"].is_object());
-    assert_eq!(value["stored_limits"]["fixed_mebibytes"], Value::Null);
-    assert_eq!(value["qualification"], culprit_model::t!("view.request_memory.tempdb.limit"));
-    for private in [
-        "private-source-proof-canary",
-        "private-instance-canary",
-        "private-native-receipt",
-        "sql_handle",
-        "plan_handle",
-        "statement",
-    ] {
-        assert!(!value.to_string().contains(private));
-    }
-    assert_eq!(grant, original);
-    let group = grant.workload_group_tempdb.as_mut().unwrap();
-    group.current_kibibytes = None;
-    group.limit_violations = None;
-    group.statistics_started_without_offset = None;
-    group.stored_limits = None;
-    let unknown = native_workload_group_tempdb(&grant);
-    for field in ["current_kibibytes", "limit_violations", "statistics_started_without_offset", "stored_limits"] {
-        assert_eq!(unknown[field], Value::Null);
-    }
-}
 
 #[test]
 fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_offset_or_current_health_claims() {
@@ -182,6 +24,8 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
     let path = directory.0.join("snapshot.json");
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     for (native, expected) in [
         (Some("2019-12-28T23:10:00.003"), Some("2019-12-28T23:10:00.003".to_owned())),
         (Some("1900-01-01T00:00:00.000"), Some(culprit_model::t!("view.database_properties.checkdb_not_recorded"))),
@@ -196,7 +40,7 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         )))
         .unwrap();
         point.last_good_checkdb_without_offset = native.map(str::to_owned);
-        culprit_core::facts::mssql::set_database_properties(
+        culprit_mssql::facts::scan::set_database_properties(
             &mut snapshot,
             Some(Box::new(DatabasePropertiesRead {
                 target: culprit_model::identity::DatabaseIdentity::server(
@@ -219,8 +63,10 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         .unwrap();
         std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
         // File reanalysis invokes the production pure interpretation without a provider or new dependency.
-        let report = workspace.reports().analyze_file(&path).unwrap().sections.database_properties().unwrap().clone();
-        let value = database_properties(&report);
+        let report = workspace.reports().analyze_file(&path).unwrap();
+        let own = report.sections.engine_reports().find(|own| own.kind() == own_reports::database_properties::KIND);
+        let policy = culprit_model::disclosure::SqlDisclosure::redacted(owner);
+        let value = own.unwrap().shown(policy).only().unwrap();
         assert_eq!(value["fields_available"], 37);
         assert_eq!(value["fields_presented"], ENTRY_LIMIT);
         assert_eq!(value["fields_omitted"], 32);

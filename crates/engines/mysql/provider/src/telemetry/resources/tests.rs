@@ -24,14 +24,16 @@ async fn resource_discovery_closes_and_advertises_supported_native_profiles_on_o
 
 #[tokio::test]
 async fn each_native_profile_keeps_its_own_product_and_version_boundary() {
-    for (version, expected) in [
-        ("8.0.30", vec![InstanceRead::NativeFailures, InstanceRead::GroupReplication]),
-        ("8.0.21", vec![InstanceRead::GroupReplication]),
-        ("5.7.17", vec![InstanceRead::GroupReplication]),
+    for (version, instrumentation, expected) in [
+        ("8.0.30", true, vec![InstanceRead::NativeFailures, InstanceRead::GroupReplication]),
+        ("8.0.21", true, vec![InstanceRead::GroupReplication]),
+        ("5.7.17", true, vec![InstanceRead::GroupReplication]),
+        // The read itself says that the server's instruments are off.
+        ("8.4.0", false, vec![InstanceRead::GroupReplication]),
     ] {
         let mut replies = frame();
         for index in [0, 3] {
-            replies[index] = Ok(vec![rows::platform(version, true)]);
+            replies[index] = Ok(vec![rows::platform(version, instrumentation)]);
         }
         let mut reader = Read::with(replies);
         let discovered = discover_from(&mut reader, Ok).await.unwrap();
@@ -39,8 +41,8 @@ async fn each_native_profile_keeps_its_own_product_and_version_boundary() {
         assert_eq!(reader.queries.len(), 6);
         assert_eq!(reader.closed, 1);
     }
-    for (version, instrumentation) in [("10.11.8-MariaDB", true), ("5.7.16", true), ("8.4.0", false)] {
-        let mut reader = Read::with(vec![Ok(vec![rows::platform(version, instrumentation)])]);
+    for version in ["10.11.8-MariaDB", "5.7.16"] {
+        let mut reader = Read::with(vec![Ok(vec![rows::platform(version, true)])]);
         assert_eq!(discover_from(&mut reader, Ok).await.err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(reader.queries.len(), 1);
         assert_eq!(reader.closed, 1);
@@ -72,7 +74,11 @@ async fn discovery_cancellation_stops_at_each_native_boundary_without_source_fal
         let mut replies = frame();
         replies[boundary] = Err(CollectionStop::CancellationUnconfirmed.error());
         let mut reader = Read::with(replies);
-        assert!(discover_from(&mut reader, Ok).await.is_err());
+        let error = discover_from(&mut reader, Ok).await.err().unwrap();
+        let read = error.diagnostic().unwrap().stopped_read.as_ref().unwrap();
+        let (sql, ..) = reader.queries.last().unwrap();
+        assert_eq!(read.statement.as_ref().unwrap().template_id, culprit_model::plan::digest(sql.as_bytes()));
+        assert!(!read.stop_confirmed);
         assert_eq!(reader.queries.len(), boundary + 1);
         assert_eq!(reader.closed, 1);
     }

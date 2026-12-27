@@ -40,6 +40,13 @@ pub async fn admitted<T>(
     work.await
 }
 
+/// How long to leave a wait alone before the server is asked again. `None` once its own clock shows the whole `limit`.
+pub fn left_of(limit: Duration, waited_ms: Option<i64>) -> Option<Duration> {
+    let Some(waited) = waited_ms else { return Some(Duration::from_millis(25)) };
+    let left = limit.saturating_sub(Duration::from_millis(waited.try_into().unwrap_or(0)));
+    (!left.is_zero()).then_some(left)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,5 +117,14 @@ mod tests {
         .await;
         assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::Cancelled);
         assert!(!polled.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn only_the_servers_own_time_ends_a_wait() {
+        let limit = Duration::from_secs(1);
+        for (waited, left) in [(None, Some(25)), (Some(0), Some(1_000)), (Some(999), Some(1)), (Some(1_000), None)] {
+            assert_eq!(left_of(limit, waited), left.map(Duration::from_millis), "{waited:?}");
+        }
+        assert_eq!(left_of(limit, Some(-5)), Some(limit), "a clock that was set back shows no time");
     }
 }

@@ -1,8 +1,9 @@
 //! Controlled native-shaped points through the same common view; no native cost or current-owner claim.
 
-use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
+#[path = "support/recordings.rs"]
+mod recordings;
 
 use crate::capture_fixtures::instance_resources::InstanceResourceCase;
 use crate::capture_fixtures::instance_resources::ProcessCpuCase;
@@ -10,13 +11,50 @@ use crate::capture_fixtures::instance_resources::instance_resource_cpu_evidence;
 use crate::capture_fixtures::instance_resources::instance_resource_evidence;
 use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
 use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
-use culprit_core::telemetry::*;
-use culprit_model::error_detail::DeliveryProblem;
-use std::{collections::BTreeMap, path::PathBuf};
+use crate::capture_fixtures::{
+    instance_resources::process_cpu_profile::{
+        ProcessCpuIntervalCase, process_cpu_interval, process_cpu_interval_originals,
+    },
+    numa_nodes::{NumaNodeCase, numa_node_evidence},
+    own_reports,
+};
+use culprit_core::{Observation, telemetry::*};
+use culprit_mssql::resources::{
+    instance::{
+        INSTANCE_RESOURCES_SOURCE, InstanceResourceRead,
+        report::{InstanceResourceReport, original::explain_cpu, unavailable},
+    },
+    sample::{ResourcePoint, ResourceSample},
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{DatasetFields, ObservationReadContext, saved_report::LendsRead};
+use std::collections::BTreeMap;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)
 }
+
+/// What a scan keeps of a read of the server.
+fn kept(source: &CollectionDescription, rows: &[TelemetryRecord]) -> culprit_model::Result<InstanceResourceRead> {
+    let mut points = rows.iter().filter_map(|row| {
+        let TelemetryRecord::Operational(row) = row else { panic!("only rows of the engine") };
+        match row.resource_point() {
+            Some(ResourcePoint::Instance(point)) => Some(Box::new(point.clone())),
+            _ => None,
+        }
+    });
+    let snapshot = source.observation.snapshot().expect("a read of the server is a snapshot");
+    let coverage = snapshot.sources.iter().find(|coverage| coverage.source == INSTANCE_RESOURCES_SOURCE);
+    Ok(InstanceResourceRead {
+        context: ObservationReadContext::Native {
+            context: Box::new(SourceObservation::snapshot_read_context(source)?),
+        },
+        source: coverage.expect("a read of the server asks for the server").clone(),
+        observation: points.next_back(),
+        read_complete: true,
+    })
+}
+
 fn generate() -> Result<(), Box<dyn std::error::Error>> {
     let mut cases: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     for (name, case) in [
@@ -29,14 +67,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         ("denied", InstanceResourceCase::Denied),
     ] {
         let (source, rows) = instance_resource_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { return Err(DeliveryProblem::Integrity.error()) };
-                Ok(row)
-            })
-            .collect::<culprit_model::error::Result<Vec<_>>>()?;
-        let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
+        let read = kept(&source, &rows)?;
         let report = culprit_mssql::resources::instance::report::explain(&read)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
@@ -48,15 +79,8 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         ("cpu_denied", ProcessCpuCase::Denied),
     ] {
         let (source, rows) = instance_resource_cpu_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| match row {
-                TelemetryRecord::Operational(row) => Ok(row),
-                _ => Err(DeliveryProblem::Integrity.error()),
-            })
-            .collect::<culprit_model::error::Result<Vec<_>>>()?;
-        let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
+        let read = kept(&source, &rows)?;
+        let report = own_reports::instance_resources::explained(&source, &rows);
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
     for (name, case) in [
@@ -74,52 +98,38 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         ("schedulers_spinlock_raw_positive", SchedulerCase::SpinlockRawPositive),
     ] {
         let (source, rows) = instance_resource_scheduler_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| match row {
-                TelemetryRecord::Operational(row) => Ok(row),
-                _ => Err(DeliveryProblem::Integrity.error()),
-            })
-            .collect::<culprit_model::error::Result<Vec<_>>>()?;
-        let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
+        let read = kept(&source, &rows)?;
+        let report = own_reports::instance_resources::explained(&source, &rows);
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
     for (name, case) in [
-        ("numa_exact", crate::capture_fixtures::numa_nodes::NumaNodeCase::Exact),
-        ("numa_zero", crate::capture_fixtures::numa_nodes::NumaNodeCase::Zero),
-        ("numa_null", crate::capture_fixtures::numa_nodes::NumaNodeCase::NativeNull),
-        ("numa_unavailable", crate::capture_fixtures::numa_nodes::NumaNodeCase::ColumnUnavailable),
-        ("numa_partial", crate::capture_fixtures::numa_nodes::NumaNodeCase::PartialMemory),
-        ("numa_cpu_denied", crate::capture_fixtures::numa_nodes::NumaNodeCase::CpuDenied),
-        ("numa_both_denied", crate::capture_fixtures::numa_nodes::NumaNodeCase::BothDenied),
-        ("numa_limited", crate::capture_fixtures::numa_nodes::NumaNodeCase::Limited),
+        ("numa_exact", NumaNodeCase::Exact),
+        ("numa_zero", NumaNodeCase::Zero),
+        ("numa_null", NumaNodeCase::NativeNull),
+        ("numa_unavailable", NumaNodeCase::ColumnUnavailable),
+        ("numa_partial", NumaNodeCase::PartialMemory),
+        ("numa_cpu_denied", NumaNodeCase::CpuDenied),
+        ("numa_both_denied", NumaNodeCase::BothDenied),
+        ("numa_limited", NumaNodeCase::Limited),
     ] {
-        let (source, records) = crate::capture_fixtures::numa_nodes::numa_node_evidence(case);
-        let rows = records
-            .into_iter()
-            .map(|row| match row {
-                TelemetryRecord::Operational(row) => Ok(row),
-                _ => Err(DeliveryProblem::Integrity.error()),
-            })
-            .collect::<culprit_model::error::Result<Vec<_>>>()?;
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
+        let (source, records) = numa_node_evidence(case);
+        let report = own_reports::numa_nodes::explained(&source, &records);
         cases.insert(name.into(), serde_json::json!({"source":source,"report":report}));
     }
-    for case in crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::ALL {
-        let [first, second] =
-            crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals(case);
-        let mut report = culprit_core::analysis::instance_resources::explain_captured(&second)?;
-        report.process_cpu_originals = Some(vec![
-            *culprit_core::analysis::instance_resources::explain_captured(&first)?.process_cpu.unwrap(),
-            *report.process_cpu.take().unwrap(),
-        ]);
-        report.process_cpu_interval = Some(Box::new(compare_cpu_originals(&first, &second)?));
+    for case in ProcessCpuIntervalCase::ALL {
+        let [first, second] = process_cpu_interval_originals(case);
+        let processors = |read: &CapturedOperationalRead| {
+            let dataset = DatasetFields::Native(MssqlDataset::ProcessCpu);
+            explain_cpu::<Observation>(&read.lend_read(dataset)?)
+        };
+        let report = InstanceResourceReport {
+            process_cpu_originals: Some(vec![processors(&first)?, processors(&second)?]),
+            process_cpu_interval: Some(Box::new(process_cpu_interval(&first, &second)?)),
+            ..unavailable()
+        };
         cases.insert(format!("cpu_profile_{case:?}").to_lowercase(), serde_json::json!({"read":null,"report":report}));
     }
-    let path = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/instance-resources.sample.json")
-    });
+    let path = recordings::folder().join("instance-resources.sample.json");
     std::fs::write(path, serde_json::to_string_pretty(&cases)? + "\n")?;
     Ok(())
 }

@@ -21,9 +21,7 @@ CollectionStatus.ts
 CommitPipelineFact.ts
 Confidence.ts
 ConnectionOutcomeSnapshot.ts
-CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
-DeclaredSample.ts
 DefinitionCoverage.ts
 DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticFocus.ts
@@ -31,7 +29,7 @@ DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts
 DiagnosticOriginalCondition.ts
 DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
-ElapsedTimeExplanation.ts EngineFact.ts
+ElapsedTimeExplanation.ts EngineCondition.ts EngineConditionSource.ts EngineDiagnosis.ts EngineFact.ts EngineFocus.ts EngineIncident.ts EngineInterval.ts EngineReport.ts EngineReportKind.ts EngineRunDiagnostics.ts EngineRunTime.ts EngineSignal.ts
 FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
@@ -39,16 +37,13 @@ FindingRuntimeVariation.ts FixActionKind.ts FocusedRecipeKind.ts
 ForcedPlan.ts ForeignKeyIndex.ts
 HyperscaleLogComponentRead.ts Impact.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
-JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LimitUse.ts
 LogRateGovernanceReason.ts
-MetadataQueueResource.ts
-MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
-MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts
+NativeLockResource.ts
 NativeRecordIdentity.ts NativeResourceReplicaRole.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts
@@ -58,8 +53,9 @@ ObjectDefinitionFact.ts
 Observation.ts ObservationBody.ts
 OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
+PageDamage.ts
 PlanHistory.ts PlanIndexUse.ts
-PopulationSnapshots.ts PostgresAnswer.ts
+PopulationSnapshots.ts
 PostgresCopyWorkObservation.ts
 Pressure.ts
 ProviderIncident.ts ProviderIncidentSource.ts
@@ -69,7 +65,7 @@ QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
 RecipeSelector.ts RecommendedIndex.ts
-RecordedExecutionFocus.ts RecordedExecutionLookup.ts
+RecordedExecutionFocus.ts
 ReferenceCoverage.ts
 Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationFact.ts
@@ -86,13 +82,14 @@ RuntimePopulationMembership.ts RuntimeQuantile.ts
 SessionNativeContext.ts
 SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 Snapshot.ts NativeDataset.ts NativeIndexFacts.ts NativeQueryCosts.ts NativeSnapshotFacts.ts NativeTableFacts.ts
+NativeMaintenanceCommand.ts NativeMaintenanceWait.ts NativeRecoveryConflict.ts NativeStatementRetries.ts
 SourceReadAnswer.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
 StatementEvidence.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
 StorageReading.ts
-Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
+Subject.ts SubjectKind.ts SuspectPage.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts
 TelemetryRange.ts TelemetryRecord.ts
@@ -107,9 +104,8 @@ TuningAdvice.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
 WaitMechanism.ts
-WindowMemoryClerkPoint.ts
-WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts
+WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts WindowRecordedCapture.ts
 WindowResourceCapture.ts WindowSchemaCatalog.ts
-WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts
+WindowSpillPoint.ts WindowTelemetry.ts
 Workload.ts WorkloadDependency.ts
 source-ids.json

@@ -1,6 +1,10 @@
 //! Select an incident or a positive recovery point from the same native scheduler capture.
 use super::*;
-use culprit_protocol::scheduler::SchedulerOriginal;
+use culprit_model::UtcInstant;
+use culprit_protocol::{
+    diagnostic_revision::{GoodRun, Moment, WorkRow},
+    scheduler::SchedulerOriginal,
+};
 
 pub struct TimescaleOriginal<'a> {
     metadata: &'a TimescaleJobsMetadata,
@@ -72,6 +76,32 @@ impl TimescaleOriginal<'_> {
         }
     }
 
+    /// The list has every job, and its statistics say when the job went well the last time. The history of the runs has only
+    /// the failed ones, unless somebody switches the others on. The first text is the job and the second one the
+    /// installation of the extension, as in the incident of a failure.
+    pub fn work(&self, row: &impl SchedulerRow) -> Option<(Vec<String>, WorkRow)> {
+        let (job, says) = match self.accepted(row)? {
+            TimescaleJobPoint::State(state) => {
+                (&state.job_id, WorkRow { is_listed: true, went_well: self.last(state) })
+            }
+            TimescaleJobPoint::Run(run) if run.completed_successfully() == Some(true) => {
+                let went_well = Some(GoodRun::Listed(moment(run.finished_at.as_deref()?)?));
+                (&run.job_id, WorkRow { is_listed: false, went_well })
+            }
+            TimescaleJobPoint::Run(_) | TimescaleJobPoint::Aggregate(_) => return None,
+        };
+        Some((vec![job.clone(), self.metadata.extension.as_ref()?.key().ok()?], says))
+    }
+
+    fn last(&self, state: &TimescaleJobState) -> Option<GoodRun> {
+        let all_listed = self.metadata.successful_runs_logged == Some(true);
+        match state.statistics.as_ref().and_then(|known| known.last_successful_finish.as_ref()) {
+            Some(TimescaleJobTimestamp::Finite { at }) => Some(GoodRun::Last { at: moment(at)?, all_listed }),
+            Some(TimescaleJobTimestamp::NegativeInfinity) => Some(GoodRun::Never),
+            Some(TimescaleJobTimestamp::PositiveInfinity) | None => (!all_listed).then_some(GoodRun::Unlisted),
+        }
+    }
+
     pub fn freshness<'row>(&self, row: &'row impl SchedulerRow) -> Option<&'row TimescaleContinuousAggregate> {
         let TimescaleJobPoint::Aggregate(point) = self.accepted(row)? else { return None };
         point.objective().is_some().then_some(point)
@@ -80,4 +110,8 @@ impl TimescaleOriginal<'_> {
     pub fn observes_healthy(&self, row: &impl SchedulerRow) -> bool {
         self.freshness(row).and_then(|point| point.behind_objective()) == Some(false)
     }
+}
+
+fn moment(at: &str) -> Option<Moment> {
+    UtcInstant::parse(at).ok().map(|at| Moment::at(&at))
 }

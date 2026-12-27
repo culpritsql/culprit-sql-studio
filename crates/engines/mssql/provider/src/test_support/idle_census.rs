@@ -12,6 +12,9 @@ use tokio_util::sync::CancellationToken;
 
 pub const MAX_IDLE_CENSUS_CLIENTS: usize = 32;
 pub const INSTANCE_DISCOVERY_QUERIES: u32 = 2 + ReadSession::SESSION_SETUP_QUERIES;
+/// What a poll of a SQL Server sends in these scenes: three questions about the server before it, who is there, the details
+/// of those who matter most, and the three questions again.
+pub const POLL_QUERIES: u32 = 3 + 2 + 3;
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct IdleIdentity {

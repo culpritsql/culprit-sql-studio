@@ -2,12 +2,12 @@
 
 use std::fmt::Write as _;
 
-use super::yugabyte::ClusterWaits;
+use culprit_check_kit::own_waits::BesideWaits;
 use culprit_core::{ResolvedSnapshot, facts::CountersSummary, source_id};
 use culprit_model::{format, resources::FileScope, t};
 
 pub struct RetainedOverview<'a> {
-    cluster: ClusterWaits<'a>,
+    own: BesideWaits,
     operations: CountersSummary<'a>,
     sessions_unavailable: Option<String>,
 }
@@ -15,7 +15,7 @@ pub struct RetainedOverview<'a> {
 impl<'a> RetainedOverview<'a> {
     pub fn from_snapshot(snapshot: &ResolvedSnapshot<'a>) -> Self {
         Self {
-            cluster: ClusterWaits::from_snapshot(snapshot),
+            own: snapshot.beside_waits(),
             operations: snapshot.wire().counters_summary(),
             sessions_unavailable: snapshot.wire().source_problem(&[source_id::SESSIONS]),
         }
@@ -26,7 +26,7 @@ impl<'a> RetainedOverview<'a> {
     }
 
     pub fn activity_unavailable(&self) -> Option<&str> {
-        self.cluster.activity_unavailable()
+        self.own.activity_unavailable.as_deref()
     }
 
     pub fn sessions_unavailable(&self) -> Option<&str> {
@@ -37,16 +37,19 @@ impl<'a> RetainedOverview<'a> {
         self.activity_unavailable().into_iter().chain(self.sessions_unavailable())
     }
 
-    pub(super) fn write_cluster_json(&self, response: &mut serde_json::Value) {
-        self.cluster.write_json(response);
+    pub(super) fn write_own_json(&self, response: &mut serde_json::Value) {
+        for (name, value) in &self.own.fields {
+            response[*name] = value.clone();
+        }
     }
 
-    pub fn termination_text(&self) -> String {
-        self.cluster.termination_text()
+    /// How the statements ended, if the engine records it.
+    pub fn endings_text(&self) -> &str {
+        &self.own.endings
     }
 
     pub fn operations_text(&self) -> String {
-        let mut text = self.cluster.node_resources_text();
+        let mut text = self.own.machines.clone();
         for space in &self.operations.spaces {
             let growth = match space.growth_enabled {
                 Some(true) => t!("cli.waits.growth.configured"),
@@ -86,11 +89,6 @@ impl<'a> RetainedOverview<'a> {
             )
             .expect("writing to a String");
         }
-        if let Some(wal) = &self.operations.sqlite {
-            let size = wal.wal_bytes.map_or_else(|| t!("cli.unknown"), format::bytes);
-            writeln!(text, "{} {}", t!("cli.waits.wal", size = size), t!("cli.waits.wal_not_work"))
-                .expect("writing to a String");
-        }
         for seq in &self.operations.sequences {
             let line = t!(
                 "cli.waits.sequence",
@@ -103,24 +101,8 @@ impl<'a> RetainedOverview<'a> {
             writeln!(text, "{}: {line} {}", seq.name, t!("cli.waits.sequence_no_forecast"))
                 .expect("writing to a String");
         }
-        for age in &self.operations.multixacts {
-            writeln!(text, "{}: {}", age.subject, t!("cli.waits.multixact", age = format::count(age.age)))
-                .expect("writing to a String");
-        }
-        if let Some(cluster) = &self.operations.cluster {
-            let state = cluster.local_state.clone().unwrap_or_else(|| t!("cli.waits.state_unknown"));
-            writeln!(
-                text,
-                "{}",
-                t!(
-                    "cli.waits.galera",
-                    ready = flag_label(cluster.ready),
-                    connected = flag_label(cluster.connected),
-                    primary = flag_label(cluster.primary_component),
-                    state = state
-                )
-            )
-            .expect("writing to a String");
+        for line in self.operations.health.iter().filter_map(|fact| fact.health_text()) {
+            writeln!(text, "{line}").expect("writing to a String");
         }
         text
     }
@@ -130,13 +112,6 @@ fn scope_label(scope: FileScope) -> String {
     match scope {
         FileScope::Database => t!("cli.waits.scope.database"),
         FileScope::Server => t!("cli.waits.scope.server"),
-    }
-}
-fn flag_label(value: Option<bool>) -> String {
-    match value {
-        Some(true) => t!("cli.yes"),
-        Some(false) => t!("cli.no"),
-        None => t!("cli.unknown"),
     }
 }
 
@@ -154,9 +129,11 @@ mod tests {
             (include_str!("../../../../../fixtures/sqlite-demo.json"), None),
         ] {
             let mut snapshot: SnapshotDraft = serde_json::from_str(fixture).unwrap();
-            snapshot.sources.retain(|source| source.source.as_str() != source_id::DOCDB_ACTIVITY_HISTORY);
+            snapshot.sources.retain(|source| {
+                source.source.as_str() != culprit_yugabyte_knowledge::scan_sources::ACTIVITY_HISTORY.name
+            });
             snapshot.sources.push(SourceOutcome {
-                source: SourceId::parse(source_id::DOCDB_ACTIVITY_HISTORY).unwrap(),
+                source: SourceId::parse(culprit_yugabyte_knowledge::scan_sources::ACTIVITY_HISTORY.name).unwrap(),
                 state: SourceState::Unavailable,
                 reason: Some(LocalizedText::engine("fixture activity is unavailable")),
             });

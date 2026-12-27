@@ -1,9 +1,12 @@
 //! Bind admitted plans and their native warning evidence to the portable warning diagnosis.
 
 use super::Finding;
-use crate::analysis::checks::context::CheckContext;
+use crate::{analysis::checks::context::CheckContext, engines::place::engine_of};
 
-use culprit_check_kit::{Contributed, Scan};
+use culprit_check_kit::{
+    Contributed, Scan,
+    plan_warnings::{NativeWarnings, WarnedPlan},
+};
 use culprit_checks::plan_warnings::{PlanWarningsDiagnosis, WarningRead};
 
 check!(PlanWarningsCheck: culprit_checks::plan_warnings::DECLARATION, kit = run);
@@ -17,7 +20,7 @@ pub(crate) fn bind(
     let plans = source.plans();
     let snapshot = source.wire();
     culprit_check_kit::statement_handle::verify_plan_rows(base, source.wire().queries())?;
-    let checks = crate::native_spec(source.engine()).checks();
+    let own = engine_of(&source.engine().id());
     for (position, _) in scan.application_queries() {
         let query = &snapshot.queries()[position];
         readings.extend(WarningRead::from_query(
@@ -27,7 +30,15 @@ pub(crate) fn bind(
             plans,
             culprit_portable_roster::PLAN_REGISTRATIONS,
             |plan, insights| {
-                checks.plan_warnings(plan, query, insights, &base.fields().statistics, &base.fields().tables)
+                let warned = WarnedPlan {
+                    plan: plan.wire(),
+                    statement: &query.id,
+                    parameters: query.parameters.as_deref(),
+                    insights,
+                    statistics: &base.fields().statistics,
+                    tables: &base.fields().tables,
+                };
+                own.map_or_else(NativeWarnings::default, |own| own.plan_warnings(&warned))
             },
         ));
     }

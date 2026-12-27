@@ -72,13 +72,16 @@ pub const CHANGES_SINCE_UPDATE: &str = key!("check.stale_stats.metric.changes");
 pub type CapturedStatistics<'a> = BTreeMap<usize, Vec<(&'a PlanRelationName, &'a SqlIdent)>>;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(SharedCheck::StaleStatistics, Category::Maintenance, &[Requirement::Statistics], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.stale_stats.info.title"),
-                description: culprit_model::t!("check.stale_stats.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        SharedCheck::StaleStatistics,
+        Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
+        &[Requirement::Statistics],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.stale_stats.info.title"),
+            description: culprit_model::t!("check.stale_stats.info.description"),
+        },
+    );
     declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::Statistics];
     declaration.refine_role = Some(FindingRole::StaleStats);

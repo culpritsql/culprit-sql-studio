@@ -1,6 +1,5 @@
 //! Synthetic original cache-entry facts exercise transport fidelity; no production cost or ownership is inferred.
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
-use culprit_core::source_id;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_model::{DatabaseIdentity, ErrorCode, ResetMarker};
@@ -85,8 +84,8 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
             .map(|row| {
                 assert!(row.is_valid());
                 TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    source_id::GRANTS,
-                    row.context.identity.key().unwrap(),
+                    culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id,
+                    row.context.identity.row_name().unwrap().into_text(),
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::MssqlStatementGrants(Box::new(row)),
                     )),
@@ -96,10 +95,14 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
     };
     let qualified = case != StatementGrantCase::UnknownOwner;
     let coverage = if case == StatementGrantCase::UnavailableSource {
-        StateSourceCoverage::unavailable(source_id::GRANTS.into(), ErrorCode::PermissionDenied, None)
+        StateSourceCoverage::unavailable(
+            culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
+            ErrorCode::PermissionDenied,
+            None,
+        )
     } else {
         StateSourceCoverage::observed(
-            source_id::GRANTS.into(),
+            culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
             records.len() as u32,
             qualified && case != StatementGrantCase::Partial,
         )
@@ -121,7 +124,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
             }),
             epoch: qualified.then(|| "native-process-generation-1".into()),
         },
-        source: source_id::GRANTS.into(),
+        source: culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
@@ -140,6 +143,7 @@ fn native_grant() -> StatementGrantStatistics {
     StatementGrantStatistics {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x0102".into(),
                 sql_handle: "0x0304".into(),
                 statement_start_bytes: 0,

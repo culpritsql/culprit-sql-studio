@@ -59,7 +59,6 @@ export type HealthTabProps = {
   pressure: Pressure | null;
   resources: ResourceSample[];
   report: Report;
-  engineLabel: string;
   engine?: Engine;
   /** What the cloud measured for this server, drawn with the charts above the evidence. */
   cloud?: ReactNode;
@@ -69,7 +68,7 @@ export type HealthTabProps = {
  * The Health tab, most useful first: the signals, the graded summaries (open transaction, storage, replication), the
  * charts, then every source of evidence as one folded row, grouped by the question it answers.
  */
-export function HealthTab({ pressure, resources, report, engineLabel, engine, cloud, presentation }: HealthTabProps & { presentation: HealthPresentation }) {
+export function HealthTab({ pressure, resources, report, engine, cloud, presentation }: HealthTabProps & { presentation: HealthPresentation }) {
   const signals = [...(pressure?.signals ?? [])].sort((a, b) => RANK[a.status] - RANK[b.status]);
   const health = readSharedHealth(report, pressure, presentation);
   const hasEvidence = hasSharedEvidence(health)
@@ -93,12 +92,12 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, cl
   }
   return (
     <div className="health-tab">
-      {signals.length > 0 && <HealthSignals signals={signals} uptimeHours={pressure?.uptime_hours ?? null} engineLabel={engineLabel} />}
+      {signals.length > 0 && <HealthSignals signals={signals} takenAt={report.snapshot.taken_at} />}
       {report.snapshot.server?.platform === "azure-sql-database" && !signals.some((s) => s.key === "cpu-use") && (
         <p className="muted health-note">{t("ui.health.cpu_unmeasured")}</p>
       )}
       {pressure?.oldest_transaction && <OpenTransactionCard txn={pressure.oldest_transaction} status={findingStatus(worstFinding(report, (f) => f.facts?.signal_slot === "held-cleanup"))} />}
-      {engine && <StorageLatency files={pressure?.files ?? []} engine={engine} report={report} />}
+      {engine && <StorageLatency files={pressure?.files ?? []} unlisted={pressure?.unlisted_files} engine={engine} report={report} />}
       <Replication replicas={pressure?.replicas ?? []} report={report} />
       {presentation.lead}
       {resources.length >= 4 && <ResourceCharts samples={resources} signals={signals} />}
@@ -110,28 +109,23 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, cl
 }
 
 /** The signal grid, worst first, under one short line; how they were measured is in the ⓘ, past totals in a fold. */
-function HealthSignals({ signals, uptimeHours, engineLabel }: { signals: Signal[]; uptimeHours: number | null; engineLabel: string }) {
+function HealthSignals({ signals, takenAt }: { signals: Signal[]; takenAt: string }) {
   const current = signals.filter((s) => !isHistoricalSignalScope(s.scope));
   const historical = signals.filter((s) => isHistoricalSignalScope(s.scope));
-  const showUptime = uptimeHours != null && signals.some((s) => s.scope === "since-startup") && !signals.some((s) => s.scope === "cumulative");
-  const method = [
-    t("ui.health.intro"),
-    showUptime ? t("ui.health.since_start", { duration: duration(uptimeHours * 3_600_000), engine: engineLabel }) : null,
-    t("ui.health.coverage"),
-  ].filter(Boolean).join(" ");
+  const method = `${t("ui.health.intro")} ${t("ui.health.coverage")}`;
   return (
     <section className="health-signals" aria-label={t("ui.health.signals")}>
       <div className="health-lead">
         {t("ui.health.lead")} <InfoTip text={method} label={t("ui.common.how_measured")} />
       </div>
       <div className="signal-grid">
-        {current.map((s) => <SignalTile key={s.key} signal={s} />)}
+        {current.map((s) => <SignalTile key={s.key} signal={s} takenAt={takenAt} />)}
       </div>
       {historical.length > 0 && (
         <details className="historical-signals">
           <summary title={t("ui.health.historical_note")}>{t("ui.health.historical")}</summary>
           <div className="signal-grid">
-            {historical.map((s) => <SignalTile key={s.key} signal={s} />)}
+            {historical.map((s) => <SignalTile key={s.key} signal={s} takenAt={takenAt} />)}
           </div>
         </details>
       )}

@@ -1,6 +1,4 @@
-#[cfg(any(test, feature = "native-test-support"))]
-use tokio_postgres::Client;
-use tokio_postgres::SimpleQueryRow;
+use tokio_postgres::{Client, SimpleQueryRow};
 
 use crate::WireClient;
 
@@ -29,6 +27,19 @@ pub trait SimpleQuery: Sync {
 impl SimpleQuery for WireClient {
     async fn send(&self, sql: &str) -> std::result::Result<tokio_postgres::SimpleQueryStream, tokio_postgres::Error> {
         self.simple_query_stream(sql).await
+    }
+}
+
+/// The client of a reader between two of its reads, with the suffix of its owner's statements.
+pub struct IdleReader<'a> {
+    pub client: &'a Client,
+    pub suffix: Option<&'static str>,
+}
+
+#[async_trait::async_trait]
+impl SimpleQuery for IdleReader<'_> {
+    async fn send(&self, sql: &str) -> std::result::Result<tokio_postgres::SimpleQueryStream, tokio_postgres::Error> {
+        self.client.simple_query_raw(&decorate(sql, self.suffix)).await
     }
 }
 

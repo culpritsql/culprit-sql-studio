@@ -192,7 +192,8 @@ mod fixtures {
         assert_eq!(actual, ValueAdmissionError::Refused(expected.clone()));
         let existing =
             culprit_model::error::Error::invalid(culprit_model::message!("engine.connection.unknown_engine"))
-                .with_hint("mssql");
+                .with_hint("mssql")
+                .with_detail(culprit_model::ErrorDetail::EngineMissing);
         let rendered = |error| serde_json::to_value(error).unwrap();
         assert_eq!(rendered(culprit_model::error::Error::from(expected)), rendered(existing.clone()));
         assert_eq!(rendered(culprit_model::error::Error::from(actual)), rendered(existing));
@@ -200,10 +201,8 @@ mod fixtures {
 
     #[test]
     fn postgres_fact_refuses_on_its_own_and_in_sqlite_evidence() {
-        use crate::{
-            Observation, ObservationBody,
-            facts::{EngineFact, PostgresFact},
-        };
+        use crate::{Observation, ObservationBody, facts::EngineFact};
+        use culprit_postgres_knowledge::facts::PostgresFact;
         use culprit_postgres_knowledge::maintenance::FreezeAge;
 
         let observation = Observation::database(
@@ -269,6 +268,7 @@ mod fixtures {
             database_oid: Some("481".into()),
             database_name: Some("shop".into()),
             backend_type: Some("client backend".into()),
+            ..Default::default()
         });
         let yugabyte =
             culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();

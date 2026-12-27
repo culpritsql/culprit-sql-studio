@@ -89,11 +89,17 @@ async fn a_finding_selects_only_its_exact_original_clock_from_multiple_authentic
     assert!(matches!(&inputs[0].native_clock, WindowNativeClock::Interval { from, until }
         if from == &UtcInstant::parse("2020-01-01T06:00:00Z").unwrap()
         && until == &UtcInstant::parse("2020-01-01T07:00:00Z").unwrap()));
+    // The analysis also read the hour from 12:00, but its finding isn't about that hour.
     request.window =
-        PublishedResourceWindow { from: "2020-01-01T10:00:00Z".into(), until: "2020-01-01T11:00:00Z".into() };
+        PublishedResourceWindow { from: "2020-01-01T12:00:00Z".into(), until: "2020-01-01T13:00:00Z".into() };
     let outside =
         fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert_eq!(outside.published[0].findings[0].placement.overlaps_window, Some(false));
+    request.window =
+        PublishedResourceWindow { from: "2020-01-01T10:00:00Z".into(), until: "2020-01-01T11:00:00Z".into() };
+    let between =
+        fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
+    assert!(between.published.is_empty(), "nobody looked at this hour");
     assert_eq!(fixture.objects.snapshot(), before);
 }
 
@@ -102,8 +108,8 @@ async fn capture_wide_findings_retain_all_original_clocks_without_fabricating_a_
     let (fixture, request, mut diagnosis) = two_original_diagnosis().await;
     let finding = &mut diagnosis.findings[0];
     finding.inputs.clear();
-    finding.query = None;
-    finding.cause = None;
+    let judged = culprit_checks::case::Case::default().judge(culprit_checks::case::who::LOCK_HOLDER);
+    finding.case = culprit_protocol::derived_diagnosis::DerivedCase::new(judged.verdict, vec![], judged.participants);
     publish(&fixture, diagnosis).await;
     let report =
         fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();

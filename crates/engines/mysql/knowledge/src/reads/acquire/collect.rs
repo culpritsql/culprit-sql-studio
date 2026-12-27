@@ -1,19 +1,27 @@
 //! Snapshot orchestration: collect independent source groups and account for their coverage once.
 use super::{
-    catalog::{columns, foreign_keys, indexes, measure_innodb_catalog, replica_role, settings, tables},
+    catalog::{
+        columns, foreign_keys, indexes, measure_innodb_catalog, replica_role, settings, tables, writes_by_table,
+    },
     digest_status::ServerDigestStatus,
     probe::probe,
     workload::collect_workload,
 };
+use crate::grants::Grants;
+use crate::innodb_transactions::lists::InnodbLists;
 use crate::probe::{GrantSource, Probe};
 use crate::reads::{
+    Flavor,
+    capture::recipes::rights::INSTRUMENTS,
     session::{QueryRead, Scope, SessionHost},
     sources,
 };
-use crate::scan::{MysqlAcquisition, statement_outcomes::StatementOutcomeRead};
+use crate::scan::{
+    MysqlAcquisition, counted::date_counters, pressure::date_metadata_locks, statement_outcomes::StatementOutcomeRead,
+};
 use culprit_model::{
-    Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, SourceState,
-    UtcInstant,
+    Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, Source,
+    SourceFailure, SourceState, UtcInstant,
     catalog::Setting,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
 };
@@ -65,6 +73,10 @@ async fn acquire_with_event_validation(
         Ok(probe) => probe,
         Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
     };
+    let probe = match Grants::read(&mut reader, &probe.database).await {
+        Ok(grants) => Probe { grants, ..probe },
+        Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
+    };
     let taken_at = match UtcInstant::parse(&probe.now) {
         Ok(taken_at) => taken_at,
         Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
@@ -77,25 +89,41 @@ async fn acquire_with_event_validation(
         ServerDigestStatus::default()
     };
     let workload = collect_workload(&mut reader, host, &probe, options, &digest_status).await;
-    let tables_result = tables(&mut reader, &db).await;
+    let mut table_counters = Coverage::default();
+    let tables_result = tables(&mut reader, &db, &mut table_counters).await;
     let columns_result = columns(&mut reader, &db, &probe).await;
-    let indexes_result = indexes(&mut reader, &db, &probe).await;
+    let writes = writes_by_table(tables_result.as_deref().unwrap_or_default());
+    let indexes_result = indexes(&mut reader, &db, &probe, &writes).await;
     let fks_result = foreign_keys(&mut reader, &db).await;
     let mut settings_result = settings(&mut reader, probe.flavor).await;
-    if let (Ok(settings), Some(role)) = (settings_result.as_mut(), replica_role(&mut reader, &probe).await) {
+    let role = replica_role(&mut reader, &probe).await;
+    if let (Ok(settings), Ok(Some(role))) = (settings_result.as_mut(), &role) {
         settings.push(Setting {
             name: culprit_model::catalog::REPLICA_SETTING.into(),
-            value: role.into(),
+            value: (*role).into(),
             default_value: None,
             scope: "server".into(),
         });
     }
-    let waits_result = crate::reads::acquire::pressure::waits(&mut reader).await;
-    let (pressure, pressure_coverage) = crate::reads::acquire::pressure::collect(&mut reader, &probe.user).await;
+    let mut lock_list = Coverage::default();
+    let (waits_result, metadata_lock_ms) = match crate::reads::acquire::pressure::waits(&mut reader).await {
+        Ok(waits) => (Ok(waits.categories), waits.metadata_lock_ms),
+        Err(error) => (Err(error), None),
+    };
+    if waits_result.is_ok() && metadata_lock_ms.is_none() {
+        super::deadlocks::lists_table_locks(&mut reader, &mut lock_list).await;
+    }
+    let lists = InnodbLists::of(probe.flavor, &probe.version);
+    let (pressure, pressure_coverage) =
+        crate::reads::acquire::pressure::collect(&mut reader, probe.flavor, &probe.grants, metadata_lock_ms, lists)
+            .await;
 
     let mut server = probe.server_info(host.owner().spec());
     // What the sources could read, starting from what the probe found (`Coverage`).
     let mut coverage = Coverage::with(std::mem::take(&mut server.capabilities), std::mem::take(&mut server.missing));
+    for (source, error) in &probe.unread {
+        coverage.source_failed(source, error);
+    }
     if options.collect_shared_resources {
         coverage.shared_resource_details_unavailable_in(host.owner().label());
     }
@@ -112,6 +140,9 @@ async fn acquire_with_event_validation(
             }
             coverage.completed(&sources::STATEMENTS, collected.workload.queries.len());
             source_waits = collected.waits;
+            for (source, error) in collected.unread {
+                coverage.source_failed(&source, &error);
+            }
             for (collector, message) in collected.notes {
                 coverage.note(collector, message);
             }
@@ -158,10 +189,13 @@ async fn acquire_with_event_validation(
             indexes
         })
         .unwrap_or_default();
+    coverage.read(&sources::SERVER_ROLE, role);
     let tables_out = coverage.read_rows(&sources::TABLES, tables_result).unwrap_or_default();
+    coverage.merge(table_counters);
     let columns_out = coverage.read_rows(&sources::COLUMNS, columns_result).unwrap_or_default();
     let fks_out = coverage.read_rows(&sources::FOREIGN_KEYS, fks_result).unwrap_or_default();
     coverage.merge(pressure_coverage);
+    coverage.merge(lock_list);
     let waits_out = coverage.read_rows(&sources::WAITS, waits_result).unwrap_or_default();
     if !waits_out.is_empty() {
         coverage.delivered(Capability::WaitStats);
@@ -177,11 +211,6 @@ async fn acquire_with_event_validation(
     } else {
         culprit_model::waits::NamedWait::split(waits_out.into_iter().map(Into::into))
     };
-
-    let sources = coverage.outcomes();
-    let (have, missing, notes) = coverage.finish();
-    server.capabilities = have;
-    server.missing = missing;
 
     let identity = DatabaseIdentity::server(crate::ID, &server.database, host.target().host, host.target().port, None);
     let mut base = SnapshotBaseFields {
@@ -211,22 +240,26 @@ async fn acquire_with_event_validation(
         evictions_before: None,
         sizes_before: None,
         scan_request: Some(options.summary()),
-        notes,
-        sources,
+        notes: Vec::new(),
+        sources: Vec::new(),
+        closed: Vec::new(),
     };
+    record_coverage(&mut base, coverage, &probe.grants);
     let readings =
         crate::reads::acquire::signals::collect(&mut reader, &probe, &mut base, workload.as_mut(), identity.into())
             .await;
-    measure_innodb_catalog(&mut reader, &probe, &mut base.tables, &mut base.indexes).await;
+    let mut innodb = Coverage::default();
+    measure_innodb_catalog(&mut reader, &probe, &mut base.tables, &mut base.indexes, &mut innodb).await;
+    record_coverage(&mut base, innodb, &probe.grants);
     let shutdown = reader.settle_session().await;
     if shutdown != SourceShutdown::Quiescent {
         statement_work =
             StatementOutcomeRead::unavailable(ErrorCode::QueryFailed, Some(CollectionStop::CancellationUnconfirmed));
     }
-    let mut originals = readings.settle(&mut base, shutdown);
+    let mut originals = readings.settle(&mut base, shutdown, &probe.grants);
     originals.statement_work = statement_work;
     originals.wait_categories = wait_categories;
-    let mut additional = OptionalReads { host: host.as_ref(), base: &mut base, shutdown };
+    let mut additional = OptionalReads { host: host.as_ref(), base: &mut base, grants: &probe.grants, shutdown };
     originals.error_log = additional
         .read(
             &sources::NATIVE_FAILURES,
@@ -249,6 +282,10 @@ async fn acquire_with_event_validation(
     let shutdown = additional.shutdown;
     base.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
     base.workload = workload;
+    if let Some(pressure) = &mut base.pressure {
+        date_metadata_locks(pressure, &base.server, base.taken_at.as_str(), base.workload.as_ref());
+    }
+    date_counters(&mut base);
     MysqlAcquisition::new(SnapshotBase::assemble(base, Coverage::default())?, originals, shutdown)
 }
 
@@ -256,6 +293,7 @@ async fn acquire_with_event_validation(
 struct OptionalReads<'a, H> {
     host: &'a H,
     base: &'a mut SnapshotBaseFields,
+    grants: &'a Grants,
     shutdown: SourceShutdown,
 }
 impl<H: SessionHost> OptionalReads<'_, H> {
@@ -269,19 +307,25 @@ impl<H: SessionHost> OptionalReads<'_, H> {
             if requested {
                 let mut coverage = Coverage::default();
                 coverage.source_failed(source, &CollectionStop::CancellationUnconfirmed.error());
-                record_coverage(self.base, coverage);
+                record_coverage(self.base, coverage, self.grants);
             }
             return None;
         }
         let (snapshot, coverage) = acquire.await;
         self.shutdown = self.host.source_shutdown();
-        record_coverage(self.base, coverage);
+        record_coverage(self.base, coverage, self.grants);
         snapshot
     }
 }
 
-pub fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
-    coverage.apply_to(&mut base.server, &mut base.notes, &mut base.sources);
+pub fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage, grants: &Grants) {
+    let flavor = Flavor::of_version(&base.server.version);
+    coverage.on_platforms(flavor.platforms()).seen_with(|right| grants.held(right)).apply_to(
+        &mut base.server,
+        &mut base.notes,
+        &mut base.sources,
+        &mut base.closed,
+    );
 }
 
 /// A slow-log failure belongs to that source, not the disabled Performance Schema counter source.
@@ -296,12 +340,13 @@ fn record_statement_failure(
             Some(ErrorDetail::CollectionStopped(stop)) => Some(*stop),
             _ => None,
         };
-        *counters = StatementOutcomeRead::unavailable(error.code, stopped);
+        *counters = StatementOutcomeRead::unavailable(SourceFailure::of(error, INSTRUMENTS), stopped);
         GrantSource::PerformanceSchema
     } else {
         GrantSource::SlowLog
     };
-    coverage.source_failed_with_action(&sources::STATEMENTS, error, probe.read_grant(source, error));
+    let statements = Source { needs: source.needs(), ..sources::STATEMENTS };
+    coverage.source_failed_with_action(&statements, error, probe.read_grant(source, error));
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -312,8 +357,8 @@ mod tests {
     use super::*;
 
     use super::scan_fixture::{ScanReader, fixture_route};
-    use crate::reads::{Flavor, acquire::probe::fixture};
-    use culprit_model::AdviceDisclosure;
+    use crate::reads::acquire::probe::fixture;
+    use culprit_model::{AdviceDisclosure, MissingRight};
     use culprit_mysql_portable::PROFILE;
 
     #[test]
@@ -336,7 +381,7 @@ mod tests {
                 Environment::Local,
                 "example",
                 &options,
-                ScanReader { shutdown: SourceShutdown::Quiescent, deny_waits: false, closes: Arc::default() },
+                ScanReader { shutdown: SourceShutdown::Quiescent, refused: &[], closes: Arc::default() },
             )
             .await
             .unwrap()
@@ -371,7 +416,7 @@ mod tests {
                     Environment::Local,
                     "example",
                     &options,
-                    ScanReader { shutdown, deny_waits: true, closes: closes.clone() },
+                    ScanReader { shutdown, refused: scan_fixture::WAITS, closes: closes.clone() },
                 )
                 .await
                 .unwrap()
@@ -415,6 +460,92 @@ mod tests {
     }
 
     #[test]
+    fn a_scan_names_what_it_could_not_read_and_asserts_no_role() {
+        let scan = |refused| {
+            let (base, _, _) = crate::reads::testing::complete(acquire_with_reader(
+                &fixture_route(),
+                Environment::Local,
+                "example",
+                &SnapshotOptions { plans: 0, ..Default::default() },
+                ScanReader { shutdown: SourceShutdown::Quiescent, refused, closes: Default::default() },
+            ))
+            .unwrap()
+            .into_parts();
+            base
+        };
+        let expected = [
+            sources::SERVER_START,
+            sources::PLATFORM,
+            sources::SERVER_ROLE,
+            sources::TABLE_WRITES,
+            sources::FULL_SCANS,
+        ];
+        let read = scan(&[]);
+        assert!(read.fields().settings.iter().any(|setting| setting.name == culprit_model::catalog::REPLICA_SETTING));
+        for source in &expected {
+            let state = read.source_outcome(source.name).map(|outcome| outcome.state);
+            assert_ne!(state, Some(SourceState::Unavailable), "{}", source.name);
+        }
+        let unread = scan(&[
+            "Uptime",
+            crate::probe::AURORA_VERSION_SQL,
+            crate::probe::INNODB_READ_ONLY_SQL,
+            "SHOW REPLICA STATUS",
+            crate::catalog::TABLE_IO_SUMMARY_SQL,
+            crate::catalog::TABLE_FULL_SCAN_SQL,
+        ]);
+        assert!(unread.fields().settings.iter().all(|setting| setting.name != culprit_model::catalog::REPLICA_SETTING));
+        for source in &expected {
+            assert_eq!(unread.source_outcome(source.name).unwrap().state, SourceState::Unavailable, "{}", source.name);
+        }
+        let usage = |base: &culprit_model::SnapshotBase| {
+            base.fields().server.missing.iter().any(|missing| missing.capability == Capability::IndexUsage)
+        };
+        assert!(usage(&unread));
+    }
+
+    /// The fixture's server has the Performance Schema off.
+    #[test]
+    fn a_scan_says_something_about_every_source_that_a_rule_asks_for() {
+        let read = crate::reads::testing::complete(scan_fixture::acquire_scan_fixture(
+            &SnapshotOptions { plans: 0, ..Default::default() },
+            SourceShutdown::Quiescent,
+            false,
+        ));
+        let (base, _, _) = read.unwrap().into_parts();
+        let table_locks = crate::lock_capture::metadata_locks_not_recorded().message();
+        let said = |note: &&culprit_model::CollectorNote| note.message.message() == table_locks;
+        assert_eq!(base.fields().notes.iter().filter(said).count(), 1, "and how to switch the list of table locks on");
+        let policy = crate::analysis_policy::EVIDENCE_POLICY;
+        let settings = policy.settings_sources.iter().map(|(source, _)| *source);
+        let shared = [
+            sources::TABLES,
+            sources::INDEXES,
+            sources::COLUMNS,
+            sources::FOREIGN_KEYS,
+            sources::SETTINGS,
+            sources::STATEMENTS,
+            sources::PARTITIONS,
+            sources::HISTOGRAMS,
+            sources::SEQUENCE_CAPACITY,
+            sources::CLUSTER_HEALTH,
+        ];
+        for name in shared
+            .map(|source| source.name)
+            .into_iter()
+            .chain(settings)
+            .chain(policy.operational_sources.iter().copied())
+        {
+            assert!(base.source_outcome(name).is_some(), "{name}");
+        }
+        for source in [sources::QUERY_ERRORS, sources::FILE_LATENCY] {
+            let outcome = base.source_outcome(source.name).unwrap();
+            assert_eq!(outcome.state, SourceState::Unavailable);
+            assert!(outcome.reason_text().unwrap().starts_with("performance_schema is off"), "{}", source.name);
+        }
+    }
+
+    #[test]
     fn portable_scan_preserves_the_native_table_wait_label_for_host_binding() {
         crate::reads::testing::complete(async {
             let options = SnapshotOptions { plans: 0, top_queries: 7, ..Default::default() };
@@ -423,7 +554,7 @@ mod tests {
                 Environment::Local,
                 "example",
                 &options,
-                ScanReader { shutdown: SourceShutdown::Quiescent, deny_waits: false, closes: Default::default() },
+                ScanReader { shutdown: SourceShutdown::Quiescent, refused: &[], closes: Default::default() },
             )
             .await
             .unwrap()
@@ -452,13 +583,19 @@ mod tests {
             let outcome =
                 coverage.outcomes().into_iter().find(|outcome| outcome.source == sources::STATEMENTS.name).unwrap();
             assert_eq!(outcome.state, SourceState::Unavailable);
-            assert_eq!(outcome.reason_text(), Some("native permission denied"));
+            let reason = outcome.reason_text().unwrap();
+            assert!(
+                reason.ends_with(&format!(" in full needs SELECT ON {privilege}, which this login lacks.")),
+                "{reason}"
+            );
             let (context, source, points) = counters.into_parts();
             assert_eq!(source.source, crate::reads::native::statements::SOURCE);
             assert_eq!(
                 source.error_code,
                 Some(if instrumented { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported })
             );
+            let right = MissingRight::Named { rights: vec!["SELECT ON performance_schema.*".into()] };
+            assert_eq!(source.missing_right, instrumented.then_some(right));
             assert!(source.is_valid() && context.is_none() && points.is_empty());
             let (_, missing, _) = coverage.finish();
             assert!(missing[0].fix.is_none());

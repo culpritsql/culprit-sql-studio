@@ -4,6 +4,8 @@
 
 use culprit_model::Severity;
 use culprit_portable_roster::engine_ids::SQLITE;
+use culprit_protocol::own_scan::{Place, ScanFacts};
+use culprit_sqlite_knowledge::evidence::SqliteFact;
 use {culprit_core::SnapshotDraft as Snapshot, culprit_model::reports::advice::CandidateSource};
 
 pub(super) fn set_wal_sizes(snapshot: &mut Snapshot, current_mb: f64, previous_mb: Option<f64>) {
@@ -15,7 +17,8 @@ pub(super) fn set_wal_sizes(snapshot: &mut Snapshot, current_mb: f64, previous_m
     });
     let health =
         serde_json::from_value(serde_json::json!({"wal_bytes":current_mb*BYTES_PER_MIB,"before":before})).unwrap();
-    culprit_core::facts::sqlite::set_file_health(snapshot, Some(health)).unwrap();
+    let place = Place::Own(&|fact: &SqliteFact| fact.file_health().is_some());
+    snapshot.fill(place, Some(SqliteFact::FileHealth(health))).unwrap();
 }
 
 fn demo() -> Snapshot {
@@ -319,7 +322,7 @@ fn repeated_requests_say_what_the_log_shows_in_english() {
             metric: Logged request groups\n\
             metric: Groups with at least 10 calls\n\
             metric: Most calls in one group\n\
-            fix: Inspect the caller for the correlated request groups. If it loads one object at a time unnecessarily, test a set-based query or appropriate eager loading while preserving ordering, permissions, limits and result semantics. Keep required batches and retries; SQLite's embedded calls have no server network round trip.\n\
+            fix: Inspect the caller for the correlated request groups. If it loads one object at a time unnecessarily, test a set-based query or appropriate eager loading while preserving ordering, permissions, limits and result semantics. Keep required batches and retries. The database is a file that the application opens itself, so these calls cost no network round trip to a server.\n\
             verify: Compare equivalent request groups before and after: unnecessary SQL records and total time should fall while results, permission boundaries and retry correctness remain the same.",
             "The same statement repeats at least 10 times in 1200 logged requests · Low · Medium\n\
             Explicit request_id values correlate this statement with 1500 recorded requests; one contains 42 timed SQL records. Repeated per-object loads, intentional batches or retries can explain this. The log does not prove an N+1 bug, network round trips or redundant work. Request counting reached its bounded sample limit; these counts are a lower bound. Request identifiers are hashed during reading and are not stored in the report.\n\
@@ -327,7 +330,7 @@ fn repeated_requests_say_what_the_log_shows_in_english() {
             metric: Logged request groups\n\
             metric: Groups with at least 10 calls\n\
             metric: Most calls in one group\n\
-            fix: Inspect the caller for the correlated request groups. If it loads one object at a time unnecessarily, test a set-based query or appropriate eager loading while preserving ordering, permissions, limits and result semantics. Keep required batches and retries; SQLite's embedded calls have no server network round trip.\n\
+            fix: Inspect the caller for the correlated request groups. If it loads one object at a time unnecessarily, test a set-based query or appropriate eager loading while preserving ordering, permissions, limits and result semantics. Keep required batches and retries. The database is a file that the application opens itself, so these calls cost no network round trip to a server.\n\
             verify: Compare equivalent request groups before and after: unnecessary SQL records and total time should fall while results, permission boundaries and retry correctness remain the same.",
         ]
     );

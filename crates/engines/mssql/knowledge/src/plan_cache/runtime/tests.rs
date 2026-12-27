@@ -4,9 +4,10 @@ use crate::plan_cache::reads::{cached_statements, grants::fixture::row};
 
 #[test]
 fn another_plan_text_range_or_database_is_another_entry() {
-    let context = cached_statements::context(&row()).unwrap();
+    let mut context = cached_statements::context(&row()).unwrap();
+    context.identity.plan_handle = "0x06ab".into();
     let mut spelled = context.clone();
-    spelled.identity.plan_handle = spelled.identity.plan_handle.to_ascii_uppercase().replace("0X", "0x");
+    spelled.identity.plan_handle = "0x06AB".into();
     assert!(context.matches_locator(&spelled));
     type Change = fn(&mut CachedStatementContext);
     let changes: [(&str, Change); 5] = [

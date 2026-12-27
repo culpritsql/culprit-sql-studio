@@ -54,13 +54,13 @@ export function recordedPageIncident(row = pageWait()): NonNullable<PageWaitRepo
       record_id: "private-original-record", payload_sha256: "b".repeat(64), representation_version: 2, row_ordinal: 0,
     },
     observed_at: PAGE_FROM, request: structuredClone(row.request.key), resource: structuredClone(row.resource),
-    sql: structuredClone(row.request.statement), client: structuredClone(row.request.client),
+    sql: structuredClone(row.request.statement), code: structuredClone(row.request.code ?? null), client: structuredClone(row.request.client),
   };
 }
 
 export function recordedPageRequest(row = pageTaskWait()): PageWaitRecordedRequest {
-  const { original, request, sql, client } = recordedPageIncident(row);
-  return { original, observed_at: PAGE_EARLIER, request, sql, client };
+  const { original, request, sql, code, client } = recordedPageIncident(row);
+  return { original, observed_at: PAGE_EARLIER, request, sql, code, client };
 }
 
 /** Parallel tasks retain their own wait even when the coordinator reports an unrelated native wait. */

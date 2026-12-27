@@ -69,12 +69,12 @@ describe("archive fleet triage", () => {
 
 /** One page of a window's published analyses. The last page has no cursor. */
 /** `conclusive`: the checks that had what they need in this window. */
-function windowPage(findings: Array<{ id: string; check?: string; inactive?: boolean }>, next: WarehouseWindowReport["next"] = null, unlisted: string[] = [], conclusive = ["fixture", ...unlisted], omitted = 0) {
+function windowPage(findings: Array<{ id: string; check?: string; inactive?: boolean; cause?: string }>, next: WarehouseWindowReport["next"] = null, unlisted: string[] = [], conclusive = ["fixture", ...unlisted], omitted = 0) {
   return {
     published: [{
       context: { description: { finding_evaluations: { checks: unlisted.map((check) => ({ check, unlisted: 3 })), omitted_assessments: omitted } } },
       conclusive_checks: conclusive,
-      findings: findings.map(({ id, check = "fixture", inactive = false }) => ({ finding: { finding: { id, check, inactive } } })),
+      findings: findings.map(({ id, check = "fixture", inactive = false, cause = id }) => ({ finding: { finding: { id, check, inactive }, identity: { id: cause } } })),
     }],
     next, gaps: next ? [{ kind: "more-published-analyses" }] : [],
   } as unknown as WarehouseWindowReport;
@@ -157,12 +157,32 @@ describe("archived plan & window compare", () => {
     expect(resolvedFindings?.map(({ finding }) => finding.id)).toEqual(["old"]);
   });
 
+  test("a finding stays the same when another check speaks for it in the other window", () => {
+    const share = { id: "work-share:8", check: "work-share", cause: "statement" }, heavy = { id: "heavy-query:9", check: "heavy-query", cause: "statement" };
+    const read = (finding: { id: string }) => [windowPage([finding], null, [], ["work-share", "heavy-query"])];
+    for (const [before, after] of [[share, heavy], [heavy, share]] as const) {
+      expect(compareArchivedFindings(read(before), read(after))).toEqual({ newFindings: [], resolvedFindings: [], uncompared: 0 });
+    }
+  });
+
   test("a finding that a full list may have dropped is neither new nor gone", () => {
     const stale = { id: "stale-statistics:orders", check: "stale-statistics" }, other = { id: "other" };
     const listed = [windowPage([stale, other])], full = [windowPage([], null, ["stale-statistics"])];
     const resolved = compareArchivedFindings(listed, full).resolvedFindings;
     expect(resolved?.map(({ finding }) => finding.id)).toEqual(["other"]);
     expect(compareArchivedFindings(full, listed).newFindings?.map(({ finding }) => finding.id)).toEqual(["other"]);
+  });
+
+  test("a finding that an analysis had no room for is neither new nor gone", () => {
+    const large = { id: "missing-index:orders", check: "missing-index" }, other = { id: "other" };
+    const saved = [windowPage([large, other])], without = windowPage([], null, [], ["fixture", "missing-index"]);
+    // Another analysis of the same window found nothing with this check, and that doesn't settle it.
+    const description = without.published[0]!.context.description;
+    without.published.push({ ...without.published[0]!, context: { ...without.published[0]!.context,
+      description: { ...description, left_out: { incidents: 0, findings: { "missing-index": 1 } } } } });
+    const { resolvedFindings, uncompared } = compareArchivedFindings(saved, [without]);
+    expect(resolvedFindings?.map(({ finding }) => finding.id)).toEqual(["other"]);
+    expect(uncompared).toBe(1);
   });
 
   test("a finding is neither gone nor new when its check couldn't look in the other window", () => {
@@ -191,7 +211,7 @@ describe("archived plan & window compare", () => {
     expect(compared(whole.slice(0, 1), [windowPage([{ id: "later" }])])).toEqual([null, ["old"]]);
     expect(compared([windowPage([{ id: "later" }])], whole.slice(0, 1))).toEqual([["old"], null]);
     const withGap = (kind: WarehouseWindowReport["gaps"][number]["kind"]) => ({ ...windowPage([]), gaps: [{ kind }] }) as unknown as WarehouseWindowReport;
-    for (const kind of ["no-published-analyses", "raw-without-published-analysis", "unanalyzed-intervals"] as const) expect(compared([withGap(kind)], whole)).toEqual([null, []]);
+    for (const kind of ["no-published-analyses", "data-without-analysis", "data-ends-earlier", "history-not-arrived", "unanalyzed-intervals"] as const) expect(compared([withGap(kind)], whole)).toEqual([null, []]);
     expect(compared([withGap("unplaced-native-clock")], whole)).toEqual([["old", "later"], []]);
   });
 });

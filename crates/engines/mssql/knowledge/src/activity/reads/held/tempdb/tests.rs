@@ -4,8 +4,14 @@ use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::row::{Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::refusal;
+use crate::source_read::named_statement::NamedStatement;
 use culprit_model::Counter;
+use culprit_model::ErrorCode;
 use culprit_model::plan::DefinitionPayload;
+
+fn without_the_right() -> NativeRow {
+    replace(&context(), &[("task_space_permission", Val::Int(0))])
+}
 
 #[tokio::test]
 async fn parallel_tasks_share_one_guarded_request_read_without_summing_allocations_or_session_totals() {
@@ -37,6 +43,18 @@ async fn parallel_tasks_share_one_guarded_request_read_without_summing_allocatio
     assert!(reader.session().calls.iter().all(|call| call.sql.contains("LOOP JOIN")));
 }
 
+/// The plan is asked for by what the server says in these rows. If they are read in another form than the plan cache takes,
+/// no plan is ever asked for, and nothing says so.
+#[tokio::test]
+async fn a_task_of_the_server_names_the_statement_and_the_plan_that_the_plan_cache_is_asked_for() {
+    let keeps = [("user_allocated_pages", Val::Int(8)), ("internal_allocated_pages", Val::Int(9_007_199_254_741_001))];
+    let captured = reader(replies(vec![replace(&task(0), &keeps)])).capture_task_space().await.unwrap();
+    let named = NamedStatement::of_task(&captured.snapshot.observations[0]).expect("the server named both");
+    let asked_for = [&named.locator.plan_handle, &named.locator.sql_handle].map(|handle| handle.is_literal());
+    assert_eq!(asked_for, [true, true]);
+    assert!(NamedStatement::are_askable(&[named]));
+}
+
 #[tokio::test]
 async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverage() {
     let negative = replace(&task(1), &[("user_deallocated_pages", Val::Int(-8))]);
@@ -55,7 +73,7 @@ async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverag
         snapshot: captured.snapshot,
         unread_counts: captured.unread_counts,
         complete_scope: true,
-        error_code: None,
+        failure: None,
     };
     let coverage = read.coverage().unwrap();
     assert!(coverage.fully_observed());
@@ -86,12 +104,34 @@ async fn changed_missing_or_recycled_request_checks_keep_native_counts_without_s
 }
 
 #[tokio::test]
-async fn strict_visibility_denial_precedes_task_sql_and_never_becomes_a_successful_empty_read() {
-    let mut reader = reader(vec![Ok(vec![replace(&context(), &[("task_space_permission", Val::Int(0))])])]);
-    assert_eq!(reader.capture_task_space().await.err().unwrap().code, culprit_model::ErrorCode::PermissionDenied);
+async fn a_regular_read_without_the_right_stops_before_the_tasks_and_names_the_right() {
+    let mut reader = reader(vec![Ok(vec![without_the_right()])]);
+    let error = reader.capture_task_space_telemetry().await.err().unwrap();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert!(error.hint.unwrap().contains("##MS_ServerStateReader##"));
     assert_eq!(reader.query_count(), 1);
     assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_task_space_usage")));
     assert!(reader.session().calls[0].sql.contains("'Basic','S0','S1','ElasticPool','System'"));
+}
+
+/// A person or an incident asked for these tasks, so SQL Server decides whether it shows them.
+#[tokio::test]
+async fn tasks_asked_for_without_the_right_are_kept_as_a_part_and_never_read_as_none() {
+    let mut answered = replies(vec![task(0)]);
+    answered[0] = Ok(vec![without_the_right()]);
+    let captured = reader(answered).capture_task_space().await.unwrap();
+    assert_eq!(captured.snapshot.observations.len(), 1);
+    assert!(captured.partly_visible && !captured.limited);
+    assert!(!reader(replies(vec![task(0)])).capture_task_space().await.unwrap().partly_visible);
+
+    let nothing = replace(&task(0), &[("task_session_id", Val::Null)]);
+    for answer in [Ok(vec![nothing]), Err(refusal(ErrorCode::PermissionDenied, 300))] {
+        let mut reader = reader(vec![Ok(vec![without_the_right()]), answer]);
+        let error = reader.capture_task_space().await.err().unwrap();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert!(error.hint.unwrap().contains("##MS_ServerStateReader##"));
+        assert_eq!(reader.query_count(), 2);
+    }
 }
 
 #[tokio::test]
@@ -119,12 +159,7 @@ async fn task_limit_retains_a_bounded_partial_prefix_and_never_silently_truncate
 
 #[tokio::test]
 async fn terminal_errors_do_not_trigger_later_check_enrichment_or_identity_queries() {
-    for reason in [
-        CollectionStop::TimedOut,
-        CollectionStop::CancellationUnconfirmed,
-        CollectionStop::QueryLimit,
-        CollectionStop::ByteLimit,
-    ] {
+    for reason in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::ByteLimit] {
         for failed in [1, 2, 3, 4] {
             let mut sequence = replies(vec![task(0)]);
             sequence[failed] = Err(ReadError::Stopped(reason));
@@ -132,6 +167,12 @@ async fn terminal_errors_do_not_trigger_later_check_enrichment_or_identity_queri
             assert_eq!(CollectionStop::from_error(&reader.capture_task_space().await.err().unwrap()), reason);
             assert_eq!(reader.query_count(), failed as u32 + 1);
         }
+    }
+    // A used-up limit stays used up, so the checks after the text can't be sent either.
+    for limit in 1..=5 {
+        let mut reader = reader(replies(vec![task(0)])).map_fixture_session(|session| session.with_query_limit(limit));
+        let error = reader.capture_task_space().await.err().unwrap();
+        assert_eq!((CollectionStop::from_error(&error), reader.query_count()), (CollectionStop::QueryLimit, limit));
     }
 }
 
@@ -152,7 +193,7 @@ async fn a_request_detail_permission_gap_retains_native_counts_but_malformed_evi
     assert!(sequence.remove(3).is_ok()); // A failed before check admits no guarded SQL query.
     sequence[2] = Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300));
     let captured = reader(sequence).capture_task_space().await.unwrap();
-    assert_eq!(captured.context_error_code, Some(culprit_model::ErrorCode::PermissionDenied));
+    assert_eq!(captured.failure, Some(culprit_model::SourceFailure::missing(crate::rights::STATE)));
     assert!(!captured.context_complete);
     let row = &captured.snapshot.observations[0];
     assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));

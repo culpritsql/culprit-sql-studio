@@ -122,6 +122,13 @@ impl List {
         }
     }
 
+    /// Whether two scans that read a part of this list read the same part. A login that may not see everything sees the
+    /// same rows each time. These two are partial only when they were cut at a limit, and there a new row pushes another
+    /// one out. The columns can be cut too, but only between two tables, and they are compared table by table.
+    fn is_the_same_part_each_time(self) -> bool {
+        !matches!(self, Self::ForeignKeys | Self::Constraints)
+    }
+
     fn outcome(self, outcomes: &[SourceOutcome]) -> Option<SourceState> {
         self.sources().iter().find_map(|name| source_outcome(outcomes, name)).map(|source| source.state)
     }
@@ -199,26 +206,27 @@ pub(super) struct Gaps {
 }
 
 impl Gaps {
-    /// Two lists that were read in part are compared: a login that may not see everything sees the same part each time.
+    /// Two lists that were read in part are compared, but only two that have the same part show what came or went.
     pub fn compare<'a, T, Rows: Deref<Target = [T]>>(
         &mut self,
         before: &'a Listed<Rows>,
         after: &'a Listed<Rows>,
     ) -> Option<Compared<'a, T>> {
+        let same_part = before.is_full() || before.list.is_the_same_part_each_time();
         match before.extent.cmp(&after.extent) {
             std::cmp::Ordering::Less => self.tell(before.list, Side::Before),
             // A list without an outcome on either side is one that the engine doesn't have.
-            std::cmp::Ordering::Equal if before.is_unread() && (before.failed || after.failed) => {
-                self.neither.push(before.list)
-            }
+            std::cmp::Ordering::Equal if before.is_unread() && !(before.failed || after.failed) => {}
+            std::cmp::Ordering::Equal if before.is_unread() || !same_part => self.neither.push(before.list),
             std::cmp::Ordering::Equal => {}
             std::cmp::Ordering::Greater => self.tell(after.list, Side::After),
         }
+        let same = same_part && before.extent == after.extent;
         (!before.is_unread() && !after.is_unread()).then(|| Compared {
             before: &before.rows,
             after: &after.rows,
-            came: before.extent >= after.extent,
-            went: after.extent >= before.extent,
+            came: same || before.extent > after.extent,
+            went: same || after.extent > before.extent,
         })
     }
 

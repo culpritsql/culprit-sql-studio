@@ -96,10 +96,12 @@ fn branch(kind: Kind, version: u32) -> String {
 pub fn query(kind: Kind, version: u32, limit: usize) -> String {
     format!("{} LIMIT {limit}", branch(kind, version))
 }
+/// Every source of the read.
+pub(crate) fn declared() -> impl Iterator<Item = &'static str> {
+    Kind::ALL.into_iter().map(Kind::source).chain([RetentionCoverage::SOURCE])
+}
 pub fn sources() -> Vec<String> {
-    let mut sources = native_sources();
-    sources.push(RetentionCoverage::SOURCE.into());
-    sources
+    declared().map(str::to_owned).collect()
 }
 fn native_sources() -> Vec<String> {
     Kind::ALL.map(|kind| kind.source().to_owned()).to_vec()

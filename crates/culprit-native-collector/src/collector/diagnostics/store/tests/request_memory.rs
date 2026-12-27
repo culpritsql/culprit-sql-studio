@@ -3,9 +3,10 @@
 use super::*;
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits,
@@ -89,12 +90,13 @@ impl MemoryInvestigation {
 
     fn proposal(&self) -> DiagnosticUpdate {
         let rows = self.input.original_rows();
-        let update = analyze_diagnostic_memory(
+        let update = analyze_diagnostic_own_answer(
             &self.input.source,
             &self.input.parent,
             &rows,
             self.input.checkpoint.as_ref().unwrap(),
             "2020-01-01T12:00:02Z",
+            None,
             None,
         )
         .unwrap();
@@ -169,14 +171,14 @@ fn an_omitted_or_substituted_peer_cannot_be_committed_as_a_complete_analysis() {
         let mut fixture = MemoryInvestigation::new(2);
         let mut update = fixture.proposal();
         let revision = &mut update.revisions[0];
-        let DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { peers, .. }) =
+        let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory { peers, .. })) =
             revision.episode.report.as_mut().unwrap()
         else {
             panic!()
         };
         if substitution {
             let input = revision.inputs.iter_mut().find(|input| **input == peers[0]).unwrap();
-            peers[0].payload_sha256 = digest(b"substituted peer native payload");
+            peers[0].payload_sha256 = digest(b"substituted peer native payload").into();
             // Keep the entire proposal consistent, including its compact input roster.
             *input = peers[0].clone();
         } else {

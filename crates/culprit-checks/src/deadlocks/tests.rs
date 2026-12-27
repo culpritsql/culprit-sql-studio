@@ -1,7 +1,10 @@
-use culprit_check_kit::test_support::{ScanFixture, findings, profile::PROFILE};
+use culprit_check_kit::test_support::{
+    ScanFixture, findings,
+    profile::{self, PROFILE},
+};
 use culprit_model::{
-    MeasurementScope, Profile,
-    deadlock::{DeadlockFix, DeadlockFixKind, DeadlockFixMessages},
+    MeasurementScope, NativeIdentity, Profile, SharedResourceIdentity, SharedResourceKind,
+    deadlock::{DeadlockFix, DeadlockFixKind, DeadlockFixMessages, classify_in},
     finding::Finding,
     message,
     profile::ReportingProfile,
@@ -24,7 +27,7 @@ fn latest_graph_and_dated_count_follow_known_instants_at_native_precision() {
         ],
         ..Default::default()
     };
-    let observed = cases(Some(&report), "2026-03-25T12:00:00Z", &PROFILE);
+    let observed = cases(Some(&report), None, "2026-03-25T12:00:00Z", &PROFILE);
     let [super::DeadlockCase::Pattern(group)] = observed.as_slice() else { panic!("expected one pattern") };
     assert_eq!(group.latest.at.as_deref(), Some(newest));
     assert_eq!((group.dated, group.undated), (3, 2));
@@ -49,7 +52,7 @@ fn deadlock_group_keys_distinguish_delimiters_and_the_unnamed_group() {
         ],
         ..Default::default()
     };
-    let keys = cases(Some(&report), "2026-03-25T12:00:00Z", &PROFILE)
+    let keys = cases(Some(&report), None, "2026-03-25T12:00:00Z", &PROFILE)
         .into_iter()
         .map(|case| decision(case, "shop").subject_key)
         .collect::<std::collections::BTreeSet<_>>();
@@ -58,8 +61,9 @@ fn deadlock_group_keys_distinguish_delimiters_and_the_unnamed_group() {
     assert!(keys.contains("cycle:shop.a+shop.b"));
 }
 
+const LATEST: CatalogKey<'static> = catalog_key!("check.deadlocks.tables.unknown");
 static KEEPS_THE_LATEST: Profile =
-    Profile { reporting: &ReportingProfile { deadlocks_keep_latest_only: true, ..*PROFILE.reporting }, ..PROFILE };
+    Profile { reporting: &ReportingProfile { undated_latest_deadlock: Some(LATEST), ..*PROFILE.reporting }, ..PROFILE };
 
 const AT: Option<&str> = Some("2026-10-11T11:00:00Z");
 
@@ -86,6 +90,36 @@ fn reported(graphs: Vec<Deadlock>) -> Finding {
     reported_by(&PROFILE, |report| report.deadlocks = graphs)
 }
 
+/// A server's own record says what happened in its databases. A scan of one database can't take it for its own, and nobody
+/// takes the deadlocks of one database for those of the server.
+#[test]
+fn the_deadlocks_of_a_server_are_reported_only_where_the_server_is_judged() {
+    let server = SharedResourceIdentity {
+        engine: profile::engine().id(),
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-network"),
+        native: NativeIdentity::new("db-host-1"),
+    };
+    let found = |scope, of_a_server: bool, objects: &[&str]| {
+        let mut deadlock = graph(AT, &["a", "b"]);
+        deadlock.objects = objects.iter().map(|name| (*name).to_owned()).collect();
+        let report = DeadlockReport { scope, deadlocks: vec![deadlock], since_hours: 24.0, ..Default::default() };
+        let mut scan = ScanFixture::healthy().with(|fields| fields.deadlocks = Some(report)).admit();
+        if of_a_server {
+            scan = scan.about_server(server.clone());
+        }
+        let found = findings(&scan, &DeadlocksDiagnosis);
+        found.into_iter().map(|one| (one.subject.kind, one.subject.name)).collect::<Vec<_>>()
+    };
+    let (of_server, of_database) = (Some(MeasurementScope::Server), Some(MeasurementScope::Database));
+    assert_eq!(found(of_server, true, &["app.orders"]), [(SubjectKind::Table, "app.orders".into())]);
+    assert_eq!(found(of_server, true, &[]), [(SubjectKind::Server, "db-host-1".into())]);
+    assert_eq!(found(of_database, false, &["app.orders"]).len(), 1);
+    for (scope, of_a_server) in [(of_server, false), (of_database, true), (None, true), (None, false)] {
+        assert_eq!(found(scope, of_a_server, &["app.orders"]), [], "{scope:?} {of_a_server}");
+    }
+}
+
 #[test]
 fn two_sessions_of_two_statements_are_two_queries() {
     let title =
@@ -106,7 +140,9 @@ fn a_deadlock_without_a_time_is_counted_apart() {
     let undated = reported(vec![graph(None, &["a", "b"])]);
     assert_eq!(undated.confidence, Confidence::Medium);
     assert!(undated.title.contains("at an unknown time"), "{}", undated.title);
-    assert_eq!(undated.caveats.len(), 1);
+    assert_eq!(undated.caveats, ["When it happened is unknown, so it may be from long ago."]);
+    let kept = reported_by(&KEEPS_THE_LATEST, |report| report.deadlocks = vec![graph(None, &["a", "b"])]);
+    assert_eq!(kept.caveats, [culprit_model::i18n::t(LATEST, &[])], "a server that keeps one says what to do about it");
     let both = reported(vec![graph(AT, &["a", "b"]), graph(None, &["a", "b"])]);
     assert!(both.title.contains("once in the last day, and 1 more at an unknown time"), "{}", both.title);
     assert_eq!((both.metrics[0].value, both.impact.label.as_str()), (2.0, "2 deadlocks"));
@@ -177,4 +213,85 @@ fn a_fix_without_sql_offers_the_next_one_that_has_it() {
     assert_eq!(offered(vec![order(false), try_again]), (false, false));
     let snapshot = fix(message!("core.deadlock.fix.rcsi.title"), true, ReadCommittedSnapshot);
     assert_eq!(offered(vec![order(true), snapshot]), (false, true));
+}
+
+#[test]
+fn a_shared_copy_keeps_the_statement_of_a_fix() {
+    let mut statement = culprit_model::AdviceSql::builder();
+    statement.number(7);
+    let owner = culprit_check_kit::test_support::profile::engine();
+    let mut graph = graph(AT, &["a", "b"]);
+    // It says whose SQL its advice has.
+    classify_in(&PROFILE, &mut graph);
+    graph.fixes = vec![DeadlockFix {
+        messages: DeadlockFixMessages {
+            title: Some(message!("core.deadlock.fix.rcsi.title")),
+            detail: Some(message!("core.deadlock.fix.rcsi.detail")),
+        },
+        sql: Some(statement.build()),
+        ..Default::default()
+    }];
+    let receipt = crate::blocking::made_up_engine::event_receipt();
+    let action = incident::retained(graph, owner, &receipt).unwrap().action.unwrap();
+    assert!(action.render().ends_with("\n7"), "{}", action.render());
+    assert_eq!(action.shared(PROFILE.grammar()).unwrap().render(), action.render());
+}
+
+/// Whatever can't be saved with an incident is left out where it is saved, and named there.
+#[test]
+fn a_session_with_a_very_long_statement_stays_in_its_incident() {
+    let long = format!("SELECT {}", "x".repeat(100_000));
+    let mut graph = graph(AT, &[&long, "SELECT y", " "]);
+    graph.processes[0].victim = true;
+    let owner = culprit_check_kit::test_support::profile::engine();
+    let receipt = crate::blocking::made_up_engine::event_receipt();
+    let incident = incident::retained(graph, owner, &receipt).unwrap();
+    let took_part = &incident.participants.entries;
+    let with_statement = took_part.iter().filter(|session| !session.statements.is_empty()).count();
+    assert_eq!((took_part.len(), with_statement), (3, 2), "the third session has no text, and it took part");
+}
+
+/// What a saved capture with one deadlock of `graph` says, if it came back so often in a day.
+fn after_a_day(times: u32, all_told: bool) -> Vec<Finding> {
+    let deadlock = graph(AT, &["a", "b"]);
+    let again = RepeatedDeadlock {
+        group: deadlock.group(),
+        times,
+        hours: 24.0,
+        incidents: vec![Digest::sha256(b"newest"), Digest::sha256(b"first")],
+        all_told,
+    };
+    let report = DeadlockReport {
+        scope: Some(MeasurementScope::Database),
+        deadlocks: vec![deadlock],
+        since_hours: 0.1,
+        ..Default::default()
+    };
+    let scan = ScanFixture::healthy().with(|fields| fields.deadlocks = Some(report)).admit();
+    findings(&scan.with_repeated_deadlocks([again]), &DeadlocksDiagnosis)
+}
+
+#[test]
+fn a_deadlock_that_an_incident_tells_is_no_finding_until_it_is_a_pattern() {
+    assert!(after_a_day(1, true).is_empty() && after_a_day(LEAST_TIMES - 1, true).is_empty());
+    let [pattern] = &after_a_day(LEAST_TIMES, true)[..] else { panic!("one pattern") };
+    let title = "Two transactions deadlocked at least 3 times in the last day (";
+    assert!(pattern.title.starts_with(title), "nobody has read the other two again: {}", pattern.title);
+    assert_eq!((pattern.severity, pattern.impact.label.as_str()), (Severity::Medium, "3 deadlocks"));
+    assert_eq!(pattern.facts.incidents, [Digest::sha256(b"newest"), Digest::sha256(b"first")]);
+    assert_eq!(after_a_day(10, true)[0].severity, Severity::High);
+}
+
+#[test]
+fn a_deadlock_that_no_incident_tells_is_a_finding_the_first_time() {
+    let [once] = &after_a_day(1, false)[..] else { panic!("nobody else says it") };
+    assert!(once.title.starts_with("Two queries deadlocked at least once in the last day ("), "{}", once.title);
+    assert_eq!(once.severity, Severity::Low);
+}
+
+#[test]
+fn an_incident_says_from_the_second_time_on_how_often_it_happened() {
+    assert_eq!(incident::came_back(1), None);
+    let said = incident::came_back(2).unwrap().render();
+    assert_eq!(said, "The same deadlock happened at least 2 times in 24 hours, including this one.");
 }

@@ -2,8 +2,10 @@
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, GradedSignal, MetricEvidence, MetricValue,
-    Scan, SharedCheck, Verdict, Wording, Words, evidence::requirements::Requirement, settings::uptime_words,
-    worker_queue::WorkerQueue,
+    Scan, SharedCheck, Verdict, Wording, Words,
+    evidence::requirements::Requirement,
+    settings::uptime_words,
+    worker_queue::{WorkerPressureWords, WorkerQueue},
 };
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::resources::{Pressure as PortablePressure, signal_id};
@@ -19,11 +21,8 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::WorkerPressure,
         Category::Configuration,
-        &[Requirement::Pressure {
-            signal: Some(culprit_model::resources::signal_id::CONNECTIONS),
-            timed_files: false,
-            complete: true,
-        }],
+        culprit_check_kit::who::WORKERS,
+        &[Requirement::RoomForRequests],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.worker_pressure.info.title"),
             description: culprit_model::t!("check.worker_pressure.info.description"),
@@ -35,26 +34,13 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
-pub type QueueWords = fn(WorkerQueue, Option<f64>, &str) -> Words;
-
-#[derive(Clone, Copy, Default)]
-pub struct WordsPolicy {
-    pub idle: Option<fn() -> String>,
-    pub fix: Option<fn() -> String>,
-    pub queue: Option<QueueWords>,
-}
-
-impl WordsPolicy {
-    pub const NEUTRAL: Self = Self { idle: None, fix: None, queue: None };
-}
-
 pub struct WorkerPressureDiagnosis {
     queue: Option<Contributed<WorkerQueue>>,
-    policy: WordsPolicy,
+    policy: WorkerPressureWords,
 }
 
 impl WorkerPressureDiagnosis {
-    pub fn bind(queue: Option<Contributed<WorkerQueue>>, policy: WordsPolicy) -> Self {
+    pub fn bind(queue: Option<Contributed<WorkerQueue>>, policy: WorkerPressureWords) -> Self {
         Self { queue, policy }
     }
 }
@@ -73,8 +59,10 @@ impl Diagnosis for WorkerPressureDiagnosis {
             Some(queue) => Some(WorkerPressure::Threadpool(*scan.contribution(queue)?)),
             None => connection_case(engine, pressure),
         };
-        let uptime_hours = pressure.and_then(|pressure| pressure.uptime_hours);
-        Ok(case.into_iter().map(|case| decision(WorkerCase { case, uptime_hours, engine })).collect())
+        let peak =
+            pressure.and_then(|pressure| pressure.signal(&MetricKey::from_static(signal_id::MAX_USED_CONNECTIONS)));
+        let since_start = peak.and_then(|peak| peak.hours_at_most(scan.base().fields().taken_at.as_str()));
+        Ok(case.into_iter().map(|case| decision(WorkerCase { case, since_start, engine })).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -120,7 +108,8 @@ pub enum Peak {
 
 pub struct WorkerCase {
     case: WorkerPressure,
-    uptime_hours: Option<f64>,
+    /// The hours since the server started. The busiest moment is from this time.
+    since_start: Option<f64>,
     engine: Engine,
 }
 
@@ -185,9 +174,9 @@ fn decision(case: WorkerCase) -> Decision<WorkerCase> {
     }
 }
 
-fn neutral_queue_words(queue: WorkerQueue, uptime_hours: Option<f64>, engine: &str) -> Words {
+fn neutral_queue_words(queue: WorkerQueue, engine: &str) -> Words {
     use culprit_check_kit::worker_queue::seen_once;
-    let WorkerQueue { waiting, total, per_hour, history, .. } = queue;
+    let WorkerQueue { waiting, total, hours, per_hour, history, .. } = queue;
     let count = format::count(waiting);
     let title = if waiting > 0.0 {
         t!("check.worker_pressure.title.waiting", n = waiting, count = &count)
@@ -195,7 +184,7 @@ fn neutral_queue_words(queue: WorkerQueue, uptime_hours: Option<f64>, engine: &s
         t!(
             "check.worker_pressure.title.waited",
             time = format::duration(total.unwrap_or(0.0)),
-            since = uptime_words(uptime_hours, engine, false)
+            since = uptime_words(hours, engine, false)
         )
     };
     let mut words = Words { title, ..Default::default() };
@@ -203,7 +192,7 @@ fn neutral_queue_words(queue: WorkerQueue, uptime_hours: Option<f64>, engine: &s
     if history {
         parts.push(t!(
             "check.worker_pressure.summary.history",
-            since = uptime_words(uptime_hours, engine, true),
+            since = uptime_words(hours, engine, true),
             time = format::duration(total.unwrap_or(0.0)),
             per_hour = format::duration(per_hour.unwrap_or(0.0))
         ));
@@ -220,14 +209,14 @@ fn neutral_queue_words(queue: WorkerQueue, uptime_hours: Option<f64>, engine: &s
     words
 }
 
-fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words {
+fn words(input: &WorkerCase, server: &ServerInfo, policy: &WorkerPressureWords) -> Words {
     let profile = input.engine.spec();
     let engine = profile.product(&server.product).map_or_else(|| profile.label(), |product| product.label);
     let labels = metrics(&input.case).map(|(key, _, _)| culprit_model::i18n::t(key, &[])).collect();
     if let WorkerPressure::Threadpool(queue) = input.case {
         let mut words = match policy.queue {
-            Some(queue_words) => queue_words(queue, input.uptime_hours, engine),
-            None => neutral_queue_words(queue, input.uptime_hours, engine),
+            Some(queue_words) => queue_words(queue, engine),
+            None => neutral_queue_words(queue, engine),
         };
         words.metric_labels = labels;
         return words;
@@ -243,7 +232,7 @@ fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words
             None => t!(
                 "check.worker_pressure.title.limit_since",
                 engine = engine,
-                since = uptime_words(input.uptime_hours, engine, false)
+                since = uptime_words(input.since_start, engine, false)
             ),
         };
         let mut summary = vec![t!("check.worker_pressure.summary.connections")];

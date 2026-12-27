@@ -264,12 +264,12 @@ fn what_was_measured_decides_how_new_runs_are_compared() {
         interval_source: |kind| {
             (kind == Some(WorkloadKind::IntervalHistory)).then_some(key!("check.unstable_query.fix.watch"))
         },
-        unstable_verify_key: Some(key!("check.unstable_query.verify.query_store")),
+        unstable_verify_key: Some(key!("check.deadlocks.tables.unknown")),
         ..IntervalHistoryPolicy::NONE
     };
     let kept = |kind| {
         let scan = swings(ScanFixture::healthy(), 1_000.0).workload(|workload| workload.kind = Some(kind));
-        reported_with(scan, history)[0].verify[0].starts_with("Compare equal Query Store windows")
+        reported_with(scan, history)[0].verify[0].starts_with(&t!("check.deadlocks.tables.unknown"))
     };
     assert!(kept(WorkloadKind::IntervalHistory));
     assert!(!kept(WorkloadKind::PlanCache));

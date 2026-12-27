@@ -1,5 +1,5 @@
 use super::super::{CacheEntryPopulation, unpack};
-use super::{NativeReadContext, SourceOutcome, SourceState, context, native, observation, t};
+use super::{NativeReadContext, SourceOutcome, SourceState, context, native, number, observation, t};
 use culprit_model::Counter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_mssql::plan_cache::memory::CacheEntryMemoryReport;
@@ -21,11 +21,10 @@ impl Frame {
         context.observed_from = at.into();
         context.observed_until = at.into();
         for row in &mut rows {
-            let entry = native(row);
-            entry.observed_at = at.into();
-            row.key = entry.key().unwrap();
-            assert!(row.is_valid());
+            native(row).observed_at = at.into();
         }
+        number(&mut rows);
+        assert!(rows.iter().all(|row| row.is_valid()));
         Self {
             context,
             rows,
@@ -91,6 +90,20 @@ fn additionally_observed_set_context_and_retained_bytes_keep_lookup_deltas_and_w
     for absent in ["severity", "fix_sql", "executions", "global_growth", "causal_share"] {
         assert!(encoded.get(absent).is_none());
     }
+}
+
+/// Both look the same without their handles, so the second one gets another number as soon as the first one is gone.
+#[test]
+fn an_entry_is_still_the_same_one_after_another_that_looks_like_it_left_the_cache() {
+    let (_, both) = pair();
+    let kept = both.rows[1].clone();
+    let before = Frame::new(both.rows, "2020-01-01T06:00:02Z");
+    let after = Frame::new(vec![kept], "2020-01-01T06:00:04Z");
+    let comparison = after.run(&before).comparison.unwrap();
+    assert_eq!((comparison.entries_before, comparison.entries_after), (2, 1));
+    let [retained] = &comparison.retained_entries[..] else { panic!("{:?}", comparison.retained_entries.len()) };
+    assert_eq!(retained.baseline_observation_key, before.rows[1].key);
+    assert_eq!(retained.observation_key, after.rows[0].key);
 }
 
 #[test]
@@ -171,7 +184,8 @@ fn changed_incarnation_incomplete_statement_roster_and_reversed_cache_counter_wi
             "keys" => row.cache_keys[0].value = Some("4097".into()),
             _ => unreachable!(),
         }
-        assert!(row.is_valid());
+        let key = row.key().unwrap();
+        after.rows[0].key = key;
         assert!(after.run(&before).comparison.is_none(), "{changed}");
     }
 }

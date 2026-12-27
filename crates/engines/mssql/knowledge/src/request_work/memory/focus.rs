@@ -5,7 +5,7 @@ use super::{
 };
 use crate::request_work::participant::RequestObservation;
 use culprit_model::{NativeIdentity, ObservationBounds, Result};
-use culprit_protocol::{CollectionStop, request_work::RequestOrigin};
+use culprit_protocol::{CollectionStop, activity::RequestWork, request_work::RequestOrigin};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,34 +19,28 @@ pub enum GrantRole {
 pub struct GrantRoster<'a> {
     pub subject: Option<&'a NativeIdentity>,
     pub resource: Option<&'a NativeIdentity>,
-    pub peers: &'a [NativeIdentity],
+    /// The others with the same resource. Their rows name them.
+    pub peers: u32,
 }
 
 impl GrantRoster<'_> {
     fn is_valid(self) -> bool {
-        let mut identities = BTreeSet::new();
         self.subject.is_none_or(NativeIdentity::is_valid)
             && self.resource.is_none_or(NativeIdentity::is_valid)
             && (self.subject.is_some() || self.resource.is_none())
-            && (self.resource.is_some() || self.peers.is_empty())
-            && self.peers.len() < MAX_REQUEST_MEMORY_OBSERVATIONS
-            && self
-                .peers
-                .iter()
-                .all(|identity| identity.is_valid() && Some(identity) != self.subject && identities.insert(identity))
+            && (self.resource.is_some() || self.peers == 0)
+            && (self.peers as usize) < MAX_REQUEST_MEMORY_OBSERVATIONS
     }
 
     fn covers(self, count: usize, contains: impl Fn(&NativeIdentity) -> bool) -> bool {
-        count == self.peers.len() + usize::from(self.subject.is_some())
-            && self.subject.is_none_or(&contains)
-            && self.peers.iter().all(contains)
+        count == self.peers as usize + usize::from(self.subject.is_some()) && self.subject.is_none_or(contains)
     }
 
     fn contains<Request>(self, role: GrantRole, row: &ExecutionGrantObservation<Request>) -> bool {
         self.resource == row.resource.as_ref()
             && match role {
                 GrantRole::Subject => self.subject == Some(&row.identity),
-                GrantRole::Peer => self.peers.contains(&row.identity),
+                GrantRole::Peer => self.peers > 0 && self.subject != Some(&row.identity),
             }
     }
 }
@@ -57,8 +51,8 @@ fn original_request<Request: RequestObservation>(
 ) -> bool {
     row.request.as_ref().is_some_and(|request| {
         request.key() == origin.actor
-            && origin.statement_identity.is_some()
-            && request.statement_identity() == origin.statement_identity
+            && origin.work() != RequestWork::Unnamed
+            && origin.work().goes_on_as(request.work())
     })
 }
 
@@ -87,17 +81,8 @@ impl GrantParticipants {
             grants.clear();
             return Some(if unverified { Self::Unverified } else { Self::NotObserved });
         };
-        let mut peers = Vec::new();
-        grants.retain(|row| {
-            if row.identity == subject.identity {
-                return true;
-            }
-            if subject.shares_admission_resource(row, database) {
-                peers.push(row.identity.clone());
-                return true;
-            }
-            false
-        });
+        grants.retain(|row| row.identity == subject.identity || subject.shares_admission_resource(row, database));
+        let peers = u32::try_from(grants.len() - 1).ok()?;
         Some(Self::Observed { subject: subject.identity, resource: subject.resource, peers })
     }
 }

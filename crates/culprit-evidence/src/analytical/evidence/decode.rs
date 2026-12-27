@@ -9,13 +9,12 @@ use culprit_protocol::{
 };
 use serde_json::{Map, Value};
 
-#[doc(hidden)]
-pub fn record<D: EvidenceDomain>(
+/// Whether this is the row that the manifest has here, in a form that this reader knows.
+pub(super) fn check_header<D: EvidenceDomain>(
     range: &CommittedRange<D>,
-    stream: TelemetryStream,
     values: &Map<String, Value>,
     expected: &RowReceipt,
-) -> Result<Decoded<ExportedRecord<D::Row>>> {
+) -> Result<()> {
     if text(values, "BatchId")? != expected.key.batch_id
         || optional_text(values, "RecordId")? != expected.record_id.as_deref()
         || values.get("RowOrdinal").and_then(Value::as_u64) != Some(u64::from(expected.key.row_ordinal))
@@ -30,6 +29,17 @@ pub fn record<D: EvidenceDomain>(
     {
         return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.projected_record.versions"));
     }
+    Ok(())
+}
+
+#[doc(hidden)]
+pub fn record<D: EvidenceDomain>(
+    range: &CommittedRange<D>,
+    stream: TelemetryStream,
+    values: &Map<String, Value>,
+    expected: &RowReceipt,
+) -> Result<Decoded<ExportedRecord<D::Row>>> {
+    check_header(range, values, expected)?;
     let record = match D::decode(&range.manifest().source, stream, values)? {
         Decoded::Record(record) => *record,
         Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),

@@ -1,5 +1,5 @@
 culprit_check_kit::check_list! {
-    /// The checks that only PostgreSQL needs. Core's table has a row for each.
+    /// The checks that only PostgreSQL needs. `own_checks` binds each of them.
     pub enum PostgresCheck {
         CheckpointPressure = "checkpoint-pressure",
         DeadRows = "dead-rows",
@@ -7,6 +7,7 @@ culprit_check_kit::check_list! {
         JitOverhead = "jit-overhead",
         MultixactAge = "multixact-age",
         ParallelWorkerShortfall = "parallel-worker-shortfall",
+        TableBloat = "table-bloat",
         XidAge = "xid-age",
     }
 }

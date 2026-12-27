@@ -31,7 +31,7 @@ impl HeldRequest for PagePopulation {
             }
             PagePopulation::Focused { lookup, shared } => {
                 let (read, check) = reader
-                    .read_page_wait_focus(lookup, shared.as_ref().map(|(resource, partition)| (resource, partition)))
+                    .read_page_wait_focus(lookup, shared.as_deref().map(|(resource, partition)| (resource, partition)))
                     .await?;
                 (read, Some(check))
             }

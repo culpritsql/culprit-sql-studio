@@ -1,5 +1,5 @@
 //! Time that no read covers any more. A command lists it while the collector runs.
-use super::{JOURNAL_VERSION, MAX_CHECKPOINT_BYTES, state_failed};
+use super::{MAX_CHECKPOINT_BYTES, check_version, state_failed};
 use crate::failure::journal_failure;
 use crate::journal_open::{SCHEDULE_JOURNAL_FILENAME, inspection_lock, read_only};
 use culprit_model::{Result, locate_error};
@@ -20,10 +20,7 @@ pub fn recorded_gaps(directory: &Path, after: Option<&str>, limit: u32) -> Resul
     let journal = read_only(&path, idle.is_some(), state_failed)?;
     let failed = |error| journal_failure(locate_error!(state_failed()), &error);
     journal.busy_timeout(WAIT_FOR_COLLECTOR).map_err(failed)?;
-    let version: i64 = journal.pragma_query_value(None, "user_version", |row| row.get(0)).map_err(failed)?;
-    if version != JOURNAL_VERSION {
-        return Err(locate_error!(state_failed()));
-    }
+    check_version(&journal, &path)?;
     page(&journal, after, limit)
 }
 

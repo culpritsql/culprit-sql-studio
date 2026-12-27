@@ -1,4 +1,4 @@
-//! Compare the compact native census with the independent old-order oracle and real published rows.
+//! Compare the compact native census with the independent oracle and real published rows.
 mod oracle;
 use super::*;
 use culprit_model::ComponentVersion;
@@ -20,7 +20,7 @@ pub(super) async fn assert_raw_cohorts(emulator: &Emulator, analyzer: &Component
         let actual = emulator.query(batch.request).await.expect("bounded raw census request").rows;
         assert_eq!(
             actual, batch.expected,
-            "compact KQL must match the independent old-order oracle in every complete cohort batch"
+            "compact KQL must match the independent oracle in every complete cohort batch"
         );
     }
     eprintln!("Owned emulator compact census matched {cases} raw cohorts ({rows} rows)");
@@ -39,7 +39,7 @@ fn raw_batch(first_case: usize, cohorts: &[Vec<oracle::Row>], analyzer: &Compone
     for (offset, rows) in cohorts.iter().enumerate() {
         let case = first_case + offset;
         records.extend(rows.iter().map(|row| literals(case, row)));
-        for (key, flags) in oracle::legacy(rows) {
+        for (key, flags) in oracle::expected(rows) {
             let mut values = key_values(case, key);
             values.extend([json!(flags.selected), json!(flags.first)]);
             expected.push(values);
@@ -56,7 +56,7 @@ fn raw_batch(first_case: usize, cohorts: &[Vec<oracle::Row>], analyzer: &Compone
 [
 {}
 ]
-| extend Analyzer=iff(OracleAnalyzer,dynamic({analyzer}),dynamic({foreign_analyzer})),RulesVersion=iff(OracleRules,{rules},{foreign_rules}),OutputCoverage=dynamic({{}}),OutputLimitations=dynamic([]),FindingEvaluations=dynamic([]),ChangeEvaluations=dynamic([]),ContextIssues=dynamic([]),OriginalObservedFrom=datetime(2020-01-01),OriginalObservedUntil=datetime(2020-01-02),InputReferences=dynamic([]),AnalysisOrigin="collected",Language="en";
+| extend Analyzer=iff(OracleAnalyzer,dynamic({analyzer}),dynamic({foreign_analyzer})),RulesVersion=iff(OracleRules,{rules},{foreign_rules}),OutputCoverage=dynamic({{}}),OutputLimitations=dynamic([]),FindingEvaluations=dynamic([]),ChangeEvaluations=dynamic([]),ContextIssues=dynamic([]),OriginalObservedFrom=datetime(2020-01-01),OriginalObservedUntil=datetime(2020-01-02),CollectedUntil=datetime(2020-01-02),InputReferences=dynamic([]),AnalysisOrigin="collected",Language="en";
 FriendlySmokeEpisodeCensus(Rows) | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,SelectedInterpretation,HasFirstOriginal
 | sort by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc"#,
         records.join(",\n")
@@ -148,8 +148,13 @@ async fn assert_nonnull_signatures(emulator: &Emulator) {
 }
 
 pub(super) async fn assert_published_counts(emulator: &Emulator, asof: &str) {
+    let rows = format!("let Rows=materialize(FriendlySmokeEpisodeRows({EVERY_EPISODE},datetime({asof})));");
+    // The proof of what is there: an analysis with rows missing hides what isn't newer than it.
+    let shown = format!(
+        "{rows}let Census=materialize(FriendlySmokeEpisodeCensus(Rows));let Since=toscalar(Census | summarize min(LastShownAt));Census | lookup kind=leftouter (FriendlySmokeIncompleteIncidents(Since,datetime({asof}))) on ResourceId | extend Selected=SelectedInterpretation and (isnull(LastIncompleteAt) or LastIncompleteAt < LastShownAt)"
+    );
     let query = format!(
-        "let Rows=materialize(FriendlySmokeIncidentRows(datetime({asof})));let Complete=FriendlySmokeIncidentCompletenessFromRows(Rows,datetime({asof})) | summarize MissingRows=countif(not(IncidentRowsComplete)) by ResourceId;FriendlySmokeEpisodeCensus(Rows) | join kind=leftouter Complete on ResourceId | extend Selected=SelectedInterpretation and coalesce(MissingRows == 0,false) | summarize Originals=count(),Selected=countif(Selected),Missing=countif(Selected and not(HasFirstOriginal))"
+        "{shown} | summarize Originals=count(),Selected=countif(Selected),Missing=countif(Selected and not(HasFirstOriginal))"
     );
     let counts = emulator
         .values(
@@ -161,9 +166,15 @@ pub(super) async fn assert_published_counts(emulator: &Emulator, asof: &str) {
                 .collect(),
         )
         .await;
-    let originals = count(emulator,&format!("FriendlySmokeIncidentRows(datetime({asof})) | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion")).await;
-    let heads = count(emulator, &format!("FriendlySmokeHeads(datetime({asof}))")).await;
-    let missing = count(emulator,&format!("FriendlySmokeHeads(datetime({asof})) | join kind=leftanti (FriendlySmokeConsistentOriginals(datetime({asof})) | where Revision == todecimal(1) | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion")).await;
+    let originals = count(
+        emulator,
+        &format!(
+            "{rows}Rows | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion"
+        ),
+    )
+    .await;
+    let heads = count(emulator, &format!("FriendlySmokeHeads({EVERY_EPISODE},datetime({asof}))")).await;
+    let missing = count(emulator,&format!("FriendlySmokeHeads({EVERY_EPISODE},datetime({asof})) | join kind=leftanti (FriendlySmokeConsistentOriginals({EVERY_EPISODE},datetime({asof})) | where Revision == todecimal(1) | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion")).await;
     assert_eq!(
         counts,
         vec![vec![json!(originals), json!(heads), json!(missing)]],
@@ -184,7 +195,7 @@ pub(super) async fn assert_published_counts(emulator: &Emulator, asof: &str) {
     let consistent_first = emulator
         .values(
             format!(
-                "FriendlySmokeConsistentOriginals(datetime({asof})) | where Revision == todecimal(1) | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,OriginalRecordedAt | sort by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc"
+                "FriendlySmokeConsistentOriginals({EVERY_EPISODE},datetime({asof})) | where Revision == todecimal(1) | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,OriginalRecordedAt | sort by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc"
             ),
             BTreeMap::new(),
             first_columns.clone(),
@@ -193,7 +204,7 @@ pub(super) async fn assert_published_counts(emulator: &Emulator, asof: &str) {
     let legacy_first = emulator
         .values(
             format!(
-                "let Rows=materialize(FriendlySmokeIncidentRows(datetime({asof})));Rows | join kind=leftsemi (FriendlySmokeConsistentOriginalKeys(Rows)) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision | where Revision == todecimal(1) | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,OriginalRecordedAt | sort by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc"
+                "{rows}Rows | join kind=leftsemi (FriendlySmokeConsistentOriginalKeys(Rows)) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision | where Revision == todecimal(1) | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,OriginalRecordedAt | sort by ResourceId asc,TargetId asc,OriginalScopeId asc,OriginalSource asc,EpisodeId asc,ControllerVersion asc"
             ),
             BTreeMap::new(),
             first_columns,
@@ -245,7 +256,7 @@ fn raw_census_batches_fit_actual_query_contract_and_keep_every_cohort_row_and_ex
         rows += batch.row_count;
         expected_classes += batch.expected.len();
     }
-    assert_eq!(case_ids, (0..164).collect::<Vec<_>>(), "each global cohort appears once without splitting its episode");
-    assert_eq!(rows, 311);
-    assert_eq!(expected_classes, 169);
+    assert_eq!(case_ids, (0..166).collect::<Vec<_>>(), "each global cohort appears once without splitting its episode");
+    assert_eq!(rows, 315);
+    assert_eq!(expected_classes, 171);
 }

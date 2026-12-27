@@ -17,6 +17,11 @@ fn row(channel: &str) -> Rec {
     ])
 }
 
+/// A refusal names the right instead of the server's own words.
+fn said_of(error: &Error) -> String {
+    if error.is_about_a_right() { sources::REPLICATION.closed_message(&[]).render() } else { error.message.clone() }
+}
+
 #[test]
 fn one_show_response_supplies_raw_channels_and_the_same_legacy_projection_without_owning_close() {
     crate::reads::testing::complete(async {
@@ -90,7 +95,8 @@ fn native_empty_and_unavailable_are_distinct_completed_reads_without_retry_or_fa
             let (point, coverage) = settle(Ok(unavailable), shutdown);
             let outcomes = coverage.outcomes();
             assert_eq!(outcomes[0].state, SourceState::Unavailable);
-            assert!(outcomes[0].reason_text().unwrap().contains(&error.message));
+            let reason = outcomes[0].reason_text().unwrap();
+            assert!(reason.contains(&said_of(&error)), "{reason}");
             assert!(point.unwrap().replicas().is_empty());
             assert_eq!(reader.closed, 1);
         }
@@ -154,7 +160,7 @@ fn a_native_failure_and_unconfirmed_shutdown_both_survive_without_a_successful_s
             let outcomes = coverage.outcomes();
             assert_eq!(outcomes[0].state, SourceState::Unavailable);
             let reason = outcomes[0].reason_text().unwrap();
-            assert!(reason.contains(&error.message), "{reason}");
+            assert!(reason.contains(&said_of(&error)), "{reason}");
             assert!(reason.contains(&CollectionStop::CancellationUnconfirmed.error().message), "{reason}");
             let point = point.unwrap();
             assert!(point.source.is_valid() && point.channels.is_empty() && point.replicas().is_empty());

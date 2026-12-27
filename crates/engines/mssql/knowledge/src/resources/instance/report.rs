@@ -7,6 +7,7 @@ use super::{InstanceResourceRead, MssqlInstanceResourceObservation};
 
 pub mod numa_nodes;
 pub mod operational;
+pub mod original;
 pub mod process_cpu;
 pub mod schedulers;
 pub mod snapshot;
@@ -99,6 +100,13 @@ pub fn unavailable() -> InstanceResourceReport {
         ],
         groups: vec![],
     }
+}
+
+/// The scan recorded something about its server, and it doesn't hold up.
+pub fn invalid_report() -> InstanceResourceReport {
+    let mut report = unavailable();
+    report.limitations.push(t!("view.instance_resources.invalid"));
+    report
 }
 
 pub fn unavailable_cpu_original(reason: &Message) -> ProcessCpuReport {

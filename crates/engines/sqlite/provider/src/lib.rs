@@ -11,9 +11,11 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+mod lost_read;
 mod native;
 mod plan;
 mod read;
+pub use lost_read::check as lost_read;
 pub use read::{FileReadObservation, FileReadObserver};
 pub mod sources;
 pub use capture::CaptureReader;
@@ -168,6 +170,10 @@ impl SqliteProvider {
         self.reader.shutdown()
     }
 
+    pub fn journal_reads(&self, journal: Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.reader.journal_reads(journal);
+    }
+
     pub async fn probe(&self) -> Result<ServerInfo> {
         self.reader.execute(limits::OBSERVE_TIMEOUT, |conn, path| Ok(collect::probe(conn, path))).await
     }
@@ -181,7 +187,7 @@ impl SqliteProvider {
                 collect::acquire(conn, path, connection, environment, Instant::now(), handle, accounting)
             })
             .await?;
-        acquisition.with_requested_coverage(options, self.engine.label())
+        acquisition.with_request(options, self.engine.label())
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<PortablePlan> {
@@ -673,7 +679,8 @@ mod tests {
         .unwrap();
         let source = culprit_sqlite_knowledge::reads::CATALOG;
         assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_model::SourceState::Partial);
-        assert!(snapshot.fields().notes.iter().any(|note| note.collector == source));
+        let mut refused = snapshot.fields().closed.iter().flat_map(|closed| &closed.sources);
+        assert!(refused.any(|refused| refused.source.as_str() == source), "the report names what was refused");
         assert!(!snapshot.fields().server.has(culprit_model::Capability::TableStats));
         assert!(snapshot.fields().tables.iter().any(|table| table.name == "items"));
     }
@@ -714,6 +721,7 @@ mod tests {
                     include: &[],
                     filter: Some(&filter),
                     online: Online::No,
+                    parts: &[],
                 })
                 .unwrap()
                 .render(AdviceDisclosure::Granted, dialect, spec.grammar())

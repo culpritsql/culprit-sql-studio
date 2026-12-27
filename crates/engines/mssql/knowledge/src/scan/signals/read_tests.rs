@@ -5,7 +5,7 @@ use culprit_model::resources::SignalStatus;
 
 #[test]
 fn a_short_page_life_is_recorded_without_a_driver_grade() {
-    let signals = counter_signals(&counters(44.0), false);
+    let signals = counter_signals(&counters(44.0), false, None);
     let life = signal(&signals, "page-life");
     assert_eq!((life.label.as_str(), life.status), ("Page life expectancy", SignalStatus::Info));
     assert!(life.healthy.as_ref().unwrap().starts_with("how long a page stays in memory once read"));
@@ -13,11 +13,24 @@ fn a_short_page_life_is_recorded_without_a_driver_grade() {
     assert!(signal(&signals, "compiles-per-batch").healthy.as_ref().unwrap().contains("counter lifetime is unknown"));
 }
 
+/// Only a server that says when it started has a rate, and then the ratio isn't of an unknown time.
+#[test]
+fn batches_a_second_need_the_start_of_the_server() {
+    let rate = |seconds| {
+        let signals = counter_signals(&counters(44.0), false, seconds);
+        let unknown = signal(&signals, "compiles-per-batch").healthy.is_some();
+        (signals.iter().find(|signal| signal.key == "batch-requests").map(|signal| signal.value), unknown)
+    };
+    assert_eq!(rate(None), (None, true));
+    assert_eq!(rate(Some(0.0)), (None, true));
+    assert_eq!(rate(Some(36_000.0)), (Some(200.0), false));
+}
+
 // On Azure SQL Database the counters are the server process's, shared by the elastic pool: context, never graded.
 #[test]
 fn azure_counters_are_the_whole_servers_and_never_graded() {
-    let signals = counter_signals(&counters(44.0), true);
-    for key in ["page-life", "compiles-per-batch", "recompiles-per-batch"] {
+    let signals = counter_signals(&counters(44.0), true, Some(3_600.0));
+    for key in ["page-life", "batch-requests", "compiles-per-batch", "recompiles-per-batch"] {
         let s = signal(&signals, key);
         assert_eq!(s.status, SignalStatus::Info, "{key}");
         assert!(s.label.ends_with("(whole server)"), "{}", s.label);
@@ -30,7 +43,7 @@ fn azure_counters_are_the_whole_servers_and_never_graded() {
 fn recompiles_are_not_counted_as_new_plans() {
     let mut c = counters(400.0);
     c.insert("SQL Re-Compilations/sec".into(), 1_800_000.0);
-    let signals = counter_signals(&c, false);
+    let signals = counter_signals(&c, false, None);
     assert_eq!(signal(&signals, "compiles-per-batch").value, 25.0);
     assert_eq!(signal(&signals, "recompiles-per-batch").value, 25.0);
 }
@@ -38,7 +51,7 @@ fn recompiles_are_not_counted_as_new_plans() {
 fn unknown_recompile_counts_cannot_be_substituted_with_zero_for_compile_ratios() {
     let mut counts = counters(400.0);
     counts.remove("SQL Re-Compilations/sec");
-    let signals = counter_signals(&counts, false);
+    let signals = counter_signals(&counts, false, None);
     assert!(!signals.iter().any(|signal| matches!(signal.key.as_str(), "compiles-per-batch" | "recompiles-per-batch")));
     let signals = sampled_signals(|name| counts.get(name).copied(), 0.0, 0.0, false);
     assert!(!signals.iter().any(|signal| signal.key == "compiles-per-batch"));

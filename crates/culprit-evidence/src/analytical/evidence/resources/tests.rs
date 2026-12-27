@@ -16,6 +16,7 @@ fn request() -> PublishedResourceQuery {
         database: None,
         clock: PublishedResourceClock::Acquisition,
         content: PublishedResourceContent::All,
+        rules: crate::analytical::test_support::reader_rules(),
     }
 }
 fn values(n: u32) -> Map<String, Value> {
@@ -29,22 +30,19 @@ fn hint(n: u32) -> PublishedResourceHint {
 }
 #[test]
 fn resource_lookahead_cursor_keeps_original_last_returned_position_and_charges_all_candidates() {
-    let first =
-        page(&contract(), &request(), vec![hint(1), hint(2), hint(3)], CollectedEvidenceMetrics::default()).unwrap();
+    let first = page(&contract(), &request(), Listed::of(vec![hint(1), hint(2), hint(3)], 2)).unwrap();
     assert_eq!(first.candidates.len(), 2);
     assert_eq!(first.charged_candidate_rows, 3);
     let mut next = request();
     next.selection.after = first.next;
     assert_eq!(next.selection.after.as_ref().unwrap().position, hint(2).position);
-    assert!(page(&contract(), &next, vec![hint(3)], CollectedEvidenceMetrics::default()).unwrap().next.is_none());
-    assert!(page(&contract(), &next, vec![hint(2)], CollectedEvidenceMetrics::default()).is_err());
-    assert!(page(&contract(), &request(), vec![hint(2), hint(1)], CollectedEvidenceMetrics::default()).is_err());
+    assert!(page(&contract(), &next, Listed::of(vec![hint(3)], 2)).unwrap().next.is_none());
+    assert!(page(&contract(), &next, Listed::of(vec![hint(2)], 2)).is_err());
+    assert!(page(&contract(), &request(), Listed::of(vec![hint(2), hint(1)], 2)).is_err());
 }
 #[test]
 fn resource_cursor_cannot_cross_namespace_contract_cutoff_or_window() {
-    let cursor = page(&contract(), &request(), vec![hint(1), hint(2), hint(3)], CollectedEvidenceMetrics::default())
-        .unwrap()
-        .next;
+    let cursor = page(&contract(), &request(), Listed::of(vec![hint(1), hint(2), hint(3)], 2)).unwrap().next;
     let mut selected = request();
     selected.selection.after = cursor;
     assert!(selected.validate(&contract()).is_ok());
@@ -88,7 +86,7 @@ fn resource_page_reserves_lookahead_without_inventing_a_native_population() {
             .page_rows,
         1
     );
-    let empty = page(&contract(), &request(), vec![], CollectedEvidenceMetrics::default()).unwrap();
+    let empty = page(&contract(), &request(), Listed::of(vec![], 2)).unwrap();
     assert!(empty.candidates.is_empty() && empty.next.is_none());
     assert_eq!(empty.metrics.selected_rows, 0);
 }
@@ -129,7 +127,7 @@ fn native_selection_cursor_binds_database_and_clock_and_still_charges_lookahead(
     for hint in &mut hints {
         hint.database = request.database.clone();
     }
-    request.selection.after = page(&contract(), &request, hints, CollectedEvidenceMetrics::default()).unwrap().next;
+    request.selection.after = page(&contract(), &request, Listed::of(hints, 2)).unwrap().next;
     assert!(request.validate(&contract()).is_ok());
     request.database = Some(IncidentDatabaseSelector::from_key(&"b".repeat(64)).unwrap());
     assert!(request.validate(&contract()).is_err());
@@ -154,25 +152,13 @@ fn derived_header_selection_is_protocol_typed_and_cursor_bound_without_changing_
     let mut derived = values(1);
     derived.insert("SourceDescription".into(), json!({"observation":{"kind":"derived-diagnosis"}}));
     let candidate = PublishedResourceHint::from_values(&contract(), &selected, &derived).unwrap();
-    let result = page(
-        &contract(),
-        &selected,
-        vec![
-            candidate.clone(),
-            {
-                let mut next = candidate.clone();
-                next.position.resource_id = format!("{:064x}", 2);
-                next
-            },
-            {
-                let mut next = candidate;
-                next.position.resource_id = format!("{:064x}", 3);
-                next
-            },
-        ],
-        CollectedEvidenceMetrics::default(),
-    )
-    .unwrap();
+    let at = |resource: u32| {
+        let mut hint = candidate.clone();
+        hint.position.resource_id = format!("{resource:064x}");
+        hint
+    };
+    let listed = Listed::of(vec![at(1), at(2), at(3)], 2);
+    let result = page(&contract(), &selected, listed).unwrap();
     let mut foreign_content = all;
     foreign_content.selection.after = result.next;
     assert!(foreign_content.validate(&contract()).is_err());
@@ -180,4 +166,95 @@ fn derived_header_selection_is_protocol_typed_and_cursor_bound_without_changing_
     ordinary["SourceDescription"] = json!({"observation":{"kind":"query-history"}});
     assert!(PublishedResourceHint::from_values(&contract(), &selected, &ordinary).is_err());
     assert!(request().content.accepts_publication(&ordinary));
+}
+
+#[test]
+fn window_parts_require_a_database_a_window_and_a_bounded_set_of_catalog_times() {
+    use crate::analytical::evidence::WindowPartsQuery;
+    let mut query = WindowPartsQuery {
+        window: request(),
+        catalogs_as_of: vec![culprit_model::UtcInstant::parse("2026-11-22T11:00:00Z").unwrap()],
+    };
+    let interval =
+        PublishedResourceWindow { from: "2026-11-22T10:00:00Z".into(), until: "2026-11-22T11:00:00Z".into() };
+    let database = IncidentDatabaseSelector::from_key(&"a".repeat(64)).unwrap();
+    let accepted = |q: &WindowPartsQuery| q.validate(&contract()).is_ok();
+    assert!(!accepted(&query));
+    query.window.database = Some(database.clone());
+    assert!(!accepted(&query));
+    query.window.selection.window = Some(interval);
+    query.window.database = None;
+    assert!(!accepted(&query));
+    query.window.database = Some(database);
+    assert!(accepted(&query));
+    let time = query.catalogs_as_of.pop().unwrap();
+    assert!(!accepted(&query));
+    query.catalogs_as_of = vec![time.clone(); culprit_protocol::MAX_COLLECTED_WINDOW_INPUTS];
+    assert!(accepted(&query));
+    query.catalogs_as_of.push(time);
+    assert!(!accepted(&query));
+}
+
+#[test]
+fn the_warehouse_uses_only_the_week_of_arrivals_before_the_window_to_estimate_delay() {
+    use crate::analytical::test_support::window_arrival;
+    let mut query = request();
+    query.selection.window =
+        Some(PublishedResourceWindow { from: "2026-11-22T10:00:00Z".into(), until: "2026-11-22T11:00:00Z".into() });
+    let interval = |day: u32| {
+        let mut record = values(day);
+        record.insert("SourceDescription".into(), json!({"observation":{"kind":"query-history"}}));
+        record.insert("IntervalFrom".into(), json!(format!("2026-11-{day}T08:00:00Z")));
+        record.insert("IntervalUntil".into(), json!(format!("2026-11-{day}T09:00:00Z")));
+        record.insert("CollectedUntil".into(), json!(format!("2026-11-{day}T10:00:00Z")));
+        record
+    };
+    let page = window_arrival(&[interval(14), interval(15)], &query);
+    let known = super::super::window_arrival::decode(&page.rows[0]).unwrap();
+    assert_eq!(known.history.len(), 1);
+    assert_eq!(known.history[0].until, culprit_model::UtcInstant::parse("2026-11-15T09:00:00Z").unwrap());
+}
+
+#[test]
+fn a_publication_hint_cannot_turn_an_observation_into_a_diagnosis() {
+    use crate::analytical::publication::PublishedSource;
+    use culprit_model::SourceContinuity;
+    use culprit_protocol::{
+        DatasetFields, SourcePartition, StateSnapshotDescription, source_observation::SourceObservationEnvelope,
+    };
+
+    type Observation<'a> = SourceObservationEnvelope<'a, DatasetFields<()>, ()>;
+    struct Publication<'a>(Observation<'a>);
+    impl PublishedSource for Publication<'_> {
+        type NativeDataset = ();
+        type DiagnosticScope = ();
+
+        fn observation_envelope(&self) -> Observation<'_> {
+            self.0
+        }
+        fn source_name(&self) -> &str {
+            "fixture"
+        }
+        fn continuity(&self) -> &SourceContinuity {
+            &SourceContinuity::Unverified
+        }
+        fn partition(&self) -> &SourcePartition {
+            &SourcePartition::Target
+        }
+    }
+
+    let analysis = crate::analytical::test_support::diagnosis();
+    let snapshot = StateSnapshotDescription {
+        dataset: DatasetFields::Tables,
+        observed_from: analysis.observed_from.clone(),
+        observed_until: analysis.observed_until.clone(),
+        records: 0,
+        sources: vec![],
+    };
+    let original = Publication(Observation::StateSnapshot(&snapshot));
+    let derived = Publication(Observation::DerivedDiagnosis(&analysis));
+    for content in [PublishedResourceContent::DerivedDiagnosis, PublishedResourceContent::EarlyWarnings] {
+        assert!(content.accepts_source(&derived));
+        assert!(!content.accepts_source(&original));
+    }
 }

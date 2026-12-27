@@ -1,14 +1,16 @@
 //! Server identity, flavor, capabilities and source availability queries and interpretation.
 
-use culprit_model::i18n::Message;
+use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::{AdviceDisclosure, AdviceFragment, AdviceIdentifierQuote, AdviceSql, ErrorCode, ErrorDetail};
-use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Result, ServerInfo, t};
+use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Result, ServerInfo, Source, t};
 use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
 
 use crate::{
     catalog::RESOLVE_SCHEMA,
-    reads::{Flavor, NativeEvidenceRow, ScanRow},
+    grants::Grants,
+    reads::{Flavor, NativeEvidenceRow, ScanRow, capture::recipes::rights},
 };
+use culprit_model::error::DeclaredRight;
 
 /// Single-row server identity, clock, and logging configuration probe. Bind the requested database name.
 pub fn probe_sql() -> String {
@@ -16,7 +18,7 @@ pub fn probe_sql() -> String {
         "SELECT ({RESOLVE_SCHEMA}) AS database_name, VERSION() AS version, @@version_comment AS comment, @@basedir AS basedir,
                 CURRENT_USER() AS user_name, @@performance_schema AS ps,
                 DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now,
-                @@log_output AS log_output, @@slow_query_log AS slow_log, @@long_query_time AS long_query_time,
+                @@log_output AS log_output, @@slow_query_log AS slow_log, @@GLOBAL.long_query_time AS long_query_time,
                 @@read_only AS read_only"
     )
 }
@@ -50,8 +52,13 @@ pub struct Probe {
     pub long_query_time: Option<f64>,
     /// MariaDB's (and Percona's) per-table and per-index read counters; `None` where the server has no such setting.
     pub userstat: Option<bool>,
-    /// `read_only` or `innodb_read_only` is on: how replicas (and Aurora's readers) are usually set up.
-    pub read_only: bool,
+    /// `read_only` or `innodb_read_only` is on: how replicas (and Aurora's readers) are usually set up. An error where the
+    /// second one couldn't be read.
+    pub read_only: Result<bool>,
+    /// What the probe couldn't read, and why. The scan records each as a gap.
+    pub unread: Vec<(Source, Error)>,
+    /// What the login has in this database, which says whether a list that came back is the whole list.
+    pub grants: Grants,
 }
 
 enum TableLogging {
@@ -85,6 +92,15 @@ impl TableLogging {
 pub(crate) enum GrantSource {
     PerformanceSchema,
     SlowLog,
+}
+
+impl GrantSource {
+    pub(crate) fn needs(&self) -> &'static [DeclaredRight] {
+        match self {
+            Self::PerformanceSchema => rights::INSTRUMENTS,
+            Self::SlowLog => rights::SLOW_LOG,
+        }
+    }
 }
 
 impl Probe {
@@ -160,7 +176,7 @@ impl Probe {
         let Some(statement) = self.unlock_statement() else {
             return missing.with_fix(self.performance_schema_restart());
         };
-        let Ok(sql) = statement.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()) else {
+        let Ok(sql) = statement.in_a_sentence(PROFILE.dialect(), PROFILE.grammar()) else {
             return missing.with_fix(self.performance_schema_restart());
         };
         let fix = Message::paragraph(vec![
@@ -195,7 +211,7 @@ impl Probe {
                         culprit_model::message!("provider.mysql.probe.no_index_usage.mariadb"),
                         culprit_model::message!(
                             "provider.mysql.probe.no_index_usage.mariadb_fix",
-                            sql = "SET GLOBAL userstat = ON;"
+                            sql = MessageValue::word("SET GLOBAL userstat = ON;")
                         ),
                     ),
                     Flavor::Mysql => (
@@ -260,17 +276,18 @@ pub fn platform_from_host(host: &str) -> Option<Platform> {
     None
 }
 
-/// Platform classification after an optional Aurora version probe on MySQL.
-pub fn detect_platform(host: &str, basedir: &str, comment: &str, is_aurora: bool) -> Option<Platform> {
+/// Platform classification after an optional Aurora version probe on MySQL. `is_aurora` is `None` where that probe
+/// failed: a server at Amazon is then Aurora or RDS, and nothing says which.
+pub fn detect_platform(host: &str, basedir: &str, comment: &str, is_aurora: Option<bool>) -> Option<Platform> {
     if let Some(platform) = platform_from_host(host) {
         return Some(platform);
     }
-    if is_aurora {
+    if is_aurora == Some(true) {
         return Some(Platform::AmazonAurora);
     }
     let host = host.to_ascii_lowercase();
     if host.contains(".rds.amazonaws.com") || basedir.contains("/rdsdbbin/") {
-        return Some(Platform::AmazonRds);
+        return is_aurora.map(|_| Platform::AmazonRds);
     }
     if comment.to_ascii_lowercase().contains("google") || basedir.contains("/cloudsql") {
         return Some(Platform::GoogleCloudSql);
@@ -278,6 +295,7 @@ pub fn detect_platform(host: &str, basedir: &str, comment: &str, is_aurora: bool
     None
 }
 
+/// The caller adds what it couldn't read.
 pub fn decode_probe(
     row: &impl ScanRow,
     database: String,
@@ -285,7 +303,7 @@ pub fn decode_probe(
     started_at: Option<String>,
     platform: Option<Platform>,
     userstat: Option<bool>,
-    innodb_read_only: bool,
+    innodb_read_only: Result<bool>,
 ) -> Probe {
     let version = row.string("version");
     let comment = row.string("comment");
@@ -305,7 +323,9 @@ pub fn decode_probe(
         user: row.string("user_name"),
         platform,
         performance_schema: row.flag("ps"),
-        read_only: row.flag("read_only") || innodb_read_only,
+        read_only: if row.flag("read_only") { Ok(true) } else { innodb_read_only },
+        unread: Vec::new(),
+        grants: Grants::default(),
     }
 }
 
@@ -335,7 +355,9 @@ mod tests {
             slow_query_log: false,
             long_query_time: Some(10.0),
             userstat: (flavor == Flavor::Mariadb).then_some(false),
-            read_only: false,
+            read_only: Ok(false),
+            unread: Vec::new(),
+            grants: Grants::default(),
         }
     }
 
@@ -419,6 +441,19 @@ mod tests {
             .into_iter()
             .map(|m| (m.capability, m.reason.to_string(), m.fix.as_ref().map(ToString::to_string)))
             .collect()
+    }
+
+    /// Its statements are ours, with nothing of an application or a server in them.
+    #[test]
+    fn a_shared_copy_says_the_same_about_a_locked_capability() {
+        for flavor in [Flavor::Mariadb, Flavor::Mysql] {
+            let missing = fixture(flavor, false).server_info(&PROFILE).missing;
+            for mut fix in missing.into_iter().filter_map(|m| m.fix) {
+                let said = fix.to_string();
+                assert!(fix.share(PROFILE.grammar()));
+                assert_eq!(fix.to_string(), said);
+            }
+        }
     }
 
     // Why a capability is locked and how to unlock it, word for word: its messages come from locales/en.json.

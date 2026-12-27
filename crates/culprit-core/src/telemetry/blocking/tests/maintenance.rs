@@ -3,9 +3,7 @@ use super::{
     StateSourceCoverage, digest, fixture_from, frames,
 };
 use crate::maintenance_blocking_report::maintenance_blocking_focus;
-use crate::telemetry::{
-    FocusedRequestResult, FocusedSnapshotHeader, SnapshotCaptureHeader, SnapshotDataset, StateSnapshotDescription,
-};
+use crate::telemetry::{FocusedRequestResult, SnapshotCaptureHeader, SnapshotDataset, StateSnapshotDescription};
 
 fn sources(qualified: bool) -> (CollectionDescription, CollectionDescription) {
     let mut original = frames::source(1);
@@ -26,7 +24,7 @@ fn sources(qualified: bool) -> (CollectionDescription, CollectionDescription) {
     });
     let mut maintenance = blocking.clone();
     maintenance.source = "postgres-maintenance-progress".into();
-    maintenance.observation = SourceObservation::maintenance_progress(
+    maintenance.observation = SourceObservation::focused_request(
         StateSnapshotDescription {
             dataset: SnapshotDataset::MaintenanceProgress,
             observed_from: "2026-11-13T11:00:00Z".into(),
@@ -85,8 +83,7 @@ fn matching_request_fields_do_not_replace_an_exact_original_receipt_or_current_n
             }
             _ => {
                 let SourceObservation::Snapshot {
-                    header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: None, result })),
-                    ..
+                    header: Some(SnapshotCaptureHeader::FocusedRequest { result }), ..
                 } = &mut changed.observation
                 else {
                     panic!()
@@ -95,7 +92,8 @@ fn matching_request_fields_do_not_replace_an_exact_original_receipt_or_current_n
                     result.focus = None;
                     result.binding = FocusedRequestBinding::Independent;
                 } else {
-                    result.focus.as_mut().unwrap().parent.manifest_sha256 = digest(b"different original capture proof");
+                    result.focus.as_mut().unwrap().parent.manifest_sha256 =
+                        digest(b"different original capture proof").into();
                 }
             }
         }

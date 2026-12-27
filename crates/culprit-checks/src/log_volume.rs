@@ -28,6 +28,7 @@ use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingFacts, FindingLogWrite, FindingRole, Subject,
     SubjectKind,
 };
+use culprit_model::i18n::CatalogKey;
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
     CheckPlans, Engine, Fix, Result, ServerInfo, SettingChange, Severity, Unit, WriteLog, format, key, t,
@@ -44,6 +45,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::LogVolume,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::LogBytes)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.log_volume.info.title"),
@@ -53,6 +55,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration.applicability = Applicability::OptIn;
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration.refine_role = Some(FindingRole::LogVolume);
+    declaration.work = Some(culprit_model::workload::share::WorkMeasure::LogBytes);
     declaration
 });
 
@@ -98,7 +101,9 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
         let policy = self.policies.statements_for(scan.engine());
         let compression = (policy.image_compression)(&fields.settings);
         let complete = complete_workload(workload, &fields.sources);
-        Ok(cases(workload, scan.server(), scan.engine(), observed, compression, target, |q| {
+        let storage = scan.policy().and_then(|policy| policy.large_value_storage);
+        let savings = LogSavings { compression, storage };
+        Ok(cases(workload, scan.server(), scan.engine(), observed, savings, target, |q| {
             query_stopped(workload, q, complete).is_some()
         })
         .into_iter()
@@ -128,6 +133,8 @@ pub struct LogWrites<'s> {
     contribution: Contribution,
     /// An estimated share for uncompressed images or the recorded count.
     images: Images,
+    /// How this engine keeps large values in less room.
+    storage: Option<CatalogKey<'static>>,
     /// The table it changes, when it keeps an index nobody reads.
     unread_on: Option<&'s TableStat>,
     fix: LogFix<'s>,
@@ -286,18 +293,26 @@ pub enum ImagesFix {
     Unknown,
 }
 
+/// What this server has to write less log.
+struct LogSavings {
+    /// Whether it compresses the images of its pages.
+    compression: Option<ImageCompression>,
+    /// How it keeps large values in less room.
+    storage: Option<CatalogKey<'static>>,
+}
+
 fn cases<'s>(
     workload: &'s Workload,
     server: &ServerInfo,
     engine: Engine,
     queries: impl Iterator<Item = &'s QueryStat>,
-    compression: Option<ImageCompression>,
+    savings: LogSavings,
     target: impl Fn(&QueryStat) -> Option<(&'s TableStat, bool)>,
     stopped: impl Fn(&QueryStat) -> bool,
 ) -> Vec<LogWrites<'s>> {
     let profile = engine.spec();
     let writes_wal = profile.statement_metrics().log == WriteLog::Wal;
-    let compression = compression.filter(|_| writes_wal);
+    let compression = savings.compression.filter(|_| writes_wal);
     let page_bytes = page_bytes(profile).filter(|_| writes_wal);
     let mut cases: Vec<_> = queries
         .filter_map(|q| {
@@ -366,6 +381,7 @@ fn cases<'s>(
                 bytes,
                 contribution,
                 images,
+                storage: savings.storage,
                 unread_on: target.filter(|_| unread),
                 fix,
                 severity,
@@ -474,7 +490,7 @@ fn advice(
                 share = share_words(share),
                 log = log
             ));
-            fix.push(t!("check.large_rows.fix.compress", engine = engine.id().as_str()));
+            fix.extend(w.storage.map(|key| culprit_model::i18n::t(key, &[])));
             fix.extend(drop_unread);
         }
         LogFix::Wal(images) => {

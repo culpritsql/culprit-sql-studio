@@ -7,8 +7,10 @@ import { WaitsPanel, WhatChanged } from "./deferred-panels";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Category } from "../gen/Category";
 import type { ChangeRequest } from "../gen/ChangeRequest";
+import type { ClosedSources } from "../gen/ClosedSources";
 import type { Finding } from "../gen/Finding";
 import type { Report } from "../gen/Report";
+import { closedWords } from "../lib/closed-sources";
 import { byPeriod, bytes, count, duration, percent } from "../lib/format";
 import { workloadReadNote, workloadSource, windowPhrase, windowUnknown } from "../lib/rates";
 import { useHotkeys } from "../lib/hotkeys";
@@ -19,6 +21,7 @@ import { planFlags, trendNote, WorkloadTrend } from "../components/Trends";
 import { chartEvents } from "../components/ChangeTimeline";
 import { MarkButton } from "../components/MarkButton";
 import { useEvents } from "../lib/events";
+import { AboutData } from "../components/AboutData";
 import { ResourceFailure } from "../components/ResourceFailure";
 import type { Flag, Range } from "../components/TimeChart";
 import { CheckedFine } from "../components/CheckedFine";
@@ -174,6 +177,7 @@ export default function Overview({ report }: { report: Report }) {
               {showDismissed ? t("ui.overview.hide_dismissed", { count: String(dismissedCount) }) : t("ui.overview.show_dismissed", { count: String(dismissedCount) })}
             </button>
           )}
+          {report.snapshot.closed?.map((closed) => <Closed key={JSON.stringify(closed.right)} closed={closed} />)}
           {report.locked.length > 0 && <Locked report={report} />}
           <CheckedFine report={report} />
         </div>
@@ -277,6 +281,7 @@ function Header({
           events={events}
           actions={<MarkButton connection={snapshot.connection} />}
           />
+          <AboutData limitations={log?.notes} />
         </TrendFold>
       ) : w && trendNote(w) && can(snapshot.server.engine, "periods") ? (
         <p className="trend-note">
@@ -374,6 +379,10 @@ function FindingRow({ finding, selected, dismissed }: { finding: Finding; select
       )}
     </button>
   );
+}
+
+export function Closed({ closed }: { closed: ClosedSources }) {
+  return <div className="notice ov-locked"><div>{closedWords(closed, useLanguage())}</div></div>;
 }
 
 export function Locked({ report }: { report: Report }) {

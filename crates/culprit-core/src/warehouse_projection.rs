@@ -1,17 +1,14 @@
 //! Built-in native projections for archive replay. This adapter cannot open a reader.
 
-use crate::telemetry::NativeDataset;
 use crate::{
-    IncidentReadReport, WarehouseWindowReport, WindowSchemaCatalog,
-    telemetry::{SnapshotDataset, TelemetryCollection, TelemetryRecord},
+    IncidentReadReport, WarehouseWindowReport,
+    telemetry::{SnapshotDataset, TelemetryCollection},
 };
-use culprit_mssql::warehouse_replay::WarehouseDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::{OperationalWindowRead, WarehouseIncidentReplies, WarehouseProjection};
 
 mod archive;
 mod mssql;
-mod mysql;
 mod operational;
 mod published;
 mod telemetry;
@@ -38,27 +35,18 @@ impl WarehouseIncidentReplies for BuiltinWarehouseReplies {
 pub struct BuiltinWarehouseProjection;
 
 impl WarehouseProjection for BuiltinWarehouseProjection {
-    type Row = TelemetryRecord;
     type Dataset = SnapshotDataset;
-    type Schema = WindowSchemaCatalog;
 
     fn operational_read(&self, dataset: Self::Dataset) -> Option<OperationalWindowRead> {
-        match dataset {
-            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => dataset.warehouse_operational_read(),
-            SnapshotDataset::Native(NativeDataset::Mysql(dataset)) => dataset.warehouse_operational_read(),
-            _ => None,
-        }
+        let SnapshotDataset::Native(own) = dataset else { return None };
+        own.window_read()
     }
 
     fn spill_definitions(&self, dataset: Self::Dataset) -> bool {
         match dataset {
             SnapshotDataset::RetainedPlans => true,
-            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => dataset.warehouse_spill_definitions(),
+            SnapshotDataset::Native(own) => own.names_spilled_statements(),
             _ => false,
         }
-    }
-
-    fn append_schema(&self, catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, record: &TelemetryRecord) {
-        record.append_warehouse_schema(catalog, dataset);
     }
 }

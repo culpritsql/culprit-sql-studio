@@ -12,6 +12,7 @@ pub(crate) fn observed(
         major,
         deployment: Deployment::from_observation(edition, None, rds, None),
         database_writable: None,
+        objective: None,
     }
 }
 
@@ -33,7 +34,7 @@ pub(crate) mod tests {
             can_view_definition: Some(true),
             login: "admin".into(),
             user: "dbo".into(),
-            started_at: None,
+            started_at: Ok(None),
             query_store: QueryStoreProbe::Failed(crate::read::invalid_data()),
         }
     }
@@ -67,6 +68,8 @@ pub(crate) mod tests {
     #[test]
     fn native_secondary_capture_uses_query_store_instead_of_falling_back_to_the_local_cache() {
         let mut source = probe(ENGINE_EDITION_AZURE_SQL_DATABASE, false);
+        // The plan cache belongs to the server, not to one of its databases.
+        source.can_view_server_state = Some(true);
         source.query_store = QueryStoreProbe::Present(QueryStoreState {
             actual: "READ_CAPTURE_SECONDARY".into(),
             options: Default::default(),

@@ -1,8 +1,18 @@
 //! Configured limits keep the scope each one is measured in and the integer the engine reported.
 
-use crate::labelled::{LabelledRead, LabelledRow, ScannedRows};
-use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
-use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
+use crate::facts::{
+    MssqlFact,
+    scan::{self, OwnScan},
+    snapshot::FactIn,
+};
+use crate::resources::{
+    log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead},
+    pool::operational::lent_pool,
+};
+use culprit_check_kit::{
+    own_reports::ReportContext,
+    sections::{GenericDecl, SectionTitle, read_between},
+};
 use culprit_model::{
     Counter, Error, GenericSection, Result, SectionBody, SectionEntry, SectionValue, SourceOutcome, SourceState,
     UtcInstant, catalog_key,
@@ -10,6 +20,7 @@ use culprit_model::{
     locate_error, message, t,
     time::{Comparison, ComparisonReason},
 };
+use culprit_protocol::{own_rows::HostRow, saved_report::OwnRead};
 
 pub const SECTION: GenericDecl = GenericDecl {
     id: "configured_log_rates",
@@ -20,28 +31,35 @@ pub const SECTION: GenericDecl = GenericDecl {
 };
 
 /// Configured limits say nothing about use, about what holds a commit back now or about a query.
-pub(crate) fn explain_scanned(scanned: &ScannedRows<'_>) -> Result<Option<GenericSection>> {
-    let Some((read, comparison)) = &scanned.log_rates else { return Ok(None) };
+pub(crate) fn explain_scanned<Scan: OwnScan>(
+    context: &ReportContext<'_>,
+    scan: &Scan,
+) -> Result<Option<GenericSection>> {
+    let Some(read) = scan::configured_log_rates(scan) else { return Ok(None) };
+    let comparison = read.context.target.compare_with_scan(context.server, context.identity);
     let mut section = match comparison {
         Comparison::Compatible | Comparison::Incompatible(ComparisonReason::UnknownIdentity) => explain(read, true)?,
         Comparison::Incompatible(_) => return Err(locate_error!(invalid())),
     };
-    if *comparison != Comparison::Compatible {
+    if comparison != Comparison::Compatible {
         section.header.limitations.push(message!("view.observations.limit.namespace").into());
     }
     Ok(Some(section))
 }
 
-pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
-    let points = read.rows_of(|row| if let LabelledRow::LogRate(point) = row { Some(point) } else { None })?;
-    let point = match points.as_slice() {
+pub(crate) fn explain_saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<GenericSection> {
+    lent_pool::<Row>(read)?;
+    let point = match read.rows.as_slice() {
         [] => None,
-        [(_, point)] => Some((*point).clone()),
+        [row] => match row.own()? {
+            MssqlFact::ConfiguredLogRateLimits(point) => Some((**point).clone()),
+            _ => return Err(locate_error!(invalid())),
+        },
         _ => return Err(locate_error!(invalid())),
     };
-    let native =
-        ConfiguredLogRateRead::from_original(read.context.clone(), read.coverage.clone(), point, read.read_complete)?;
-    explain(&native, read.read_complete)
+    let (coverage, complete) = (read.only_source()?.clone(), read.is_complete());
+    let native = ConfiguredLogRateRead::from_original(read.context.clone(), coverage, point, complete)?;
+    explain(&native, complete)
 }
 
 pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<GenericSection> {

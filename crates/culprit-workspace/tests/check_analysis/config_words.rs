@@ -8,6 +8,9 @@ use culprit_model::{
     resources::{Signal, SignalUnit},
     waits::SignalScope,
 };
+use culprit_protocol::own_scan::{Place, ScanFacts};
+use culprit_sqlite_knowledge::evidence::SqliteFact;
+use serde_json::json;
 
 fn config(s: &Snapshot) -> Vec<culprit_core::Finding> {
     run("config", s)
@@ -332,6 +335,7 @@ fn a_read_only_query_store_says_why() {
         ("262144", Some("1000")),
         ("196608", Some("1000")),
         ("16", Some("1000")),
+        ("0", Some("1000")),
     ] {
         let mut s = fixture("mssql-demo.json");
         set(&mut s, "query_store_options.actual_state_desc", "READ_ONLY");
@@ -399,6 +403,14 @@ title: Query Store stopped recording
 summary: Query Store is read-only because reason code 16. New queries and plan changes aren't being captured.
 impact: Setting
 fix: It usually returns to recording once the data is written; if it stays read-only, turn recording back on.
+sql: ALTER DATABASE [culprit_demo] SET QUERY_STORE (OPERATION_MODE = READ_WRITE);
+verify: Re-scan once the change has taken effect: this finding is gone.
+
+id: config:query-store · Low · Medium · score 6.4 · share None
+title: Query Store stopped recording
+summary: Query Store is set to read-only, so it records no queries, plans or run times any more. Its last recorded hour shows since when. Somebody may have set this on purpose.
+impact: Setting
+fix: If nobody needs it this way, turn recording back on.
 sql: ALTER DATABASE [culprit_demo] SET QUERY_STORE (OPERATION_MODE = READ_WRITE);
 verify: Re-scan once the change has taken effect: this finding is gone."#,
     );
@@ -786,14 +798,14 @@ fn postgres_memory_settings_say_what_they_hold() {
     all.extend(only(&s, "config:shared_buffers"));
     // WAL buffers filled, at their default and set.
     let mut s = fixture("postgres-demo.json");
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
-    s.pressure.as_mut().unwrap().signals.push(Signal::new(
+    let filled = Signal::new(
         "wal-buffers-full",
         "WAL buffer full writes",
         30_000.0,
         SignalUnit::Count,
         SignalScope::SinceStartup,
-    ));
+    );
+    s.pressure.get_or_insert_with(Default::default).signals.push(filled.counted_for(Some(24.0)));
     s.settings.retain(|x| x.name != "wal_buffers");
     all.extend(only(&s, "config:wal_buffers"));
     set(&mut s, "wal_buffers", "16MB");
@@ -1137,9 +1149,10 @@ fn buffer_pool(hit: f64, reads: Option<f64>, platform: Option<Platform>) -> Snap
         ));
     }
     s.pressure = Some(Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), signals, ..Default::default() },
+        base: culprit_model::resources::Pressure { signals, ..Default::default() },
         ..Default::default()
     });
+    culprit_core::dated_counters::counted_for(&mut s, 72.0);
     s
 }
 
@@ -1362,14 +1375,14 @@ fn mysql_digests_say_what_they_lose() {
     for q in s.workload.as_mut().unwrap().queries.iter_mut().take(3) {
         q.text = format!("{} ...", q.text);
     }
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
-    s.pressure.as_mut().unwrap().signals.push(Signal::new(
+    s.pressure.get_or_insert_with(Default::default).signals.push(Signal::new(
         "buffer-pool-wait-free",
         "Buffer pool free-page waits",
         500.0,
         SignalUnit::Count,
         SignalScope::SinceStartup,
     ));
+    culprit_core::dated_counters::counted_for(&mut s, 24.0);
     let mut all = config(&s);
     // A server-wide time remains an absolute measurement, including on managed servers.
     set(&mut s, "performance_schema.untracked_ms", "25000");
@@ -1484,12 +1497,21 @@ cost: VACUUM holds the write lock for its whole run and can need up to twice the
 verify: Scan again: free pages are a small part of the file."#,
     );
     let mut all = Vec::new();
-    // Foreign keys declared but not enforced; statistics for some indexes but not these.
+    // Rows without a parent: of one key, and of two where the read of one stopped at its limit.
     let mut s = fixture("sqlite-demo.json");
-    set(&mut s, "foreign_keys", "0");
-    all.extend(only(&s, "config:sqlite-foreign-keys"));
-    s.foreign_keys.truncate(1);
-    all.extend(only(&s, "config:sqlite-foreign-keys"));
+    let orders = json!({"table": "orders", "columns": ["customer_id"], "parent": "customers", "rows": 1, "more": false,
+        "row_ids": ["12"]});
+    let events = json!({"table": "events", "columns": ["order_id"], "parent": "orders", "rows": 1_000, "more": true,
+        "row_ids": ["2", "3"]});
+    for keys in [json!([orders]), json!([events, orders])] {
+        let broken = serde_json::from_value(json!({"keys": keys})).unwrap();
+        s.fill(
+            Place::Own(&|fact: &SqliteFact| fact.broken_foreign_keys().is_some()),
+            Some(SqliteFact::BrokenForeignKeys(broken)),
+        )
+        .unwrap();
+        all.extend(only(&s, "config:sqlite-foreign-keys"));
+    }
     // One secondary index, the tables' sizes unknown.
     let mut s = fixture("sqlite-demo.json");
     let secondary = s.indexes.iter().position(|i| !i.is_primary_key).unwrap();
@@ -1508,25 +1530,29 @@ verify: Scan again: free pages are a small part of the file."#,
         "config_sqlite",
         &s.server.engine,
         &all,
-        r#"id: config:sqlite-foreign-keys · Low · High · score 8 · share None
-title: Foreign key constraints are declared, but PRAGMA foreign_keys is OFF
-summary: This database declares 3 foreign key constraints, but PRAGMA foreign_keys is off, so SQLite ignores them on every insert, update and delete. Enable PRAGMA foreign_keys = ON on each application connection if referential integrity should be enforced.
-impact: 3 foreign keys unenforced
-metric: Foreign keys: 3 Count
-fix: Run PRAGMA foreign_keys = ON when opening each connection in the application (SQLite resets this setting per connection). Check existing rows with PRAGMA foreign_key_check before enabling it.
+        r#"id: config:sqlite-foreign-keys · Medium · High · score 22 · share None
+title: 1 foreign key has rows without a parent row
+summary: These rows point at a parent row that doesn't exist, so a join with the parent table leaves them out. SQLite enforces a foreign key only on a connection that ran PRAGMA foreign_keys = ON. The rows were written, or their parents deleted, on a connection that didn't, or the key was declared later.
+impact: 1 row without a parent
+metric: Rows in orders (customer_id) without a parent in customers: 1 Count
+metric: Row IDs in orders (customer_id): 12
+fix: Look at the rows that SQLite lists, and add the missing parent or change the child row. Then run PRAGMA foreign_keys = ON on each connection that the application opens, because the file doesn't keep this setting.
 sql: PRAGMA foreign_key_check;
 PRAGMA foreign_keys = ON;
-verify: Check that every application connection sets PRAGMA foreign_keys = ON after opening the database.
+verify: Run PRAGMA foreign_key_check again. It lists nothing once every row has its parent.
 
-id: config:sqlite-foreign-keys · Low · High · score 8 · share None
-title: Foreign key constraints are declared, but PRAGMA foreign_keys is OFF
-summary: This database declares 1 foreign key constraint, but PRAGMA foreign_keys is off, so SQLite ignores them on every insert, update and delete. Enable PRAGMA foreign_keys = ON on each application connection if referential integrity should be enforced.
-impact: 1 foreign key unenforced
-metric: Foreign keys: 1 Count
-fix: Run PRAGMA foreign_keys = ON when opening each connection in the application (SQLite resets this setting per connection). Check existing rows with PRAGMA foreign_key_check before enabling it.
+id: config:sqlite-foreign-keys · Medium · High · score 22 · share None
+title: 2 foreign keys have rows without a parent row
+summary: These rows point at a parent row that doesn't exist, so a join with the parent table leaves them out. SQLite enforces a foreign key only on a connection that ran PRAGMA foreign_keys = ON. The rows were written, or their parents deleted, on a connection that didn't, or the key was declared later.
+impact: At least 1001 rows without a parent
+metric: Rows in events (order_id) without a parent in orders, at least: 1000 Count
+metric: Row IDs in events (order_id): 2, 3, …
+metric: Rows in orders (customer_id) without a parent in customers: 1 Count
+metric: Row IDs in orders (customer_id): 12
+fix: Look at the rows that SQLite lists, and add the missing parent or change the child row. Then run PRAGMA foreign_keys = ON on each connection that the application opens, because the file doesn't keep this setting.
 sql: PRAGMA foreign_key_check;
 PRAGMA foreign_keys = ON;
-verify: Check that every application connection sets PRAGMA foreign_keys = ON after opening the database.
+verify: Run PRAGMA foreign_key_check again. It lists nothing once every row has its parent.
 
 id: config:sqlite-statistics · Low · High · score 8 · share None
 title: SQLite has no statistics to choose between this file's indexes

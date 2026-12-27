@@ -13,23 +13,14 @@ pub fn points(
         if existing >= MAX_ACTIVITY_LOCK_RESOURCES {
             continue;
         }
-        if !first.visible {
-            let point = unavailable_point(row, first, last, MssqlObjectLockAvailability::PermissionDenied);
-            if !point.is_valid_for(&row.facts.key) {
-                return Err(invalid());
+        let unread = |availability| unread_lock(row, first, last, availability);
+        match first.availability() {
+            // The part of a list that was read still says something.
+            MssqlObjectLockAvailability::Observed | MssqlObjectLockAvailability::Limited => {}
+            gap => {
+                result.insert(ordinal, unread(gap)?);
+                continue;
             }
-            result.insert(
-                ordinal,
-                vec![LockWait {
-                    session: row.facts.key.session.id.clone(),
-                    mode: None,
-                    resource: None,
-                    object: None,
-                    index: None,
-                    native: Some(Box::new(point)),
-                }],
-            );
-            continue;
         }
         let locks = first
             .locks()
@@ -39,18 +30,7 @@ pub fn points(
             })
             .collect::<Vec<_>>();
         if locks.len() > MAX_ACTIVITY_LOCK_RESOURCES.saturating_sub(existing) {
-            let point = unavailable_point(row, first, last, MssqlObjectLockAvailability::Limited);
-            result.insert(
-                ordinal,
-                vec![LockWait {
-                    session: row.facts.key.session.id.clone(),
-                    mode: None,
-                    resource: None,
-                    object: None,
-                    index: None,
-                    native: Some(Box::new(point)),
-                }],
-            );
+            result.insert(ordinal, unread(MssqlObjectLockAvailability::Limited)?);
             continue;
         }
         let mut recorded = Vec::new();
@@ -104,13 +84,7 @@ fn point(
         lock_owner_address: lock.owner_address.clone(),
         lock_request_id: lock.request_id.map(|id| id.to_string()),
         lock_execution_context_id: lock.execution_context_id.map(|id| id.to_string()),
-        availability: if !first.visible || !last.visible {
-            MssqlObjectLockAvailability::PermissionDenied
-        } else if !first.complete() || !last.complete() {
-            MssqlObjectLockAvailability::Limited
-        } else {
-            MssqlObjectLockAvailability::Observed
-        },
+        availability: if first.complete() { last.availability() } else { first.availability() },
         snapshot_rows: first.entries.len() as u32,
         snapshot_limit: first.limit,
         snapshot_complete: first.complete(),
@@ -247,6 +221,27 @@ fn unavailable_owner(id: i32, tasks: &[&NativeTask]) -> MssqlObjectLockBlocker {
         matched: false,
         settled: false,
     }
+}
+
+/// Which lock the row waits for isn't known, and why.
+fn unread_lock(
+    row: &ActivityRecord,
+    first: &Snapshot,
+    last: &Snapshot,
+    availability: MssqlObjectLockAvailability,
+) -> Result<Vec<LockWait<MssqlObjectLockPoint>>> {
+    let point = unavailable_point(row, first, last, availability);
+    if !point.is_valid_for(&row.facts.key) {
+        return Err(invalid());
+    }
+    Ok(vec![LockWait {
+        session: row.facts.key.session.id.clone(),
+        mode: None,
+        resource: None,
+        object: None,
+        index: None,
+        native: Some(Box::new(point)),
+    }])
 }
 
 fn unavailable_point(

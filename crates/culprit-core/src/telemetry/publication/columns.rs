@@ -18,6 +18,7 @@ use culprit_evidence::analytical::schema::{
     samples::{Resource, Setting, WaitCounter},
 };
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::own_intervals::OwnInterval as _;
 
 /// Project just the stream columns and payload inventory. Envelope receipts
 /// are authenticated and supplied separately by the batch reader.
@@ -46,11 +47,9 @@ pub(crate) fn project_into(
                 ResourceSampleRecord::Portable(sample) => {
                     Resource::from_measurement(sample, scope, None::<&ResourceSampleRecord>)
                 }
-                ResourceSampleRecord::ManagedInstance(sample) => Resource::from_measurement(
-                    &sample.analytical_measurement::<NativeResourceReplicaRole>(),
-                    scope,
-                    Some(row),
-                ),
+                ResourceSampleRecord::Engine(interval) => {
+                    Resource::from_measurement(&interval.measurement::<NativeResourceReplicaRole>(), scope, Some(row))
+                }
             }?
             .append_to(output)
         }

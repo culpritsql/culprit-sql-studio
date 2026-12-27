@@ -1,29 +1,111 @@
 //! Allowlisted catalog data and queries for a database-qualified native read.
 
 use culprit_model::{Counter, EngineOwners};
+use culprit_protocol::synthesis_catalog::SavedObject;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
     label,
-    reads::{Flavor, ScanRow},
+    reads::{Flavor, ScanRow, session::Value},
 };
 
 pub mod archive;
 mod changes;
 mod index_pages;
+mod index_parts;
 mod innodb_dictionary;
 mod innodb_filename;
 mod projection;
 mod retained;
 pub use changes::{
-    CatalogChange, CatalogChangeKind, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL, RECORDED_TABLES_SQL,
-    RECORDED_TRIGGERS_SQL, decode_routine_change, decode_setting_change, decode_table_change, decode_trigger_change,
+    CatalogChange, CatalogChangeKind, RECORDED_MAX_CHANGES, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL,
+    RECORDED_TABLES_SQL, RECORDED_TRIGGERS_SQL, SERVER_SETS_SQL, ServerSet, ServerSets, decode_routine_change,
+    decode_setting_change, decode_table_change, decode_trigger_change, is_unsure, unknown_settings_reason,
+    unknown_settings_title,
 };
 pub use index_pages::IndexPages;
+pub use index_parts::IndexPart;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
 pub use innodb_filename::innodb_schema_path;
 pub use projection::{apply_mixed_collations, default_sql, delete_rule, index_key_part};
+
+/// What another view says about the tables of the schema, by their exact name.
+///
+/// A join of two views by the exact name uses no key. The server compares each table with all others, and with 2,000 tables
+/// MySQL 8.4 needed 5 s of CPU to list them instead of 0.04. MariaDB also opens the tables of all other schemas for it.
+/// `DISTINCT` keeps the server from turning this list back into such a join.
+macro_rules! tables_in {
+    ($view:literal, $schema:literal, $columns:literal, $condition:literal) => {
+        concat!(
+            "(SELECT DISTINCT CAST(TABLE_NAME AS BINARY) AS exact_name",
+            $columns,
+            " FROM information_schema.",
+            $view,
+            " WHERE ",
+            $schema,
+            " = CAST(? AS BINARY) AND ",
+            $condition,
+            ")"
+        )
+    };
+}
+
+/// Each `?` of a statement about the catalog is the schema.
+pub fn schema_parameters(sql: &str, schema: &str) -> Vec<Value> {
+    vec![Value::from(schema); sql.matches('?').count()]
+}
+
+/// The names of all tables and views of the schema. What kind of table a name belongs to stays out of it, because an older
+/// server opens each table to say that.
+pub(crate) const TABLE_NAMES: &str = "SELECT TABLE_NAME AS name FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA=CAST(? AS BINARY) ORDER BY CAST(TABLE_NAME AS BINARY)";
+
+/// Which tables of the schema a part of a list is about, by their exact names. MariaDB opens each table for its row, but it
+/// looks at a condition on the name alone before that.
+#[derive(Clone, Copy)]
+pub(crate) enum OfTables<'a> {
+    Every,
+    /// These two and all between them.
+    Between(&'a str, &'a str),
+    /// One bound value has all names, so that the statement is the same for any number of them.
+    These(&'a [String]),
+}
+
+impl OfTables<'_> {
+    fn condition(self) -> &'static str {
+        match self {
+            Self::Every => "",
+            Self::Between(..) => " AND CAST(TABLE_NAME AS BINARY) BETWEEN CAST(? AS BINARY) AND CAST(? AS BINARY)",
+            Self::These(_) => " AND LOCATE(CONCAT(',', HEX(TABLE_NAME), ','), ?) > 0",
+        }
+    }
+
+    fn values(self) -> Vec<Value> {
+        match self {
+            Self::Every => vec![],
+            Self::Between(first, last) => [first, last].map(Value::from).into(),
+            Self::These(names) => {
+                let hex = |name: &String| name.bytes().map(|byte| format!("{byte:02X}")).collect::<String>();
+                vec![Value::from(format!(",{},", names.iter().map(hex).collect::<Vec<_>>().join(",")))]
+            }
+        }
+    }
+
+    /// The part of a statement about the whole schema that is about these tables, and its bound values.
+    pub(crate) fn part_of(self, every: &str, schema: &str) -> (String, Vec<Value>) {
+        const SCHEMA: &str = "CAST(? AS BINARY)";
+        let of_schema = || std::iter::once(Value::from(schema)).chain(self.values());
+        let parameters = every.matches(SCHEMA).flat_map(|_| of_schema()).collect();
+        (every.replace(SCHEMA, &format!("{SCHEMA}{}", self.condition())), parameters)
+    }
+}
+
+/// The table that a saved row is about. The row of a table itself has only a name.
+pub(crate) fn listed_table<'a>(row: SavedObject<'a>) -> Option<&'a str> {
+    let properties = row.properties?;
+    properties.get("table_name").or_else(|| properties.get("name")).map(String::as_str)
+}
 
 pub const TABLE_IO_SUMMARY_SQL: &str =
     "SELECT OBJECT_NAME AS name, COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
@@ -33,13 +115,11 @@ pub const TABLE_FULL_SCAN_SQL: &str =
     "SELECT OBJECT_NAME AS name, COUNT_READ AS read_rows FROM performance_schema.table_io_waits_summary_by_index_usage
       WHERE OBJECT_SCHEMA = CAST(? AS BINARY) AND INDEX_NAME IS NULL";
 
-pub const INDEX_USAGE_SQL: &str = "SELECT i.OBJECT_NAME AS t, i.INDEX_NAME AS i, i.COUNT_FETCH AS read_count,
-            t.COUNT_INSERT + t.COUNT_UPDATE + t.COUNT_DELETE AS write_count
-       FROM performance_schema.table_io_waits_summary_by_index_usage i
-       LEFT JOIN performance_schema.table_io_waits_summary_by_table t
-         ON t.OBJECT_TYPE = i.OBJECT_TYPE AND t.OBJECT_SCHEMA = CAST(i.OBJECT_SCHEMA AS BINARY)
-        AND t.OBJECT_NAME = CAST(i.OBJECT_NAME AS BINARY)
-      WHERE i.OBJECT_SCHEMA = CAST(? AS BINARY) AND i.INDEX_NAME IS NOT NULL";
+/// The writes of a table come from `TABLE_IO_SUMMARY_SQL`. The server can't join the two well. By the exact name it compares
+/// each index with every table. By its key, which ignores case and accents, it finds only one of `Users` and `users`.
+pub const INDEX_USAGE_SQL: &str = "SELECT OBJECT_NAME AS t, INDEX_NAME AS i, COUNT_FETCH AS read_count
+       FROM performance_schema.table_io_waits_summary_by_index_usage
+      WHERE OBJECT_SCHEMA = CAST(? AS BINARY) AND INDEX_NAME IS NOT NULL";
 
 pub const USERSTAT_TABLE_SQL: &str = "SELECT TABLE_NAME AS t, ROWS_CHANGED AS changed FROM information_schema.TABLE_STATISTICS WHERE TABLE_SCHEMA = CAST(? AS BINARY)";
 
@@ -143,12 +223,15 @@ pub const TABLE_ENGINES: &str = "SELECT TABLE_NAME AS name, ENGINE AS engine
     FROM information_schema.TABLES WHERE TABLE_SCHEMA = CAST(? AS BINARY) AND TABLE_TYPE = 'BASE TABLE'";
 
 /// The SQL catalog supplies the expected leaves and the server's case rules for schema/table names.
-pub const INNODB_LEAVES: &str = "SELECT p.TABLE_NAME AS name, p.PARTITION_NAME AS part, p.SUBPARTITION_NAME AS subpart,
+pub const INNODB_LEAVES: &str = concat!(
+    "SELECT p.TABLE_NAME AS name, p.PARTITION_NAME AS part, p.SUBPARTITION_NAME AS subpart,
             CASE WHEN @@lower_case_table_names = 0 THEN p.TABLE_SCHEMA ELSE LOWER(p.TABLE_SCHEMA) END AS stats_schema,
             CASE WHEN @@lower_case_table_names = 0 THEN p.TABLE_NAME ELSE LOWER(p.TABLE_NAME) END AS native_table
-       FROM information_schema.PARTITIONS p JOIN information_schema.TABLES t
-         ON t.TABLE_SCHEMA = CAST(p.TABLE_SCHEMA AS BINARY) AND t.TABLE_NAME = CAST(p.TABLE_NAME AS BINARY)
-      WHERE p.TABLE_SCHEMA = CAST(? AS BINARY) AND t.ENGINE = 'InnoDB'";
+       FROM information_schema.PARTITIONS p JOIN ",
+    tables_in!("TABLES", "TABLE_SCHEMA", "", "ENGINE = 'InnoDB'"),
+    " t ON t.exact_name = CAST(p.TABLE_NAME AS BINARY)
+      WHERE p.TABLE_SCHEMA = CAST(? AS BINARY)"
+);
 
 /// PROCESS grants access to the dictionary independently of individual table grants. Only names from
 /// the selected native schema can cross this query. The server version selects the view, not the spelling.
@@ -215,6 +298,22 @@ impl Kind {
             Self::Partitions => "information_schema.partitions",
         }
     }
+    /// The server has one row for each column of an index, and a capture saves one for the index.
+    pub(crate) const fn joins_rows(self) -> bool {
+        matches!(self, Self::Indexes | Self::Statistics)
+    }
+
+    /// Every report needs these two, and a database can have so many tables that one statement would take too long.
+    pub(crate) const fn is_read_in_parts(self) -> bool {
+        matches!(self, Self::Tables | Self::Indexes)
+    }
+
+    /// How many rows of the server a read takes for so many saved ones. Few indexes have more than four columns.
+    pub(crate) const fn native_rows(self, saved: usize) -> usize {
+        if self.joins_rows() { 4 * saved } else { saved }
+    }
+
+    /// The first `limit` rows, in the same order each time. Without one the server picks which rows a limit keeps.
     pub fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
         let sql = match self {
             Self::Tables => tables_query(),
@@ -222,9 +321,7 @@ impl Kind {
             Self::Columns => columns_query(false),
             Self::Indexes | Self::Statistics => indexes_query(flavor, version, false),
             Self::ForeignKeys => foreign_keys_query(),
-            Self::Checks => "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS name
-                FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=CAST(? AS BINARY) AND CONSTRAINT_TYPE='CHECK'"
-                .into(),
+            Self::Checks => checks_query(flavor).into(),
             Self::Objects => "SELECT ROUTINE_NAME AS name, ROUTINE_TYPE AS routine_type, DATA_TYPE AS data_type,
                 SECURITY_TYPE AS security_type, IS_DETERMINISTIC AS is_deterministic, SQL_DATA_ACCESS AS sql_data_access
                 FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=CAST(? AS BINARY)"
@@ -245,17 +342,46 @@ impl Kind {
             }
             Self::Sequences => AUTO_INCREMENT_QUERY.into(),
         };
-        format!("/* culprit */ {sql} LIMIT {limit}")
+        let order = match self {
+            // These statements have their order.
+            Self::Columns | Self::Indexes | Self::Statistics | Self::ForeignKeys => "",
+            Self::Tables => " ORDER BY CAST(t.TABLE_NAME AS BINARY)",
+            Self::Triggers | Self::Sequences => " ORDER BY name",
+            Self::Histograms => " ORDER BY table_name, column_name",
+            Self::Checks => " ORDER BY table_name, name",
+            Self::Objects => " ORDER BY name, routine_type",
+            Self::Partitions => " ORDER BY table_name, PARTITION_ORDINAL_POSITION, SUBPARTITION_ORDINAL_POSITION",
+        };
+        format!("/* culprit */ {sql}{order} LIMIT {limit}")
     }
 }
+
+/// MariaDB shows a table's constraints only to a login that may do more than read the table. Every login that may read it
+/// sees its indexes, so nobody is told that a table lacks the primary key that it has.
 pub fn tables_query() -> String {
-    "SELECT t.TABLE_NAME AS name, t.TABLE_ROWS AS row_estimate, t.DATA_LENGTH AS data_bytes, t.INDEX_LENGTH AS index_bytes,
+    concat!(
+        "SELECT t.TABLE_NAME AS name, t.TABLE_ROWS AS row_estimate, t.DATA_LENGTH AS data_bytes, t.INDEX_LENGTH AS index_bytes,
         t.ENGINE AS engine, t.TABLE_TYPE AS table_type,
-        CAST(c.CONSTRAINT_NAME IS NOT NULL AS CHAR) AS has_pk
-        FROM information_schema.TABLES t LEFT JOIN information_schema.TABLE_CONSTRAINTS c
-          ON c.TABLE_SCHEMA=CAST(t.TABLE_SCHEMA AS BINARY) AND c.TABLE_NAME=CAST(t.TABLE_NAME AS BINARY)
-         AND c.CONSTRAINT_TYPE='PRIMARY KEY'
-        WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.TABLE_TYPE='BASE TABLE'".into()
+        CAST(k.exact_name IS NOT NULL AS CHAR) AS has_pk
+        FROM information_schema.TABLES t LEFT JOIN ",
+        tables_in!("STATISTICS", "TABLE_SCHEMA", "", "INDEX_NAME = 'PRIMARY' AND SEQ_IN_INDEX = 1"),
+        " k ON k.exact_name = CAST(t.TABLE_NAME AS BINARY)
+        WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.TABLE_TYPE='BASE TABLE'"
+    )
+    .into()
+}
+/// Only MariaDB says there which table a check belongs to, and to every login that may read the table.
+fn checks_query(flavor: Flavor) -> &'static str {
+    match flavor {
+        Flavor::Mysql => {
+            "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS name
+                FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=CAST(? AS BINARY) AND CONSTRAINT_TYPE='CHECK'"
+        }
+        Flavor::Mariadb => {
+            "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS name
+                FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=CAST(? AS BINARY)"
+        }
+    }
 }
 pub fn columns_query(defaults: bool) -> String {
     let default = if defaults { "COLUMN_DEFAULT" } else { "NULL" };
@@ -279,30 +405,43 @@ pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String
     } else {
         "NULL"
     };
-    // Expression bodies are fetched separately by interactive scans, never in the metadata export.
+    // Expression bodies are fetched separately by interactive scans, never in the metadata export. The order is that of the
+    // exact names. Otherwise the indexes of `Orders` and `orders` come mixed.
     format!(
         "SELECT TABLE_NAME AS table_name, INDEX_NAME AS index_name, CAST(NON_UNIQUE AS CHAR) AS non_unique,
         CAST(SEQ_IN_INDEX AS CHAR) AS seq, COLUMN_NAME AS column_name, COLLATION AS collation,
         CAST(SUB_PART AS CHAR) AS sub_part, INDEX_TYPE AS index_type, {visible} AS visible,
         CARDINALITY AS cardinality, {expression} AS expression FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=CAST(? AS BINARY)
-        ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX"
+        ORDER BY CAST(TABLE_NAME AS BINARY), INDEX_NAME, SEQ_IN_INDEX"
     )
 }
 pub fn foreign_keys_query() -> String {
-    "SELECT k.CONSTRAINT_NAME AS name, k.TABLE_NAME AS table_name, k.COLUMN_NAME AS column_name,
+    concat!(
+        "SELECT k.CONSTRAINT_NAME AS name, k.TABLE_NAME AS table_name, k.COLUMN_NAME AS column_name,
         k.REFERENCED_TABLE_SCHEMA AS ref_schema, k.REFERENCED_TABLE_NAME AS ref_table,
         k.REFERENCED_COLUMN_NAME AS ref_column, rc.DELETE_RULE AS delete_rule, rc.UPDATE_RULE AS update_rule,
         CAST(k.ORDINAL_POSITION AS CHAR) AS ordinal
-        FROM information_schema.KEY_COLUMN_USAGE k LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
-        ON rc.CONSTRAINT_SCHEMA=CAST(k.TABLE_SCHEMA AS BINARY) AND rc.TABLE_NAME=CAST(k.TABLE_NAME AS BINARY) AND rc.CONSTRAINT_NAME=k.CONSTRAINT_NAME
-        WHERE k.TABLE_SCHEMA=CAST(? AS BINARY) AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION".into()
+        FROM information_schema.KEY_COLUMN_USAGE k LEFT JOIN ",
+        tables_in!(
+            "REFERENTIAL_CONSTRAINTS",
+            "CONSTRAINT_SCHEMA",
+            ", CONSTRAINT_NAME, DELETE_RULE, UPDATE_RULE",
+            "REFERENCED_TABLE_NAME IS NOT NULL"
+        ),
+        " rc ON rc.exact_name = CAST(k.TABLE_NAME AS BINARY) AND rc.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+        WHERE k.TABLE_SCHEMA=CAST(? AS BINARY) AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_NAME,k.CONSTRAINT_NAME,k.ORDINAL_POSITION"
+    )
+    .into()
 }
-pub const AUTO_INCREMENT_QUERY: &str = "SELECT CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,'.',c.COLUMN_NAME) AS name,
+pub const AUTO_INCREMENT_QUERY: &str = concat!(
+    "SELECT CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,'.',c.COLUMN_NAME) AS name,
     CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME) AS table_name, CAST(t.AUTO_INCREMENT AS CHAR) AS next_value,
     c.COLUMN_TYPE AS column_type, CAST(@@GLOBAL.auto_increment_increment AS CHAR) AS step
-    FROM information_schema.TABLES t JOIN information_schema.COLUMNS c
-    ON c.TABLE_SCHEMA=CAST(t.TABLE_SCHEMA AS BINARY) AND c.TABLE_NAME=CAST(t.TABLE_NAME AS BINARY)
-    WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND c.EXTRA LIKE '%auto_increment%' AND t.AUTO_INCREMENT IS NOT NULL";
+    FROM information_schema.TABLES t JOIN ",
+    tables_in!("COLUMNS", "TABLE_SCHEMA", ", COLUMN_NAME, COLUMN_TYPE", "EXTRA LIKE '%auto_increment%'"),
+    " c ON c.exact_name = CAST(t.TABLE_NAME AS BINARY)
+    WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.AUTO_INCREMENT IS NOT NULL"
+);
 
 pub fn histogram_query(flavor: Flavor) -> String {
     match flavor {
@@ -333,17 +472,14 @@ pub enum CatalogRow {
         extra: Option<String>,
         collation: Option<String>,
     },
-    IndexColumn {
+    Index {
         table: String,
         index: String,
-        ordinal: u32,
-        column: Option<String>,
-        descending: Option<bool>,
         unique: bool,
         visible: Option<bool>,
-        prefix_length: Option<Counter>,
-        cardinality: Option<Counter>,
         index_type: String,
+        /// Each with an estimate of how many different values it has together with the columns before it.
+        columns: Vec<(IndexPart, Option<Counter>)>,
     },
     ForeignKey {
         table: String,
@@ -408,8 +544,10 @@ impl CatalogRow {
             (Kind::Columns, Self::Column { table, name, ordinal, data_type, .. }) => {
                 label(table) && label(name) && *ordinal > 0 && label(data_type)
             }
-            (Kind::Indexes | Kind::Statistics, Self::IndexColumn { table, index, ordinal, column, index_type, .. }) => {
-                label(table) && label(index) && *ordinal > 0 && column.as_deref().is_none_or(label) && label(index_type)
+            (Kind::Indexes | Kind::Statistics, Self::Index { table, index, index_type, columns, .. }) => {
+                [table, index, index_type].into_iter().all(|value| label(value))
+                    && !columns.is_empty()
+                    && columns.iter().all(|(part, _)| part.is_valid())
             }
             (
                 Kind::ForeignKeys,

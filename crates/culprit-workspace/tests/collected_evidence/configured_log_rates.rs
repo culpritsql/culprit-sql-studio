@@ -1,12 +1,12 @@
-use super::fixture::{Fixture, section};
+use super::fixture::Fixture;
 use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
+use crate::capture_fixtures::own_reports;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::{SectionCell, SectionStatus};
 use culprit_mssql::resources::log_rates::ConfiguredLogRateRead;
-use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::TelemetryStream;
 
 const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -24,7 +24,7 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILIES).await;
         assert_operational_capture(&capture, &source, &rows);
-        let analysis = section(&capture, LabelledSection::ConfiguredLogRates).unwrap();
+        let analysis = own_reports::configured_log_rates::explain(&capture).unwrap();
         let point = rows.iter().find_map(|row| match row {
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
@@ -63,8 +63,7 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
 
 #[tokio::test]
 async fn registered_configuration_reports_keep_unrelated_rows_but_cannot_select_an_absent_neighbor() {
-    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
-    use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
+    use culprit_core::LocalSnapshotReport;
     use culprit_workspace::collected_resources;
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -73,25 +72,16 @@ async fn registered_configuration_reports_keep_unrelated_rows_but_cannot_select_
         assert_eq!(header.sources.len(), 2);
         let fixture = Fixture::new(source, rows.clone()).await;
         let capture = fixture.read_families(FAMILIES).await;
-        let read = |kind| {
-            collected_resources::explain_operational_in(&capture, LocalCaptureAnalysisKind::Mssql(kind), &roster)
-        };
-        let (context, report) = read(MssqlCaptureAnalysis::Section(LabelledSection::ConfiguredLogRates)).unwrap();
-        let LocalSnapshotReport::Mssql(MssqlSnapshotReport::Section {
-            section: LabelledSection::ConfiguredLogRates,
-            report: registered,
-        }) = report
-        else {
-            panic!("expected configured log rates");
-        };
-        let direct = section(&capture, LabelledSection::ConfiguredLogRates).unwrap();
+        let read = |kind| collected_resources::explain_operational_in(&capture, kind, &roster);
+        let (context, report) = read(own_reports::configured_log_rates::ANALYSIS).unwrap();
+        let LocalSnapshotReport::Engine(registered) = report else { panic!("a report that only one engine has") };
+        let direct = own_reports::configured_log_rates::explain(&capture).unwrap();
         assert_eq!(context.records.len(), rows.len());
-        assert_eq!(serde_json::to_value(registered).unwrap(), serde_json::to_value(direct.report).unwrap());
+        assert_eq!(own_reports::labels(&registered), &direct.report);
         assert_eq!(serde_json::to_value(context).unwrap(), serde_json::to_value(direct.context).unwrap());
-        assert!(read(MssqlCaptureAnalysis::DatabaseProperties).is_err());
-        assert!(collected_resources::database_properties_in(&capture, &roster).is_err());
-        assert!(read(MssqlCaptureAnalysis::Section(LabelledSection::TempdbMetadataMemory)).is_err());
-        assert!(section(&capture, LabelledSection::TempdbMetadataMemory).is_err());
+        assert!(own_reports::database_properties::explain(&capture).is_err());
+        assert!(read(own_reports::tempdb_metadata_memory::ANALYSIS).is_err());
+        assert!(own_reports::tempdb_metadata_memory::explain(&capture).is_err());
     }
 }
 
@@ -103,7 +93,7 @@ async fn missing_configuration_body_retains_original_source_counts_and_never_bec
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILIES).await;
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis = section(&capture, LabelledSection::ConfiguredLogRates).unwrap();
+    let analysis = own_reports::configured_log_rates::explain(&capture).unwrap();
     assert_eq!(analysis.report.value("source_rows").unwrap().shown(), "1");
     assert_eq!(analysis.report.header.observed_rows, Some(0));
     assert!(analysis.report.body.entries.is_empty());
@@ -132,7 +122,6 @@ fn a_report_shows_the_exact_configured_limits_only_when_the_scan_has_them() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database.clone());
-    snapshot.pressure.get_or_insert_with(Default::default).native.configured_log_rates = None;
     let absent = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -141,7 +130,7 @@ fn a_report_shows_the_exact_configured_limits_only_when_the_scan_has_them() {
     };
     assert!(absent.sections.section("configured_log_rates").is_none());
 
-    snapshot.pressure.as_mut().unwrap().native.configured_log_rates = Some(Box::new(read));
+    culprit_mssql::facts::scan::set_configured_log_rates(&mut snapshot, Some(Box::new(read))).unwrap();
     let present = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();

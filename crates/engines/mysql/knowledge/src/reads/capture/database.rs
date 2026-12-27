@@ -1,4 +1,4 @@
-//! A database-wide read and its final owner check share a single held session.
+//! A read of a whole database or server, and its final owner check, share a single held session.
 use super::profile::CaptureHost;
 use crate::{
     frozen_capture::FrozenCapture,
@@ -48,7 +48,7 @@ impl DatabaseQuery for ScheduledEvents {
         before: &Self::Context,
     ) -> Result<bool> {
         let (before, until) = before;
-        let after = events::Context::read(reader, host.target()).await?;
+        let after = events::Context::read(reader, host.target(), Some(before)).await?;
         Ok(before.verifies(&after, until))
     }
 }

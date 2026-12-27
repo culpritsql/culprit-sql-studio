@@ -24,6 +24,7 @@ fn report() -> IncidentHistoryReport {
         analysis: DiagnosticAnalysisStatus::Unresolved,
         title: culprit_model::i18n::Message::from("controlled title").into(),
         phase: culprit_model::i18n::Message::from("controlled phase").into(),
+        moments: None,
         first_seen_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap(),
         last_seen_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:01Z").unwrap(),
         recorded_at: culprit_model::UtcInstant::parse("2020-01-01T12:01:00Z").unwrap(),
@@ -42,7 +43,7 @@ fn report() -> IncidentHistoryReport {
                         sequence: "1".into(),
                     }),
                 },
-                manifest_sha256: digest(b"manifest"),
+                manifest_sha256: digest(b"manifest").into(),
                 source_scope_id: digest(b"scope"),
             },
             reference: None,
@@ -82,7 +83,7 @@ fn compact_history_preserves_exact_revision_null_unknown_scope_and_omission_with
 #[test]
 fn malformed_reference_does_not_get_a_fabricated_hash_or_empty_success() {
     let mut report = report();
-    report.entries[0].evidence[0].capture.manifest_sha256.clear();
+    report.entries[0].evidence[0].capture.manifest_sha256 = Default::default();
     assert!(value(&report, 0).is_err());
 }
 

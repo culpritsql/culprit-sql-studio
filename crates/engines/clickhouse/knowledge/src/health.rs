@@ -22,7 +22,8 @@ struct Case<'a> {
     point: &'a ClickHouseObservation,
     incident: ClickHouseIncident,
     key: String,
-    observations: usize,
+    /// How often it happened: the server's own count, or else the rows of the read.
+    observations: u64,
     failed_elapsed_ms: u64,
 }
 
@@ -46,6 +47,9 @@ fn group_incidents<'a>(points: impl Iterator<Item = &'a ClickHouseObservation> +
             group.point = point;
         }
         if let ClickHouseObservation::Failure(failure) = point {
+            if let Some(counted) = failure.counted {
+                group.observations = counted.failures;
+            }
             group.failed_elapsed_ms = group.failed_elapsed_ms.saturating_add(failure.query_duration_ms);
             if matches!(group.point, ClickHouseObservation::Failure(previous) if failure.ended_us > previous.ended_us) {
                 group.point = point;

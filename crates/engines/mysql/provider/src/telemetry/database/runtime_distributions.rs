@@ -45,6 +45,7 @@ fn context_on_server(at: &str, server_id: u64) -> Result<Vec<Rec>> {
         ("login", "reader@%".into()),
         ("performance_schema", 1u64.into()),
         ("read_only", 0u64.into()),
+        ("innodb_read_only", 0u64.into()),
         ("observed_at", at.into()),
     ])])
 }
@@ -192,6 +193,10 @@ async fn histogram_permission_failure_preserves_only_the_independent_summary_and
     assert_eq!(histogram.state, SourceState::Unavailable);
     assert_eq!(histogram.records, 0);
     assert_eq!(histogram.error_code, Some(ErrorCode::PermissionDenied));
+    assert_eq!(
+        histogram.missing_right,
+        Some(culprit_model::MissingRight::Named { rights: vec!["SELECT ON performance_schema.*".into()] })
+    );
     let [point] = points.as_slice() else { panic!("summary only") };
     assert_eq!(point.observed_at.as_str(), "2020-01-01T12:00:00.200000Z");
     assert_eq!(point.distribution.population.sample_count(), None);

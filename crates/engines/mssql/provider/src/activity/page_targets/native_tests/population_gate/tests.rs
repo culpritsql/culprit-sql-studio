@@ -15,6 +15,9 @@ impl SqlServerSession for OriginalRead {
         self.observations += 1;
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
@@ -40,6 +43,7 @@ impl NativeRead for OriginalRead {
                 connection_work: None,
                 active_tasks: 0,
                 untracked_tasks: 0,
+                measured_loads: Default::default(),
                 templates: vec![],
             },
             None,

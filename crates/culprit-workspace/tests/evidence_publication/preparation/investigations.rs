@@ -10,6 +10,7 @@ use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
+    diagnostic_revision::DiagnosticReferences,
 };
 
 use culprit_core::evidence::{Envelope, capture_context};
@@ -99,11 +100,12 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> crate::capture_fix
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     let source = CollectionDescription {
         partition: intent.qualification.scope().partition().clone(),
         target: intent.qualification.scope().target(),
-        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -112,7 +114,7 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> crate::capture_fix
                 observed_until: result.observed_until.clone(),
                 records: 0,
                 sources: vec![StateSourceCoverage::observed(
-                    culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+                    culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
                     0,
                     false,
                 )],
@@ -176,7 +178,7 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
     let recovery = focused_capture(&intent);
     let capture = DiagnosticCaptureRef {
         capture: recovery.manifest.capture.clone(),
-        manifest_sha256: recovery.manifest.digest().unwrap(),
+        manifest_sha256: recovery.manifest.digest().unwrap().into(),
         source_scope_id: recovery.manifest.source.captured_range().unwrap().scope_id,
     };
     let attempt = DiagnosticAttemptReceipt {
@@ -190,7 +192,7 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
             SourceWorkState::Quiescent,
             DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::EvidenceUnavailable },
         ),
-        (Some(attempt), SourceWorkState::Quiescent, DiagnosticInvestigationOutcome::Captured { capture }),
+        (Some(attempt), SourceWorkState::Quiescent, DiagnosticInvestigationOutcome::Captured { capture, found: None }),
     ] {
         let event = DiagnosticInvestigationEvent { intent: Box::new(intent.clone()), attempt, source_work, outcome };
         let revision =
@@ -211,14 +213,18 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
         }
 
         let prepared = project_record(&record, &recovery.manifest.source).unwrap();
+        let mut expected = original["data"]["body"]["data"].clone();
+        let inputs = expected["inputs"].as_array().unwrap();
+        let place = |row: &DiagnosticEvidenceRef| inputs.iter().position(|input| *input == json!(row)).unwrap();
         let public_event = json!({
             "key": event.key().unwrap(),
             "lineage": expected_lineage(&intent),
             "attempt": event.attempt,
             "source_work": event.source_work,
             "outcome": event.outcome,
+            "asked_from": intent.references().map(place).collect::<Vec<_>>(),
+            "withheld": ["focus", "scope", "trial"],
         });
-        let mut expected = original["data"]["body"]["data"].clone();
         expected["episode"]["scope"] = json!({"key": episode.scope.key().unwrap()});
         expected["investigation"] = public_event.clone();
         assert_diagnostic_projection(&prepared, &record, &expected);
@@ -229,7 +235,7 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
 
         let projected = wire(schema::facts::operational(&[]).unwrap(), &prepared);
         let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
-        assert_eq!(details, expected);
+        assert_eq!(with_every_row(details), expected);
         assert_eq!(projected["DetailState"], "inline");
         assert_private_values_absent(&projected);
         assert_eq!(

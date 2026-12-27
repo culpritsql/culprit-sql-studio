@@ -4,7 +4,7 @@ use crate::{
     query_store::reads::{reader::Reader, statement::CompilationStatement, window_sql::WindowVerification, workload},
     scan::{
         ScanSessions,
-        coverage::{plan_cache_unreadable, query_store_account, unparsed_plans},
+        coverage::{not_asked, query_store_account, unparsed_plans},
         signals,
     },
     scan_workload::Workload,
@@ -123,7 +123,7 @@ pub(super) async fn collect_plan_cache(
 ) -> Result<WorkloadPart> {
     let dmv = probe.can_read_dmvs();
     if !dmv {
-        plan_cache_unreadable(&mut part.outcome, probe);
+        not_asked(&mut part.outcome, probe, &sources::PLAN_CACHE);
         return Ok(part);
     }
     let mut client = sessions.application();

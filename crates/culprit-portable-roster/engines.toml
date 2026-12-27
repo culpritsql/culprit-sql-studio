@@ -44,6 +44,65 @@ plan_rules = [
     "index-ignored",
 ]
 
+# datasets names the types of the datasets and questions that only this engine has. They are variants of the unions of its
+# host. An engine that has some and doesn't say so doesn't compile.
+# histories says that an engine compares its counters over several captures.
+# signal is the type of the signals that open and carry on a case of this engine alone.
+# gauge is the type of the numbers with which this engine shows that a replica falls behind.
+# interval is the type of what only this engine records about an interval of its server's resources, in a history that the
+# server keeps itself.
+# recipe is the type of the focused questions that only this engine can ask.
+# diagnosis is the type of what the questions of its own found.
+# incidents names the types of the incidents that this engine finds in its own captures, and of the captures that hold them.
+# verdict is the type of the reasons that its server gives for them, if it gives any.
+# conditions names the type of the troubles that the server's own records show, and of the captures that hold them besides
+# its log, if there are any.
+# counted is the type that knows the counters which the server keeps for each statement, if a saved read of them is reported.
+# session is the type of what only this engine records about a session. session_of names the engine whose type it shares:
+# both are saved under that engine's tag.
+# settings is the type of the formats in which this engine saves its settings.
+# lock is the type of what this engine records about the lock that a request waits for.
+# cached_statement is the type that names a statement which the server still had together with its plan.
+# remote_reads is the type that knows what a statement read from the machines that keep its data. Only one engine can have
+# it, because a saved row has room for one form of these counts.
+# session_work is the type of what the server counted for the session that a read ran in. Only one engine can have it,
+# because a saved capture has room for one form of it.
+
+# The groups of questions that an engine's own facts answer. An engine answers a group whole or not at all: naming a
+# group in its `answers` makes the compiler ask it for every answer of that group.
+[answer_groups]
+samples = "Rows sampled again and again, each with its own time and proof."
+request_work = "Statements running now."
+jobs = "Scheduled jobs and their last runs."
+failures = "Failures the engine wrote to its own log."
+questions = "A question about the source that a read of the current state answers."
+health = "Counters and files whose state is a health verdict."
+cleanup = "What holds cleanup back."
+commits = "Whatever writes to the log, and what limits it."
+maintenance = "Progress of vacuums and index builds."
+recovery = "Requests canceled on a readable secondary."
+failure_files = "Failure files opened without a server."
+wording = "Text recorded in one language and shown in the reader's."
+definitions = "Definitions of modules and tables."
+cached_statements = "Statements that the server still had together with their plans."
+investigations = "Reads that follow one finding, session or request."
+scopes = "What a read recorded about itself, and which request it answers."
+selections = "What a request selects beyond a whole dataset."
+activity_scopes = "What a read of a request's sessions recorded about itself."
+lock_reads = "A read of the engine's own that finds out who stands in the queue for a lock."
+replication = "Replicas and their links."
+gaps = "What a scan lacks before the shared checks can judge it."
+settings_reads = "A read of the settings that the engine's own checks need whole."
+settings_sources = "Settings from a source of their own, beside those of a server."
+retries = "How often the server repeated a statement by itself."
+waits = "What the engine records about waiting that no other engine does."
+wait_counters = "The exact counters of its waits, and whose they are."
+machines = "What the machines below the server had left, for an engine that measures them."
+request_signals = "Troubles that only this engine sees in a request which a poll showed."
+members = "Members of a replication group, each in a capture that was read on one of them."
+session_work = "What the server counted for the session that a read ran in."
+log_growth = "How much the engine's log grew around a wait, and whose transaction wrote it."
+
 [union_docs]
 Engine = ""
 DatabaseProduct = "The database product a provider identified. Product branding does not select an execution provider."
@@ -61,6 +120,31 @@ presentation_rank = 0
 comparison_rank = 1
 sql_syntax = "mssql"
 products = ["mssql"]
+host = true
+
+[engines.knowledge]
+package = "culprit-mssql"
+fact = "facts::MssqlFact"
+session = "activity::session_context::MssqlSessionContext"
+settings = "catalog::settings::MssqlSettingsFormat"
+lock = "activity::locks::MssqlActivityLock"
+cached_statement = "plan_cache::runtime::CachedStatementIdentity"
+remote_reads = "query_store::page_server_reads::PageServers"
+session_work = "resources::session_read::qualification::accounting::RecordedSessionWork"
+over = ["Activity", "Source", "Row"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals", "wait_counters", "session_work", "settings_sources", "log_growth"]
+datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
+signal = "diagnostic_signal::MssqlDiagnosticSignal"
+interval = "resources::managed_instance::MssqlManagedInstanceResourceSample"
+recipe = "focused_recipe::MssqlFocusedRecipeKind"
+focus = "focused_recipe::diagnostic::MssqlDiagnosticFocus"
+diagnosis = "diagnostic_report::MssqlDiagnosticReport"
+runs = { identity = "agent_jobs::recorded::AgentRunIdentity", time = "agent_jobs::recorded::AgentRunTime", diagnostics = "agent_jobs::recorded::AgentRunDiagnostics" }
+incidents = { incident = "diagnostic_incident::MssqlDiagnosticIncident", family = "diagnostic_incident::MssqlIncidentFamily" }
+conditions = { condition = "diagnostic_signal::original::MssqlOriginalCondition", family = "dataset::IncidentFamily" }
+reports = "own_reports::MssqlReport"
+kept = { scan = "snapshot_facts::MssqlSnapshotFacts", table = "catalog::projection::MssqlTableExt", index = "catalog::projection::MssqlIndexExt", query = "query_store::compilation::CompileHistory" }
+prepared = "own_checks::MssqlPrepared"
 
 [[engines]]
 package = "culprit-postgres-portable"
@@ -73,6 +157,26 @@ presentation_rank = 1
 comparison_rank = 2
 sql_syntax = "postgres"
 products = ["postgres", "timescale"]
+host = true
+
+[engines.knowledge]
+package = "culprit-postgres-knowledge"
+fact = "facts::PostgresFact"
+session = "family::activity_point::BackendSample"
+settings = "settings::cohort::PostgresSettingsFormat"
+lock = "relation_locks::PostgresLockPoint"
+over = ["Row", "FocusedRequest", "Activity", "RequestFocus", "CounterSet", "ReplicaSample"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "cleanup", "commits", "maintenance", "recovery", "failure_files", "scopes", "activity_scopes", "gaps", "settings_reads", "request_signals"]
+datasets = { dataset = "source_question::PostgresDataset", question = "source_question::PostgresQuestion" }
+histories = true
+signal = "diagnostic_signal::PostgresDiagnosticSignal"
+gauge = "replication::PostgresReplicationGauge"
+runs = { identity = "timescale::jobs::recorded::TimescaleRunIdentity", diagnostics = "timescale::jobs::recorded::TimescaleRunDiagnostics" }
+incidents = { incident = "diagnostic_incident::PostgresDiagnosticIncident", family = "incident_history::PostgresIncidentFamily" }
+conditions = { condition = "own_conditions::PostgresOriginalCondition" }
+counted = "synthesis::statement_counters::Statements"
+kept = { table = "timescale::HypertableStorage", command = "family::maintenance_command::MaintenanceCommand", wait = "maintenance_progress::PostgresIndexBuildWait", conflict = "secondary_recovery::RecoveryConflictChange" }
+prepared = "own_checks::PostgresPrepared"
 
 [[engines]]
 package = "culprit-yugabyte-portable"
@@ -86,6 +190,19 @@ presentation_rank = 2
 comparison_rank = 3
 sql_syntax = "postgres"
 products = ["yugabyte"]
+host = true
+
+[engines.knowledge]
+package = "culprit-yugabyte-knowledge"
+fact = "evidence::YugabyteFact"
+session_of = "postgres"
+over = ["MaintenanceRead"]
+answers = ["samples", "commits", "maintenance", "wording", "gaps", "retries", "waits", "machines"]
+incidents = { incident = "diagnostic_incident::YugabyteDiagnosticIncident", family = "diagnostic_incident::YugabyteIncidentFamily" }
+counted = "statement_report::NodeStatements"
+reports = "own_reports::YugabyteReport"
+kept = { table = "catalog_scan::DocdbTable", index = "catalog_scan::DocdbIndex", query = "statement_metrics::DocdbStatementMetrics", retries = "retries::StatementRetryCounts" }
+prepared = "own_checks::YugabytePrepared"
 
 [[engines]]
 package = "culprit-mysql-portable"
@@ -98,6 +215,25 @@ presentation_rank = 3
 comparison_rank = 4
 sql_syntax = "mysql"
 products = ["mysql", "mariadb"]
+host = true
+
+[engines.knowledge]
+package = "culprit-mysql-knowledge"
+fact = "facts::MysqlFact"
+session = "session_context::MysqlSessionContext"
+settings = "settings::MysqlSettingsFormat"
+lock = "metadata_locks::MysqlMetadataLockPoint"
+over = ["Row", "SnapshotRead", "BlockingFocus"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "scopes", "activity_scopes", "lock_reads", "members"]
+datasets = { dataset = "capture_dataset::MysqlCaptureDataset", question = "source_question::MysqlQuestion" }
+histories = true
+gauge = "replication_trends::MysqlReplicationGauge"
+runs = { identity = "jobs::recorded::EventRunIdentity", time = "jobs::recorded::EventRunTime" }
+incidents = { incident = "diagnostic_incident::MysqlDiagnosticIncident", family = "incidents::MysqlIncidentFamily", verdict = "incidents::MysqlVerdict" }
+conditions = { condition = "own_conditions::MysqlOriginalCondition" }
+reports = "own_reports::MysqlReport"
+counted = "digest_history::CountedDigests"
+prepared = "own_checks::MysqlPrepared"
 
 [[engines]]
 package = "culprit-sqlite-portable"
@@ -110,6 +246,15 @@ presentation_rank = 4
 comparison_rank = 5
 sql_syntax = "sqlite"
 products = ["sqlite"]
+# Its adapter is the package culprit-sqlite-host. Without this line, the adapter is still a part of Workspace.
+host = true
+
+[engines.knowledge]
+package = "culprit-sqlite-knowledge"
+fact = "evidence::SqliteFact"
+over = []
+answers = ["health"]
+prepared = "own_checks::SqlitePrepared"
 
 [[engines]]
 package = "culprit-clickhouse-portable"
@@ -123,3 +268,13 @@ presentation_rank = 5
 comparison_rank = 0
 sql_syntax = "clickhouse"
 products = ["clickhouse"]
+host = true
+
+[engines.knowledge]
+package = "culprit-clickhouse-knowledge"
+fact = "evidence::ClickhouseFact"
+over = []
+answers = ["samples", "request_work", "scopes", "selections"]
+conditions = { condition = "own_conditions::ClickhouseCondition", family = "own_conditions::ClickhouseConditionFamily" }
+kept = { query = "evidence::ClickHouseQueryResources" }
+prepared = "own_checks::ClickhousePrepared"

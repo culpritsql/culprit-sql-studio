@@ -1,6 +1,5 @@
 use super::{Arc, Contributions, Pipeline, Prepare, t};
 use crate::SnapshotDraft as Snapshot;
-use culprit_check_kit::{ConfigCase, Contributed};
 use culprit_model::{
     EngineRefusal,
     catalog::Setting,
@@ -40,11 +39,24 @@ fn provenance(snapshot: &Snapshot) -> SectionProvenance {
     }
 }
 
-fn capture_off(origin: SectionProvenance) -> Contributions {
-    Contributions {
-        config_cases: Some(Contributed::new(origin, vec![ConfigCase::WorkloadCaptureOff])),
-        ..Default::default()
+fn reading(provenance: SectionProvenance) -> GenericSection {
+    GenericSection {
+        header: SectionHeader {
+            id: "fixture-reading".into(),
+            title: culprit_model::LocalizedText::engine("Fixture reading"),
+            provenance,
+            status: SectionStatus::Empty,
+            sources: Vec::new(),
+            observed_rows: Some(0),
+            unavailable_reasons: Vec::new(),
+            limitations: Vec::new(),
+        },
+        body: Default::default(),
     }
+}
+
+fn supplied(origin: SectionProvenance) -> Contributions {
+    Contributions { sections: vec![reading(origin)], ..Default::default() }
 }
 
 fn assert_invalid_source(error: culprit_model::error::Error) {
@@ -93,63 +105,29 @@ fn live_pipeline_runs_the_ordered_config_slot_once() {
 }
 
 #[test]
-fn pipeline_binds_injected_config_before_it_can_publish_a_finding() {
+fn pipeline_takes_a_section_only_from_the_scan_that_it_analyzes() {
     let snapshot = settings(culprit_portable_roster::engine_ids::MSSQL, &[]);
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let pipeline = Pipeline::builtin();
     let origin = provenance(&snapshot);
     assert!(origin.database.is_some());
-    let report =
-        pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &capture_off(origin.clone())).unwrap();
-    let findings: Vec<_> = report.findings.iter().filter(|f| f.id == "config:query-store").collect();
-    assert_eq!(findings.len(), 1, "an authenticated case works without a second copy of the raw setting");
-    assert!(findings[0].fix.as_ref().unwrap().sql.is_none());
-
-    let repeated = Contributions {
-        config_cases: Some(Contributed::new(
-            origin.clone(),
-            vec![ConfigCase::WorkloadCaptureOff, ConfigCase::WorkloadCaptureOff],
-        )),
-        ..Default::default()
-    };
-    assert_invalid_source(pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &repeated).unwrap_err());
+    let run = |origin| pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &supplied(origin));
+    let report = run(origin.clone()).unwrap();
+    assert_eq!(report.sections.generic().filter(|section| section.header.id == "fixture-reading").count(), 1);
 
     for malformed in [
         SectionProvenance { engine: culprit_portable_roster::engine_ids::POSTGRES, ..origin.clone() },
         SectionProvenance { scan_id: Some("different-scan".into()), ..origin.clone() },
         SectionProvenance { database: None, ..origin.clone() },
-        SectionProvenance {
-            taken_at: culprit_model::UtcInstant::parse("2000-01-01T00:00:00Z").unwrap(),
-            ..origin.clone()
-        },
+        SectionProvenance { taken_at: culprit_model::UtcInstant::parse("2000-01-01T00:00:00Z").unwrap(), ..origin },
     ] {
-        let err =
-            pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &capture_off(malformed)).unwrap_err();
-        assert_invalid_source(err);
+        assert_invalid_source(run(malformed).unwrap_err());
     }
-
-    for (state, agrees) in [("OFF", true), ("READ_WRITE", false)] {
-        let snapshot = settings(culprit_portable_roster::engine_ids::MSSQL, &[(native::ACTUAL_STATE, state)]);
-        let contributions = capture_off(provenance(&snapshot));
-        let result = pipeline.run_with_contributions(snapshot, &roster, owner, &contributions);
-        if agrees {
-            let report = result.unwrap();
-            assert_eq!(report.findings.iter().filter(|f| f.id == "config:query-store").count(), 1);
-        } else {
-            assert_invalid_source(result.unwrap_err());
-        }
-    }
-
-    let postgres = settings(culprit_portable_roster::engine_ids::POSTGRES, &[]);
-    let owner = roster.require(&postgres.server.engine).unwrap();
-    let contributions = capture_off(provenance(&postgres));
-    let err = pipeline.run_with_contributions(postgres, &roster, owner, &contributions).unwrap_err();
-    assert_invalid_source(err);
 }
 
 #[test]
-fn prepare_cannot_change_the_acquisition_for_an_injected_case() {
+fn prepare_cannot_change_the_acquisition_for_a_supplied_section() {
     struct ChangeAcquisition;
 
     impl Prepare for ChangeAcquisition {
@@ -172,7 +150,7 @@ fn prepare_cannot_change_the_acquisition_for_an_injected_case() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let pipeline = Pipeline::builtin().with_prepare(Arc::new(ChangeAcquisition));
-    assert_invalid_source(pipeline.run_with_contributions(snapshot, &roster, owner, &capture_off(origin)).unwrap_err());
+    assert_invalid_source(pipeline.run_with_contributions(snapshot, &roster, owner, &supplied(origin)).unwrap_err());
 }
 
 #[test]
@@ -181,19 +159,7 @@ fn live_pipeline_coalesces_identical_sections_and_refuses_conflicts() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let pipeline = Pipeline::builtin();
-    let section = GenericSection {
-        header: SectionHeader {
-            id: "fixture-reading".into(),
-            title: culprit_model::LocalizedText::engine("Fixture reading"),
-            provenance: provenance(&snapshot),
-            status: SectionStatus::Empty,
-            sources: Vec::new(),
-            observed_rows: Some(0),
-            unavailable_reasons: Vec::new(),
-            limitations: Vec::new(),
-        },
-        body: Default::default(),
-    };
+    let section = reading(provenance(&snapshot));
     let mut supplied = Contributions { sections: vec![section.clone(), section.clone()], ..Default::default() };
     let report = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &supplied).unwrap();
     let projected: Vec<_> =
@@ -214,24 +180,33 @@ fn live_pipeline_coalesces_identical_sections_and_refuses_conflicts() {
 }
 
 #[test]
-fn live_regression_words_the_bound_tuning_flag() {
+fn the_advice_to_keep_a_plan_says_what_the_server_itself_does_and_nobody_else_can() {
+    use culprit_mssql::workload_advice::{AutomaticTuningOption, TuningAdvice};
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-    snapshot.mssql_mut().unwrap().tuning = None;
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let mut pipeline = Pipeline::builtin();
     let engines = culprit_model::CheckEngines::Admitted(&roster);
     pipeline.checks.retain(|check| check.info_in(engines).id == "regression");
-    let render_fix = |enabled| {
-        let contributions = Contributions {
-            automatic_plan_correction: Some(Contributed::new(provenance(&snapshot), enabled)),
-            ..Default::default()
+    let mut fix = |actual: &str| {
+        let option = AutomaticTuningOption {
+            name: "FORCE_LAST_GOOD_PLAN".into(),
+            desired: "ON".into(),
+            actual: actual.into(),
+            reason: None,
         };
-        let report = pipeline.run_with_contributions(snapshot.clone(), &roster, owner, &contributions).unwrap();
+        snapshot.mssql_mut().unwrap().tuning =
+            Some(TuningAdvice { automatic_tuning: vec![option], ..Default::default() });
+        let report = pipeline.run_admitted(snapshot.clone(), &roster, owner).unwrap();
         report.findings.into_iter().find(|f| f.id == "regression:8").unwrap().fix.take().unwrap()
     };
-    let off = render_fix(false);
-    let on = render_fix(true);
+    let (off, on) = (fix("OFF"), fix("ON"));
     assert_eq!(on.sql, off.sql);
     assert_eq!(on.summary, format!("{} {}", off.summary, t!("check.tuning_advice.hand_forcing_note")));
+
+    let claimed = Contributions {
+        pinning_note: Some(culprit_model::catalog_key!("check.tuning_advice.hand_forcing_note")),
+        ..Default::default()
+    };
+    assert_invalid_source(pipeline.run_with_contributions(snapshot, &roster, owner, &claimed).unwrap_err());
 }

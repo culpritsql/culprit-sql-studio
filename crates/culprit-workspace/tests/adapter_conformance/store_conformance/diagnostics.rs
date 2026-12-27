@@ -1,6 +1,7 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
-use culprit_protocol::{CollectionSubject, TelemetryStream};
+use culprit_core::telemetry::publication as public;
+use culprit_model::plan::digest;
+use culprit_protocol::{CollectionSubject, DiagnosticEvidenceRef, TelemetryStream};
 use std::sync::atomic::Ordering;
 
 pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and_restore_exact_originals<
@@ -37,13 +38,7 @@ pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and
                 _ => unreachable!(),
             };
             injected[details] = json!(serde_json::to_string(&changed).unwrap());
-            fixture.replies(vec![vec![injected]]);
-            let error = fixture
-                .reader()
-                .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
-                .await
-                .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+            assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &[injected]).await;
             assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         }
     }
@@ -125,6 +120,59 @@ pub async fn selected_incident_revisions_survive_recovery_even_when_resolved_epi
         };
         crate::capture_fixtures::incident_history::assert_incident_history_capture(&captured, &source, &rows);
     }
+}
+
+/// Nobody needs the private original to know the incident. It is opened for whoever asks for its details.
+pub async fn a_revision_is_read_from_its_row_alone_until_somebody_asks_for_its_original<H: StoreEvidenceHarness>() {
+    let cases = crate::capture_fixtures::incident_history::IncidentHistoryCase::ALL.iter();
+    let cases = cases.map(|case| crate::capture_fixtures::incident_history::incident_history_evidence(*case));
+    let shared = crate::capture_fixtures::investigations::shared::shared_investigation_evidence();
+    let mut private = 0;
+    for (source, records) in cases.chain([shared]) {
+        let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
+        let is_shown = |record: &TelemetryRecord| record.stream() == TelemetryStream::OperationalSamples;
+        let records: Vec<_> = records.into_iter().filter(is_shown).collect();
+        let revision = |record: &TelemetryRecord| match record {
+            TelemetryRecord::Operational(row) => match &row.body {
+                culprit_core::ObservationBody::DiagnosticRevision(revision) => revision.as_ref().clone(),
+                _ => panic!("another observation"),
+            },
+            _ => panic!("another record"),
+        };
+        let (manifest, roster) = (fixture.range.manifest(), culprit_portable_roster::builtin_roster());
+        let engine = roster.require(&source.target.engine()).unwrap();
+        let references: Vec<_> = (0..)
+            .zip(&records)
+            .map(|(place, record)| {
+                let row = ExportedRecord::new_in(&source, &manifest.capture, record.clone(), engine).unwrap();
+                let captured = &manifest.capture_manifest_sha256;
+                DiagnosticEvidenceRef::from_export(&source, captured, &row, place).unwrap()
+            })
+            .collect();
+        *fixture.recovery.fault.lock().unwrap() = Fault::None;
+        let budget = EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..budget() };
+        for originals in [Originals::ForUnshownRows, Originals::WithinRoom, Originals::Every] {
+            let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
+            fixture.replies(vec![fixture.rows.clone()]);
+            let recovery = Some(fixture.recovery.as_ref() as _);
+            let read = fixture.reader().read_records(&fixture.range, &references, originals, budget, recovery);
+            let read = read.await.unwrap();
+            let opened = fixture.recovery.object_reads.load(Ordering::SeqCst) - before;
+            for (record, reference) in records.iter().zip(&references) {
+                let expected = public::published(&revision(record)).unwrap();
+                assert_eq!(read.public_copy(reference).unwrap(), Some(&expected), "{originals:?}");
+                let row = read.selected(reference).unwrap().map(|row| &row.row().record);
+                assert!(row.is_none_or(|row| row == record));
+                assert_eq!(row.is_none(), read.gaps().iter().any(|gap| gap.reason.is_only_private()));
+            }
+            match originals {
+                Originals::ForUnshownRows => assert_eq!(opened, 0),
+                Originals::WithinRoom | Originals::Every => assert!(read.is_selection_complete()),
+            }
+            private += opened;
+        }
+    }
+    assert!(private > 0, "none of the cases has an original that says more than its row");
 }
 
 pub async fn automatic_query_compilation_answers_require_original_recovery_and_preserve_context<

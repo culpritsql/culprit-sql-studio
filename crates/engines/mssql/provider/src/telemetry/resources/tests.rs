@@ -256,3 +256,33 @@ async fn failed_resource_reobservation_retires_the_first_inventory_and_cursor() 
     assert_eq!(source.query_count(), attempts);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+async fn a_resource_history_that_stops_names_its_part_and_leaves_the_page_to_the_collector() {
+    let replies = || {
+        vec![
+            Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
+            Ok(vec![identity()]),
+            Ok(vec![inventory_row()]),
+            Ok(vec![row("2020-01-01T06:00:15Z")]),
+            Err(ReadError::Stopped(CollectionStop::TimedOut)),
+        ]
+    };
+    for (failing, step) in [(1, ReadStep::Describe), (3, ReadStep::Page), (4, ReadStep::Recheck)] {
+        let mut replies = replies();
+        replies[failing] = Err(ReadError::Stopped(CollectionStop::TimedOut));
+        let mut source = reader(replies);
+        let ended = async {
+            source.observe().await?;
+            // A page that stopped isn't an error, and the collector doesn't ask for the last check after it.
+            match source.read_page(TelemetryStream::ResourceSamples, None).await? {
+                ResourceHistoryPage::Page { .. } => source.recheck().await.map(drop),
+                ResourceHistoryPage::Stopped(reason) => Err(reason.error()),
+            }
+        };
+        assert!(ended.await.is_err());
+        let _ = source.close().await;
+        let read = source.stopped_read().unwrap();
+        assert_eq!((read.step, read.page), (Some(step), None), "{failing}");
+    }
+}

@@ -60,7 +60,9 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
     let mut rows = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         coverage.key().unwrap(),
-        culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::RetentionCoverage(coverage)),
+        culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(
+            coverage,
+        )),
     ))];
     let mut sources = vec![StateSourceCoverage::collected(RetentionCoverage::SOURCE.into(), 1)];
     sources.extend(NATIVE.map(|name| {
@@ -70,7 +72,9 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
         TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             h.source.clone(),
             h.key().unwrap(),
-            culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::Retention(Box::new(h))),
+            culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::Retention(
+                Box::new(h),
+            )),
         ))
     }));
     (
@@ -116,7 +120,10 @@ fn complete_cleanup_capture_preserves_tied_holders_and_the_separate_catalog_boun
         let DiagnosticSignal::OriginalObservation {
             condition:
                 DiagnosticOriginalCondition::Provider {
-                    incident: ProviderIncident::Postgres(PostgresDiagnosticIncident::PostgresCleanupHorizon { pin }),
+                    incident:
+                        ProviderIncident::Engine(EngineIncident::Postgres(
+                            PostgresDiagnosticIncident::PostgresCleanupHorizon { pin },
+                        )),
                 },
             ..
         } = &episode.signal
@@ -125,7 +132,7 @@ fn complete_cleanup_capture_preserves_tied_holders_and_the_separate_catalog_boun
         };
         pins.insert((pin.name.clone(), pin.horizon));
         assert!(episode.is_valid());
-        assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
+        assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active, "each read shows who still holds it back");
         assert_eq!(rows.iter().filter(|row| episode.original_observation_matches(&source, row)).count(), 1);
     }
     assert_eq!(

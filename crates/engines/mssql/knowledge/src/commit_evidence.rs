@@ -4,35 +4,18 @@ pub mod increases;
 
 use culprit_model::FileKind;
 use culprit_model::native_counters::{CounterNature, NativeCounterSample, NativeCounterSet};
-use culprit_model::{i18n::ReportText, message};
 use culprit_protocol::reports::commit_pipeline::{CommitPipelineCounterKind as Kind, CommitPipelineStage as Stage};
 
-pub fn is_log_space(point: &crate::resources::space::OperationalSpace) -> bool {
+pub(crate) fn is_log_space(point: &crate::resources::space::OperationalSpace) -> bool {
     point.population == crate::resources::space::StoragePopulation::DatabaseTransactionLog
 }
 
-pub fn is_log_io(kind: FileKind) -> bool {
+pub(crate) fn is_log_io(kind: FileKind) -> bool {
     kind == FileKind::Log
 }
 
-pub fn is_log_catalog_file(native_type: &str) -> bool {
+pub(crate) fn is_log_catalog_file(native_type: &str) -> bool {
     native_type == "1"
-}
-
-pub enum LogContext {
-    Transaction,
-    Allocation,
-    RateComponent,
-}
-
-impl LogContext {
-    pub fn summary(self) -> ReportText {
-        match self {
-            Self::Transaction => ReportText::from(message!("view.commit_pipeline.context.transaction")),
-            Self::Allocation => ReportText::from(message!("view.commit_pipeline.context.allocation")),
-            Self::RateComponent => ReportText::from(message!("view.commit_pipeline.context.hyperscale")),
-        }
-    }
 }
 
 pub fn wait_stage(native: &str) -> Option<Stage> {

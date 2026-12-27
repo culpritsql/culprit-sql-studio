@@ -9,8 +9,8 @@ use crate::{
 };
 use culprit_model::{Result, locate_error, parse_utc_instant};
 
-impl<D, Settings, Profile, Request, Blocking, Scope, Fact: SampleScope>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D, Settings, Request, Blocking, Scope, Fact: SampleScope>
+    SourceObservation<DatasetFields<D>, Settings, Request, Blocking, Scope, Fact>
 {
     pub fn matches_history_request<Row, Target, Focus, Execution>(
         source: &impl CollectionSource<Observation = Self>,

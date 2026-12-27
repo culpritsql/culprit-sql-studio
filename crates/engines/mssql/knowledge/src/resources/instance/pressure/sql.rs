@@ -1,9 +1,19 @@
 //! Each bounded DMV population is aggregated once. The cap+1 witness remains visible, and nullable/invalid native
 //! values are counted before the summary. No ordering/sort, SQL text, plan, file path, new sampler or retry.
+//!
+//! Only the tasks whose wait the check judges take a place among the waiting ones, or that have no known wait. A server
+//! that is short of workers or blocked has hundreds of others, and they would make its load unknown just then.
+//!
+//! The waits come from the workers, for the reason that [`waiting_tasks`](crate::activity::waiting_tasks) gives.
+use crate::activity::waiting_tasks::{WAITED_MS, WAITS};
 use crate::resources::instance::{
     MAX_INSTANCE_RESOURCE_GRANT_REQUESTS as MAX_GRANT_REQUESTS, MAX_INSTANCE_RESOURCE_PENDING_IOS as MAX_PENDING_IOS,
     MAX_INSTANCE_RESOURCE_SCHEDULERS as MAX_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS as MAX_WAITING_TASKS,
 };
+
+/// The waits whose time the check judges.
+const IO_RELATED_WAITS: &str =
+    "N'PAGEIOLATCH_SH',N'PAGEIOLATCH_EX',N'PAGEIOLATCH_UP',N'IO_COMPLETION',N'ASYNC_IO_COMPLETION',N'WRITELOG'";
 
 pub fn instance_pressure_sql() -> String {
     format!(
@@ -64,8 +74,12 @@ CROSS JOIN (
   COUNT_BIG(CASE WHEN wait_type IS NULL OR LEN(wait_type)=0 THEN 1 END) AS io_waiter_unknown_types,
   COUNT_BIG(CASE WHEN wait_duration_ms IS NULL OR wait_duration_ms<0 THEN 1 END) AS io_waiter_unknown_durations,
   MAX(CASE WHEN io_related=1 THEN wait_duration_ms END) AS longest_io_related_wait_ms
- FROM (SELECT TOP({waits}) wait_type,wait_duration_ms FROM sys.dm_os_waiting_tasks) native
- CROSS APPLY (SELECT CASE WHEN wait_type IN(N'PAGEIOLATCH_SH',N'PAGEIOLATCH_EX',N'PAGEIOLATCH_UP',N'IO_COMPLETION',N'ASYNC_IO_COMPLETION',N'WRITELOG') THEN 1 ELSE 0 END AS io_related) classification
+ FROM (SELECT TOP({waits}) worker.last_wait_type AS wait_type,
+        {WAITED_MS} AS wait_duration_ms
+       FROM sys.dm_os_workers worker CROSS JOIN sys.dm_os_sys_info clock
+       WHERE {WAITS}
+        AND (worker.last_wait_type IS NULL OR LEN(worker.last_wait_type)=0 OR worker.last_wait_type IN({IO_RELATED_WAITS}))) native
+ CROSS APPLY (SELECT CASE WHEN wait_type IN({IO_RELATED_WAITS}) THEN 1 ELSE 0 END AS io_related) classification
 ) w OPTION(MAXDOP 1)"#,
         schedulers = MAX_SCHEDULERS + 1,
         grants = MAX_GRANT_REQUESTS + 1,

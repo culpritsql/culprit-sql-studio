@@ -1,6 +1,7 @@
 //! SQL Server's informational interpretation of recorded database properties.
 use super::{DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode, DatabasePropertyState};
-use culprit_model::{Engine, EngineRefusal, Result, SourceState, format, locate_error, t};
+use culprit_model::{EngineRefusal, Result, SourceState, format, locate_error, t};
+use culprit_mssql_portable::PROFILE;
 use culprit_protocol::CollectionStop;
 
 mod origin;
@@ -12,11 +13,11 @@ pub type DatabasePropertiesReport = culprit_mssql_portable::reports::catalog::Da
     culprit_protocol::ObservationReadContext,
 >;
 
-pub fn explain(read: &DatabasePropertiesRead, engine: Engine) -> Result<DatabasePropertiesReport> {
+pub fn explain(read: &DatabasePropertiesRead) -> Result<DatabasePropertiesReport> {
     if !read.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    if engine.id() != crate::ID || read.target.engine() != crate::ID {
+    if read.target.engine() != crate::ID {
         return Err(EngineRefusal::InvalidSource.into());
     }
     let mut report = unavailable();
@@ -40,8 +41,7 @@ pub fn explain(read: &DatabasePropertiesRead, engine: Engine) -> Result<Database
     report.summary = t!("view.database_properties.summary.recorded");
     report.fields = fields(point);
     report.limitations.extend(origin::limitations(point));
-    let profile = engine.spec();
-    if let Some(note) = profile.integrity_history_note() {
+    if let Some(note) = PROFILE.integrity_history_note() {
         report.limitations.push(culprit_model::i18n::t(note, &[]));
     }
     Ok(report)

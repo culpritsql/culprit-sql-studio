@@ -6,12 +6,12 @@ pub(super) struct ObservationRange {
     pub sample_is_capture_local: bool,
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 where
     Fact: SampleScope + SnapshotProof<Dataset>,
     Blocking: BlockingReceipt,
-    Request: RequestReceipt<Dataset, Profile>,
+    Request: RequestReceipt<Dataset>,
     Scope: DiagnosticScopeKey,
 {
     pub fn range(&self) -> Result<TelemetryRange> {
@@ -49,7 +49,7 @@ where
 
             Self::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                 scope: None,
             } => match result.focus_key()? {
                 Some(key) => TelemetryRange::Focused { key },
@@ -76,8 +76,8 @@ where
     }
 }
 
-impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<Dataset, Settings, Request, Blocking, Scope, Fact>
+    SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
     fn bound_sample_header(&self) -> Option<&SampleHistoryHeader>
     where

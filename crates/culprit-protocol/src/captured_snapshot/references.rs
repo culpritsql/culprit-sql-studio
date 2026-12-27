@@ -5,7 +5,7 @@ use crate::{
     DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream, capture_digest,
     custody::canonical::CanonicalRecord, invalid_page as invalid,
 };
-use culprit_model::{CaptureIdentity, Result, valid_digest};
+use culprit_model::{CaptureIdentity, OriginalDigest, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,8 +16,8 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct CapturedReadRef {
     pub capture: CaptureIdentity,
-    pub manifest_sha256: String,
-    pub source_sha256: String,
+    pub manifest_sha256: OriginalDigest,
+    pub source_sha256: OriginalDigest,
     pub streams: Vec<CapturedStreamRows>,
 }
 impl CapturedReadRef {
@@ -25,18 +25,19 @@ impl CapturedReadRef {
     pub fn new(
         source: &impl CapturedSource,
         capture: CaptureIdentity,
-        manifest_sha256: String,
+        manifest_sha256: impl Into<OriginalDigest>,
         streams: Vec<CapturedStreamRows>,
     ) -> Result<Self> {
-        let value = Self { capture, manifest_sha256, source_sha256: capture_digest(source)?, streams };
+        let source_sha256 = capture_digest(source)?.into();
+        let value = Self { capture, manifest_sha256: manifest_sha256.into(), source_sha256, streams };
         value.validate_source(source)?;
         Ok(value)
     }
 
     pub fn is_valid(&self) -> bool {
         self.capture.is_valid()
-            && valid_digest(&self.manifest_sha256)
-            && valid_digest(&self.source_sha256)
+            && self.manifest_sha256.is_valid()
+            && self.source_sha256.is_valid()
             && !self.streams.is_empty()
             && self.streams.len() <= TelemetryStream::ALL.len()
             && self
@@ -80,7 +81,7 @@ impl CapturedReadRef {
 pub struct CapturedPosition {
     pub stream: TelemetryStream,
     pub row_ordinal: u32,
-    pub payload_sha256: String,
+    pub payload_sha256: OriginalDigest,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

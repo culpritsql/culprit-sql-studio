@@ -54,7 +54,6 @@
       "header": {
         "kind": "focused-request",
         "data": {
-          "profile": "click-house-process",
           "result": {
             "focus": {
               "parent": {

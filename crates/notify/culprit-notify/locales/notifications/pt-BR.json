@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "notify.event.statement.in_ring": "80faae4d43736b0f7ed7ed84968165223df3d155c07bdbdc2f2524b00d6876de",
+      "notify.event.statement.in_ring_batch": "4f55280f7ca1f3829d691ddb6d2ed181549aec6975c46221a8dc92b35253665b",
       "notify.github.created_unknown": "9730fd1b131f30b0ec9b6dff279d739704204d3d58ccefce04278e506779a427",
       "notify.github.forbidden_hint": "d2e78baee3e93707a9ad2419b6d3c0df7896d6d36df41f3f254a90339d11b3ce",
       "notify.github.invalid_list": "898c18adf58d9042f24a28c1eb95c55a0759e57fb93a50de50191342a7d91ed4",
@@ -20,6 +22,8 @@
       "notify.store.preserved": "1ab44af7ce141ef4362e564aad85aea62b37ae4d2c428e7046dc69bad9c68754"
     }
   },
+  "notify.event.statement.in_ring": "Esta instrução e pelo menos mais uma esperaram uma pela outra, então nenhuma pôde continuar. Nenhuma delas é a única responsável",
+  "notify.event.statement.in_ring_batch": "Este lote e pelo menos mais um esperaram um pelo outro, então nenhum pôde continuar. Não se sabe qual das instruções dele esperava",
   "notify.github.created_unknown": "O GitHub criou a issue do alerta, mas o Culprit não conseguiu ler o número. Localize a nova issue e confira se ela tem o rótulo {label} para que o Culprit possa fechá-la quando o alerta for resolvido.",
   "notify.github.forbidden_hint": "Verifique o acesso ao repositório e se o token tem permissão para gravar issues.",
   "notify.github.invalid_list": "O GitHub retornou uma lista de issues ilegível. O Culprit não conseguiu determinar se já existe uma issue aberta para o alerta.",

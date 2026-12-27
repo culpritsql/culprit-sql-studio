@@ -1,22 +1,18 @@
 use super::{Result, WorkloadNative, WorkloadPlanSlot, join_waits};
-use crate::{PlanAttachment, QueryCosts, QueryNative, QueryStat, Workload};
+use crate::{PlanAttachment, QueryCosts, QueryNative, QueryStat, Workload, adapter_capture::split_workload};
 use culprit_model::workload as portable_workload;
 use culprit_model::workload::QueryEvidence;
-use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub(super) fn split(workload: Option<Workload>) -> Result<(Option<portable_workload::Workload>, WorkloadNative)> {
-    let mut native = WorkloadNative::default();
-    let portable = workload.map(|row| split_workload(row, &mut native)).transpose()?;
-    Ok((portable, native))
-}
-
-fn split_workload(row: Workload, native: &mut WorkloadNative) -> Result<portable_workload::Workload> {
-    row.try_map_queries(|position, row| {
-        let (portable, evidence) = split_query(position, row)?;
-        if let Some(evidence) = evidence {
-            native.queries.insert(position, evidence);
-        }
-        Ok(portable)
+    split_workload(workload, Ok, |(costs, plans, waits), native| {
+        let plans = native.keep_remote_reads(plans);
+        let (waits, categories) = crate::WaitStat::split(waits);
+        native.wait_categories = categories;
+        let costs = costs.map(|costs| {
+            native.costs = costs.native;
+            costs.base
+        });
+        (costs, plans, waits)
     })
 }
 
@@ -30,94 +26,6 @@ impl WorkloadNative {
 
 fn join_workload(row: portable_workload::Workload, mut native: WorkloadNative) -> Result<Workload> {
     row.try_map_queries(|position, row| join_query(position, row, native.queries.remove(&position).unwrap_or_default()))
-}
-
-fn split_plan(
-    plan: Option<Plan>,
-    query: usize,
-    query_id: &str,
-    slot: WorkloadPlanSlot,
-    id: Option<&str>,
-) -> Result<(Option<culprit_model::plan::PortablePlan>, Option<PlanAttachment>)> {
-    let Some(plan) = plan else { return Ok((None, None)) };
-    let (portable, native) = plan.into_parts();
-    let attachment =
-        native.map(|facts| PlanAttachment::bind(&portable, facts, query, query_id, slot, id)).transpose()?;
-    Ok((Some(portable), attachment))
-}
-
-pub(super) struct BoundPlans {
-    pub direct: Option<culprit_model::plan::PortablePlan>,
-    pub history: Option<portable_workload::PlanHistory>,
-    pub attachments: QueryNative,
-}
-
-pub(super) fn split_plans<P>(
-    plan: Option<P>,
-    history: Option<portable_workload::PlanHistory<P>>,
-    bind: impl Fn(P) -> Result<Plan>,
-    position: usize,
-    query_id: &str,
-    plan_id: Option<&str>,
-) -> Result<BoundPlans> {
-    let (direct, direct_plan) =
-        split_plan(plan.map(&bind).transpose()?, position, query_id, WorkloadPlanSlot::Direct, plan_id)?;
-    let mut attachments = QueryNative { direct_plan, ..Default::default() };
-    let history = history
-        .map(|history| -> Result<_> {
-            let (captured_plan, attachment) = split_plan(
-                history.captured_plan.map(bind).transpose()?,
-                position,
-                query_id,
-                WorkloadPlanSlot::History,
-                history.captured_plan_id.as_deref(),
-            )?;
-            attachments.history_plan = attachment;
-            Ok(portable_workload::PlanHistory {
-                source: history.source,
-                kind: history.kind,
-                note: history.note,
-                captured_plan_id: history.captured_plan_id,
-                captured_plan,
-            })
-        })
-        .transpose()?;
-    Ok(BoundPlans { direct, history, attachments })
-}
-
-pub(crate) fn split_variants(
-    rows: Vec<crate::PlanVariant>,
-    native: &mut QueryNative,
-) -> Vec<portable_workload::PlanVariant> {
-    rows.into_iter()
-        .enumerate()
-        .map(|(position, row)| {
-            row.map_remote_reads(|reads| {
-                if let Some(reads) = reads {
-                    native.variant_page_server_reads.insert(position, reads);
-                }
-                None
-            })
-        })
-        .collect()
-}
-
-fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::QueryStat, Option<QueryNative>)> {
-    let mut evidence = None;
-    let portable = row.try_map_evidence(|id, plan_id, row| {
-        let BoundPlans { direct: plan, history: plan_history, attachments: mut native } =
-            split_plans(row.plan, row.plan_history, Ok, position, id, plan_id)?;
-        let plans = split_variants(row.plans, &mut native);
-        let (waits, categories) = crate::WaitStat::split(row.waits);
-        native.wait_categories = categories;
-        let costs = row.costs.map(|costs| {
-            native.costs = costs.native;
-            costs.base
-        });
-        evidence = native.into_evidence();
-        Ok(QueryEvidence { plan, plan_history, plans, waits, costs })
-    })?;
-    Ok((portable, evidence))
 }
 
 fn join_query(position: usize, row: portable_workload::QueryStat, mut native: QueryNative) -> Result<QueryStat> {

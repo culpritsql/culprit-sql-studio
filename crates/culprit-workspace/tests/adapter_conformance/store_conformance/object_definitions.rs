@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -84,13 +84,7 @@ pub async fn changed_native_handles_module_metadata_fingerprints_versions_or_key
             let index = schema.columns().iter().position(|field| field.name == column).unwrap();
             rows[0][index] = value;
         }
-        fixture.replies(vec![rows]);
-        let error = fixture.reader().read_capture(&fixture.range, FAMILY, budget(), None).await.unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{column}{pointer}"
-        );
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
 }
@@ -162,7 +156,7 @@ pub async fn explicit_recovery_hydrates_large_native_plans_from_one_exact_batch_
     }
 }
 
-pub async fn recovery_hydration_cannot_repair_a_changed_native_definition_receipt<H: StoreEvidenceHarness>() {
+pub async fn a_changed_native_definition_never_passes_and_recovery_brings_the_original<H: StoreEvidenceHarness>() {
     for (source, records) in [
         crate::capture_fixtures::object_definitions::object_definition_hydration_evidence(),
         crate::capture_fixtures::object_definitions::object_definition_retained_input_evidence(),
@@ -173,25 +167,12 @@ pub async fn recovery_hydration_cannot_repair_a_changed_native_definition_receip
     .chain(crate::capture_fixtures::relational_input_question::relational_input_result_evidence_cases())
     {
         let fixture = Fixture::new::<H>(source, records).await;
-        let reads_before = fixture.recovery.object_reads.load(Ordering::SeqCst);
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         let schema = fixture.catalog.get(TelemetryStream::ObjectDefinitions).unwrap();
         let version = schema.columns().iter().position(|column| column.name == "DefinitionVersion").unwrap();
         let mut rows = fixture.rows_for(EvidenceFamily::ObjectDefinitions);
         rows[0][version] = json!(digest(b"unrelated native definition version"));
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                FAMILY,
-                EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..budget() },
-                Some(fixture.recovery.as_ref()),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), reads_before);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::None));
     }
 }

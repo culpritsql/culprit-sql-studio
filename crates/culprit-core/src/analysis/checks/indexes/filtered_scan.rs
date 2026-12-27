@@ -1,6 +1,6 @@
 //! The `filtered-scan` check: Heavy queries whose plan reads a large table in full and keeps only the rows matching a filter that no index supports.
 
-use crate::analysis::checks::context::CheckContext;
+use crate::analysis::checks::{context::CheckContext, own::permits_index_on};
 
 #[cfg(test)]
 use super::IndexStat;
@@ -44,13 +44,12 @@ pub(crate) fn scan_groups_in<'s>(
         let plan = check_query_plan(query, plans)?;
         PlanReading::application(position, query, plan.portable())
     });
-    let policy = crate::native_spec(access.resolved()).catalog();
     filter_groups::select(
         reading,
         snapshot.workload.as_ref(),
         access.profile(),
         &IndexCatalogRows::from_snapshot(snapshot),
-        |schema, table| policy.permits_table_index_advice(snapshot, schema, table),
+        |schema, table| permits_index_on(snapshot, schema, table),
     )
     .groups
 }
@@ -69,13 +68,12 @@ pub(crate) fn filtered_scans_are_measured(
     let Ok(input) = culprit_plans::insights::PlanInput::for_policy(plan.portable(), engine.plan_policy()) else {
         return false;
     };
-    let policy = crate::native_spec(engine).catalog();
     PlanReading::application(position, query, input).is_none_or(|reading| {
         reading.scans_are_measured(
             snapshot.workload.as_ref(),
             access.profile(),
             &IndexCatalogRows::from_snapshot(snapshot),
-            |schema, table| policy.permits_table_index_advice(snapshot, schema, table),
+            |schema, table| permits_index_on(snapshot, schema, table),
         )
     })
 }

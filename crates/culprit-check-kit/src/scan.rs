@@ -1,72 +1,29 @@
 use crate::{
-    CheckDecl, SharedCheck,
+    CheckDecl, SavedHours, SharedCheck,
+    captured::Captured,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
+    outlook::{EarlierLevels, SoonFull},
 };
 use culprit_model::finding::DashboardSignalSlot;
-use culprit_model::workload::QueryStat;
+use culprit_model::i18n::CatalogKey;
+use culprit_model::outlook::LimitReading;
+use culprit_model::plan::deadlock::RepeatedDeadlock;
+use culprit_model::wait_resources::RepeatedWait;
+use culprit_model::workload::{PlanVariant, QueryStat, sampled::SampledHour, share::ContendedTime};
 use culprit_model::{
     CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric,
-    OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SnapshotBase, UtcInstant, parse_utc_instant,
+    OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SharedResourceIdentity, SnapshotBase, UtcInstant,
+    parse_utc_instant,
 };
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-/// Positive configuration cases selected by the owner from a qualified settings read.
-#[derive(Clone, Debug, PartialEq, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum ConfigCase {
-    WorkloadCaptureOff,
-    WorkloadCaptureReadOnly { reason: u64, remedy: CaptureModeRemedy, maximum_mib: Option<f64> },
-    WorkloadCaptureNearlyFull { used_mib: f64, maximum_mib: f64 },
-    WorkloadCaptureAll { statements: Option<f64>, busy: bool },
-    WorkloadWaitCaptureOff,
-}
+/// How the plans of each query ran on the day up to a saved hour, by the ID of the query. A plan that another one replaced
+/// before that day has its runs too, from the last day that it ran.
+pub type PlansOfDay = BTreeMap<String, Vec<PlanVariant>>;
 
-impl ConfigCase {
-    /// Both operation-mode cases occupy the same finding slot.
-    fn order(&self) -> u8 {
-        match self {
-            Self::WorkloadCaptureOff | Self::WorkloadCaptureReadOnly { .. } => 0,
-            Self::WorkloadCaptureNearlyFull { .. } => 1,
-            Self::WorkloadCaptureAll { .. } => 2,
-            Self::WorkloadWaitCaptureOff => 3,
-        }
-    }
-
-    fn cases_are_ordered_and_consistent(cases: &[Self]) -> bool {
-        cases.iter().zip(cases.iter().skip(1)).all(|(before, after)| {
-            before.order() < after.order()
-                && !matches!(before, Self::WorkloadCaptureOff)
-                && !matches!(
-                    (before, after),
-                    (Self::WorkloadCaptureReadOnly { .. }, Self::WorkloadCaptureNearlyFull { .. })
-                )
-        })
-    }
-
-    fn is_valid(&self) -> bool {
-        let measured = |value: f64| value.is_finite() && value >= 0.0;
-        match *self {
-            Self::WorkloadCaptureOff | Self::WorkloadWaitCaptureOff => true,
-            Self::WorkloadCaptureReadOnly { maximum_mib, .. } => maximum_mib.is_none_or(measured),
-            Self::WorkloadCaptureNearlyFull { used_mib, maximum_mib } => {
-                measured(used_mib) && measured(maximum_mib) && maximum_mib > 0.0
-            }
-            Self::WorkloadCaptureAll { statements, busy } => {
-                statements.is_none_or(measured) && (!busy || statements.is_some_and(|count| count > 0.0))
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum CaptureModeRemedy {
-    Room,
-    AutomaticCapture,
-    Disk,
-    Wait,
-}
+/// For so many days after its last run, a replaced plan is in [`PlansOfDay`].
+pub const DAYS_WITH_A_REPLACED_PLAN: u16 = 10;
 
 #[derive(Clone, Debug, PartialEq, EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -89,41 +46,37 @@ impl<T> Contributed<T> {
     }
 }
 
-impl<T: PartialEq> Contributed<T> {
-    /// Keep a supplied case when the independently projected evidence agrees.
-    /// The caller checks both origins against the same acquisition.
-    pub fn reconcile(supplied: &mut Option<Self>, projected: Option<Self>) -> Result<()> {
-        match (supplied.as_ref(), projected) {
-            (Some(current), Some(projected)) if current.value != projected.value => {
-                Err(EngineRefusal::InvalidSource.into())
-            }
-            (None, projected) => {
-                *supplied = projected;
-                Ok(())
-            }
-            _ => Ok(()),
-        }
-    }
-}
-
 /// The composition root supplies only contributions actually established for this acquisition.
 #[derive(Clone, Debug, Default, PartialEq, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct Contributions {
-    pub config_cases: Option<Contributed<Vec<ConfigCase>>>,
-    pub automatic_plan_correction: Option<Contributed<bool>>,
+    /// What the engine of the scan has to add to the advice to keep a query on one plan. Only its host fills this in.
+    pub pinning_note: Option<CatalogKey<'static>>,
     pub dashboard: Option<Contributed<Vec<DashboardSignal>>>,
     pub jobs: Option<JobsSection<JobEntryRow>>,
     pub sections: Vec<GenericSection>,
+    /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.
+    pub whole_server: Option<SharedResourceIdentity>,
+    /// What a saved capture brought itself. `None` for a scan, which is about everything that it has.
+    pub captured: Option<Captured>,
+    /// How full the limits of this database were before. `None` where nobody keeps the hours.
+    pub earlier_levels: Option<EarlierLevels>,
+    /// What many sessions waited for at once, if this hour is the first to show it. `None` where nobody keeps the hours.
+    pub repeated_waits: Option<Vec<RepeatedWait>>,
+    /// How often each deadlock that a saved capture has came back. `None` for a scan, whose own window is long enough.
+    pub repeated_deadlocks: Option<Vec<RepeatedDeadlock>>,
+    /// The statements that were active for much longer than before, in an hour that has just ended. `None` where nobody
+    /// keeps the hours.
+    pub sampled_hours: Option<Vec<SampledHour>>,
+    /// `None` for a scan, whose own window is long enough, and where nobody keeps the hours.
+    pub plans_of_day: Option<PlansOfDay>,
 }
 
 impl Contributions {
     fn measurements_are_valid(&self) -> bool {
-        self.config_cases.as_ref().is_none_or(|slot| {
-            slot.value.iter().all(ConfigCase::is_valid) && ConfigCase::cases_are_ordered_and_consistent(&slot.value)
-        }) && self.dashboard.as_ref().is_none_or(|slot| {
+        self.dashboard.as_ref().is_none_or(|slot| {
             slot.value.iter().flat_map(|signal| &signal.metrics).all(|metric| metric.value.is_finite())
-        })
+        }) && self.sampled_hours.iter().flatten().all(SampledHour::is_valid)
     }
 }
 
@@ -167,9 +120,70 @@ impl<'s> Scan<'s> {
         Ok(scan)
     }
 
-    /// Whether this scan's engine runs the check.
+    /// Whether this scan's engine runs the check, and the check may judge what the scan is about.
     pub fn runs(&self, declaration: &CheckDecl) -> bool {
-        declaration.applies(self.engine, self.opt_in_checks)
+        declaration.applies(self.engine, self.opt_in_checks) && self.is_for(declaration)
+    }
+
+    /// Whether the check may judge what the scan is about, on any engine.
+    pub fn is_for(&self, declaration: &CheckDecl) -> bool {
+        declaration.judges.covers(self.whole_server())
+            && declaration.needs_hours.is_none_or(|hours| self.has_hours(hours))
+            && self.contributions.captured.as_ref().is_none_or(|captured| captured.is_for(declaration.requires))
+    }
+
+    fn has_hours(&self, hours: SavedHours) -> bool {
+        match hours {
+            // Both come from the same comparison with the hours before.
+            SavedHours::ContendedTime | SavedHours::GrowingWork => self.contended().is_some(),
+            SavedHours::RepeatedWaits => self.contributions.repeated_waits.is_some(),
+            SavedHours::SampledHours => self.contributions.sampled_hours.is_some(),
+        }
+    }
+
+    /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.
+    pub fn whole_server(&self) -> Option<&'s SharedResourceIdentity> {
+        self.contributions.whole_server.as_ref()
+    }
+
+    /// How long the statements of the last day waited for each other. `None` where nobody keeps the hours.
+    pub fn contended(&self) -> Option<&'s ContendedTime> {
+        self.base.fields().workload.as_ref()?.contributors.as_ref()?.contended.as_ref()
+    }
+
+    /// What many sessions waited for at once just now, and in how many hours before. Empty also where nobody keeps the
+    /// hours.
+    pub fn repeated_waits(&self) -> &'s [RepeatedWait] {
+        self.contributions.repeated_waits.as_deref().unwrap_or_default()
+    }
+
+    /// How often each deadlock that was just read came back, and whether an incident tells it. `None` if the deadlocks of
+    /// this scan are all that is known.
+    pub fn repeated_deadlocks(&self) -> Option<&'s [RepeatedDeadlock]> {
+        self.contributions.repeated_deadlocks.as_deref()
+    }
+
+    /// The statements that were active for much longer than before, as far as samples say.
+    pub fn sampled_hours(&self) -> &'s [SampledHour] {
+        self.contributions.sampled_hours.as_deref().unwrap_or_default()
+    }
+
+    pub fn is_of_a_saved_hour(&self) -> bool {
+        self.contributions.plans_of_day.is_some()
+    }
+
+    /// The plans to compare for this query: those of the day for a saved hour, and otherwise its own.
+    pub fn plans_to_compare(&self, query: &'s QueryStat) -> &'s [PlanVariant] {
+        self.contributions
+            .plans_of_day
+            .as_ref()
+            .and_then(|day| day.get(&query.id))
+            .map_or(query.workload_plans(), Vec::as_slice)
+    }
+
+    /// Whether this limit is reached soon. `None` also where nobody keeps the hours.
+    pub fn soon_full(&self, reading: &LimitReading) -> Option<SoonFull> {
+        self.contributions.earlier_levels.as_ref()?.soon_full(reading)
     }
 
     /// What this scan's engine answers about its own evidence, if it registered a policy.
@@ -187,18 +201,11 @@ impl<'s> Scan<'s> {
 
     /// Bind source identities and clocks before a composition resolves the scan's owner.
     pub fn check_origins(base: &SnapshotBase, slots: &Contributions) -> Result<()> {
-        let config = slots.config_cases.iter().map(|slot| &slot.provenance);
-        let corrections = slots.automatic_plan_correction.iter().map(|slot| &slot.provenance);
         let dashboard = slots.dashboard.iter().map(|slot| &slot.provenance);
         let jobs = slots.jobs.iter().map(|section| &section.header.provenance);
         let sections = slots.sections.iter().map(|section| &section.header.provenance);
         if slots.measurements_are_valid()
-            && config
-                .chain(corrections)
-                .chain(dashboard)
-                .chain(jobs)
-                .chain(sections)
-                .all(|origin| Self::matches_origin(base, origin))
+            && dashboard.chain(jobs).chain(sections).all(|origin| Self::matches_origin(base, origin))
         {
             Ok(())
         } else {
@@ -300,12 +307,9 @@ impl<'s> Scan<'s> {
         Ok(&contribution.value)
     }
 
-    pub fn config_cases(&self) -> Option<&'s [ConfigCase]> {
-        self.contributions.config_cases.as_ref().map(|slot| slot.value.as_slice())
-    }
-
-    pub fn automatic_plan_correction(&self) -> Option<bool> {
-        self.contributions.automatic_plan_correction.as_ref().map(|slot| slot.value)
+    /// What to add to the advice to keep a query on one plan. `None` if this server never does that by itself.
+    pub fn pinning_note(&self) -> Option<CatalogKey<'static>> {
+        self.contributions.pinning_note
     }
 
     pub fn dashboard_signals(&self) -> Option<&'s [DashboardSignal]> {
@@ -318,5 +322,47 @@ impl<'s> Scan<'s> {
 
     pub fn sections(&self) -> &'s [GenericSection] {
         &self.contributions.sections
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        CheckText,
+        evidence::requirements::{QueryMeasure, Requirement},
+        test_support::ScanFixture,
+    };
+    use culprit_model::finding::Category;
+
+    #[test]
+    fn each_saved_hour_requirement_needs_its_own_observation_even_when_empty() {
+        let eligible = |scan: &Scan<'_>, hours| {
+            let mut declaration = CheckDecl::new(
+                SharedCheck::HeavyQuery,
+                Category::Queries,
+                crate::who::MEASURED_STATEMENT,
+                &[Requirement::Query(QueryMeasure::Work)],
+                || CheckText { title: String::new(), description: String::new() },
+            );
+            declaration.needs_hours = Some(hours);
+            scan.is_for(&declaration)
+        };
+        let observed = |scan: &Scan<'_>| {
+            [SavedHours::ContendedTime, SavedHours::GrowingWork, SavedHours::RepeatedWaits, SavedHours::SampledHours]
+                .map(|hours| eligible(scan, hours))
+        };
+        let fixture = || ScanFixture::healthy().query("q", "SELECT 1", |_| {});
+        let live = fixture().admit();
+        let waits = fixture().admit().with_repeated_waits([]);
+        let samples = fixture().admit().with_sampled_hours([]);
+        let history = fixture().contended(24, 0.0, vec![]).admit();
+        assert_eq!(observed(&live.scan()), [false; 4]);
+        assert_eq!(observed(&waits.scan()), [false, false, true, false]);
+        assert_eq!(observed(&samples.scan()), [false, false, false, true]);
+        assert_eq!(observed(&history.scan()), [true, true, false, false]);
+        assert!(!live.scan().is_of_a_saved_hour());
+        let saved = live.with_plans_of_day("q", vec![]);
+        assert!(saved.scan().is_of_a_saved_hour());
     }
 }

@@ -1,47 +1,37 @@
 //! Match each census participant to its native session metadata and original activity receipt.
-#[cfg(test)]
-use crate::telemetry::SessionNativeContext;
-use crate::telemetry::{ActivityCensusRead, ActivityFrameEvidence, ActivityObservation};
-use culprit_checks::views::session_census::{self, Participant};
-use culprit_model::Result;
-use culprit_protocol::{
-    DiagnosticEvidenceRef,
-    reports::session_census_report::{SessionCensusEntry, SessionCensusReport},
-};
-mod client_groups;
-pub(crate) use client_groups::build_session_facts;
+use crate::telemetry::{ActivityCensusRead, ActivityFrameEvidence, SessionNativeContext};
+use culprit_check_kit::own_session::OwnSession;
+use culprit_checks::views::session_census;
+use culprit_model::{EngineId, Result};
+use culprit_protocol::{own_rows::Lends, reports::session_census_report::SessionCensusReport};
+use std::convert::Infallible;
 
 pub fn explain(read: &ActivityCensusRead) -> Result<SessionCensusReport> {
     explain_frame(&read.frame()?)
 }
 
+/// The frame is about one server, so one engine speaks for all its sessions.
 pub fn explain_frame(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusReport> {
-    let owner = crate::engines::native_spec_for_id(&frame.context().target.engine()).session_census();
-    let limitation = owner.session_census_limitation(frame);
-    let clients = owner.explain_session_client_groups(frame)?;
-    session_census::explain(frame, clients, |row| row.idle, limitation, |row, reference| entry(owner, row, reference))
-}
+    type Census = fn(&ActivityFrameEvidence<'_>) -> Result<SessionCensusReport>;
 
-fn entry(
-    owner: &dyn crate::NativeCensus,
-    row: &ActivityObservation,
-    reference: Option<&DiagnosticEvidenceRef>,
-) -> SessionCensusEntry {
-    let context = row.session_context.as_deref();
-    let (session_database_id, session_database_name, request_database_id) = owner.census_participant_databases(row);
-
-    let mut entry = Participant {
-        point: row.activity_identity(),
-        context,
-        scope: row.scope,
-        open_transactions: row.open_transactions,
-        session_database_id,
-        session_database_name,
-        request_database_id,
+    fn recorded_by<Own: OwnSession>(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusReport>
+    where
+        SessionNativeContext: Lends<Own>,
+    {
+        session_census::explain::<Own, _, _, _>(frame)
     }
-    .entry(reference);
-    owner.append_session_census_fields(row, &mut entry.fields);
-    entry
+
+    fn census_of<Own: OwnSession>(engine: EngineId) -> (EngineId, Census)
+    where
+        SessionNativeContext: Lends<Own>,
+    {
+        (engine, recorded_by::<Own>)
+    }
+
+    let own = culprit_knowledge_roster::each_engine!(session, census_of);
+    let engine = frame.context().target.engine();
+    let census = own.into_iter().find(|(id, _)| *id == engine).map(|(_, census)| census);
+    census.unwrap_or(recorded_by::<Infallible>)(frame)
 }
 
 #[cfg(test)]

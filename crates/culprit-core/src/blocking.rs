@@ -1,9 +1,6 @@
 //! Blocking chains: who holds the locks everyone else waits for, why, and what to do about it. A pure function of the
 //! sessions Live already reads plus the lock each waiter wants, so Live, the CLI and MCP tell the same story.
 
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
 use culprit_protocol::{ActivityWaitOwner, Session};
 mod activity;
 mod metadata_queue;
@@ -12,13 +9,14 @@ mod native_lock;
 mod native_output;
 mod output_retention;
 pub use activity::analyze_activity_in;
-pub use metadata_queue::{MetadataQueueCascade, MetadataQueueEvidence, MetadataQueueResource, metadata_queue};
-pub use native_lock::NativeLockEvidence;
+pub use metadata_queue::{MetadataQueueCascade, MetadataQueueEvidence, metadata_queue};
+pub use native_lock::{NativeLockEvidence, NativeLockResource};
 pub use output_retention::{
     OutputBlockingCase, OutputBlockingDependency, OutputBlockingEvidence, output_blocking, output_blocking_in,
 };
 
 pub type LockWait = culprit_protocol::activity::LockWait<NativeLockEvidence>;
+pub type ListedLocks = culprit_protocol::activity::ListedLocks<NativeLockEvidence>;
 
 pub type BlockNode = culprit_protocol::blocking::BlockNode<NativeLockEvidence>;
 pub type BlockingChain = culprit_protocol::blocking::BlockingChain<NativeLockEvidence>;
@@ -41,7 +39,10 @@ mod tests {
         Session {
             resource_usage: None,
             progress_eligible: None,
+            blocking_status: None,
             sql_context: None,
+            code: None,
+            sql_unavailable: None,
             activity_key: None,
             action_target: None,
             id: id.into(),

@@ -2,8 +2,8 @@
 
 use crate::PostgresCheck;
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, GradedSignal, MetricEvidence, MetricValue, Scan, Verdict, Wording,
-    Words, evidence::requirements::Requirement,
+    Applicability, CheckDecl, Decision, Diagnosis, GradedSignal, Judges, MetricEvidence, MetricValue, Scan, Verdict,
+    Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
 use culprit_model::{Fix, MetricKey, Platform, Severity, Unit, format, resources::signal_id, t};
@@ -115,17 +115,15 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         PostgresCheck::CheckpointPressure,
         Category::Configuration,
-        &[Requirement::Pressure {
-            signal: Some(culprit_model::resources::signal_id::CHECKPOINTS_REQUESTED),
-            timed_files: false,
-            complete: true,
-        }],
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
+        &[Requirement::WholeServer(&[signal_id::CHECKPOINTS_REQUESTED, signal_id::CHECKPOINTS])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.checkpoint_pressure.info.title"),
             description: culprit_model::t!("check.checkpoint_pressure.info.description"),
         },
     );
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
+    declaration.judges = Judges::WholeServerToo;
     declaration.graded_signal =
         Some(GradedSignal { key: MetricKey::parse(signal_id::CHECKPOINTS_REQUESTED).expect("signal key") });
     declaration

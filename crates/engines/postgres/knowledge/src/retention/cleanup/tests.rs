@@ -1,5 +1,5 @@
 use super::{CleanupCapture, CleanupHorizon, CleanupRow, read};
-use crate::retention::{RetentionCoverage, RetentionObservation};
+use crate::retention::{RetentionCoverage, RetentionObservation, RetentionSnapshot};
 use culprit_model::Counter;
 use culprit_model::{StateSourceCoverage, resources::CLEANUP_SLOT_ATTENTION_XIDS};
 use culprit_protocol::{StateSnapshotDescription, text_query::Row};
@@ -64,6 +64,30 @@ fn authenticated_native_rows_preserve_ties_and_unknown_distances_veto_the_horizo
 }
 
 #[test]
+fn saved_holders_need_the_one_row_that_says_what_the_reads_cover() {
+    let header = snapshot();
+    let coverage = read::coverage(false);
+    let coverage_key = coverage.key().unwrap();
+    let (first, second) = (slot("first", Some(5)), slot("second", None));
+    let keys = [first.key().unwrap(), second.key().unwrap()];
+    let covered =
+        || Some(CleanupRow::Coverage { source: RetentionCoverage::SOURCE, key: &coverage_key, coverage: &coverage });
+    let held = || {
+        [(&first, &keys[0]), (&second, &keys[1])]
+            .map(|(holder, key)| Some(CleanupRow::Holder { source: &holder.source, key, holder }))
+    };
+    let read = |rows: Vec<Option<CleanupRow<'_>>>| RetentionSnapshot::from_rows(&header.sources, rows, true);
+
+    let saved = read([covered()].into_iter().chain(held()).collect()).unwrap().unwrap();
+    assert_eq!(saved.holders, [first.clone(), second.clone()]);
+    assert_eq!(saved.sources.len(), coverage.native_sources.len());
+    assert!(read(held().into()).unwrap().is_none(), "the holders alone don't say which one is the oldest");
+    assert!(read(vec![covered(), covered()]).is_err());
+    assert!(read(vec![covered(), None]).is_err(), "a row of another kind");
+    assert!(RetentionSnapshot::from_rows(&[], [covered()], true).is_err(), "a covered source without its outcome");
+}
+
+#[test]
 fn native_xid_age_and_embedded_counter_precision_use_their_declared_ranges() {
     use crate::retention::every_distance_known;
 
@@ -97,4 +121,49 @@ fn unrecognized_duplicate_and_incomplete_capture_rows_cannot_nominate_a_holder()
     }
     header.sources[0].complete_scope = false;
     assert!(CleanupCapture::from_snapshot("shop", &header).is_none());
+}
+
+#[test]
+fn cleanup_recovery_requires_the_matching_holder_and_known_recent_distances() {
+    let header = snapshot();
+    let capture = CleanupCapture::from_snapshot("shop", &header).unwrap();
+    let cleared = |distance, key: Option<&str>| {
+        let holder = slot("slot", distance);
+        let observed = holder.key().unwrap();
+        capture.no_longer_holds(CleanupRow::Holder {
+            source: &holder.source,
+            key: key.unwrap_or(&observed),
+            holder: &holder,
+        })
+    };
+    assert!(cleared(Some(CLEANUP_SLOT_ATTENTION_XIDS - 1), None));
+    assert!(!cleared(Some(CLEANUP_SLOT_ATTENTION_XIDS), None), "still pinned");
+    assert!(!cleared(None, None), "lost visibility of the age");
+    assert!(!cleared(Some(5), Some("another-slot")), "another holder's evidence");
+}
+
+#[test]
+fn a_shared_snapshot_rejects_an_out_of_database_holder_before_removing_context() {
+    use culprit_model::MeasurementScope;
+    let header = snapshot();
+    let coverage = read::coverage(false);
+    let mut local = slot("local", Some(5));
+    local.scope = MeasurementScope::Database;
+    local.database = Some("shop".into());
+    let global = slot("global", Some(10));
+    let coverage_key = coverage.key().unwrap();
+    let local_key = local.key().unwrap();
+    let global_key = global.key().unwrap();
+    let rows = [
+        Some(CleanupRow::Coverage { source: RetentionCoverage::SOURCE, key: &coverage_key, coverage: &coverage }),
+        Some(CleanupRow::Holder { source: &local.source, key: &local_key, holder: &local }),
+        Some(CleanupRow::Holder { source: &global.source, key: &global_key, holder: &global }),
+    ];
+    let mut read = RetentionSnapshot::from_rows(&header.sources, rows, true).unwrap().unwrap();
+    assert!(read.is_valid());
+    let original = read.clone();
+    assert!(read.share_for_database("elsewhere").is_err());
+    assert_eq!(read, original);
+    read.share_for_database("shop").unwrap();
+    assert!(read.is_valid());
 }

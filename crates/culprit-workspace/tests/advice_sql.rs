@@ -71,10 +71,12 @@ fn ddl_index(schema: &str, table: &str, name: &str, column: &str) -> culprit_cor
             last_read: None,
             definition: None,
             created_at_latest: None,
+            unread_days: None,
             partition_of: None,
             opclasses: None,
             counters_since: None,
             filter_facts: None,
+            missing_parts: None,
         },
         native: None,
     }
@@ -205,6 +207,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
         include: &include,
         filter: Some("status = 'open'"),
         online: Online::Yes,
+        parts: &[],
     };
     assert_eq!(
         create(&engine_ids::POSTGRES, &pg_idx).as_deref(),
@@ -239,6 +242,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
         include: &[],
         filter: None,
         online: Online::Yes,
+        parts: &[],
     };
     assert_eq!(
         create(&engine_ids::MYSQL, &my_idx).as_deref(),
@@ -276,6 +280,7 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
         include: &[],
         filter: Some("status = 'open'"),
         online: Online::No,
+        parts: &[],
     };
     assert_eq!(
         create(&engine_ids::SQLITE, &sq_idx).as_deref(),
@@ -641,6 +646,7 @@ fn foreign_engine_product_fragment_is_refused_on_report_read() {
         include: &[],
         filter: None,
         online: Online::Yes,
+        parts: &[],
     };
     let mssql_index = ms.dialect().create_index_advice(&spec).expect("mssql create_index_advice");
     let pg_index = pg.dialect().create_index_advice(&spec).expect("pg create_index_advice");
@@ -725,6 +731,7 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                 include: &include,
                 filter,
                 online,
+                parts: &[],
             };
             if let Some(sql) = dialect.create_index_advice(&spec) {
                 advice_samples.push(sql);
@@ -1157,6 +1164,7 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
             include: &[],
             filter: None,
             online: Online::No,
+            parts: &[],
         })
         .expect("mssql creates index advice");
     let mssql_stats = mssql
@@ -1173,6 +1181,7 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
             include: &[],
             filter: None,
             online: Online::No,
+            parts: &[],
         })
         .expect("postgres creates index advice");
 
@@ -2589,6 +2598,7 @@ fn each_engine_shares_the_whole_names_in_the_sql_it_suggests() {
                 include: &[],
                 filter: None,
                 online: Online::No,
+                parts: &[],
             });
             let statistics = dialect.refresh_statistics_advice(target);
             assert_eq!((index.is_none(), statistics.is_none()), (engine_id == CLICKHOUSE, engine_id == CLICKHOUSE));

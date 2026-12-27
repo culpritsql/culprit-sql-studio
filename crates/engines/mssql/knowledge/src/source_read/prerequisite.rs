@@ -3,19 +3,25 @@
 use super::{
     MssqlQuestion,
     current_work::{CurrentWorkSelection, admits_relational_input, valid_work_receipt},
+    named_statement::NamedStatement,
 };
 use crate::{
-    operations::compiler_receipts::CompilationAdmissionReport,
+    operations::compiler_receipts::is_compiler_receipt,
     plan_cache::runtime::CachedStatementContext,
-    query_store::identity::query_store_query_identity_is_complete,
-    request_work::{execution_profile::MssqlParallelExchangeWait, participant::MssqlRequestFocus},
+    plan_capture::cache::CacheSelection,
+    query_store::identity::{query_store_owner, query_store_query_identity_is_complete},
+    request_work::{
+        execution_profile::MssqlParallelExchangeWait, memory::receipts::is_grant_receipt,
+        participant::MssqlRequestFocus,
+    },
 };
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity, NativeQueryIdentity, ObservationBounds, i18n::Message,
 };
 use culprit_protocol::{
-    ActivityWaitClass, CollectionTarget, DiagnosticEvidenceRef, TelemetryStream,
-    activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    ActivityWaitClass, CollectionTarget, DiagnosticEvidenceRef, QueryIdGeneration, SourcePartition, TelemetryStream,
+    activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, RequestWork},
+    own_followups::{FollowupHost, RecordedProof, StartsFrom},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -62,8 +68,9 @@ impl<N: RequestSession, L: ActivityLock> CurrentExecutionPrerequisite<RequestPoi
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 pub enum MssqlPrerequisite<Row> {
+    /// The row of the waiting request in the earlier answer. Its capture has the gateways too.
     CompilationAdmission {
-        report: Box<CompilationAdmissionReport>,
+        observation: Box<DiagnosticEvidenceRef>,
     },
     ObservedLogRateWait,
     ObservedCleanupBoundary {
@@ -72,6 +79,8 @@ pub enum MssqlPrerequisite<Row> {
     },
     ObservedQueryHistoryFailure {
         query: NativeQueryIdentity,
+        /// The ID of the query means this one only there.
+        query_ids: QueryIdGeneration,
     },
     ObservedWorkerQueue,
     ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite<Row>),
@@ -83,6 +92,21 @@ pub enum MssqlPrerequisite<Row> {
         context: Box<CachedStatementContext>,
         observed_from: String,
         observed_until: String,
+    },
+    /// Those that the answer about the incident names, with what each of them had of the resource that ran short. The row
+    /// of the answer is the one about the request of the incident.
+    AnsweredStatements {
+        observation: Box<DiagnosticEvidenceRef>,
+        statements: Vec<NamedStatement>,
+    },
+    /// The one that keeps too much of tempdb, as the row of the incident itself names it.
+    ObservedAllocation {
+        statement: Box<NamedStatement>,
+    },
+    /// The one at which a poll saw a request that had run for long. A moment later the request was no longer there.
+    ObservedEndedRequest {
+        request: Box<ActivityRequestFocus<Row>>,
+        statement: Box<NamedStatement>,
     },
 }
 
@@ -126,7 +150,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
         basis: &DiagnosticEvidenceRef,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         if source.target_partition().0.engine() != crate::ID {
             return false;
@@ -140,9 +164,9 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
             |class| local_request() && original.wait.as_ref().is_some_and(|wait| wait.class == Some(class));
         match self {
             Self::ObservedCurrentExecutionRequest(proof) => {
-                original == &proof.request.original && &proof.request.parent == basis
+                proof.request.is_about(original) && &proof.request.parent == basis
             }
-            Self::ObservedClientOutputWait { request } => {
+            Self::ObservedClientOutputWait { request } | Self::ObservedEndedRequest { request, .. } => {
                 &request.target == target && request.matches_parent(source, original, basis)
             }
             Self::ObservedCurrentRequestPlan { .. } => {
@@ -156,22 +180,37 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
             Self::CompilationAdmission { .. } => observed_wait(ActivityWaitClass::CompilationAdmission),
             Self::ObservedLogRateWait => observed_wait(ActivityWaitClass::LogRateGovernance),
             Self::ObservedWorkerQueue => {
-                original.statement_identity.is_some() && observed_wait(ActivityWaitClass::WorkerQueue)
+                original.work() != RequestWork::Unnamed && observed_wait(ActivityWaitClass::WorkerQueue)
             }
-            Self::ObservedQueryHistoryFailure { .. } | Self::ObservedCleanupBoundary { .. } => false,
+            // The statement of the basis itself, or of a request that has what it waits for.
+            Self::AnsweredStatements { .. } => local_request(),
+            Self::ObservedQueryHistoryFailure { .. }
+            | Self::ObservedCleanupBoundary { .. }
+            | Self::ObservedAllocation { .. } => false,
         }
     }
 
     pub fn is_valid_for(&self, question: MssqlQuestion) -> bool {
         self.question() == question
             && match self {
-                Self::CompilationAdmission { report } => report.is_valid(),
-                Self::ObservedQueryHistoryFailure { query } => query_store_query_identity_is_complete(query),
+                Self::CompilationAdmission { observation } => is_compiler_receipt(observation),
+                Self::ObservedQueryHistoryFailure { query, .. } => query_store_query_identity_is_complete(query),
                 Self::ObservedLogRateWait | Self::ObservedWorkerQueue => true,
                 Self::ObservedClientOutputWait { request } => request.output_memory_wait().is_some(),
                 Self::ObservedCurrentExecutionRequest(proof) => proof.is_valid(),
                 Self::ObservedCurrentRequestPlan { observation, context, observed_from, observed_until } => {
                     valid_work_receipt(observation) && admits_relational_input(context, observed_from, observed_until)
+                }
+                Self::AnsweredStatements { observation, statements } => {
+                    is_grant_receipt(observation) && NamedStatement::are_askable(statements)
+                }
+                Self::ObservedAllocation { statement } => {
+                    NamedStatement::are_askable(std::slice::from_ref(statement.as_ref()))
+                }
+                Self::ObservedEndedRequest { request, statement } => {
+                    request.is_valid()
+                        && request.target.engine() == crate::ID
+                        && NamedStatement::are_askable(std::slice::from_ref(statement.as_ref()))
                 }
                 Self::ObservedCleanupBoundary { session, transaction } => {
                     session.is_valid()
@@ -195,26 +234,24 @@ impl<Row> MssqlPrerequisite<Row> {
             Self::ObservedCurrentExecutionRequest(_) => MssqlQuestion::CurrentExecutionProfile,
             Self::ObservedCurrentRequestPlan { .. } => MssqlQuestion::RelationalInputContext,
             Self::ObservedCleanupBoundary { .. } => MssqlQuestion::TemporarySpaceContributors,
-        }
-    }
-    pub fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
-        match self {
-            Self::CompilationAdmission { report } => report.references().collect(),
-            _ => self.observation().into_iter().collect(),
+            Self::AnsweredStatements { .. } | Self::ObservedAllocation { .. } | Self::ObservedEndedRequest { .. } => {
+                MssqlQuestion::StatementDefinitions
+            }
         }
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
         match self {
-            Self::CompilationAdmission { report } => Some(&report.observation),
-            Self::ObservedCurrentRequestPlan { observation, .. }
+            Self::CompilationAdmission { observation }
+            | Self::AnsweredStatements { observation, .. }
+            | Self::ObservedCurrentRequestPlan { observation, .. }
             | Self::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite { observation, .. }) => {
                 Some(observation)
             }
             _ => None,
         }
     }
-    pub fn compilation_admission(&self) -> Option<&CompilationAdmissionReport> {
-        if let Self::CompilationAdmission { report } = self { Some(report) } else { None }
+    pub fn compilation_admission(&self) -> Option<&DiagnosticEvidenceRef> {
+        if let Self::CompilationAdmission { observation } = self { Some(observation) } else { None }
     }
     pub fn accepts_basis(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
         match self {
@@ -223,7 +260,10 @@ impl<Row> MssqlPrerequisite<Row> {
                     && proof.request.target == *target
                     && proof.observation.capture != basis.capture
             }
-            Self::ObservedClientOutputWait { request } => {
+            Self::AnsweredStatements { observation, .. } => {
+                basis.is_for_stream(TelemetryStream::ActivityObservations) && observation.capture != basis.capture
+            }
+            Self::ObservedClientOutputWait { request } | Self::ObservedEndedRequest { request, .. } => {
                 basis.is_for_stream(TelemetryStream::ActivityObservations)
                     && request.parent == *basis
                     && request.target == *target
@@ -233,19 +273,32 @@ impl<Row> MssqlPrerequisite<Row> {
                 basis.is_for_stream(TelemetryStream::ActivityObservations)
                     || basis.is_for_stream(TelemetryStream::OperationalSamples)
             }
-            Self::ObservedCleanupBoundary { .. } => basis.is_for_stream(TelemetryStream::OperationalSamples),
+            Self::ObservedCleanupBoundary { .. } | Self::ObservedAllocation { .. } => {
+                basis.is_for_stream(TelemetryStream::OperationalSamples)
+            }
             _ => basis.is_for_stream(TelemetryStream::ActivityObservations),
         }
     }
-    pub fn retains_result_rows(&self) -> bool {
+
+    /// The statements whose texts and plans this question asks for.
+    pub fn statements(&self) -> Option<&[NamedStatement]> {
         match self {
-            Self::CompilationAdmission { .. } | Self::ObservedLogRateWait => false,
-            Self::ObservedCleanupBoundary { .. }
-            | Self::ObservedQueryHistoryFailure { .. }
-            | Self::ObservedWorkerQueue
-            | Self::ObservedCurrentExecutionRequest(_)
-            | Self::ObservedClientOutputWait { .. }
-            | Self::ObservedCurrentRequestPlan { .. } => true,
+            Self::AnsweredStatements { statements, .. } => Some(statements),
+            Self::ObservedAllocation { statement } | Self::ObservedEndedRequest { statement, .. } => {
+                Some(std::slice::from_ref(statement.as_ref()))
+            }
+            _ => None,
+        }
+    }
+
+    /// What the plan cache is asked for.
+    pub fn cache_selection(&self) -> Option<CacheSelection> {
+        match self {
+            Self::ObservedCurrentRequestPlan { context, .. } => Some(CacheSelection::Plan(context.clone())),
+            _ => {
+                let locators = self.statements()?.iter().map(|named| named.locator.clone());
+                Some(CacheSelection::Statements(locators.collect()))
+            }
         }
     }
 
@@ -254,16 +307,91 @@ impl<Row> MssqlPrerequisite<Row> {
     }
 
     pub fn result_query(&self) -> Option<&NativeQueryIdentity> {
-        if let Self::ObservedQueryHistoryFailure { query } = self { Some(query) } else { None }
+        if let Self::ObservedQueryHistoryFailure { query, .. } = self { Some(query) } else { None }
     }
 
-    pub fn requires_latest_original(&self) -> bool {
-        matches!(self, Self::ObservedCleanupBoundary { .. })
+    /// The query of a failed run, if its original has `history` and the answer is from the same Query Store. The server
+    /// compared its own state with the one in the question before it answered.
+    pub fn query_in(
+        &self,
+        history: &QueryIdGeneration,
+        original: (&CollectionTarget, &SourcePartition),
+        answer: (&CollectionTarget, &SourcePartition),
+    ) -> Option<&NativeQueryIdentity> {
+        let Self::ObservedQueryHistoryFailure { query, query_ids } = self else { return None };
+        let owner = |(target, partition)| query_store_owner(target, partition, query_ids);
+        let expected = owner(original)?;
+        (query_ids == history && owner(answer) == Some(expected)).then_some(query)
     }
 
-    pub fn append_history(&self, reasons: &mut Vec<Message>) {
-        if self.result_query().is_some() {
-            reasons.push(crate::incident_history::compilation_prerequisite());
-        }
+    pub fn execution(&self) -> Option<&CurrentExecutionPrerequisite<Row>> {
+        if let Self::ObservedCurrentExecutionRequest(proof) = self { Some(proof) } else { None }
+    }
+}
+
+impl<Host, N: RequestSession, L: ActivityLock> RecordedProof<Host> for MssqlPrerequisite<RequestPoint<N, L>>
+where
+    Host: FollowupHost<Activity = RequestPoint<N, L>>,
+{
+    fn justifies(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
+        self.is_valid_for(self.question()) && self.accepts_basis(basis, target)
+    }
+
+    fn starts_from(&self) -> StartsFrom {
+        if matches!(self, Self::ObservedCleanupBoundary { .. }) { StartsFrom::Latest } else { StartsFrom::First }
+    }
+
+    fn request(&self) -> Option<&ActivityRequestFocus<RequestPoint<N, L>>> {
+        self.recorded_execution_request().or_else(|| self.output_wait_request())
+    }
+
+    fn output_wait(&self) -> Option<&ActivityRequestFocus<RequestPoint<N, L>>> {
+        self.output_wait_request()
+    }
+
+    fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
+        self.observation().into_iter().collect()
+    }
+
+    fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
+        self.observation()
+    }
+
+    fn selects_rows(&self) -> bool {
+        self.result_query().is_some()
+    }
+
+    fn history(&self) -> Vec<Message> {
+        self.result_query().map(|_| crate::incident_history::compilation_prerequisite()).into_iter().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn a_failed_run_is_looked_up_only_in_its_own_query_store() {
+        let (local, _) = crate::authority::fixture::local();
+        let CollectionTarget::Database(mut database) = local.target else { panic!("native database fixture") };
+        database.incarnation = None;
+        let shop = CollectionTarget::Database(database.clone());
+        database.database = "stock".into();
+        let stock = CollectionTarget::Database(database);
+        let (before, after) = (QueryIdGeneration::Known { id: "before".into() }, QueryIdGeneration::InTarget);
+        let query = NativeQueryIdentity { query_id: "7".into(), qualifiers: BTreeMap::new() };
+        let failed = |query_ids: &QueryIdGeneration| {
+            let query_ids = query_ids.clone();
+            MssqlPrerequisite::<()>::ObservedQueryHistoryFailure { query: query.clone(), query_ids }
+        };
+        let found = |asked: &QueryIdGeneration, history: &QueryIdGeneration, answer: &CollectionTarget| {
+            let place = |target| (target, &SourcePartition::Target);
+            failed(asked).query_in(history, place(&shop), place(answer)).cloned()
+        };
+        assert_eq!(found(&before, &before, &shop), Some(query.clone()));
+        assert_eq!(found(&before, &before, &stock), None, "another database");
+        assert_eq!(found(&before, &after, &shop), None, "the original is from another state of the database");
+        assert_eq!(found(&after, &after, &shop), None, "nobody knows which state it was");
     }
 }

@@ -1,8 +1,9 @@
 //! Stable native definition namespaces and their exact, source-bound statement links.
 //! Availability and sharing policy may change the body, never the identity of a definition.
 
+use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_model::{
-    Result,
+    NativeValue, OriginalDigest, Result,
     error_detail::CollectionStop,
     identity::{NativePlanIdentity, NativeQueryIdentity, native_properties_valid},
     native_counters::NativeCounterSet,
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod hydration;
+pub mod seen;
 
 #[cfg(test)]
 mod retained_plan_tests;
@@ -34,8 +36,9 @@ pub trait VersionedDefinition: Serialize {
 pub struct ObjectDefinitionRecord<Fact> {
     pub source: String,
     pub key: String,
-    /// Hash of the typed definition, including its native generation and properties.
-    pub version: String,
+    /// Hash of the typed definition, including its native generation and properties. It covers the digests of the texts
+    /// before their values were masked, so a changed value is another version, and a guess of the value could be tested.
+    pub version: OriginalDigest,
     pub fact: Fact,
 }
 
@@ -45,7 +48,7 @@ impl<Fact: VersionedDefinition> ObjectDefinitionRecord<Fact> {
         Ok(Self { source, key, version, fact })
     }
 
-    fn identity(source: &str, fact: &Fact) -> Result<(String, String)> {
+    fn identity(source: &str, fact: &Fact) -> Result<(String, OriginalDigest)> {
         if !culprit_model::ids::valid_evidence_key(source) || !fact.is_valid() {
             return Err(crate::invalid_page());
         }
@@ -53,12 +56,12 @@ impl<Fact: VersionedDefinition> ObjectDefinitionRecord<Fact> {
         if !valid_digest(&key) {
             return Err(crate::invalid_page());
         }
-        Ok((key, crate::capture_digest(fact)?))
+        Ok((key, crate::capture_digest(fact)?.into()))
     }
 
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.key)
-            && valid_digest(&self.version)
+            && self.version.is_valid()
             && Self::identity(&self.source, &self.fact)
                 .is_ok_and(|(key, version)| key == self.key && version == self.version)
     }
@@ -109,7 +112,7 @@ pub struct QueryDefinition {
     #[ts(optional)]
     pub variant_family: Option<culprit_model::workload::QueryVariantFamily>,
     /// Native context settings are opaque source facts, independent of localized labels.
-    pub context: std::collections::BTreeMap<String, String>,
+    pub context: std::collections::BTreeMap<String, NativeValue>,
     pub context_available: bool,
     pub source_text_bytes: Option<String>,
     pub sql: DefinitionPayload,
@@ -118,6 +121,8 @@ pub struct QueryDefinition {
 impl QueryDefinition {
     /// Canonical field in a captured telemetry record and its analytical payload inventory.
     pub const PAYLOAD_POINTER: &'static str = "/record/data/sql";
+    /// The name of an object with its schema can have 257 characters of up to three bytes.
+    pub const MAX_CONTEXT_VALUE_BYTES: usize = 1024;
 
     /// Exact native definition namespace only. Payload availability and wrapper hashes cannot repair a foreign ID.
     pub fn matches_source(&self, source: &impl DefinitionSource) -> Result<bool> {
@@ -132,8 +137,21 @@ impl QueryDefinition {
             && (self.monitoring_template_id.is_none() || self.origin == StatementOrigin::CulpritMonitoring)
             && self.sql.is_valid()
             && self.context.len() <= 32
-            && self.context.iter().all(|(name, value)| name.len() <= 64 && value.len() <= 128)
+            && self
+                .context
+                .iter()
+                .all(|(name, value)| name.len() <= 64 && value.to_compare().len() <= Self::MAX_CONTEXT_VALUE_BYTES)
     }
+}
+
+/// What one read of a query history has of the queries of a database, each with the receipt of its row.
+pub struct RecordedDefinitions<'a> {
+    pub database: &'a str,
+    pub capture: &'a DiagnosticCaptureRef,
+    pub queries: &'a [(&'a QueryDefinition, DiagnosticEvidenceRef)],
+    pub plans: &'a [(&'a PlanDefinition, DiagnosticEvidenceRef)],
+    /// These are all queries that the history had then. Only then a missing one says anything.
+    pub complete: bool,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

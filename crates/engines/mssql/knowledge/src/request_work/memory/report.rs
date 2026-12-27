@@ -4,10 +4,11 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::sections::memory_source_limitation;
-use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, key};
+use culprit_model::{ActivityKey, Counter, NativeIdentity, SourceOutcome, SourceState, key};
 use culprit_protocol::{
     NativeReadContext,
     activity::{ActivityLock, NativeSessionDetails, RequestPoint},
@@ -16,6 +17,7 @@ use culprit_protocol::{
 use super::{
     ExecutionGrantObservation, ExecutionGrantState, RequestGrantAssociation,
     participants::{AdmissionShortfall, Participant, has_shared_admission_scope, qualified_participants},
+    queue::is_concluded,
 };
 use crate::request_work::participant::RequestObservation;
 
@@ -36,16 +38,12 @@ pub struct RequestMemoryEvidence<'a, Request> {
 
 impl<N: NativeSessionDetails, L: ActivityLock> RequestMemoryEvidence<'_, RequestPoint<N, L>> {
     /// Archived headers have a declared native source independently of the
-    /// acquisition's label, including unavailable and genuinely empty populations.
-    pub fn explain_capture(
-        self,
-        source: &SourceOutcome,
-        engine: culprit_model::engine_access::EngineAccess,
-    ) -> culprit_model::Result<MemoryParticipantsReport> {
+    /// acquisition's label, including unavailable and genuinely empty populations. The host has checked whose they are.
+    pub fn explain_capture(self, source: &SourceOutcome) -> culprit_model::Result<MemoryParticipantsReport> {
         if source.source.as_str() != crate::sources::CURRENT_REQUEST_MEMORY.name {
             return Err(culprit_model::locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()));
         }
-        self.explain_in(Some(source), engine)
+        self.explained(Some(source))
     }
 
     pub fn explain_in(
@@ -54,6 +52,10 @@ impl<N: NativeSessionDetails, L: ActivityLock> RequestMemoryEvidence<'_, Request
         engine: culprit_model::engine_access::EngineAccess,
     ) -> culprit_model::Result<MemoryParticipantsReport> {
         engine.require_owner(self.context.target.engine())?;
+        self.explained(source)
+    }
+
+    fn explained(self, source: Option<&SourceOutcome>) -> culprit_model::Result<MemoryParticipantsReport> {
         let cases = qualified_participants(self.context, self.observations, source)?;
         Ok(render_participants(self.context, self.observations, cases, source))
     }
@@ -66,7 +68,7 @@ fn render_participants<Request: RequestObservation>(
     source: Option<&SourceOutcome>,
 ) -> MemoryParticipantsReport {
     cases.sort_by(|left, right| {
-        order(left.observation().state).cmp(&order(right.observation().state)).then_with(|| left.key().cmp(right.key()))
+        urgency(left.observation()).cmp(&urgency(right.observation())).then_with(|| left.key().cmp(right.key()))
     });
     let waiting = observations.iter().filter(|row| row.state == ExecutionGrantState::Waiting).count();
     let resources = admission_resources(context, &cases, source);
@@ -142,6 +144,9 @@ fn limitations<Request>(
     if observations.iter().any(|observation| observation.resource.is_none()) {
         limits.push(ReportText::from(message!("view.request_memory.limit.resource")));
     }
+    if observations.iter().any(|observation| observation.resource.as_ref().is_some_and(is_concluded)) {
+        limits.push(ReportText::from(message!("view.request_memory.limit.by_group")));
+    }
     if !context.has_qualified_local_owner() {
         limits.push(ReportText::from(message!("view.request_memory.limit.owner")));
     }
@@ -158,11 +163,13 @@ fn limitations<Request>(
     limits
 }
 
-fn order(state: ExecutionGrantState) -> u8 {
-    match state {
-        ExecutionGrantState::Waiting => 0,
-        ExecutionGrantState::Granted => 1,
-    }
+/// Those who wait come first, the longest wait before the others. Then the largest reservation.
+fn urgency<Request>(row: &ExecutionGrantObservation<Request>) -> (u8, Reverse<Option<u64>>) {
+    let (place, amount) = match row.state {
+        ExecutionGrantState::Waiting => (0, row.wait_ms),
+        ExecutionGrantState::Granted => (1, row.granted_kibibytes),
+    };
+    (place, Reverse(amount.map(Counter::get)))
 }
 
 struct ParticipantWords {
@@ -264,11 +271,7 @@ fn render<Request: RequestObservation>(
     }
     if let Some(resource) = admission {
         let other = resource.admission.participants.len().saturating_sub(1);
-        details.push(message!(
-            "view.request_memory.admission.participants",
-            n = other,
-            count = MessageValue::Count(other as f64)
-        ));
+        details.push(message!("view.request_memory.admission.participants", n = other, count = other));
     }
     queue_details(observation, &mut details);
     for (value, metric_key) in [
@@ -414,7 +417,7 @@ impl ReservationDemand {
                 native_count = MessageValue::Digits(native_count.to_string()),
                 native_reserved = MessageValue::Digits(native_reserved.to_string()),
                 n = *count,
-                count = MessageValue::Count(*count as f64),
+                count = *count,
                 smallest = MessageValue::Digits(smallest.to_string()),
                 largest = MessageValue::Digits(largest.to_string())
             ),

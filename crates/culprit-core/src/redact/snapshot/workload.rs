@@ -1,12 +1,16 @@
 use super::{BuiltinPlan, Snapshot, SnapshotShare};
+use crate::engines::remote_reads;
 use crate::model::PlanVariant;
-use crate::{NativeQueryCosts, PlanHistory, QueryCosts, QueryStat, Workload};
+use crate::{PlanHistory, QueryCosts, QueryStat, Workload};
 use culprit_model::redact::{is_valid_timestamp, public, redact_baseline, redact_native_identity};
 use culprit_model::sql::redact_sql_for_grammar;
 use culprit_model::{
-    hide_secrets, without_secrets,
+    hide_secrets,
+    own_facts::ShareOwn,
+    without_secrets,
     workload::{CounterSet, RuntimePopulationCatalog},
 };
+use culprit_protocol::redact::SharingGap;
 
 impl SnapshotShare<'_> {
     pub(super) fn workload<E: From<culprit_model::Error>>(
@@ -17,18 +21,15 @@ impl SnapshotShare<'_> {
         retain_public_population(&mut shared.runtime_populations);
         let Some(workload) = &mut shared.workload else { return Ok(()) };
         self.workload_metadata(workload);
-        let mut rejected_summary = false;
+        let mut withheld = None;
         for query in &mut workload.queries {
             self.query_details(query, redact_nested_plan)?;
             for variant in &mut query.plans {
-                rejected_summary |= !self.plan_variant(variant);
+                withheld = self.plan_variant(variant).err().or(withheld);
             }
         }
-        if rejected_summary {
-            shared.record_unavailable_evidence(
-                crate::source_id::QUERY_STORE,
-                culprit_model::message!("view.page_server_reads.invalid"),
-            );
+        if let Some(gap) = withheld {
+            shared.record_unavailable_evidence(gap.source, gap.reason);
         }
         Ok(())
     }
@@ -48,6 +49,8 @@ impl SnapshotShare<'_> {
             total_cpu_ms,
             total_executions,
             query_count,
+            recorded_totals,
+            contributors,
             queries,
             timeline,
             untracked_time_ms,
@@ -62,7 +65,9 @@ impl SnapshotShare<'_> {
         let _: &Vec<QueryStat> = queries;
         public((kind, windowed, log, window_start, window_end, window_hours, total_time_ms, total_cpu_ms));
         public((total_executions, query_count, timeline, untracked_time_ms, hourly_time_ms, min_logged_ms));
-        public(eviction_rounds);
+        public((recorded_totals, eviction_rounds));
+        // It names each query and plan by the native identity that a shared copy leaves out below.
+        *contributors = None;
         if let Some(population) = population {
             redact_native_identity(population);
         }
@@ -81,8 +86,8 @@ impl SnapshotShare<'_> {
         }
     }
 
-    /// Whether the variant's page server reads were valid evidence.
-    fn plan_variant(&self, variant: &mut PlanVariant) -> bool {
+    /// An error if what the plan read from other machines wasn't valid evidence. The copy then goes without it.
+    fn plan_variant(&self, variant: &mut PlanVariant) -> Result<(), SharingGap> {
         let PlanVariant {
             native_identity,
             id,
@@ -105,11 +110,11 @@ impl SnapshotShare<'_> {
         public((min_time_ms, max_time_ms, stddev_time_ms, cpu_time_ms, logical_reads));
         *native_identity = None;
         *compiled = None;
-        let valid = page_server_reads.as_mut().is_none_or(|reads| self.redaction.page_server_reads(reads).is_ok());
-        if !valid {
+        let shared = page_server_reads.as_mut().map_or(Ok(()), |reads| remote_reads::share(self.profile.id, reads));
+        if shared.is_err() {
             *page_server_reads = None;
         }
-        valid
+        shared
     }
 
     fn query_details<E: From<culprit_model::Error>>(
@@ -120,11 +125,13 @@ impl SnapshotShare<'_> {
         let QueryStat {
             native_identity,
             native_plan_identity,
+            statement: statement_id,
             requests,
             resolved_write_target,
             id,
             query_hash,
             text,
+            text_is_cut,
             recompile_on_execution,
             parameters,
             object_name,
@@ -157,14 +164,14 @@ impl SnapshotShare<'_> {
         public((requests, id, query_hash, recompile_on_execution, executions, total_time_ms, mean_time_ms));
         public((max_time_ms, stddev_time_ms, cpu_time_ms, rows, logical_reads, physical_reads, temporary_work));
         only_real_times([first_seen, last_seen]);
-        public((variant_family, waits, waits_coverage, trend, spread, rows_affected, plan_id));
+        public((statement_id, variant_family, waits, waits_coverage, trend, spread, rows_affected, plan_id));
         if let Some(costs) = costs {
             self.query_costs(costs);
         }
         // Shared query labels and metrics are not authority for a current native lookup.
         *native_identity = None;
         *native_plan_identity = None;
-        *text = self.statement(text);
+        self.query_text(text, text_is_cut);
         let grammar = self.profile.grammar();
         let redact_object = |name: &str| culprit_model::sql::redact_identifier_chain_for_grammar(name, grammar);
         *object_name = object_name.as_deref().and_then(redact_object);
@@ -221,10 +228,8 @@ impl SnapshotShare<'_> {
         } = base;
         public((preceding_work, parallel_workers, failed, aborted, aborted_mean_ms, warnings));
         public((plan_ms, plans, jit_ms, jit_functions, log_bytes, log_share, log_full_pages, row_bytes));
-        match native {
-            // Counts, times and sizes. A new engine has to be judged here.
-            None | Some(NativeQueryCosts::Mssql(_) | NativeQueryCosts::Yugabyte(_)) => {}
-            Some(NativeQueryCosts::Clickhouse(resources)) => resources.redact_examples(),
+        if let Some(own) = native {
+            own.share(self.profile.grammar());
         }
         if let Some(error) = top_error
             && !error.is_empty()

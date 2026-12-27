@@ -1,6 +1,6 @@
 //! Canonical controlled originals shared across consumers; no native or cost qualification.
 
-use culprit_mssql::activity::locks::MssqlBlockingSessionPoint;
+use culprit_mssql::activity::locks::{MssqlActivityLock, MssqlBlockingSessionPoint};
 use culprit_postgres_knowledge::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
 
 use super::{
@@ -22,7 +22,6 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
-use culprit_protocol::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
 use culprit_protocol::activity::NativeBlockingOwnerContext;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef,
@@ -45,7 +44,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         OutputBlockingCaseFixture::PgRelation
             | OutputBlockingCaseFixture::PgSessionOnly
             | OutputBlockingCaseFixture::Parallel
-            | OutputBlockingCaseFixture::LockPrefix
+            | OutputBlockingCaseFixture::OwnerPrefix
     );
     let (original_source, mut victim, mut owner) = if pg {
         let (source, records) = blocking_evidence(BlockingCase::Matched);
@@ -65,6 +64,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 scope: culprit_model::MeasurementScope::Database,
                 native_rows: 1,
+                counted: Default::default(),
                 observations: 1,
                 coverage: StateSourceCoverage::collected(result.focus.source.clone(), 1),
             }),
@@ -160,7 +160,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
     let DiagnosticFocusPlan::Ready(focus) = episode.plan_focus(&original_source, &victim, &reference).unwrap() else {
         unreachable!()
     };
-    let DiagnosticFocus::Blocking { focus } = *focus else { unreachable!() };
+    let DiagnosticFocus::Blocking { focus, .. } = *focus else { unreachable!() };
     let mut context = NativeBlockingOwnerContext {
         owner: identity.clone(),
         actor: Some(owner.key.clone()),
@@ -204,8 +204,6 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
             resource: Some(PostgresRelationLockTag { database_oid: "42".into(), relation_oid: "12345".into() }),
             requested_mode: Some(PostgresRelationLockMode::AccessShare),
             snapshot_rows: 2,
-            snapshot_limit: MAX_FOCUSED_LOCK_SNAPSHOT_ROWS,
-            snapshot_complete: true,
             blockers_complete: true,
             blockers: vec![PostgresLockBlocker {
                 native_pid: owner.key.session.id.clone(),
@@ -221,17 +219,17 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
             point.requested_mode = None;
             point.blockers[0].granted_modes.clear();
         }
-        if case == OutputBlockingCaseFixture::LockPrefix {
-            point.snapshot_rows = MAX_FOCUSED_LOCK_SNAPSHOT_ROWS + 1;
-            point.snapshot_complete = false;
+        if case == OutputBlockingCaseFixture::OwnerPrefix {
+            point.blockers_complete = false;
         }
-        NativeLockEvidence::Postgres(Box::new(point))
+        NativeLockEvidence::Postgres(point)
     } else {
-        NativeLockEvidence::MssqlBlockingSession(Box::new(MssqlBlockingSessionPoint {
+        MssqlActivityLock::BlockingSession(Box::new(MssqlBlockingSessionPoint {
             observed_at: "2020-01-01T12:00:01.1Z".into(),
             waiter: victim.key.clone(),
             owners: vec![context],
         }))
+        .into()
     };
     victim.wait.as_mut().unwrap().resources = if case == OutputBlockingCaseFixture::MissingDetails {
         None
@@ -276,6 +274,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 scope: culprit_model::MeasurementScope::Database,
                 native_rows: rows.len() as u32,
+                counted: Default::default(),
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::observed(
                     if pg { "postgres-blocking" } else { "mssql-blocking" }.into(),
@@ -284,6 +283,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                 ),
             },
             Box::new(ActivityBlockingFocusResult {
+                chain: Default::default(),
                 focus: *focus,
                 binding: FocusedRequestBinding::Matched,
                 membership: FocusedRequestMembership::Observed,

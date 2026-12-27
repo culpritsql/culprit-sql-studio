@@ -2,46 +2,56 @@
 //! carry the original native statement and, for metadata tickets, a local reader.
 use super::{BlockingRequest, CaptureSelection, ReadKind};
 use crate::{
-    blocking_capture::BlockingDetail, capture_dataset::MysqlCaptureDataset, invalid,
-    source_question::MetadataLockSelection,
+    blocking_capture::BlockingDetail,
+    capture_dataset::MysqlCaptureDataset,
+    invalid,
+    member_log::MemberLogRequest,
+    reads::capture::member_log::MemberLog,
+    source_question::{MysqlMetadataLockFocus, MysqlPrerequisite},
 };
 use culprit_model::Result;
 use culprit_protocol::{
     CollectionRequestFields, CollectionSubject, DatasetFields, LocalResourceReadScope,
-    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    activity::{ActivityLock, ActivityRequestFocus, AskedChain, RequestPoint, RequestSession},
     collection_selection::CollectionSelection,
-    source_read::{SelectedRead, SourceReadExecutionScope},
+    source_read::{AsksAboutRequest, SelectedRead, SourceReadExecutionScope},
 };
 
-type Selection<D, Row, Target, Focus, Shared> =
-    CollectionSelection<D, Row, Target, Focus, SourceReadExecutionScope<Shared>>;
+type Selection<D, Row, Target, Focus> = CollectionSelection<D, Row, Target, Focus, SourceReadExecutionScope>;
 
-type Request<D, N, L, Target, Focus, Shared> =
-    CollectionRequestFields<Selection<D, RequestPoint<N, L>, Target, Focus, Shared>>;
+type Request<D, N, L, Target, Focus> = CollectionRequestFields<Selection<D, RequestPoint<N, L>, Target, Focus>>;
 
 impl ReadKind {
-    pub fn capture_selection<D, N, L, Target, Focus, Shared>(
+    /// `own_proof` gives what MySQL recorded about why a question is asked, if the question is one of its own.
+    pub fn capture_selection<D, N, L, Target, Focus>(
         self,
-        request: &Request<D, N, L, Target, Focus, Shared>,
+        request: &Request<D, N, L, Target, Focus>,
+        own_proof: impl FnOnce(&Focus) -> Option<&MysqlPrerequisite<ActivityRequestFocus<RequestPoint<N, L>>>>,
     ) -> Result<CaptureSelection>
     where
         D: Copy + PartialEq + From<MysqlCaptureDataset>,
         N: RequestSession,
         L: ActivityLock,
-        Focus: SelectedRead<Dataset = D> + MetadataLockSelection<RequestPoint<N, L>>,
+        Focus: SelectedRead<Dataset = D> + AsksAboutRequest<RequestPoint<N, L>>,
     {
         if !self.accepts_subject(&request.subject) || self.collection() != request.selection.collection() {
             return Err(invalid());
         }
         let selection = &request.selection;
         match (self, selection) {
-            (Self::Activity, CollectionSelection::Activity { focus: None }) => Ok(CaptureSelection::Activity),
-            (Self::DeadlockHistory, CollectionSelection::DeadlockHistory { from, until }) => {
+            (Self::Activity, CollectionSelection::Activity { focus: None, .. }) => Ok(CaptureSelection::Activity),
+            (Self::DeadlockHistory, CollectionSelection::DeadlockHistory { from, until, after: None }) => {
                 Ok(CaptureSelection::DeadlockHistory { from: from.clone(), until: until.clone() })
             }
             (Self::Blocking, _) => BlockingDetail::Blocking.selection(selection).ok_or_else(invalid)?.capture(),
             (Self::MetadataLocks, _) => {
                 BlockingDetail::MetadataLocks.selection(selection).ok_or_else(invalid)?.capture()
+            }
+            (Self::GroupMemberLog, CollectionSelection::SourceRead { focus, .. }) => {
+                let loss = own_proof(focus).and_then(MysqlPrerequisite::member_loss).ok_or_else(invalid)?;
+                let CollectionSubject::Shared { resource } = &request.subject else { return Err(invalid()) };
+                let asked = MemberLogRequest::about(loss).ok_or_else(invalid)?;
+                Ok(CaptureSelection::GroupMemberLog(Box::new(MemberLog { server: resource.clone(), asked })))
             }
             (Self::CurrentRequestWork, _) => {
                 let focus = selection.database_request_focus(DatasetFields::CurrentRequestWork).ok_or_else(invalid)?;
@@ -74,24 +84,34 @@ impl ReadKind {
     }
 }
 
+/// A question about metadata locks names nobody but the request itself.
+static NOBODY: AskedChain = AskedChain::none();
+
 /// Acquisition and publication open the same parent and local execution pair.
 pub struct BlockingSelection<'a, Row, Focus> {
     pub focus: &'a ActivityRequestFocus<Row>,
+    pub chain: &'a AskedChain,
     pub metadata: Option<(&'a Focus, &'a LocalResourceReadScope)>,
 }
 
 impl BlockingDetail {
-    pub fn selection<D, Row, Target, Focus: MetadataLockSelection<Row>, Shared>(
+    pub fn selection<D, N, L, Target, Focus>(
         self,
-        selection: &Selection<D, Row, Target, Focus, Shared>,
-    ) -> Option<BlockingSelection<'_, Row, Focus>> {
+        selection: &Selection<D, RequestPoint<N, L>, Target, Focus>,
+    ) -> Option<BlockingSelection<'_, RequestPoint<N, L>, Focus>>
+    where
+        N: RequestSession,
+        L: ActivityLock,
+        Focus: AsksAboutRequest<RequestPoint<N, L>>,
+    {
         match (self, selection) {
-            (Self::Blocking, CollectionSelection::Activity { focus: Some(focus) }) => {
-                Some(BlockingSelection { focus, metadata: None })
+            (Self::Blocking, CollectionSelection::Activity { focus: Some(focus), chain }) => {
+                Some(BlockingSelection { focus, chain, metadata: None })
             }
             (Self::MetadataLocks, CollectionSelection::SourceRead { focus, execution }) => {
                 let SourceReadExecutionScope::Local(local) = execution.as_ref() else { return None };
-                Some(BlockingSelection { focus: focus.metadata_lock_request()?, metadata: Some((focus, local)) })
+                let request = focus.asked_request().filter(|request| request.is_metadata_lock_focus())?;
+                Some(BlockingSelection { focus: request, chain: &NOBODY, metadata: Some((focus, local)) })
             }
             _ => None,
         }

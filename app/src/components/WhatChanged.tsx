@@ -25,6 +25,7 @@ import { MarkButton } from "./MarkButton";
 import { shownConnection } from "../lib/store";
 import { rangeLabel, when } from "./TimeChart";
 import { useResource } from "../lib/use-resource";
+import { engineLabel } from "../lib/engines";
 
 const GROUPS: { status: ChangeStatus; label: () => string; hint: () => string; tone: string }[] = [
   { status: "regressed", label: () => t("ui.what_changed.group.regressed"), hint: () => t("ui.what_changed.group.regressed_hint"), tone: "high" },
@@ -64,9 +65,15 @@ function ratioWords(c: QueryChange): string | null {
   return `${decimal(r, r >= 10 ? 0 : 1, { omitZeroFraction: true })}×`;
 }
 
-/** Query Store names its plans; scan-based sources only know the shapes Culprit captured. */
-/** The sentence for a row, in local time; the CLI and agents get the same facts in UTC. */
-function sentence(c: QueryChange, changes: Changes): string {
+/** The runs of one side of a comparison. A side that isn't there was looked at and had none; a side without a count
+ * leaves it unknown. */
+function sideRuns(side: PeriodStats | null): string {
+  return count(side ? side.executions : 0);
+}
+
+/** The sentence for a row, in local time; the CLI and agents get the same facts in UTC. Query Store names its plans;
+ * scan-based sources only know the shapes Culprit captured. */
+export function sentence(c: QueryChange, changes: Changes): string {
   // `String`: a change without a ratio reads as it always has.
   const ratio = String(ratioWords(c));
   const s = c.plan_switch;
@@ -75,9 +82,10 @@ function sentence(c: QueryChange, changes: Changes): string {
     if (!s) return t("ui.what_changed.sentence.changed", { direction, ratio });
     const at = s.at ? when(Date.parse(s.at)) : null;
     if (named) {
+      const engine = engineLabel(changes.engine);
       return at != null
-        ? t("ui.what_changed.sentence.switched_named_at", { direction, ratio, at, from: s.from, to: s.to })
-        : t("ui.what_changed.sentence.switched_named", { direction, ratio, from: s.from, to: s.to });
+        ? t("ui.what_changed.sentence.switched_named_at", { direction, ratio, engine, at, from: s.from, to: s.to })
+        : t("ui.what_changed.sentence.switched_named", { direction, ratio, engine, from: s.from, to: s.to });
     }
     return at != null ? t("ui.what_changed.sentence.switched_at", { direction, ratio, at }) : t("ui.what_changed.sentence.switched", { direction, ratio });
   };
@@ -94,7 +102,7 @@ function sentence(c: QueryChange, changes: Changes): string {
     case "not-comparable":
       return c.reason ? t("ui.what_changed.sentence.not_comparable_reason", { reason: c.reason }) : t("ui.what_changed.sentence.not_comparable");
     case "low-sample":
-      return t("ui.what_changed.sentence.low_sample", { before: count(c.baseline?.executions ?? 0), after: count(c.recent?.executions ?? 0) });
+      return t("ui.what_changed.sentence.low_sample", { before: sideRuns(c.baseline), after: sideRuns(c.recent) });
     default:
       return t("ui.what_changed.sentence.unchanged");
   }

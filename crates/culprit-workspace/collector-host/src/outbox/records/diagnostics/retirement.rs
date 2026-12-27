@@ -16,8 +16,10 @@ pub fn release_archived_head(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     })
 }
 
-/// The originals of open incidents go as well, if the archive has the last diagnosis.
+/// The originals of open incidents go as well, if the archive has the last diagnosis, and so do the reads that later
+/// incidents could be compared with.
 pub fn release_open_incidents(tx: &CaptureTx<'_>) -> Result<()> {
+    super::cases::release_later_reads(tx)?;
     checkpoint::visit_heads(tx, "", [], |head| {
         let archived = !crate::outbox::repository::awaits_archive(tx, &head.receipt.capture.observation_id)?;
         if archived { capture_journal::unpin_owner(tx, &head_owner(head.scope)) } else { Ok(()) }

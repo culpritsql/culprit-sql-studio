@@ -52,7 +52,7 @@ fn context_with(sessions: bool, services: bool) -> String {
     let services = if services {
         r#"OUTER APPLY (
  SELECT TOP (3) servicename,status,CONVERT(varchar(48),last_startup_time,127) AS started_with_offset
- FROM sys.dm_server_services WHERE servicename LIKE N'SQL Server Agent (%' ORDER BY servicename) v"#
+ FROM sys.dm_server_services WHERE servicename LIKE N'SQL Server Agent (%') v"#
     } else {
         ""
     };
@@ -72,7 +72,6 @@ fn context_with(sessions: bool, services: bool) -> String {
 }
 
 /// The service list needs a permission that the job tables don't, so either can be there without the other.
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates() -> Vec<String> {
     let mut statements = vec![jobs(false), jobs(true), STEPS.to_owned(), HISTORY.to_owned()];
     statements.extend(

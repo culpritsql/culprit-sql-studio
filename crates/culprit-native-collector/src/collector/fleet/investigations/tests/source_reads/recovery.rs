@@ -1,11 +1,13 @@
 //! Actual durable Ready/control boundaries survive a lost process without opening a replacement source.
 
+use super::archive::{Archive, open_incidents};
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
+use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusStatus;
 use crate::collector::fleet::investigations::Investigations;
@@ -13,8 +15,8 @@ use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
+use culprit_evidence::delivery::{heads::DiagnosticHead, mutations::Fence};
 use culprit_model::plan::digest;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
@@ -47,7 +49,7 @@ async fn sealed_source_read(runtime: &mut Runtime) -> (String, String, String) {
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else { panic!() };
     let basis = focus.basis.capture.observation_id.clone();
     let prerequisite = focus.prerequisite.observation().unwrap().capture.observation_id.clone();
-    let result = frame(focus, execution.logical().unwrap());
+    let result = frame(focus, execution.local().unwrap());
     let mut lease = runtime
         .fixture
         .outbox
@@ -109,7 +111,7 @@ async fn recovery_rechecks_both_originals_before_making_a_sealed_result_ready() 
             assert_eq!((recovered.committed, recovered.quarantined), (0, 2), "{damage}: {recovered:?}");
             assert_eq!(entry.state, OutboxCaptureState::Quarantined, "{damage}");
             assert_eq!(
-                entry.quarantine_rule.as_ref().unwrap().as_str(),
+                entry.quarantine_rule.as_ref().unwrap().to_string(),
                 "outbox.investigation.prerequisite_quarantined"
             );
             assert_eq!(recovered.quarantine_rules, status.quarantine_rules);
@@ -193,6 +195,15 @@ pub(in crate::collector::fleet::investigations::tests) async fn restart(
     runtime: Runtime,
     expected_source_debts: u32,
 ) -> Runtime {
+    restart_during(runtime, 0, expected_source_debts).await
+}
+
+/// The process ended during so many reads.
+pub(in crate::collector::fleet::investigations::tests) async fn restart_during(
+    runtime: Runtime,
+    reads: u32,
+    expected_source_debts: u32,
+) -> Runtime {
     let crowded = runtime.crowded;
     let Harness { _directory, inventory, outbox, journal, bindings, backend } = runtime.fixture;
     drop(outbox);
@@ -200,7 +211,10 @@ pub(in crate::collector::fleet::investigations::tests) async fn restart(
     let mut outbox =
         Outbox::open(crate::collector::capture::test_capture_admission(), &_directory.path().join("outbox")).unwrap();
     let recovered = outbox.recover().await.unwrap();
-    assert_eq!((recovered.interrupted, recovered.quarantined, recovered.source_debts), (0, 0, expected_source_debts));
+    assert_eq!(
+        (recovered.interrupted, recovered.quarantined, recovered.source_debts),
+        (reads, 0, expected_source_debts)
+    );
     let journal = FleetJournal::open(&_directory.path().join("fleet"), &inventory, "one").await.unwrap();
     let started = Instant::now();
     let mut scheduler = Scheduler::new(&inventory, "one").unwrap();
@@ -224,7 +238,7 @@ async fn ready_before_completion_survives_restart_and_settles_only_after_exact_o
         let mut runtime = Runtime::from_fixture(fixture().await).await;
         let original = gateway_answer(&mut runtime).await;
         if quiet {
-            runtime.complete_empty_baseline().await;
+            runtime.fifteen_quiet_minutes().await;
         }
         assert!(runtime.enroll().await);
         let job = runtime.take_focus().await;
@@ -310,7 +324,7 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
     let policies = runtime.policies();
     assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 1);
     let input = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
-    assert!(input.rows.is_empty());
+    assert_eq!(input.rows.len(), 1, "the answer quotes the compilation that was read");
     let answer = input.checkpoint.as_ref().unwrap().episodes.iter().find(|episode| episode.id == original.id).unwrap();
     assert_eq!(answer.first, original.first);
     assert_eq!(answer.report, original.report);
@@ -331,6 +345,17 @@ pub(in crate::collector::fleet::investigations::tests) async fn cold_start(
 ) -> Outbox {
     let heads = store.diagnostic_heads(None, 10).await.unwrap().heads;
     assert!(!heads.is_empty());
+    cold_start_with(directory, store, owner, answer, &heads).await
+}
+
+/// The same with only these diagnoses. The others are damaged in the archive.
+pub(in crate::collector::fleet::investigations::tests) async fn cold_start_with(
+    directory: &Path,
+    store: &ObjectRecoveryStore,
+    owner: &Fence,
+    answer: &str,
+    heads: &[DiagnosticHead],
+) -> Outbox {
     let mut cold = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
         &directory.join("outbox"),
@@ -339,7 +364,7 @@ pub(in crate::collector::fleet::investigations::tests) async fn cold_start(
     )
     .unwrap();
     cold.recover().await.unwrap();
-    for head in &heads {
+    for head in heads {
         cold.restore_diagnostics(load_diagnostic_checkpoint(store, head).await.unwrap()).await.unwrap();
     }
     let answer = load_diagnostic_input(store, answer).await.unwrap();
@@ -388,8 +413,47 @@ async fn an_answer_whose_admission_was_lost_with_the_queue_ends_the_question() {
     );
     assert_eq!(ended.report, original.report);
     let refused = (("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1);
-    assert_eq!(cold.delivery().refused_diagnoses(), [refused].into());
+    assert_eq!(cold.delivery().newest_refusals(), [refused].into());
     assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 0);
+}
+
+/// A new process has nothing but the archive, and there the capture that led to the question is gone or damaged. The start
+/// doesn't look for it. Without it the answer can't be used, so the question ends and its incident says why.
+#[tokio::test]
+async fn an_answer_ends_its_question_if_the_archive_has_lost_what_the_question_started_from() {
+    for is_gone in [true, false] {
+        let archive = Archive::new().await;
+        let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&archive.owner)).await).await;
+        let original = gateway_answer(&mut runtime).await;
+        assert!(runtime.enroll().await);
+        let job = runtime.take_focus().await;
+        let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!("{:?}", intent.focus) };
+        let started_from = &focus.prerequisite.observation().unwrap().capture.observation_id;
+        let Outcome::FocusedComplete { result } = runtime.execute(&job).await.outcome else { panic!("no answer") };
+        let archived = archive.acknowledge(&mut runtime).await;
+        let origin = format!("ranges/{}.json", archived[started_from].manifest().range_id);
+        if is_gone {
+            archive.blobs.lose(&origin)
+        } else {
+            archive.blobs.damage(&origin)
+        }
+
+        let reads = archive.blobs.reads_of(&origin);
+        let directory = tempfile::tempdir().unwrap();
+        let answer = &archived[&result.capture.observation_id].manifest().range_id;
+        let mut cold = cold_start(directory.path(), &archive.store, &archive.owner, answer).await;
+        assert_eq!(archive.blobs.reads_of(&origin), reads, "the start doesn't wait for it");
+
+        drain_pending(&mut cold, &runtime.policies(), &CancellationToken::new(), Some(&archive.store)).await.unwrap();
+        let incident = open_incidents(&cold).await.into_iter().find(|incident| incident.id == original.id).unwrap();
+        let stage = incident.source_reads.get(focus.question).unwrap();
+        let ended = SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::EvidenceUnavailable };
+        assert_eq!(stage.state, ended, "gone: {is_gone}");
+        assert_eq!(incident.report, original.report, "gone: {is_gone}");
+        let refused = (("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1);
+        assert_eq!(cold.delivery().newest_refusals(), [refused].into(), "gone: {is_gone}");
+    }
 }
 
 pub(in crate::collector::fleet::investigations::tests) async fn archive_ready(
@@ -445,7 +509,7 @@ async fn archived_quiet_result_releases_its_one_capture_pin_and_charge_after_his
     let owner = store.acquire().await.unwrap();
     let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
     gateway_answer(&mut runtime).await;
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;

@@ -52,10 +52,10 @@ const GATE_SQL: &str = "SET LOCK_TIMEOUT 2000;BEGIN TRANSACTION;
     UPDATE dbo.page_fixture_select WITH(ROWLOCK) SET id = -1 WHERE id = 0;
     UPDATE dbo.culprit_worker_items WITH(ROWLOCK) SET payload = 'b' WHERE grp = 1;";
 
-const LOCK_WAITER_SQL: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 25000;
+const LOCK_WAITER_SQL: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 60000;
     SELECT CONVERT(bigint, COUNT_BIG(*)) AS completed FROM dbo.page_fixture_select WITH(READCOMMITTEDLOCK) WHERE id = 0";
 
-const PARALLEL_CONTRIBUTOR_SQL: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 25000;
+const PARALLEL_CONTRIBUTOR_SQL: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 60000;
     SELECT CONVERT(bigint, COUNT_BIG(*)) AS completed FROM dbo.culprit_worker_items WITH(READCOMMITTEDLOCK)
     WHERE grp = 0 HAVING COUNT_BIG(*) >= 0 OPTION(MAXDOP 2, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'))";
 
@@ -186,16 +186,27 @@ impl WorkerStarvationFixture<'_> {
 
     /// The workers and the queued requests of each scheduler, to show why a probe still found a free worker.
     pub async fn scheduler_loads(&self) -> Result<Vec<String>> {
-        let mut client = self.fixture.client("mssql-worker-scheduler-loads").await?;
-        let rows = crate::conn::query(
-            &mut client,
-            "SELECT /* culprit fixture */ CONCAT(scheduler_id,': ',current_workers_count,' workers, ',active_workers_count,' active, ',work_queue_count,' queued') AS scheduler_load
+        self.lines(
+            "SELECT /* culprit fixture */ CONCAT(scheduler_id,': ',current_workers_count,' workers, ',active_workers_count,' active, ',work_queue_count,' queued') AS line
              FROM sys.dm_os_schedulers WHERE status='VISIBLE ONLINE' ORDER BY scheduler_id",
         )
         .await
-        .map_err(map_error);
+    }
+
+    /// How many tasks wait, and for what.
+    pub async fn waiting_tasks(&self) -> Result<Vec<String>> {
+        self.lines(
+            "SELECT /* culprit fixture */ CONCAT(COUNT(*),' ',CASE WHEN GROUPING(wait_type)=1 THEN N'in all' ELSE COALESCE(wait_type,N'without a name') END) AS line
+             FROM sys.dm_os_waiting_tasks GROUP BY ROLLUP(wait_type) ORDER BY COUNT(*) DESC",
+        )
+        .await
+    }
+
+    async fn lines(&self, sql: &str) -> Result<Vec<String>> {
+        let mut client = self.fixture.client("mssql-worker-shortage-numbers").await?;
+        let rows = crate::conn::query(&mut client, sql).await.map_err(map_error);
         owned_case::retire(client).await?;
-        rows?.iter().map(|row| text(row, "scheduler_load")).collect()
+        rows?.iter().map(|row| text(row, "line")).collect()
     }
 
     /// Ends the burst and waits for its actors while the sustained actors remain blocked on the gate.

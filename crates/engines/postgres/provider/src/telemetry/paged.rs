@@ -6,21 +6,33 @@ use culprit_postgres_knowledge::{
     paged_capture::{PageHeader, PageRead as Recipe, PageRow},
     reads::{
         native,
-        paged::{PageObservation, PageRequest, PageStatement},
+        paged::{EarlierStatements, PageObservation, PageRequest, PageStatement},
+        recipes::Releases,
     },
     settings::cohort::PostgresSettingsContext,
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, CollectionSubject, SnapshotRecheck, SourceShutdown, text_query::ReadBinding,
+    CollectionBudget, CollectionStop, CollectionSubject, SnapshotRecheck, SourceShutdown, list_parts::Took,
+    query_definitions::seen::SeenStatements, text_query::ReadBinding,
 };
-use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch};
+use culprit_read::{LastRead, NativePagedCapture, NativeProfileGuard, ReadBatch};
+use std::sync::Arc;
+use tokio::time::Instant;
+
+/// The last complete read of the statement counters. Without one a read lists every statement.
+pub type LastStatements = LastRead<EarlierStatements>;
 
 pub struct PostgresSnapshotReader<R = ReadSession> {
     io: R,
     stream: Option<Stream>,
     generation: Option<u64>,
+    /// When it sent its last statement.
+    began: Instant,
     profile: Option<NativeProfileGuard>,
+    last: LastStatements,
+    /// What the polls have learned. None outside of the collector.
+    seen: Option<Arc<dyn SeenStatements>>,
 }
 
 // Consume the previous state before awaiting IO. A cancelled operation can only be closed.
@@ -38,7 +50,8 @@ impl PostgresSnapshotReader {
         subject: CollectionSubject,
         budget: CollectionBudget,
         profile: Option<NativeProfileGuard>,
-        required_major: Option<u32>,
+        approved: Option<Releases>,
+        last: LastStatements,
     ) -> Self {
         let io = ReadSession::new(connector.clone(), budget.clone());
         let io = match &profile {
@@ -53,15 +66,22 @@ impl PostgresSnapshotReader {
             recipe,
             subject,
             budget,
-            required_major,
+            approved,
+            earlier: last.get(),
         };
-        Self::with_request(io, request, profile)
+        Self::with_request(io, request, profile, last)
     }
 }
 
 impl<R> PostgresSnapshotReader<R> {
-    fn with_request(io: R, request: PageRequest, profile: Option<NativeProfileGuard>) -> Self {
-        Self { io, stream: Some(Stream::Pending(Box::new(request))), generation: None, profile }
+    fn with_request(io: R, request: PageRequest, profile: Option<NativeProfileGuard>, last: LastStatements) -> Self {
+        let stream = Some(Stream::Pending(Box::new(request)));
+        Self { io, stream, generation: None, began: Instant::now(), profile, last, seen: None }
+    }
+
+    pub fn with_seen_statements(mut self, seen: Option<Arc<dyn SeenStatements>>) -> Self {
+        self.seen = seen;
+        self
     }
 }
 
@@ -81,9 +101,17 @@ impl<R> PostgresSnapshotReader<R> {
             recipe,
             subject,
             budget,
-            required_major: None,
+            approved: None,
+            earlier: None,
         };
-        Self::with_request(io, request, profile)
+        Self::with_request(io, request, profile, LastStatements::default())
+    }
+    /// Reads of the same provider follow one another.
+    pub fn following(mut self, last: &LastStatements) -> Self {
+        let Some(Stream::Pending(request)) = &mut self.stream else { panic!("an unopened fixture is required") };
+        request.earlier = last.get();
+        self.last = last.clone();
+        self
     }
     pub fn fixture_io(&self) -> &R {
         &self.io
@@ -107,6 +135,13 @@ impl<R: SnapshotIo> PostgresSnapshotReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         Ok(())
+    }
+
+    async fn send(&mut self, statement: PageStatement) -> Result<()> {
+        tokio::time::sleep(statement.pause).await;
+        self.began = Instant::now();
+        self.io.begin_stream(&statement.sql, statement.limit, statement.parameter).await?;
+        self.check_profile()
     }
 }
 #[async_trait::async_trait]
@@ -139,8 +174,7 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
         let Some(Stream::Ready(statement, observation)) = self.stream.take() else {
             return Err(native::invalid());
         };
-        self.io.begin_stream(&statement.sql, statement.limit, statement.parameter).await?;
-        self.check_profile()?;
+        self.send(statement).await?;
         self.stream = Some(Stream::Reading(observation));
         Ok(())
     }
@@ -149,11 +183,26 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
         let Some(Stream::Reading(mut observation)) = self.stream.take() else {
             return Err(native::invalid());
         };
-        let batch = self.io.next_batch().await?;
-        self.check_profile()?;
-        let rows = observation.decode(&batch.rows)?;
-        self.stream = Some(if batch.complete { Stream::Drained(observation) } else { Stream::Reading(observation) });
-        Ok(ReadBatch { rows, complete: batch.complete })
+        loop {
+            let batch = self.io.next_batch().await?;
+            self.check_profile()?;
+            let mut rows = observation.decode(&batch.rows, batch.complete)?;
+            let took = Took { statement: self.began.elapsed(), read: self.io.elapsed() };
+            let next = if batch.complete { observation.next_statement(took) } else { None };
+            let complete = batch.complete && next.is_none();
+            if let Some(next) = next {
+                self.send(next).await?;
+            }
+            if complete && let Some(seen) = &self.seen {
+                rows.extend(observation.known_statements(seen.as_ref()).await);
+            }
+            // The names of the tables aren't saved.
+            if rows.is_empty() && !complete {
+                continue;
+            }
+            self.stream = Some(if complete { Stream::Drained(observation) } else { Stream::Reading(observation) });
+            return Ok(ReadBatch { rows, complete });
+        }
     }
     async fn recheck(&mut self) -> Result<SnapshotRecheck<PostgresSettingsContext>> {
         self.check_profile()?;
@@ -168,6 +217,12 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
             let context = result.execution.as_deref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
             guard.verify_final(context, self.io.connection_generation())?;
         }
+        // Until a read is complete, the next one compares itself with the one before.
+        if result.unchanged
+            && let Some(read) = observation.remembered()
+        {
+            self.last.set(read);
+        }
         Ok(result)
     }
     fn query_count(&self) -> u32 {
@@ -175,6 +230,9 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
     }
     fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.metrics()
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.io.stopped_read()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.stream = None;

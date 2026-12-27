@@ -13,7 +13,7 @@ use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
 
 use super::{
     MssqlQueryCompilation,
-    baseline::{CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS},
+    baseline::{CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS, readable},
     compilation_namespace,
     view::{
         RepeatedRecompile, compilation_summary, coverage, invalid, metrics, recompile_statement, recompile_title,
@@ -81,6 +81,14 @@ pub struct BoundCompilationCase<'a> {
     pub count: u64,
     pub first_compile_at: String,
     binding: Option<DefinitionBinding<'a>>,
+}
+
+impl BoundCompilationCase<'_> {
+    /// The same counters together with the statement that they belong to.
+    pub(super) fn with_statement(&self) -> MssqlQueryCompilation {
+        let (statement, origin) = statement_of(self.native, self.binding.as_ref());
+        MssqlQueryCompilation { statement: statement.clone(), origin, ..self.native.clone() }
+    }
 }
 
 struct InterpretedStatement<'a> {
@@ -306,19 +314,25 @@ fn interpret_statement<'a>(
     if native.statement.is_available() {
         return captured_statement(native);
     }
-    let (payload, origin, template, reference) = match binding.definition() {
-        Some(row) => (
-            &row.definition.sql,
-            row.definition.origin,
-            row.definition.monitoring_template_id.clone(),
-            Some(row.reference.clone()),
-        ),
-        None => (&native.statement, native.origin, None, None),
-    };
+    let row = binding.definition();
+    let (payload, origin) = statement_of(native, Some(&binding));
+    let template = row.and_then(|row| row.definition.monitoring_template_id.clone());
+    let reference = row.map(|row| row.reference.clone());
     InterpretedStatement {
         payload,
         origin,
         report: Some(Box::new(statement_report(binding.state(), payload, origin, template, reference))),
+    }
+}
+
+/// The capture's own statement, or the one that was saved for the same query.
+fn statement_of<'a>(
+    native: &'a MssqlQueryCompilation,
+    binding: Option<&DefinitionBinding<'a>>,
+) -> (&'a DefinitionPayload, StatementOrigin) {
+    match binding.and_then(DefinitionBinding::definition).filter(|_| !native.statement.is_available()) {
+        Some(row) => (&row.definition.sql, row.definition.origin),
+        None => (&native.statement, native.origin),
     }
 }
 
@@ -366,10 +380,6 @@ fn statement_report(
     };
     StatementEvidence { binding, payload, origin, monitoring_template_id, definition }
         .explanation(Message::append_paragraph(binding_explanation, provenance))
-}
-
-fn readable(state: Option<SourceState>) -> bool {
-    matches!(state, Some(SourceState::Collected | SourceState::Empty | SourceState::Partial))
 }
 
 fn instant(value: &str) -> Result<UtcInstant> {
@@ -476,20 +486,21 @@ fn render_change(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::query_store::compilation::MssqlCompilationTimings;
     use culprit_model::Counter;
     use culprit_model::identity::NativeQueryIdentity;
     use culprit_model::{ResetMarker, SourceId};
 
-    fn sample(count: u64) -> MssqlQueryCompilation {
+    pub(in crate::query_store::compilation) fn sample(count: u64) -> MssqlQueryCompilation {
         MssqlQueryCompilation {
             identity: NativeQueryIdentity {
                 query_id: "42".into(),
                 qualifiers: [
                     ("context_settings_id".into(), "5".into()),
                     ("object_id".into(), "1999".into()),
+                    ("query_hash".into(), "0123456789ABCDEF".into()),
                     ("initial_compile_at".into(), "2020-01-01T06:00:00Z".into()),
                 ]
                 .into(),

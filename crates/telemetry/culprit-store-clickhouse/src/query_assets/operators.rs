@@ -1,9 +1,15 @@
 //! ClickHouse query models use the same eligible publication and Gold views as ordinary readers.
-use culprit_evidence::analytical::query_helpers::{
-    QueryHelperBinding,
-    operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel},
+use culprit_evidence::analytical::{
+    arrivals::BOTH_TIMES_AFTER_SECONDS,
+    query_helpers::{
+        QueryHelperBinding,
+        operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
+    },
+    ranked_answers::{JUDGED_LAST_FIRST, MOST_NEW_CASES, WORST_FIRST},
+    source_rhythm::LOCAL_SOURCES,
 };
 use culprit_model::Result;
+use culprit_protocol::derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE;
 use serde_json::{Value, json};
 
 const PLUGIN: &str = "grafana-clickhouse-datasource";
@@ -42,7 +48,7 @@ fn panel_query(n: &str, panel: OperatorPanel) -> String {
             format!("SELECT * FROM {n}HistoryWindow({window}) ORDER BY OriginalRecordedAt DESC,EpisodeId,Revision DESC")
         }
         OperatorPanel::Findings => format!(
-            "SELECT * FROM {n}FindingWindow({window}) WHERE Severity='high' AND Actionability IN ('needs-attention','optional-improvement') AND NOT Inactive ORDER BY OriginalObservedUntil DESC,FindingId"
+            "SELECT * FROM {n}FindingWindow({window}) WHERE Severity='high' AND Actionability IN ('needs-attention','optional-improvement') AND NOT Inactive ORDER BY {JUDGED_LAST_FIRST} LIMIT 1 BY CaseId"
         ),
         OperatorPanel::Changes => {
             format!("SELECT * FROM {n}ChangeWindow({window}) ORDER BY OriginalObservedUntil DESC,ChangeId")
@@ -54,33 +60,60 @@ fn panel_query(n: &str, panel: OperatorPanel) -> String {
     format!("{query} LIMIT {}", operators::DASHBOARD_ROW_LIMIT)
 }
 fn alert_query(n: &str, alert: OperatorAlert) -> String {
-    let window = format!(
-        "from=now64(9,'UTC')-INTERVAL {} SECOND,until=now64(9,'UTC'),asof=now64(9,'UTC')",
-        operators::NOTIFICATION_WINDOW_SECONDS
-    );
+    let from = format!("now64(9,'UTC')-INTERVAL {} SECOND", alert.looks_back_seconds());
     match alert {
-        OperatorAlert::IncidentRecorded => format!(
-            "SELECT DISTINCT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,toString(ControllerVersion) AS ControllerVersion,toFloat64(1) AS Value FROM {n}NewIncidentWindow({window})"
-        ),
-        OperatorAlert::DeadlockRecorded => format!(
-            "SELECT DISTINCT ResourceId,SourceId,EventPosition,toFloat64(1) AS Value FROM {n}DeadlockWindow({window})"
-        ),
-        OperatorAlert::DataUnavailable => availability_query(n),
+        OperatorAlert::IncidentRecorded => incident_query(n, &from),
+        OperatorAlert::DataUnavailable => availability_query(n, &from),
     }
 }
-fn availability_query(n: &str) -> String {
+/// One row for each of the worst new incidents, and one for all others with their number.
+fn incident_query(n: &str, from: &str) -> String {
+    let named = operators::INCIDENT_LABELS.map(|label| format!("if(N.IsNamed,toString(N.{label}),'') AS {label}"));
+    let late = operators::LATE_LABELS.map(|time| {
+        format!("if(N.IsNamed AND N.IsLate,formatDateTime(N.{time},'%Y-%m-%d %H:%i:%S UTC','UTC'),'') AS {time}")
+    });
+    let labels = operators::INCIDENT_LABELS.into_iter().chain(operators::LATE_LABELS).collect::<Vec<_>>().join(",");
     format!(
-        r#"WITH Published AS (SELECT * FROM {n}Published(asof=now64(9,'UTC'))),
-Collection AS (SELECT * FROM {n}CollectionStatus(asof=now64(9,'UTC'),max_age_seconds={age})),
-Diagnosed AS (SELECT DISTINCT ResourceId FROM {n}Headers(asof=now64(9,'UTC'))),
+        r#"WITH New AS (SELECT *,'incident' AS Kind FROM {n}NewIncidentWindow(from={from},until=now64(9,'UTC'),asof=now64(9,'UTC'))),
+Ranked AS (SELECT *,row_number() OVER (ORDER BY {WORST_FIRST})<={MOST_NEW_CASES} AS IsNamed,dateDiff('second',SeenFrom,ArrivedAt)>{BOTH_TIMES_AFTER_SECONDS} AS IsLate FROM New)
+SELECT {named},{late},if(N.IsNamed,'{named_kind}','{others}') AS Kind,toFloat64(count()) AS Value FROM Ranked AS N GROUP BY {labels},Kind"#,
+        named = named.join(","),
+        late = late.join(","),
+        named_kind = operators::NAMED_INCIDENT,
+        others = operators::OTHER_INCIDENTS,
+    )
+}
+fn names(values: &[&str]) -> String {
+    values.iter().map(|value| format!("'{value}'")).collect::<Vec<_>>().join(",")
+}
+fn quiet() -> String {
+    format!("State IN ({})", names(&QUIET_STATES))
+}
+/// The rows of a database's status that somebody has to look at.
+pub(super) fn missing_data() -> String {
+    format!("NOT {} OR notEmpty(LateSources)", quiet())
+}
+/// Only what is missing raises the alarm. An analysis that judges a part of the outputs is the normal case, a source that
+/// nobody reads any more stays in the dashboard, and one that another server delivers now isn't missing.
+fn availability_query(n: &str, from: &str) -> String {
+    format!(
+        r#"WITH Sources AS (SELECT * FROM {n}SourceStates(asof=now64(9,'UTC'),max_age_seconds={age}) WHERE IsRegular),
+Collection AS (SELECT * FROM Sources WHERE SourceName NOT IN ({local})),
 States AS (
-    SELECT ResourceId,SourceId,'diagnosis' AS Kind,toFloat64(State!='observed') AS Value FROM {n}StatusRows(asof=now64(9,'UTC'),max_age_seconds={age})
-    UNION ALL SELECT ResourceId,SourceId,'collection' AS Kind,toFloat64(State!='observed-acquisition') AS Value FROM Collection
-    UNION ALL SELECT ResourceId,SourceId,'diagnosis-unavailable' AS Kind,toFloat64(1) AS Value FROM Collection WHERE ResourceId NOT IN (SELECT ResourceId FROM Diagnosed)
-    UNION ALL SELECT '' AS ResourceId,'' AS SourceId,'namespace-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Published)=0
-    UNION ALL SELECT '' AS ResourceId,'' AS SourceId,'acquisition-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Collection)=0 AND (SELECT count() FROM Published)>0
+    SELECT ResourceId,LogicalSourceId,'' AS EpisodeId,'' AS Incident,'diagnosis' AS Kind,toFloat64(NOT {quiet}) AS Value FROM {n}StatusRows(asof=now64(9,'UTC'),max_age_seconds={age})
+    UNION ALL SELECT ResourceId,LogicalSourceId,'' AS EpisodeId,'' AS Incident,'collection' AS Kind,toFloat64(State='stale') AS Value FROM Collection
+    UNION ALL SELECT ResourceId,'' AS LogicalSourceId,EpisodeId,Incident,'{held_back}' AS Kind,toFloat64(1) AS Value FROM {n}HeldBackIncidents(from={from},asof=now64(9,'UTC'))
+    UNION ALL SELECT ResourceId,'' AS LogicalSourceId,'' AS EpisodeId,'' AS Incident,'diagnosis-unavailable' AS Kind,toFloat64(1) AS Value FROM Collection
+        WHERE ResourceKind='database' AND State!='no-longer-read' AND isNotNull(UsualSeconds) AND ResourceId NOT IN (SELECT ResourceId FROM Sources WHERE SourceName='{analyses}')
+    UNION ALL SELECT '' AS ResourceId,'' AS LogicalSourceId,'' AS EpisodeId,'' AS Incident,'namespace-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Sources)=0
+    UNION ALL SELECT '' AS ResourceId,'' AS LogicalSourceId,'' AS EpisodeId,'' AS Incident,'acquisition-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Collection)=0 AND (SELECT count() FROM Sources)>0
 )
-SELECT ResourceId,SourceId,Kind,max(Value) AS Value FROM States GROUP BY ResourceId,SourceId,Kind"#,
-        age = operators::OBSERVATION_MAX_AGE_SECONDS
+SELECT any(ifNull(N.ConnectionAlias,'')) AS ConnectionAlias,S.ResourceId AS ResourceId,S.LogicalSourceId AS LogicalSourceId,S.EpisodeId AS EpisodeId,S.Incident AS Incident,S.Kind AS Kind,max(S.Value) AS Value
+FROM States AS S ANY LEFT JOIN {n}Names(asof=now64(9,'UTC')) AS N ON S.ResourceId=N.ResourceId GROUP BY ResourceId,LogicalSourceId,EpisodeId,Incident,Kind"#,
+        age = operators::OBSERVATION_MAX_AGE_SECONDS,
+        quiet = quiet(),
+        held_back = operators::HELD_BACK_INCIDENT,
+        local = names(&LOCAL_SOURCES),
+        analyses = DERIVED_DIAGNOSIS_SOURCE,
     )
 }

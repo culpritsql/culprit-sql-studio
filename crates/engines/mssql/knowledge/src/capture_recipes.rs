@@ -4,14 +4,18 @@ use culprit_protocol::CollectionBudget;
 
 mod declared;
 pub mod limits;
-pub use declared::{CaptureRead, DECLARED, Reader, Selects};
+mod uses;
+pub use declared::{CaptureRead, DECLARED, DECLARED_READS, Reader, Selects};
+pub use uses::{Most, Uses};
 
 /// Source limits count the native queries before session setup. Inclusive limits
 /// already constrain the complete request, including the driver's session batch.
+/// A list counts as a source does, and it alone may take more than [`CollectionBudget::ordinary_read`].
 #[derive(Clone, Copy)]
 pub enum CaptureLimit {
     Source(fn(&CollectionBudget) -> CollectionBudget),
     Inclusive(fn(&CollectionBudget) -> CollectionBudget),
+    List(fn(&CollectionBudget) -> CollectionBudget),
 }
 
 const SUSPECT_RECIPE: crate::declared_read::CaptureRecipe<crate::suspect_pages::SuspectPages> =
@@ -27,11 +31,13 @@ const SUSPECT_EDITIONS: &[i64] = &{
 };
 
 #[cfg(test)]
+mod full_log;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::dataset::MssqlDataset;
-    use crate::platform::{self, EngineEdition};
-    use crate::source_read::{self, QuestionDataset};
+    use crate::platform::EngineEdition;
+    use crate::source_read;
     use culprit_protocol::DatasetFields;
 
     /// A dataset without a recipe compiles, and only a user who asks for it learns that nothing reads it.
@@ -44,7 +50,7 @@ mod tests {
                 | Selects::Source(DatasetFields::Native(dataset), _) => Some(dataset),
                 Selects::Focused(kind) => Some(crate::focused_recipe::rules(kind).dataset),
                 Selects::Question(question) => match source_read::definition(question).dataset {
-                    QuestionDataset::Native(dataset) => Some(dataset),
+                    DatasetFields::Native(dataset) => Some(dataset),
                     _ => None,
                 },
                 _ => None,
@@ -70,6 +76,7 @@ mod tests {
                 workers,
                 declared("mssql.cleanup"),
                 declared("mssql.current-execution-profile"),
+                declared("mssql.blocking"),
             ] {
                 assert_eq!(recipe.advertised_on(code), edition.supports_catalog(), "{} [{code}]", recipe.id);
             }
@@ -84,10 +91,6 @@ mod tests {
             assert_eq!(
                 declared("mssql.managed-instance-resource-history").advertised_on(code),
                 edition.is_managed_instance()
-            );
-            assert_eq!(
-                declared("mssql.blocking").advertised_on(code),
-                matches!(code, platform::ENGINE_EDITION_ENTERPRISE | platform::ENGINE_EDITION_AZURE_SQL_DATABASE)
             );
         }
     }

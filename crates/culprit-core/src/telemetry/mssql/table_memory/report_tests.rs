@@ -1,15 +1,15 @@
-use crate::telemetry::SourceObservation;
-use culprit_model::Counter;
+use crate::telemetry::{CollectionDescription, SourceObservation};
+use crate::{EngineReport, EngineReportKind, retained_synthesis::operational_reports::explain_rows};
+use culprit_model::{Counter, Result};
 
-use super::{CollectionDescription, Result, table_memory_from_original};
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, SourceState, StateSourceCoverage};
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     t,
 };
-use culprit_mssql::operations::table_memory::TableMemoryReport;
-use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
+use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, TableMemoryReport};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
@@ -85,7 +85,10 @@ fn original() -> (CollectionDescription, crate::Observation) {
     (source, row)
 }
 fn report(source: &CollectionDescription, rows: &[&crate::Observation], complete: bool) -> Result<TableMemoryReport> {
-    table_memory_from_original(source, rows, complete)
+    let report =
+        explain_rows(EngineReportKind::Mssql(MssqlReportKind::TableMemory), source, rows.iter().copied(), complete)?;
+    let EngineReport::Mssql(MssqlReport::TableMemory(mut reports)) = report else { panic!("another report") };
+    Ok(reports.pop().unwrap())
 }
 #[test]
 fn four_independent_exact_native_kibibytes_are_not_rows_pressure_or_an_atomic_total() {

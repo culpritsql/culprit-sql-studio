@@ -3,7 +3,7 @@
 use super::{RetainedGrantRead, StatementGrantSnapshot, StatementGrantStatistics, valid_entries};
 use crate::plan_cache::runtime::read::{StatementSnapshot, StatementSource, valid_cache_capture};
 use crate::plan_capture::cache::CacheRead;
-use culprit_model::{CaptureIdentity, Result, StateSourceCoverage, plan::digest};
+use culprit_model::{CaptureIdentity, Result, StateSourceCoverage};
 use culprit_protocol::{CollectionStop, RetainedRecord};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -96,7 +96,5 @@ impl<D: Serialize> StatementSnapshot<'_, D> {
 }
 
 fn digest_key(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value)
-        .map(|bytes| digest(&bytes))
-        .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    culprit_protocol::capture_id(value)
 }

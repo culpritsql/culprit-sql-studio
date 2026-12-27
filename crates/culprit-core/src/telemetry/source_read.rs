@@ -1,19 +1,30 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::{
-    ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, RequestFocusPolicy, Result,
-    Serialize, TS, TelemetryRecord,
+    ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEpisode,
+    DiagnosticOriginalCondition, DiagnosticOriginalRow, DiagnosticReport, DiagnosticSignal, DiagnosticSourceKind,
+    EngineCondition, EngineIncident, EngineSignal, Error, ExportedRecord, ObjectDefinitionFact, ProviderIncident,
+    QueryHistoryDescription, RequestFocusPolicy, Result, RuntimeMeasurement, Serialize, SourceObservation, TS,
+    TelemetryRecord, diagnostic_original_source_kind,
 };
-use culprit_model::error_detail::CollectionStop;
-use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
-use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
+use crate::facts::EngineFact;
+use culprit_model::{SourceState, error_detail::CollectionStop, i18n::Message};
+use culprit_protocol::{
+    ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryIdGeneration,
+    own_followups::{
+        AnswersQuestion, AskedSessions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord,
+        FoundRequest, ShowsIncident, ShowsSignal, StartsFrom,
+    },
+    own_rows::Lends,
+    secondary_recovery::SecondaryRecovery,
+    source_read::AsksAboutRequest,
+};
 
-mod question;
-#[macro_use]
 mod answer;
-pub use answer::SourceReadAnswer;
+mod question;
 mod stage;
 pub use culprit_protocol::source_read::MAX_SOURCE_READ_STAGES;
 pub(in crate::telemetry) use culprit_protocol::source_read::ObservationOrdinal;
+pub(crate) use stage::shared_answer;
 
 pub type SourceReadStageState = culprit_protocol::source_read::SourceReadStageState<SourceReadAnswer>;
 pub type SourceReadStage = culprit_protocol::source_read::SourceReadStage<SourceReadFocus, SourceReadAnswer>;
@@ -24,97 +35,235 @@ mod lifecycle;
 mod scope;
 pub use scope::SourceReadExecutionScope;
 mod mssql;
-mod mysql;
-use mysql::MysqlPrerequisiteReceipts;
-mod postgres;
 mod preference;
 pub use preference::SourceReadContextReuse;
 mod readable_secondary_recovery;
 pub use mssql::{CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite};
-pub use mysql::{MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite};
-pub use postgres::{PostgresAnswer, PostgresPrerequisite, TransactionMetadataContinuation};
 pub use readable_secondary_recovery::ReadableSecondaryRecoveryAnswer;
 pub(crate) use readable_secondary_recovery::{recovery_answer_is_valid, recovery_answer_matches_observation};
 
 pub use question::SourceReadQuestion;
-/// Only compilation history requires a prior gateway answer. A native log-governance wait is itself the
-/// original incident evidence; it cannot borrow or manufacture a compilation prerequisite.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "proof", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
-pub enum SourceReadPrerequisite {
-    ObservedReadableSecondaryReader { request: Box<ActivityRequestFocus> },
-    Mssql(MssqlPrerequisite),
-    Postgres(PostgresPrerequisite),
-    Mysql(MysqlPrerequisite),
+/// The journal of the incidents. It hosts the follow-up questions of every engine.
+pub struct IncidentJournal;
+
+impl FollowupHost for IncidentJournal {
+    type Activity = ActivityObservation;
+    type Capture = CollectionDescription;
+    type Record = TelemetryRecord;
+    type Fact = EngineFact;
+    type Condition = EngineCondition;
+    type Runs = RuntimeMeasurement;
+    type Incident = DiagnosticEpisode;
 }
-impl SourceReadPrerequisite {
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
+
+pub(in crate::telemetry::source_read) type VerifiedRead<'a> =
+    culprit_protocol::own_followups::VerifiedRead<'a, IncidentJournal>;
+
+impl FollowupCapture<IncidentJournal> for CollectionDescription {
+    fn read_context(&self) -> Result<NativeReadContext> {
+        self.source_read_context()
+    }
+
+    fn own_condition(&self, record: &TelemetryRecord) -> Option<EngineCondition> {
+        let condition = DiagnosticOriginalCondition::from_record(self, record)?;
+        if let DiagnosticOriginalCondition::Engine(condition) = condition { Some(condition) } else { None }
+    }
+
+    fn incident_history(&self) -> Option<&QueryHistoryDescription> {
+        let opens_incidents = diagnostic_original_source_kind(self) == Some(DiagnosticSourceKind::QueryHistory);
+        self.query_history().filter(|_| opens_incidents)
+    }
+
+    fn found_request(&self, record: &TelemetryRecord) -> Result<Option<FoundRequest<'_, ActivityObservation>>> {
+        let (Some((snapshot, result)), TelemetryRecord::Operational(row)) = (self.observation.request_result(), record)
+        else {
+            return Ok(None);
+        };
+        if !row.fits_request_read(self) {
+            return Ok(None);
+        }
+        let request = result.found(snapshot)?;
+        Ok(request.map(|request| FoundRequest { request, read_until: &snapshot.observed_until }))
+    }
+
+    fn answers_about(&self, observation: &DiagnosticEvidenceRef, rows: &[DiagnosticOriginalRow<'_>]) -> bool {
+        self.own_answer_about(observation, rows).is_some()
+    }
+}
+
+impl<Own> AnswersQuestion<Own> for CollectionDescription
+where
+    SourceReadQuestion: From<Own>,
+{
+    fn answered_read(&self, question: Own) -> Option<(&NativeReadContext, SourceState)> {
+        let read = SourceObservation::bound_read_point(self, question.into());
+        read.filter(|(context, _)| context.target == self.target)
+    }
+
+    fn was_asked(&self, question: Own) -> bool {
+        self.observation.source_read_question() == Some(question.into())
+    }
+}
+
+impl<Own> AskedSessions<Own> for CollectionDescription
+where
+    EngineFact: Lends<Own>,
+{
+    fn asked_scope(&self) -> Option<&Own> {
+        let (_, _, scope) = self.asked_sessions()?;
+        scope.lend()
+    }
+}
+
+impl FollowupRecord<IncidentJournal> for TelemetryRecord {
+    fn activity(&self) -> Option<&ActivityObservation> {
+        if let Self::Activity(observation) = self { Some(observation) } else { None }
+    }
+
+    fn own_fact(&self) -> Option<&EngineFact> {
         match self {
-            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
-            Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
-            Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
-            Self::ObservedReadableSecondaryReader { .. } => None,
+            Self::Operational(row) => row.body.engine_fact(),
+            Self::ObjectDefinition(row) => match &row.fact {
+                ObjectDefinitionFact::Engine(fact) => Some(fact),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        let references = match self {
-            Self::ObservedReadableSecondaryReader { request } => vec![&request.parent],
-            Self::Mssql(proof) => proof.references(),
-            Self::Postgres(proof) => proof.references(),
-            Self::Mysql(_) => Vec::new(),
+    fn runs(&self) -> Option<&RuntimeMeasurement> {
+        if let Self::QueryRuntime(runs) = self { Some(runs) } else { None }
+    }
+}
+
+impl<Own> ShowsSignal<Own> for DiagnosticEpisode
+where
+    EngineSignal: Lends<Own>,
+{
+    fn own_signal(&self) -> Option<&Own> {
+        if let DiagnosticSignal::Engine(signal) = &self.signal { signal.lend() } else { None }
+    }
+}
+
+impl<Own: 'static> ShowsIncident<Own> for DiagnosticEpisode
+where
+    for<'a> Option<&'a Own>: From<&'a EngineIncident>,
+{
+    fn own_incident(&self) -> Option<&Own> {
+        let condition = self.observed_condition()?;
+        let DiagnosticOriginalCondition::Provider { incident: ProviderIncident::Engine(incident) } = condition else {
+            return None;
         };
-        references.into_iter()
+        incident.into()
+    }
+}
+
+impl DiagnosticEpisode {
+    /// What the original rows show, once the incident has them.
+    fn observed_condition(&self) -> Option<&DiagnosticOriginalCondition> {
+        match (&self.signal, &self.report) {
+            (
+                DiagnosticSignal::OriginalObservation { condition, .. },
+                Some(DiagnosticReport::OriginalObservation { .. }),
+            ) => Some(condition),
+            _ => None,
+        }
+    }
+}
+
+impl FollowupIncident<IncidentJournal> for DiagnosticEpisode {
+    fn first(&self) -> &DiagnosticEvidenceRef {
+        &self.first
+    }
+
+    fn cause(&self) -> Option<FollowupCause<'_>> {
+        Some(match (&self.signal, &self.report) {
+            (DiagnosticSignal::LockWait { key, .. }, _) => FollowupCause::LockWait(key),
+            (DiagnosticSignal::ClientResultOutput { key, statement_identity, .. }, _) => {
+                FollowupCause::ClientOutput { key, statement: statement_identity.as_ref() }
+            }
+            (
+                DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
+                Some(DiagnosticReport::CurrentRequestWork { observation }),
+            ) => FollowupCause::CurrentWork(observation),
+            (DiagnosticSignal::Activity { key, condition: ActivityCondition::LongRunning, .. }, None) => {
+                FollowupCause::UnseenWork(key)
+            }
+            (
+                DiagnosticSignal::OriginalObservation {
+                    condition: DiagnosticOriginalCondition::HeavyStatement { opened },
+                    ..
+                },
+                Some(DiagnosticReport::OriginalObservation { .. }),
+            ) if opened.is_about_failures() => FollowupCause::FailedRuns {
+                query: opened.queries.first()?,
+                query_ids: QueryIdGeneration::of_scope(&self.scope),
+            },
+            _ => return None,
+        })
+    }
+
+    fn own_condition(&self) -> Option<&EngineCondition> {
+        let DiagnosticOriginalCondition::Engine(condition) = self.observed_condition()? else { return None };
+        Some(condition)
+    }
+
+    fn is_unanswered(&self) -> bool {
+        self.report.is_none()
+    }
+
+    fn is_about(&self, request: &ActivityRequestFocus) -> bool {
+        self.matches_recorded_request_origin(request)
+    }
+
+    fn request_in(
+        &self,
+        source: &CollectionDescription,
+        (reference, row): (&DiagnosticEvidenceRef, &ExportedRecord),
+    ) -> Result<Option<ActivityRequestFocus>> {
+        self.request_from_activity_export(source, reference, row)
+    }
+}
+
+culprit_knowledge_roster::engine_followups! {
+    IncidentJournal, SourceReadQuestion { ReadableSecondaryRecovery by SecondaryRecovery, }
+
+    /// Only compilation history requires a prior gateway answer. A native log-governance wait is itself the
+    /// original incident evidence; it cannot borrow or manufacture a compilation prerequisite.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+    #[serde(tag = "kind", content = "proof", rename_all = "kebab-case", deny_unknown_fields)]
+    #[ts(export)]
+    #[derive(culprit_model::EngineOwners)]
+    #[engine_owners(owner = Self::owner)]
+    pub enum SourceReadPrerequisite { ObservedReadableSecondaryReader, }
+
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+    #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
+    #[ts(export)]
+    #[derive(culprit_model::EngineOwners)]
+    #[engine_owners(owner = Self::owner)]
+    pub enum SourceReadAnswer { ReadableSecondaryRecovery, }
+}
+
+impl SourceReadPrerequisite {
+    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        self.own().references().into_iter()
     }
 
     /// The same canonical parent owner authenticates either implemented detail prerequisite.
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
-        match self {
-            Self::Mssql(proof) => proof.observation(),
-            Self::Postgres(proof) => proof.continuation().map(|continuation| &continuation.previous),
-            Self::ObservedReadableSecondaryReader { .. } | Self::Mysql(_) => None,
-        }
+        self.own().observation()
     }
 
-    /// A prior selected metadata point has its own completed canonical source proof, not an Activity focus.
-    /// Other existing native prerequisites must still authenticate their actual focused participant.
-    pub fn activity_participant<'a>(
-        &self,
-        source: &'a CollectionDescription,
-    ) -> Result<Option<&'a ActivityRequestFocus>> {
-        if let Self::Postgres(proof) = self
-            && proof.continuation().is_some()
-        {
-            let question = SourceReadQuestion::Postgres(proof.question());
-            if source.observation.source_read_question() == Some(question)
-                && source.observation.snapshot().is_some_and(|snapshot| Some(snapshot.dataset) == question.dataset())
-            {
-                return Ok(None);
-            }
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        source.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    /// Some native questions originate in a signal alone. A question that retains
+    /// the request cannot substitute a different acquisition for that exact point.
+    pub(crate) fn stored_request(&self) -> Option<&ActivityRequestFocus> {
+        self.own().request()
     }
 
-    pub fn compilation_admission(&self) -> Option<&CompilationAdmissionReport> {
-        match self {
-            Self::Mssql(proof) => proof.compilation_admission(),
-            _ => None,
-        }
-    }
-    fn is_valid_for(&self, question: SourceReadQuestion) -> bool {
-        match (self, question) {
-            (Self::ObservedReadableSecondaryReader { request }, SourceReadQuestion::ReadableSecondaryRecovery) => {
-                request.is_readable_secondary_recovery_focus()
-            }
-            (Self::Mssql(proof), SourceReadQuestion::Mssql(question)) => proof.is_valid_for(question),
-            (Self::Postgres(proof), SourceReadQuestion::Postgres(question)) => proof.is_valid_for(question),
-            (Self::Mysql(proof), SourceReadQuestion::Mysql(question)) => proof.is_valid_for(question),
-            _ => false,
-        }
+    /// What a report says about the reason for the question.
+    pub(crate) fn history(&self) -> Vec<Message> {
+        self.own().history()
     }
 }
 
@@ -133,6 +282,12 @@ pub struct SourceReadFocus {
     pub prerequisite: SourceReadPrerequisite,
 }
 
+impl AsksAboutRequest<ActivityObservation> for SourceReadFocus {
+    fn asked_request(&self) -> Option<&ActivityRequestFocus> {
+        self.prerequisite.stored_request().filter(|_| self.is_valid())
+    }
+}
+
 impl SourceReadFocus {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.target.engine())
@@ -146,26 +301,33 @@ impl SourceReadFocus {
         self.basis.is_valid()
             && self.target.is_valid()
             && SourceReadExecutionScope::supports_target(self.question, &self.target)
-            && self.prerequisite.is_valid_for(self.question)
-            && match &self.prerequisite {
-                SourceReadPrerequisite::Mssql(proof) => proof.accepts_basis(&self.basis, &self.target),
-                SourceReadPrerequisite::Postgres(proof) => proof.accepts_basis(&self.basis, &self.target),
-                SourceReadPrerequisite::ObservedReadableSecondaryReader { request } => {
-                    self.matches_request_basis(request)
-                }
-                SourceReadPrerequisite::Mysql(proof) => self.matches_request_basis(proof.request()),
-            }
+            && SourceReadQuestion::asked(&self.prerequisite) == self.question
+            && self.prerequisite.own().justifies(&self.basis, &self.target)
     }
-    fn matches_request_basis(&self, request: &ActivityRequestFocus) -> bool {
-        self.basis.is_for_stream(TelemetryStream::ActivityObservations)
-            && request.parent == *self.basis
-            && request.target == self.target
+
+    /// A prior selected metadata point has its own completed canonical source proof, not an Activity focus.
+    /// Other existing native prerequisites must still authenticate their actual focused participant.
+    pub fn activity_participant<'a>(
+        &self,
+        source: &'a CollectionDescription,
+    ) -> Result<Option<&'a ActivityRequestFocus>> {
+        if self.prerequisite.own().starts_from() != StartsFrom::Continuation {
+            return source.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid()));
+        }
+        let question = self.question;
+        if source.observation.source_read_question() == Some(question)
+            && source.observation.snapshot().is_some_and(|snapshot| Some(snapshot.dataset) == question.dataset())
+        {
+            return Ok(None);
+        }
+        Err(culprit_model::locate_error!(invalid()))
     }
+
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        culprit_protocol::capture_digest(&(
+        culprit_protocol::capture_id(&(
             "source-read-focus-v1",
             &self.basis,
             self.target.telemetry_id()?,
@@ -180,65 +342,34 @@ impl SourceReadFocus {
         original_source: &CollectionDescription,
         original_row: &ExportedRecord,
         source: &CollectionDescription,
-        rows: &[crate::telemetry::DiagnosticOriginalRow<'_>],
+        rows: &[DiagnosticOriginalRow<'_>],
     ) -> bool {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => {
-                self.matches_mssql_input(proof, original_source, original_row, source, rows)
-            }
-            SourceReadPrerequisite::Postgres(proof) => proof.continuation().is_some_and(|continuation| {
-                self.matches_metadata_input(continuation, original_source, original_row, source, rows)
-            }),
-            SourceReadPrerequisite::Mysql(_) | SourceReadPrerequisite::ObservedReadableSecondaryReader { .. } => false,
-        }
+        self.matches_original(original_source, original_row)
+            && self.prerequisite.matches_input((&self.basis, original_source, &original_row.record), source, rows)
     }
-    /// Only closed, bounded answer families materialize their original rows for offline diagnosis.
-    pub fn retains_result_rows(&self) -> bool {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => proof.retains_result_rows(),
-            SourceReadPrerequisite::ObservedReadableSecondaryReader { .. }
-            | SourceReadPrerequisite::Postgres(_)
-            | SourceReadPrerequisite::Mysql(_) => true,
-        }
+    /// Whether this row nominated the question. Another request with the same statement and plan doesn't fit.
+    pub fn is_nominated_by(&self, source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> bool {
+        self.prerequisite.nominated_by(source, row)
     }
+
+    /// The request that waits for its client to take the result, if the question is about one.
+    pub fn output_request(&self) -> Option<&ActivityRequestFocus> {
+        self.prerequisite.own().output_wait().filter(|_| self.is_valid())
+    }
+
     /// The existing canonical reader verifies every original row and byte before retaining this selection.
     /// Query-number candidates include changed incarnations, which the answer must explicitly refuse.
     pub fn retains_result_record(&self, record: &TelemetryRecord) -> bool {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => proof
-                .result_query()
-                .map_or_else(|| proof.retains_result_rows(), |query| record.is_compilation_candidate(query)),
-            _ => self.retains_result_rows(),
-        }
+        self.prerequisite.keeps(record)
     }
     pub fn selects_result_rows(&self) -> bool {
-        matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.result_query().is_some())
-    }
-    pub fn original_context(&self, source: &CollectionDescription) -> Result<NativeReadContext> {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => source.mssql_prerequisite_context(proof),
-            _ => source.activity_read_context(),
-        }
-    }
-    fn original_condition_matches(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => self.matches_mssql_original(proof, source, row),
-            SourceReadPrerequisite::Postgres(proof) => {
-                matches!(row, TelemetryRecord::Activity(original) if proof.matches_activity(source, original, &self.basis))
-            }
-            SourceReadPrerequisite::Mysql(proof) => {
-                matches!(row, TelemetryRecord::Activity(original) if proof.request().matches_parent(source,original,&self.basis))
-            }
-            SourceReadPrerequisite::ObservedReadableSecondaryReader { request } => {
-                matches!(row, TelemetryRecord::Activity(original) if original.as_ref() == &request.original && request.matches_parent(source,original,&self.basis))
-            }
-        }
+        self.prerequisite.own().selects_rows()
     }
     /// Bind the exact original row without classifying its native wait.
     pub fn matches_original_structure(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
         self.is_valid()
             && self.target.same_resource(&source.target)
-            && self.original_condition_matches(source, &row.record)
+            && self.prerequisite.matches_original((&self.basis, &self.target), source, &row.record)
             && self.basis.validate_export(source, row).is_ok()
     }
 
@@ -248,11 +379,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
         output_wait: impl FnOnce(&ActivityRequestFocus) -> bool,
     ) -> bool {
-        self.matches_original_structure(source, row)
-            && match &self.prerequisite {
-                SourceReadPrerequisite::Mssql(proof) => proof.output_wait_request().is_none_or(output_wait),
-                _ => true,
-            }
+        self.matches_original_structure(source, row) && self.prerequisite.own().output_wait().is_none_or(output_wait)
     }
 
     /// Authenticate the exact retained prerequisite before interpreting its wait.
@@ -297,7 +424,7 @@ impl SourceReadFocus {
         if !execution.matches_target(&self.target) || !execution.accepts_question(self.question) {
             return None;
         }
-        let context = self.original_context(source).ok()?;
+        let context = source.source_read_context().ok()?;
         execution.matches_original_context(&context).then_some(context)
     }
 }
@@ -308,21 +435,9 @@ fn invalid() -> Error {
 
 impl SourceReadFocus {
     pub fn requires_original_for_enrollment(&self) -> bool {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => proof.requires_latest_original(),
-            SourceReadPrerequisite::Postgres(proof) => proof.continuation().is_some(),
-            _ => false,
-        }
+        self.prerequisite.own().starts_from() != StartsFrom::First
     }
 }
-
-#[cfg(test)]
-const _: () = assert!(
-    MAX_SOURCE_READ_STAGES
-        == SourceReadQuestion::COUNT
-            + culprit_postgres_knowledge::transaction_metadata::MAX_TRANSACTION_METADATA_OBSERVATIONS
-            - 1
-);
 
 #[cfg(test)]
 pub(super) mod tests;

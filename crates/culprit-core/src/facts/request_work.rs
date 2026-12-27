@@ -1,0 +1,67 @@
+//! How each engine follows a running request. The engine of a capture says it, because an empty or partial read has no row
+//! that could.
+
+use super::EngineFact;
+use crate::{Observation, telemetry::ActivityRequestFocus};
+use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkGuidance};
+use culprit_model::{ActivityKey, ActivityScopeBasis, EngineId, identity::NativeIdentity};
+use culprit_protocol::own_rows::Lends;
+use std::sync::LazyLock;
+
+/// An engine that can follow a request. The generated list names them.
+pub(crate) struct RequestWorkRules {
+    engine: EngineId,
+    source: &'static str,
+    identifies: fn(&ActivityKey, ActivityScopeBasis, &NativeIdentity) -> bool,
+    guidance: fn(&[Observation]) -> RequestWorkGuidance,
+}
+
+static ENGINES: LazyLock<Vec<RequestWorkRules>> =
+    LazyLock::new(|| culprit_knowledge_roster::each_engine!(request_work, [EngineFact], rules_of).into());
+
+impl RequestWorkRules {
+    pub(crate) fn of(engine: &EngineId) -> Option<&'static Self> {
+        ENGINES.iter().find(|rules| rules.engine == *engine)
+    }
+
+    /// Whether some engine follows its requests in a source with this name.
+    pub(crate) fn reads(source: &str) -> bool {
+        ENGINES.iter().any(|rules| rules.source == source)
+    }
+
+    pub(crate) fn source(&self) -> &'static str {
+        self.source
+    }
+
+    /// Whether the engine would find this request again, and not another one of the same session.
+    pub(crate) fn accepts_focus(&self, focus: &ActivityRequestFocus) -> bool {
+        let original = &focus.original;
+        focus.is_valid()
+            && focus.target.engine() == self.engine
+            && original.key.request.is_some()
+            && focus
+                .statement_identity
+                .as_ref()
+                .is_some_and(|statement| (self.identifies)(&original.key, original.scope, statement))
+    }
+
+    pub(crate) fn guidance(&self, rows: &[Observation]) -> RequestWorkGuidance {
+        (self.guidance)(rows)
+    }
+}
+
+fn rules_of<Own>(engine: EngineId, _: fn(Own) -> EngineFact) -> RequestWorkRules
+where
+    Own: OwnRequestWork + 'static,
+    EngineFact: Lends<Own>,
+{
+    RequestWorkRules {
+        engine,
+        source: Own::request_source(),
+        identifies: Own::identifies_request,
+        guidance: |rows| {
+            let own: Vec<&Own> = rows.iter().filter_map(|row| Lends::<Own>::lend(row.body.engine_fact()?)).collect();
+            Own::request_guidance(&own)
+        },
+    }
+}

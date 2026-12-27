@@ -7,10 +7,7 @@ mod compilation;
 mod conversions;
 mod grants;
 mod memory_feedback;
-mod parameters;
 mod plan_policy;
-mod relational_inputs;
-mod relational_loops;
 mod spills;
 mod temporary;
 
@@ -112,14 +109,14 @@ use culprit_core::engines::builtin_analysis_policies;
 use culprit_model::plan::{InsightDraft as Draft, fixed_filtered_guess};
 use culprit_model::sql::lexer::clean_identifier;
 use culprit_model::{
-    EngineId, PortablePlanRule, Severity, format,
+    EngineId, PortablePlanRule, Severity,
     plan::{NodeKind, PlanKind, PlanNode, PlanWarning},
 };
 use culprit_model::{PlanRuleId, Properties};
 use culprit_mssql_portable::PLAN_POLICY as MSSQL_POLICY;
 use culprit_mssql_portable::plan::{
-    ConversionEffect, MismatchAdvice, MssqlPlanRule, StaleIndexStatistics, conversion_evidence, convert_operands,
-    converts_column, mismatch_fix, stale_index_statistics, stale_index_statistics_detail,
+    ConversionEffect, MssqlPlanRule, StaleIndexStatistics, conversion_evidence, convert_operands, converts_column,
+    mismatch_fix, stale_index_statistics, stale_index_statistics_detail,
 };
 use culprit_plans::insights::{
     COST_THRESHOLD, DATABASE_MAXDOP, InsightArea, PlanInput, PlanInsight, SERVER_MAXDOP, TABLE_INDEXES,
@@ -182,12 +179,20 @@ fn trigram_advice_respects_managed_storage_and_native_engine_support() {
         let advice = advice_for(&p);
         assert_eq!(
             advice.fix,
-            "A trigram index answers '%…%' searches: enable pg_trgm and index message with gin_trgm_ops. If you only need prefixes, drop the leading %."
+            "A trigram index answers '%…%' searches: enable pg_trgm and index message with gin_trgm_ops. The plan then reads it with a Bitmap Index Scan. If you only need prefixes, drop the leading %."
         );
         assert_eq!(granted_advice(p.engine_id(),advice.fix_sql.as_ref()), index_clause.map(|clause| format!(
             "CREATE EXTENSION IF NOT EXISTS pg_trgm;\n{clause} ix_events_message_trgm\n    ON public.events USING gin (message gin_trgm_ops);"
         )), "{kind:?}, {table}, {parent:?}");
     }
+    let mut partitioned = plan(ids::POSTGRES, scan.clone());
+    crate::plan_boundary::fixture::edit(&mut partitioned, |p| {
+        p.root.object = Some("public.events".into());
+        p.root.facts_mut().table_kind = Some("partitioned".into());
+    });
+    let sql = granted_advice(partitioned.engine_id(), advice_for(&partitioned).fix_sql.as_ref()).unwrap();
+    assert!(sql.contains("ix_events_message_trgm ON ONLY public.events USING gin (message gin_trgm_ops);"), "{sql}");
+    assert!(!sql.contains("CONCURRENTLY"), "{sql}");
     let advice = advice_for(&plan(ids::YUGABYTE, scan));
     assert!(advice.fix_sql.is_none());
     assert_eq!(
@@ -2107,12 +2112,12 @@ fn a_plan_that_builds_an_index_gets_no_advice() {
 }
 
 #[test]
-fn option_hints_are_captured_before_redaction_and_unknown_when_cut_without_evidence() {
+fn option_hints_are_shown_and_a_cut_list_of_them_needs_the_recorded_ones() {
     let mut root = node(0, "Nested Loops", NodeKind::Join);
     root.self_cost = 542.0;
     let mut source = plan(ids::MSSQL, root);
     crate::plan_boundary::fixture::edit(&mut source, |plan| {
-        plan.statement = Some("SELECT * FROM a JOIN b ON a.id=b.id OPTION (LOOP JOIN, MAXDOP 1)".into());
+        plan.statement = Some("SELECT * FROM a JOIN b ON a.id=b.id OPTION (LOOP JOIN, MAXDOP +1)".into());
         plan.facts.parallelism_blocker = Some("MaxDOPSetToOne".into());
         plan.facts.database_maxdop = Some(0);
         plan.facts.server_maxdop = Some(0);
@@ -2121,9 +2126,17 @@ fn option_hints_are_captured_before_redaction_and_unknown_when_cut_without_evide
     let blocked = |plan: &Plan| {
         insight_items(plan).into_iter().find(|item| item.rule == MssqlPlanRule::ParallelismBlocked.id()).unwrap()
     };
+    let mut plain = source.clone();
+    crate::plan_boundary::fixture::edit(&mut plain, |plan| {
+        plan.statement = Some("SELECT * FROM a JOIN b ON a.id=b.id OPTION (LOOP JOIN, MAXDOP 1)".into());
+    });
+    let shown = redact(&plain);
+    assert_eq!(shown.statement, plain.statement);
+    assert_eq!(blocked(&shown).title, blocked(&plain).title);
+
+    // A sign isn't part of a number, so the masking stops there. The plan still knows its hints.
     let shared = redact(&source);
-    let text = shared.statement.as_deref().unwrap();
-    assert!(text.ends_with('…') && !text.contains("OPTION"), "{text}");
+    assert_eq!(shared.statement.as_deref(), Some("SELECT * FROM a JOIN b ON a.id=b.id OPTION (LOOP JOIN, …"));
     let recorded = shared.facts().statement_hints.unwrap();
     assert!(recorded.maxdop_one && recorded.forced_loop_join);
     assert_eq!(blocked(&source).title, "This plan runs on one CPU because its statement says OPTION (MAXDOP 1)");
@@ -2956,17 +2969,17 @@ const RARELY_SAID: &str = r##"== automatic index, no columns
 [leading-wildcard] LIKE '%…' on email reads all of users
   detail: A pattern that starts with a wildcard can't use an index, so Table scan checks every row's email (100K rows) to keep <1% of them.
   fix: Use a FULLTEXT index with MATCH … AGAINST for word searches, or drop the leading % if a prefix search is enough.
-  verify: Explain again: users is read through an index (a Bitmap Index Scan on PostgreSQL).
+  verify: Explain again: users is read through an index.
 == leading wildcard, sqlite
 [leading-wildcard] LIKE '%…' on email reads all of users
   detail: A pattern that starts with a wildcard can't use an index, so SCAN checks every row's email (100K rows) to keep <1% of them.
   fix: Use an FTS5 virtual table with MATCH for word searches, or drop the leading % if a prefix search is enough.
-  verify: Explain again: users is read through an index (a Bitmap Index Scan on PostgreSQL).
+  verify: Explain again: users is read through an index.
 == leading wildcard, no column
 [leading-wildcard] LIKE '%…' on the column reads all of users
   detail: A pattern that starts with a wildcard can't use an index, so Clustered Index Scan checks every row's the column (100K rows) to keep <1% of them.
   fix: Use full-text search for word searches, or drop the leading % if a prefix search is enough. For suffix searches, store the reversed value of the column and index it.
-  verify: Explain again: users is read through an index (a Bitmap Index Scan on PostgreSQL).
+  verify: Explain again: users is read through an index.
 == legacy estimator, memory limit, desired grant, compile
 [memory-grant] Estimated desired memory: 1.9 GB
   detail: The estimated plan records desired execution memory; it does not show an actual grant, grant wait or pressure on other requests.
@@ -3218,8 +3231,8 @@ rule spill [Mssql, Postgres, Yugabyte, Mysql]: A sort or hash that ran out of me
 rule memory-grant [Mssql]: A memory grant far larger than what the query uses, or a wait for one
 rule memory-grant-feedback [Mssql]: Native memory grant feedback disabled after unstable adjustments
 rule misestimate [Mssql, Postgres, Yugabyte, Mysql]: Actual rows far from the estimate
-rule relational-input-access [Mssql, Postgres, Yugabyte, Mysql]: Recorded access exceeds the estimate for a relational input
-rule parameter-context [Mssql, Postgres, Yugabyte, Mysql]: Recorded runtime parameter representations differ from compilation
+rule relational-input-access [Mssql]: Recorded access exceeds the estimate for a relational input
+rule parameter-context [Mssql]: Recorded runtime parameter representations differ from compilation
 rule nested-loops [Mssql, Postgres, Yugabyte, Mysql]: A nested loop rereading its inner side thousands of times
 rule big-sort [Mssql, Postgres, Yugabyte, Mysql]: A large sort that dominates the plan
 rule no-join-predicate [Mssql, Postgres, Yugabyte, Mysql]: Two inputs joined without a condition
@@ -3321,8 +3334,8 @@ static RULES: &[(&str, &[EngineId], culprit_model::i18n::CatalogKey<'static>)] =
     ("memory-grant", &[ids::MSSQL], culprit_model::catalog_key!("insight.memory_grant.rule")),
     ("memory-grant-feedback", &[ids::MSSQL], culprit_model::catalog_key!("insight.memory_grant_feedback.rule")),
     ("misestimate", ALL, culprit_model::catalog_key!("insight.misestimate.rule")),
-    ("relational-input-access", ALL, culprit_model::catalog_key!("insight.relational_input_access.rule")),
-    ("parameter-context", ALL, culprit_model::catalog_key!("insight.parameter_context.rule")),
+    ("relational-input-access", &[ids::MSSQL], culprit_model::catalog_key!("insight.relational_input_access.rule")),
+    ("parameter-context", &[ids::MSSQL], culprit_model::catalog_key!("insight.parameter_context.rule")),
     ("nested-loops", ALL, culprit_model::catalog_key!("insight.nested_loops.rule")),
     ("big-sort", ALL, culprit_model::catalog_key!("insight.big_sort.rule")),
     ("no-join-predicate", ALL, culprit_model::catalog_key!("insight.no_join_predicate.rule")),
@@ -3373,10 +3386,6 @@ fn is_system_object(object: &str) -> bool {
     [ids::MSSQL, ids::MYSQL, ids::POSTGRES, ids::SQLITE].iter().any(|owner| is_engine_system_object(owner, object))
 }
 
-fn rows_text(rows: f64) -> String {
-    if rows >= 10.0 { format::count(rows.round()) } else { format::count((rows * 10.0).round() / 10.0) }
-}
-
 fn fixture_table_catalog(tables: &[CatalogTable], owner: &EngineId) -> culprit_core::SnapshotDraft {
     let json = if owner == &ids::MSSQL {
         include_str!("../../../../fixtures/mssql-demo.json")
@@ -3422,12 +3431,6 @@ fn scan_advice_sql(owner: EngineId, target: &str, predicate: &str) -> Option<Str
         .and_then(|item| granted_advice(source.engine_id(), item.fix_sql.as_ref()))
 }
 
-fn registered_insights(plan: &Plan) -> culprit_model::plan::PlanInsights {
-    let input =
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan));
-    culprit_core::analysis::plan_presentation::insights_in(input).unwrap()
-}
-
 fn project_stopped_catalog(plan: &mut Plan, tables: &[CatalogTable]) {
     let mut snapshot = fixture_table_catalog(tables, plan.engine_id());
     let workload = snapshot.workload.as_mut().unwrap();
@@ -3439,4 +3442,67 @@ fn project_stopped_catalog(plan: &mut Plan, tables: &[CatalogTable]) {
         .unwrap()
         .remove(0)
         .expect("fixture carries a plan");
+}
+
+#[test]
+fn a_native_function_is_not_a_dropped_table_when_the_call_stops_running() {
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    let tables = [CatalogTable {
+        schema: "dbo".into(),
+        name: "orders".into(),
+        indexes: vec![culprit_model::plan::facts::PlanIndexColumns {
+            name: "ix_orders_id".into(),
+            columns: vec!["id".into()],
+            hash_columns: None,
+        }],
+    }];
+    let mut scan = measured(1, "Table Scan", NodeKind::Scan, 100.0, 10_000.0, 1.0);
+    scan.object = Some("dbo.input_rows".into());
+    scan.facts_mut().relational_input = Some(RelationalInput {
+        kind: RelationalInputKind::TableValuedFunction,
+        provenance: RelationalInputProvenance::NativePlan,
+    });
+    let mut plan = actual(ids::MSSQL, scan, 400.0);
+    project_stopped_catalog(&mut plan, &tables);
+    assert!(plan.root.facts().table_missing.is_none());
+    let concern = insight_items(&plan)
+        .into_iter()
+        .find(|insight| insight.rule == PortablePlanRule::Misestimate.id())
+        .expect("measured mismatch");
+    assert!(concern.fix.contains("native function kind"));
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().relational_input = None);
+    project_stopped_catalog(&mut plan, &tables);
+    assert_eq!(plan.root.facts().table_missing.as_deref(), Some("dbo.input_rows"));
+}
+
+#[test]
+fn only_sql_server_can_claim_the_parameters_and_the_repeated_lookup_of_a_run() {
+    use culprit_model::plan::facts::{
+        PlanParameter, PlanParameterComparison, PlanParameterContext, PlanParameterValueState,
+    };
+    let mut scan = measured(4, "Clustered Index Scan", NodeKind::Scan, 50_000.0, 1.0, 1.0);
+    scan.facts_mut().parallel_operator = Some(false);
+    scan.facts_mut().serial_execution_count = Some("1".into());
+    let mut plan = actual(ids::MSSQL, scan, 400.0);
+    plan.facts_mut().parameter_context = Some(PlanParameterContext {
+        retrieved_from_cache: Some(true),
+        parameters: vec![PlanParameter {
+            integer_values_equal: Some(false),
+            name: Some("@customer".into()),
+            data_type: Some("int".into()),
+            compiled: PlanParameterValueState::Recorded,
+            runtime: PlanParameterValueState::Recorded,
+            comparison: PlanParameterComparison::DifferentRepresentation,
+        }],
+        uses: Vec::new(),
+        issues: Vec::new(),
+    });
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
+        let mut claimed = plan.portable().clone();
+        claimed.engine = engine.clone();
+        match Plan::new(claimed) {
+            Ok(_) => assert_eq!(engine, ids::MSSQL),
+            Err(refused) => assert_eq!(refused.message, culprit_model::t!("collection.invalid_source"), "{engine:?}"),
+        }
+    }
 }

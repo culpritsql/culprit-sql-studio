@@ -1,0 +1,88 @@
+use super::*;
+use crate::test_capture::{Row, failed_insert, family, full_disk, moment, row, saved};
+use culprit_model::{CaptureIdentity, SourceState, plan::DefinitionPayload};
+
+/// What a scan without a server gets from a read of the system tables that found these rows.
+fn scan(rows: &[Row]) -> Result<ScanParts<ClickhouseFact, ClickhouseParts>> {
+    let source = saved(rows);
+    let identity = CaptureIdentity { observation_id: "0f0e0d0c-0b0a-4908-8706-050403020100".into(), revision: None };
+    system_tables(&SavedCapture {
+        identity: &identity,
+        source: &source,
+        scope: None,
+        settings: &[],
+        statements: None,
+        before: None,
+        rows: rows.iter().enumerate().collect(),
+        complete: true,
+    })
+}
+
+#[test]
+fn a_saved_read_of_the_system_tables_gives_its_statements_and_its_troubles_to_the_scan() {
+    let rows =
+        [failed_insert(), family("41", "INSERT INTO events SELECT 1"), full_disk(), family("42", "SELECT 1")].map(row);
+    let parts = scan(&rows).unwrap();
+
+    let workload = parts.workload.unwrap();
+    assert_eq!(workload.workload.queries.iter().map(|query| &*query.id).collect::<Vec<_>>(), ["41", "42"]);
+    assert_eq!(workload.costs.iter().map(|(position, _)| *position).collect::<Vec<_>>(), [0, 1]);
+    // Each statement and each trouble leads back to its own row.
+    let statements: Vec<_> = parts.statements.iter().map(|one| (&*one.id, one.row)).collect();
+    assert_eq!(statements, [("41", 1), ("42", 3)]);
+    let DefinitionPayload::Available { text, .. } = &parts.statements[0].sql else { panic!("no text") };
+    assert_eq!(text, "INSERT INTO events SELECT ?");
+    let points: Vec<_> = rows.iter().map(|row| row.fact.observation().unwrap()).collect();
+    let about = [(points[0].incident_subject().unwrap(), 0), (measured_disk(points[2]).unwrap(), 2)];
+    assert_eq!(parts.about, about);
+    let observed: Vec<_> = parts.observed.iter().map(|one| (one.source, one.fact.observation().unwrap())).collect();
+    assert_eq!(observed, points.into_iter().map(|point| (SCAN_OBSERVATION_SOURCE, point)).collect::<Vec<_>>());
+}
+
+/// The checks ask for the timings of files, whatever the engine calls its read.
+#[test]
+fn the_minutes_of_a_node_say_how_long_its_local_disks_took_to_answer() {
+    let minute = |at: &str, disk_reads, disk_read_us| {
+        ClickHouseObservation::ActivityMinute(ClickHouseActivityMinute {
+            node: "node".into(),
+            database: "demo".into(),
+            minute: moment(at) / 1_000_000,
+            running_queries: 1,
+            merges: 0,
+            mutations: 0,
+            replica_fetches: 0,
+            disk_reads,
+            disk_read_us,
+            disk_read_bytes: disk_reads * 65_536,
+        })
+    };
+    let rows = [
+        row(full_disk()),
+        row(minute("2026-01-02T03:02:00Z", 900, 27_000_000)),
+        row(minute("2026-01-02T03:03:00Z", 600, 18_000_000)),
+    ];
+    let parts = scan(&rows).unwrap();
+    let ScanSources::AsReadAnd(outcomes) = &parts.sources else { panic!("the checks know the timings by their name") };
+    let [timings] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+    assert_eq!((timings.source.as_str(), timings.state), (DISK_TIMINGS.name, SourceState::Collected));
+    let [disks] = parts.pressure.as_ref().unwrap().files.as_slice() else { panic!("{:?}", parts.pressure) };
+    assert_eq!((disks.reads, disks.avg_read_ms()), (1_500.0, Some(30.0)));
+    // The finding rests on every minute.
+    let subject = culprit_check_kit::storage::storage_rows("", [(0, disks)]).remove(0).0;
+    let rows: Vec<_> = parts.about.iter().filter(|(about, _)| *about == subject).map(|(_, row)| *row).collect();
+    assert_eq!(rows, [1, 2]);
+
+    let without = scan(&[row(full_disk())]).unwrap();
+    assert!(without.pressure.is_none() && matches!(&without.sources, ScanSources::AsReadAnd(more) if more.is_empty()));
+}
+
+#[test]
+fn a_row_of_another_node_or_with_another_key_refuses_the_whole_read() {
+    let mut elsewhere = failed_insert();
+    let ClickHouseObservation::Failure(failure) = &mut elsewhere else { unreachable!() };
+    failure.node = "another node".into();
+    assert!(scan(&[row(full_disk()), row(elsewhere)]).is_err());
+    let renamed = Row { key: "another key".into(), ..row(failed_insert()) };
+    assert!(scan(&[renamed]).is_err());
+    assert!(scan(&[row(failed_insert()), row(failed_insert())]).is_err(), "one failure can't count twice");
+}

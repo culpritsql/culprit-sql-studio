@@ -1,5 +1,5 @@
 //! Statistics properties are observations, not a guarantee that every catalog entry has a readable blob.
-use crate::row::{NativeRow, boolean, integer, invalid_data, optional_count, optional_integer, optional_text, text};
+use crate::row::{NativeRow, RowError, boolean, invalid_data, optional_count, optional_text, text};
 use culprit_model::{Counter, Result, plan::digest, time::valid_reset};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
@@ -52,8 +52,8 @@ impl MssqlStatisticsSnapshot {
 }
 
 impl MssqlStatisticsSnapshot {
-    pub fn decode(row: &NativeRow) -> Result<MssqlStatisticsSnapshot> {
-        let narrow = |field| crate::row::narrow(integer(row, field)?);
+    pub fn decode(row: &NativeRow) -> Result<MssqlStatisticsSnapshot, RowError> {
+        let narrow = |field| crate::row::code(row, field);
         let value = MssqlStatisticsSnapshot {
             table: super::object_identity(row, "object_id", "created_without_offset")?,
             schema: text(row, "schema_name")?,
@@ -68,13 +68,13 @@ impl MssqlStatisticsSnapshot {
             last_updated_without_offset: optional_text(row, "last_updated_without_offset")?,
             rows: optional_count(row, "rows")?,
             rows_sampled: optional_count(row, "rows_sampled")?,
-            histogram_steps: optional_integer(row, "steps")?.map(crate::row::narrow).transpose()?,
+            histogram_steps: crate::row::optional_code(row, "steps")?,
             unfiltered_rows: optional_count(row, "unfiltered_rows")?,
             modifications: optional_count(row, "modification_counter")?,
             modifications_reset: culprit_model::ResetMarker::Unknown,
         };
         if !value.is_valid() {
-            return Err(invalid_data());
+            return Err(invalid_data().into());
         }
         Ok(value)
     }

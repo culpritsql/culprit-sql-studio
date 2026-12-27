@@ -3,7 +3,8 @@ use culprit_check_kit::evidence::absence_is_supported;
 pub use culprit_check_kit::index_definition::KeyLayout;
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use culprit_check_kit::index_findings::links::{CatalogLinks, index_subject_key, invalid_subject_key};
-pub(super) use culprit_check_kit::index_findings::{age_days, justified_by_reads, too_new};
+use culprit_check_kit::index_findings::unread_so_far;
+pub(super) use culprit_check_kit::index_findings::{age_days, justified_by_reads, may_go, too_new};
 use culprit_model::FindingId;
 use culprit_model::catalog::{ForeignKey, IndexStat, IndexUsageScope};
 use culprit_model::{EngineOwners, Profile, t};
@@ -92,6 +93,7 @@ impl<'a> SearchIndex<'a> {
             && keeper.index.table == self.index.table
             && keeper.index.name != self.index.name
             && !keeper.index.is_disabled
+            && !keeper.index.is_unfinished()
             && !keeper.index.is_clustered
             && keeper.index.kind == self.index.kind
             && keeper.index.same_filter(self.index)
@@ -133,6 +135,8 @@ pub struct Usage {
     /// Whose reads the counters hold. Nothing can be said about reads while that is unknown.
     pub scope: Option<IndexUsageScope>,
     pub watched_days: Option<f64>,
+    /// `Profile::every_index_matters`.
+    pub every_index_matters: bool,
 }
 impl Usage {
     /// Whether no server can have read an index without these counters showing it.
@@ -169,12 +173,12 @@ impl Usage {
     /// Nobody read it where the reads were counted. One week of observations and an old enough index are required
     /// for absence. A key, constraint or storage index remains necessary even with no reads.
     pub fn unread(self, index: &IndexStat, taken_at: &str) -> bool {
-        justified_by_reads(index)
-            && self.scope.is_some()
-            && self.covers_week()
-            && index.reads == Some(0.0)
-            && index.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
-            && !too_new(index, taken_at)
+        self.scope.is_some()
+            && unread_so_far(index, self.every_index_matters) == Some(true)
+            && match index.unread_days {
+                Some(days) => absence_is_supported(Some(days)),
+                None => self.covers_week() && !too_new(index, taken_at),
+            }
     }
 }
 
@@ -238,10 +242,14 @@ impl<'a> CatalogReview<'a> {
     }
 
     pub(crate) fn unused(&self) -> Vec<usize> {
-        let required = self.profile.foreign_key_requires_backing_index();
         unused(&self.rows, self.usage, self.taken_at, self.covered(), |position| {
-            required && self.backing_foreign_key(position).is_some()
+            self.foreign_keys_need_an_index() && self.backing_foreign_key(position).is_some()
         })
+    }
+
+    /// Whether the server refuses to drop the last index that a foreign key rests on.
+    pub(super) fn foreign_keys_need_an_index(&self) -> bool {
+        self.profile.foreign_key_requires_backing_index()
     }
 
     pub(crate) fn backing_foreign_key(&self, position: usize) -> Option<&'a ForeignKey> {
@@ -256,13 +264,10 @@ impl<'a> CatalogReview<'a> {
 fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_invalid: bool) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     for (a, row) in rows.iter().enumerate() {
-        if row.index.is_primary_key
-            || row.index.is_exclusion
+        if !may_go(row.index)
             || (row.index.is_unique && !(compare_invalid && row.index.is_disabled))
-            || row.index.is_clustered
             || (row.index.is_disabled && !compare_invalid)
             || row.index.columns.is_empty()
-            || row.index.partition_of.is_some()
         {
             continue;
         }

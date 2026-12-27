@@ -37,6 +37,7 @@ fn text_output_moves_the_store_owned_script_verbatim_and_bounds_both_formats() {
             analyzer: ComponentVersion::package("checks", "1", None),
             rules_version: "rules-2".into(),
             history_from: "2026-11-01T00:00:00Z".into(),
+            regression_checks: culprit_core::analysis::regression_checks(),
         };
         let contract = Contract::new("pipeline".into(), "shard".into(), "warehouse".into(), "a".repeat(64)).unwrap();
         QueryHelperAssets {

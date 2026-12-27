@@ -15,10 +15,8 @@ use culprit_model::{PlanPolicy, PlanTemporaryTableUse, Result, Severity, format,
 
 use super::{MysqlPlanRule, OwnerFacts};
 
-const MANY_ROWS: f64 = SCAN_ROWS;
-
 pub(super) static CONTRIBUTIONS: PlanContributions<OwnerFacts> =
-    PlanContributions { compare_runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
+    PlanContributions { runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
 
 fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<PlanInsight>) -> Result<()> {
     let cx = Context::new(input);
@@ -95,14 +93,6 @@ fn what(node: &PlanNode) -> String {
     node.object.clone().unwrap_or_else(|| node.op.clone())
 }
 
-fn rows_read(n: &PlanNode) -> f64 {
-    n.rows_read_total().unwrap_or_else(|| rows_out(n))
-}
-
-fn rows_out(n: &PlanNode) -> f64 {
-    n.act_rows.unwrap_or_else(|| n.est_rows_total())
-}
-
 fn conditions(n: &PlanNode) -> String {
     [n.seek_predicate.as_deref(), n.predicate.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" AND ")
 }
@@ -145,7 +135,7 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
         let how = n.facts().join_buffer.clone().unwrap_or_default();
         // One read of a small table into the buffer costs too little for an index to be worth having. Batched Key
         // Access buffers the rows joined so far and looks each one up through an index: no full read to speak of.
-        if rows_read(n) < MANY_ROWS || how.contains("Batched Key Access") {
+        if n.rows_read_or_out() < SCAN_ROWS || how.contains("Batched Key Access") {
             continue;
         }
         let cond = n.predicate.clone().unwrap_or_default();
@@ -173,7 +163,7 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
         let mut d = InsightDraft::new(MysqlPlanRule::JoinBuffer.id(), InsightArea::Index, impact, vec![n.id]);
         let leaf = table_leaf_label(n, policy.grammar());
         let (named, columns) = (known(!cols.is_empty()), MessageValue::list(&cols));
-        let read = rows_read(n);
+        let read = n.rows_read_or_out();
         // MySQL listed indexes it could use on this table, yet joins through the buffer: it judged a full read
         // cheaper, or those indexes serve another condition. Either way the plan doesn't show an index is missing.
         match (!n.facts().possible_index_names.is_empty()).then(|| {
@@ -211,9 +201,9 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
                 // one full read. With as many to match as a tenth of what it reads, the hash join is the better plan.
                 let before = cx.parent(n).and_then(|p| {
                     let at = p.children.iter().position(|c| c.id == n.id)?;
-                    (at > 0).then(|| rows_out(&p.children[at - 1]))
+                    (at > 0).then(|| p.children[at - 1].rows_out())
                 });
-                if before.is_some_and(|outer| outer * 10.0 >= rows_read(n)) {
+                if before.is_some_and(|outer| outer * 10.0 >= n.rows_read_or_out()) {
                     continue;
                 }
                 d.title =
@@ -258,8 +248,8 @@ fn temp_table_sort(cx: &Context<'_>) -> Vec<InsightDraft> {
 
 fn decide<'a>(cx: &Context<'a>, node: &'a PlanNode) -> Option<TemporaryWork<'a>> {
     let temporary = node.facts().temporary_table?;
-    let rows = node.children.iter().map(rows_out).fold(0.0, f64::max).max(rows_out(node));
-    if rows < MANY_ROWS {
+    let rows = node.children.iter().map(PlanNode::rows_out).fold(0.0, f64::max).max(node.rows_out());
+    if rows < SCAN_ROWS {
         return None;
     }
     let sorting = if node.facts().filesort == Some(true) {
@@ -391,7 +381,8 @@ fn index_ignored(cx: &Context<'_>) -> Vec<InsightDraft> {
         d.title = recipe(|| {
             t!("insight.index_ignored.title", keys = &keys_rendered, table = table_leaf_label(n, cx.policy.grammar()))
         });
-        let (kept, rows, indexes) = (MessageValue::Percent(kept), MessageValue::Count(rows_read(n)), keys.len());
+        let (kept, rows, indexes) =
+            (MessageValue::Percent(kept), MessageValue::Count(n.rows_read_or_out()), keys.len());
         d.detail = if n.act_rows.is_some() {
             message!("insight.index_ignored.detail_kept", kept = kept, rows = rows, indexes = indexes)
         } else {
@@ -421,7 +412,7 @@ fn index_could_pay(cx: &Context<'_>, n: &PlanNode) -> bool {
     n.kind == NodeKind::Scan
         && !n.facts().storage.as_ref().is_some_and(|s| s.eq_ignore_ascii_case("ColumnStore"))
         && n.facts().join_buffer.is_none()
-        && rows_read(n) >= MANY_ROWS
+        && n.rows_read_or_out() >= SCAN_ROWS
         && !conditions(n).to_ascii_lowercase().contains("probe(")
         && filter_keeps(cx, n).is_some_and(|k| k <= INDEX_KEEPS_AT_MOST)
 }

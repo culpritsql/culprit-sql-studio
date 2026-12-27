@@ -38,8 +38,11 @@ pub struct ReadPolicy {
     pub source: ReadSource,
     pub needs_live_episode: bool,
     pub prompt: Option<fn() -> Message>,
-    /// What the login needs, for a source that asks for more than the other reads of the database.
+    /// What stays unknown when the login lacks the right that the read declares, and what is known all the same. For a
+    /// source that needs more than the other reads of the database.
     pub missing_right: Option<fn() -> Message>,
+    /// What nobody knows because its answer can't be used. The argument is a sentence that says why.
+    pub without_answer: fn(Message) -> Message,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,6 +96,14 @@ impl<Dataset: Copy> QuestionDefinition<Dataset> {
         match self {
             Self::Snapshot(question) => Some(question.dataset),
             Self::Activity(_) => None,
+        }
+    }
+
+    /// The same question, with the dataset in its host's union.
+    pub fn map_dataset<Bound>(self, place: impl FnOnce(Dataset) -> Bound) -> QuestionDefinition<Bound> {
+        match self {
+            Self::Snapshot(question) => QuestionDefinition::Snapshot(question.bind(place(question.dataset))),
+            Self::Activity(policy) => QuestionDefinition::Activity(policy),
         }
     }
 

@@ -53,6 +53,7 @@ fn posture_checks_emit_actionable_posture_findings_with_zero_db_time_share() {
         days_without_full_backup: None,
         last_integrity_check_days: Some(45.0),
         days_without_integrity_check: None,
+        page_checksums: None,
         exported_log_types: None,
         coverage_notes: Vec::new(),
     })));
@@ -123,6 +124,14 @@ fn measured_zero_and_missing_posture_remain_distinct_in_the_registered_pipeline(
         live.assessments.iter().find(|assessment| assessment.check == "unencrypted-connections").unwrap().status,
         CheckStatus::Assessed
     );
+
+    // A history without a usable full backup doesn't show that nobody ever took one.
+    snapshot
+        .set_posture(Some(Box::new(PostureSnapshot { days_without_full_backup: Some(30.0), ..Default::default() })));
+    let unrecorded = run(snapshot.clone());
+    let finding = unrecorded.findings.iter().find(|finding| finding.check == "backup-retention-short").unwrap();
+    let said = format!("The server's backup history has no usable full backup of {}", snapshot.server.database);
+    assert_eq!(finding.title, said);
 
     snapshot.set_posture(None);
     let absent = run(snapshot.clone());

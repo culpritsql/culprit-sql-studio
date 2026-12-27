@@ -1,12 +1,15 @@
 use super::fixture::Fixture;
+use culprit_core::{
+    facts::{EngineFact, MssqlFact},
+    telemetry::{SourceObservation, TelemetryRecord},
+};
 use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
 use culprit_protocol::TelemetryStream;
 
-use crate::capture_fixtures::database_properties::DatabasePropertiesCase;
+use crate::capture_fixtures::{database_properties::DatabasePropertiesCase, own_reports, storage::StorageCase};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
-use culprit_model::coverage::SourceState;
-use culprit_workspace::collected_resources;
+use culprit_model::{ErrorCode, StateSourceCoverage, coverage::SourceState};
 
 #[tokio::test]
 async fn database_properties_replay_keeps_original_native_namespace_codes_unknowns_and_pure_meanings() {
@@ -16,27 +19,23 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
-        let analysis =
-            collected_resources::database_properties_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+        let analysis = own_reports::database_properties::replayed(&capture);
+        let report = own_reports::database_properties::only(&analysis.report);
         assert_eq!(analysis.context.source, source);
-        assert_eq!(analysis.report.native_source.as_ref(), Some(&source.observation.snapshot().unwrap().sources[0]));
-        assert_eq!(analysis.report.read_complete, Some(true));
+        assert_eq!(report.native_source.as_ref(), Some(&source.observation.snapshot().unwrap().sources[0]));
+        assert_eq!(report.read_complete, Some(true));
         let read =
             DatabasePropertiesRead::from_rows(&source, rows.iter().map(|record| record.operational().unwrap()), true)
                 .unwrap();
-        let expected = culprit_mssql::catalog::database_properties::explain(
-            &read,
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
+        // A scan makes the same report from the fact that a saved capture gives it.
+        let expected = culprit_mssql::catalog::database_properties::explain(&read).unwrap();
+        assert_eq!(serde_json::to_value(report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(fixture.recovery_object_reads(), opened);
         if case == DatabasePropertiesCase::Exact {
-            assert_eq!(analysis.report.fields.len(), 37);
-            assert_eq!(analysis.report.native_database_id.as_deref(), Some("5"));
+            assert_eq!(report.fields.len(), 37);
+            assert_eq!(report.native_database_id.as_deref(), Some("5"));
             assert_eq!(
-                analysis
-                    .report
+                report
                     .fields
                     .iter()
                     .find(|field| field.key == "target_recovery_time_seconds")
@@ -53,22 +52,14 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 ("catalog_created_without_offset", point.catalog_created_without_offset.clone()),
             ] {
                 assert_eq!(
-                    analysis.report.fields.iter().find(|field| field.key == key).unwrap().value,
+                    report.fields.iter().find(|field| field.key == key).unwrap().value,
                     expected,
                     "{case:?}/{key}"
                 );
             }
+            assert!(report.limitations.contains(&culprit_model::t!("view.database_properties.limit.catalog_origin")));
             assert!(
-                analysis
-                    .report
-                    .limitations
-                    .contains(&culprit_model::t!("view.database_properties.limit.catalog_origin"))
-            );
-            assert!(
-                analysis
-                    .report
-                    .limitations
-                    .contains(&culprit_model::t!("view.database_properties.limit.local_replica_role"))
+                report.limitations.contains(&culprit_model::t!("view.database_properties.limit.local_replica_role"))
             );
             for (name, native, enabled_case, enabled_wording) in [
                 ("encrypted", point.encrypted, DatabasePropertiesCase::Encrypted, true),
@@ -87,7 +78,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
             ] {
                 let expected = (case != DatabasePropertiesCase::UnknownValues).then_some(case == enabled_case);
                 assert_eq!(native, expected, "{name}");
-                let property = analysis.report.fields.iter().find(|field| field.key == name).unwrap();
+                let property = report.fields.iter().find(|field| field.key == name).unwrap();
                 let displayed = expected.map(|value| match (enabled_wording, value) {
                     (true, true) => culprit_model::t!("view.database_properties.enabled"),
                     (true, false) => culprit_model::t!("view.database_properties.disabled"),
@@ -96,7 +87,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 });
                 assert_eq!(property.value, displayed, "{name}");
             }
-            let containment = analysis.report.fields.iter().find(|field| field.key == "containment").unwrap();
+            let containment = report.fields.iter().find(|field| field.key == "containment").unwrap();
             assert_eq!(
                 point.containment.code,
                 match case {
@@ -116,9 +107,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                     _ => Some(culprit_model::t!("view.database_properties.state.not_contained")),
                 }
             );
-            assert!(
-                analysis.report.limitations.contains(&culprit_model::t!("view.database_properties.limit.features"))
-            );
+            assert!(report.limitations.contains(&culprit_model::t!("view.database_properties.limit.features")));
             let expected_auto_shrink = match case {
                 DatabasePropertiesCase::AutoShrinkEnabled => Some(true),
                 DatabasePropertiesCase::UnknownValues => None,
@@ -131,7 +120,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 _ => Some(false),
             };
             assert_eq!(point.broker_enabled, broker_enabled);
-            let broker = analysis.report.fields.iter().find(|field| field.key == "broker_enabled").unwrap();
+            let broker = report.fields.iter().find(|field| field.key == "broker_enabled").unwrap();
             assert_eq!(
                 broker.value,
                 broker_enabled.map(|value| if value {
@@ -158,13 +147,13 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                     _ => Some(0),
                 }
             );
-            let delayed = analysis.report.fields.iter().find(|field| field.key == "delayed_durability").unwrap();
+            let delayed = report.fields.iter().find(|field| field.key == "delayed_durability").unwrap();
             assert_eq!(delayed.native_description, point.delayed_durability.description);
             if matches!(case, DatabasePropertiesCase::UnknownValues | DatabasePropertiesCase::UnknownCodes) {
                 assert!(delayed.value.is_none());
             }
 
-            let auto_shrink = analysis.report.fields.iter().find(|field| field.key == "auto_shrink").unwrap();
+            let auto_shrink = report.fields.iter().find(|field| field.key == "auto_shrink").unwrap();
             assert_eq!(
                 auto_shrink.value,
                 expected_auto_shrink.map(|enabled| if enabled {
@@ -179,8 +168,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 _ => Some("2019-12-28T23:10:00.003"),
             };
             assert_eq!(point.last_good_checkdb_without_offset.as_deref(), expected_native);
-            let field =
-                analysis.report.fields.iter().find(|field| field.key == "last_good_checkdb_without_offset").unwrap();
+            let field = report.fields.iter().find(|field| field.key == "last_good_checkdb_without_offset").unwrap();
             let expected_display = match case {
                 DatabasePropertiesCase::UnknownValues => None,
                 DatabasePropertiesCase::NoRecordedCheckDb => {
@@ -189,16 +177,41 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
                 _ => expected_native.map(str::to_owned),
             };
             assert_eq!(field.value, expected_display);
-            assert!(analysis.report.limitations.contains(&culprit_model::t!("core.engines.mssql.integrity_history")));
-            assert_eq!(analysis.report.observed_at.as_deref(), Some("2020-01-01T12:00:00.0000001Z"));
+            assert!(report.limitations.contains(&culprit_model::t!("core.engines.mssql.integrity_history")));
+            assert_eq!(report.observed_at.as_deref(), Some("2020-01-01T12:00:00.0000001Z"));
         }
         if case == DatabasePropertiesCase::UnknownCodes {
-            let state = analysis.report.fields.iter().find(|field| field.key == "catalog_state").unwrap();
+            let state = report.fields.iter().find(|field| field.key == "catalog_state").unwrap();
             assert!(state.value.is_none());
             assert_eq!(state.native_code.as_deref(), Some("255"));
             assert_eq!(state.native_description.as_deref(), Some("ONLINE"));
         }
     }
+}
+
+/// One capture answers several questions of the same poll, here also how full the files are.
+#[test]
+fn properties_are_the_same_in_a_capture_that_also_asked_other_sources() {
+    let (mut source, mut rows) =
+        crate::capture_fixtures::database_properties::database_properties_evidence(DatabasePropertiesCase::Exact);
+    let alone = own_reports::database_properties::explained(&source, &rows);
+    let (storage, files) = crate::capture_fixtures::storage::storage_evidence(StorageCase::Exact);
+    let is_space = |row: &TelemetryRecord| {
+        let fact = row.operational().unwrap().body.engine_fact();
+        matches!(fact, Some(EngineFact::Mssql(MssqlFact::OperationalSpace(_))))
+    };
+    assert!(files.iter().any(is_space));
+
+    let mut header = source.observation.snapshot().unwrap().clone();
+    let log_rates = culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
+    header.sources.insert(0, StateSourceCoverage::unavailable(log_rates.into(), ErrorCode::PermissionDenied, None));
+    header.sources.extend(storage.observation.snapshot().unwrap().sources.iter().cloned());
+    header.records += u32::try_from(files.len()).unwrap();
+    assert!(header.is_valid());
+    source.observation = SourceObservation::plain_snapshot(header);
+    rows.extend(files);
+    let beside = own_reports::database_properties::explained(&source, &rows);
+    assert_eq!(serde_json::to_value(beside).unwrap(), serde_json::to_value(alone).unwrap());
 }
 
 #[tokio::test]
@@ -211,13 +224,13 @@ async fn missing_property_body_preserves_original_source_count_and_partial_read_
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis =
-        collected_resources::database_properties_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+    let analysis = own_reports::database_properties::replayed(&capture);
+    let report = own_reports::database_properties::only(&analysis.report);
     assert_eq!(analysis.context.source, source);
-    assert_eq!(analysis.report.native_source.as_ref().unwrap().records, 1);
-    assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
-    assert_eq!(analysis.report.read_complete, Some(false));
-    assert!(analysis.report.fields.is_empty());
-    assert!(analysis.report.observed_at.is_none());
+    assert_eq!(report.native_source.as_ref().unwrap().records, 1);
+    assert_eq!(report.source_state, Some(SourceState::Partial));
+    assert_eq!(report.read_complete, Some(false));
+    assert!(report.fields.is_empty());
+    assert!(report.observed_at.is_none());
     assert_eq!(fixture.recovery_object_reads(), opened);
 }

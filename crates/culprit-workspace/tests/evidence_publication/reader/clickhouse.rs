@@ -1,5 +1,7 @@
 use super::*;
+use culprit_clickhouse_knowledge::own_conditions::ClickhouseCondition;
 use culprit_clickhouse_knowledge::{evidence::ClickHouseIncident, health::original::ClickHouseOriginalCondition};
+use culprit_core::telemetry::EngineCondition;
 
 #[tokio::test]
 async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_identity() {
@@ -8,10 +10,9 @@ async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_
     let (source, record) = crate::capture_fixtures::clickhouse::clickhouse_failure();
     assert!(matches!(
         DiagnosticOriginalCondition::from_record(&source, &record),
-        Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
-            incident: ClickHouseIncident::PartsLimit,
-            ..
-        }))
+        Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
+            ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, .. }
+        ))))
     ));
     let recovery = crate::capture_fixtures::Recovery::capture(
         "clickhouse:ops",
@@ -48,10 +49,9 @@ fn relabelling_a_current_clickhouse_original_as_retired_version_one_is_refused()
     let (mut source, record) = crate::capture_fixtures::clickhouse::clickhouse_failure();
     assert!(matches!(
         DiagnosticOriginalCondition::from_record(&source, &record),
-        Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
-            incident: ClickHouseIncident::PartsLimit,
-            subject: Some(_),
-        }))
+        Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
+            ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, subject: Some(_) }
+        ))))
     ));
     source.source = "clickhouse-system-tables-v1".into();
     assert!(DiagnosticOriginalCondition::from_record(&source, &record).is_none());

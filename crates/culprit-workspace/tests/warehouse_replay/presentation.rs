@@ -1,13 +1,13 @@
 //! Every declared analysis must admit the same originals for both representations.
 use super::*;
-use crate::capture_fixtures::ReadOnlyFixture;
+use crate::{capture_fixtures::ReadOnlyFixture, fuzz::disclosure_probe::OriginalDigests};
+use culprit_core::telemetry::TelemetryRecord;
 use culprit_model::{ErrorDetail, Result, Roster, error_detail::DeliveryProblem};
-use culprit_mssql::labelled::{Archive, labelled};
-use culprit_mssql_portable::capture::LabelledSection;
+use culprit_protocol::{query_definitions::NativeDefinitionIdentity, saved_report::Archive};
 use culprit_workspace::{
     evidence::{
         Analysis, archive_analyses,
-        capture::{CompanionReadPlan, ReadCaptures},
+        capture::{CompanionReadPlan, ReadCaptures, ReadPlan},
     },
     presentation::archive::{EvidencePresenter, present_captures, present_source_overhead},
 };
@@ -38,7 +38,12 @@ impl EvidencePresenter for Output {
     }
 }
 
-fn assert_representations(analysis: Analysis, range: &str, render: impl Fn(&mut Output) -> Result<bool>) {
+fn assert_representations(
+    analysis: Analysis,
+    range: &str,
+    originals: &OriginalDigests,
+    render: impl Fn(&mut Output) -> Result<bool>,
+) {
     let mut human = Output::Human(String::new());
     let mut structured = Output::Structured(Value::Null);
     let complete = render(&mut human).unwrap_or_else(|error| panic!("{analysis:?} text failed {error:?}"));
@@ -46,6 +51,8 @@ fn assert_representations(analysis: Analysis, range: &str, render: impl Fn(&mut 
     assert_eq!(complete, json_complete, "{analysis:?}");
     let (Output::Human(text), Output::Structured(value)) = (human, structured) else { unreachable!() };
     assert!(!text.is_empty() && value.is_object(), "{analysis:?}");
+    assert_eq!(originals.shown_in(&text), None, "{analysis:?} text");
+    assert_eq!(originals.shown_in(&value.to_string()), None, "{analysis:?} JSON");
     if let Some(selected) =
         value.pointer("/context/range_id").or_else(|| value.pointer("/maintenance_context/range_id"))
     {
@@ -55,20 +62,40 @@ fn assert_representations(analysis: Analysis, range: &str, render: impl Fn(&mut 
     if let Some(summary) = report["summary"].as_str() {
         assert!(text.contains(summary), "{analysis:?} omitted the structured summary");
     }
-    if let Analysis::Section(section) = analysis {
-        let owner = LabelledSection::ALL.iter().map(|&section| labelled(section));
-        let archive = owner.map(|owner| owner.archive).find(|archive| archive.name() == Some(section.name));
-        // A masked section must not carry the rows that it hides something of.
+    let saved = culprit_core::EngineReportKind::all().filter_map(|kind| Some(kind.saved()?.archive));
+    if let Some(archive) = saved.into_iter().find(|archive| archive.name() == Some(analysis.name())) {
+        // A masked report must not carry the rows that it hides something of.
         let rows = value.pointer("/context/records").is_some_and(|rows| !rows.as_array().unwrap().is_empty());
-        assert_eq!(rows, matches!(archive, Some(Archive::Original(_))), "{analysis:?}");
+        assert_eq!(rows, matches!(archive, Archive::Original(_)), "{analysis:?}");
     }
-    if matches!(analysis, Analysis::ChangeFeed | Analysis::Cdc) {
+    if ["change-feed", "cdc"].contains(&analysis.name()) {
         let bounds = &report["original_read_bounds"];
         for field in [&report["title"], &report["summary"], &bounds["from"], &bounds["until"]] {
             assert!(text.contains(field.as_str().unwrap()), "{analysis:?} omitted {field}");
         }
         assert_eq!(report["historical_context"], true);
     }
+}
+
+/// What nobody without the originals may get: the digests of the capture, of each row and of what the rows refer to. The
+/// row of a saved statement or plan has the ID of its definition, and an answer names the statement by it.
+fn originals_of(capture: &EvidenceCapture, mut originals: OriginalDigests) -> OriginalDigests {
+    for row in capture.records() {
+        let stored = serde_json::to_vec(row.row()).unwrap();
+        assert_eq!(culprit_model::plan::digest(&stored), row.native_payload_sha256(), "its content gives its digest");
+        originals = originals.of(&stored);
+    }
+    originals = originals.withheld_in(capture);
+    for row in capture.records() {
+        let (shown, of_its_names) = match &row.row().record {
+            TelemetryRecord::QueryDefinition(saved) => (&saved.id, saved.identity.definition_id(capture.source())),
+            TelemetryRecord::PlanDefinition(saved) => (&saved.id, saved.identity.definition_id(capture.source())),
+            _ => continue,
+        };
+        assert_eq!(*shown, of_its_names.unwrap(), "the server's own IDs give it, and no text");
+        originals = originals.but_not(shown);
+    }
+    originals
 }
 
 fn reader(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
@@ -95,7 +122,12 @@ async fn every_archive_route_qualifies_its_originals_before_choosing_an_output()
             let mut session = admitted.session(EvidenceReadBudget::default(), &token).unwrap();
             let metadata = session.read_metadata(range).await.unwrap();
             assert!(present_source_overhead(&metadata, excluded.roster(), &mut Output::Forbidden).is_err());
-            assert_representations(analysis, range, |out| present_source_overhead(&metadata, admitted.roster(), out));
+            let originals = OriginalDigests::default()
+                .known(metadata.capture_manifest_sha256())
+                .known(metadata.recovery_manifest_sha256());
+            assert_representations(analysis, range, &originals, |out| {
+                present_source_overhead(&metadata, admitted.roster(), out)
+            });
             continue;
         }
         let blocking = match blocking {
@@ -129,6 +161,17 @@ async fn every_archive_route_qualifies_its_originals_before_choosing_an_output()
         let refusal = present_captures(&admitted, &plan, wrong, &mut Output::Forbidden).unwrap_err();
         assert_eq!(refusal.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)), "{analysis:?}");
         assert!(present_captures(&excluded, &plan, inputs(), &mut Output::Forbidden).is_err(), "{analysis:?}");
-        assert_representations(analysis, range, |out| present_captures(&admitted, &plan, inputs(), out));
+        let mut originals = originals_of(&capture, OriginalDigests::default());
+        if let Some(blocking) = &blocking {
+            originals = originals_of(blocking, originals);
+        }
+        assert_representations(analysis, range, &originals, |out| present_captures(&admitted, &plan, inputs(), out));
+        let ReadPlan { families, .. } = plan;
+        let rows = ReadPlan { families, analysis: None, population: None, companions: CompanionReadPlan::default() };
+        let mut read = Output::Structured(Value::Null);
+        present_captures(&admitted, &rows, ReadCaptures { blocking: None, ..inputs() }, &mut read).unwrap();
+        let Output::Structured(read) = read else { unreachable!() };
+        assert_eq!(read["records"].as_array().unwrap().len(), capture.records().len(), "{analysis:?}");
+        assert_eq!(originals.shown_in(&read.to_string()), None, "the rows of {analysis:?}");
     }
 }

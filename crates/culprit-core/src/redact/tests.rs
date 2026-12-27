@@ -14,6 +14,8 @@ use culprit_plans::redact::redact_native_in;
 
 mod adversarial;
 mod demos;
+mod facts;
+mod finding_places;
 mod jobs;
 mod namespaces;
 mod native_context;
@@ -24,6 +26,7 @@ mod replication;
 mod resources;
 mod showplan;
 mod standalone_samples;
+mod text_rules;
 
 #[test]
 fn recorded_messages_and_capability_actions_do_not_retain_private_collector_details() {
@@ -58,7 +61,7 @@ fn a_shared_scan_names_its_node_and_its_role() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
-    let node = crate::facts::yugabyte::node_resources(&snapshot).unwrap().nodes[0].node.clone();
+    let node = culprit_yugabyte_knowledge::evidence::scan::node_resources(&snapshot).unwrap().nodes[0].node.clone();
     let scope = format!("node {node}, role 4294000001 only");
     let w = snapshot.workload.as_mut().unwrap();
     w.source = scope.clone();
@@ -75,7 +78,7 @@ fn a_shared_scan_names_its_node_and_its_role() {
             h.source = culprit_model::LocalizedText::engine(&scope);
         }
     }
-    let h = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+    let h = culprit_yugabyte_knowledge::evidence::scan::activity_history_mut(&mut snapshot).unwrap();
     h.period.source = culprit_model::LocalizedText::engine(&scope);
     h.period.source.set(culprit_model::message!(
         "model.observation.source.ysql",
@@ -85,7 +88,7 @@ fn a_shared_scan_names_its_node_and_its_role() {
         limited = "yes",
         role = "4294000001"
     ));
-    let h = crate::facts::yugabyte::termination_history_mut(&mut snapshot).unwrap();
+    let h = culprit_yugabyte_knowledge::evidence::scan::termination_history_mut(&mut snapshot).unwrap();
     h.source = culprit_model::LocalizedText::engine(&scope);
     h.visibility = culprit_model::LocalizedText::engine(&scope);
     h.visibility.set(culprit_model::message!("provider.yugabyte.terminations.role_visibility", role = "4294000001"));
@@ -98,13 +101,13 @@ fn a_shared_scan_names_its_node_and_its_role() {
         None,
     ));
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert_eq!(crate::facts::yugabyte::node_resources(&shared).unwrap().nodes[0].node, node);
+    assert_eq!(culprit_yugabyte_knowledge::evidence::scan::node_resources(&shared).unwrap().nodes[0].node, node);
     let w = shared.workload.as_ref().unwrap();
     assert!(w.counter_set.as_ref().unwrap().members.contains_key(&node));
     assert_eq!(w.source, scope);
-    let h = crate::facts::yugabyte::activity_history(&shared).unwrap();
+    let h = culprit_yugabyte_knowledge::evidence::scan::activity_history(&shared).unwrap();
     assert!(h.period.nodes.contains(&node) && h.events.iter().all(|e| e.node.as_ref() == Some(&node)));
-    let h = crate::facts::yugabyte::termination_history(&shared).unwrap();
+    let h = culprit_yugabyte_knowledge::evidence::scan::termination_history(&shared).unwrap();
     assert!(h.nodes.contains(&node) && h.events.iter().all(|e| e.node.as_ref() == Some(&node)));
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
@@ -145,6 +148,22 @@ fn ysql_literals_are_redacted_without_losing_parameters_or_subplan_references() 
     let q = &shared.workload.as_ref().unwrap().queries[0];
     assert!(q.text.ends_with("$1"));
     assert_eq!(q.plan.as_ref().unwrap().root.predicate.as_deref(), Some("EXISTS(SubPlan 1) AND value='?' AND n=?"));
+}
+
+#[test]
+fn a_shared_query_that_is_too_long_to_be_masked_shows_its_beginning_and_says_so() {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    query.text = format!("SELECT id FROM orders WHERE id IN ({}1)", "1, ".repeat(33_000));
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    let again = crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap();
+    for shared in [&crate::redact::redact_snapshot_in(&again).unwrap(), &shared] {
+        let query = &shared.workload.as_ref().unwrap().queries[0];
+        assert!(query.text.starts_with("SELECT id FROM orders WHERE id IN (?, ?, ") && query.text.ends_with('…'));
+        assert!(query.text_is_cut && query.whole_text().is_none());
+    }
 }
 
 #[test]
@@ -246,43 +265,6 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
         assert_eq!(plan.statement.as_deref(), Some("SELECT \"?\""));
         assert!(plan.raw.is_none());
     }
-}
-
-#[test]
-fn scoped_finding_redaction_matches_saved_for_each_engine() {
-    let mut expected = std::iter::repeat_n("f7baafa627e00aace2fb9e9fb0ba38995636edc4d1bc7df91ec1f2ba44258d1c", 6);
-    let report: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
-    let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
-    let roster = culprit_portable_roster::builtin_roster();
-    let sqlite: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    let portable_plan = sqlite.queries()[0].plan.as_ref().unwrap();
-    let mut snapshot = snapshot_with_foreign_plans();
-    finding.queries =
-        vec![culprit_model::finding::QueryRef { id: snapshot.queries()[0].id.clone(), plan_node: None, note: None }];
-    finding.summary = "Observed `SELECT 'sample'`".into();
-    for engine in roster.engines() {
-        snapshot.server.engine = engine.id();
-        snapshot.identity.as_mut().unwrap().engine = engine.id();
-        let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
-        let plan = culprit_portable_roster::BuiltinPlan::new(culprit_model::plan::PortablePlan {
-            engine: engine.id(),
-            ..portable_plan.portable().clone()
-        })
-        .unwrap();
-        query.plan = Some(plan.clone());
-        query.plan_history.as_mut().unwrap().captured_plan = Some(plan);
-        let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
-        let scoped = redact_finding_in(&finding, &checked).unwrap();
-        assert_eq!(scoped.queries, finding.queries);
-        assert_eq!(scoped.subject, finding.subject);
-        assert_eq!(scoped.summary, "…");
-        assert_eq!(
-            culprit_model::plan::digest(serde_json::to_string(&scoped).unwrap().as_bytes()),
-            expected.next().unwrap()
-        );
-    }
-    assert!(expected.next().is_none());
 }
 
 #[test]
@@ -729,12 +711,12 @@ fn json_plans_keep_measurements() {
 // A query hint's number tunes the plan: the parallelism insight reads `OPTION (MAXDOP 1)` in a redacted statement
 // as it does in the original.
 #[test]
-fn query_hints_cut_option_and_mask_top() {
+fn query_hints_are_shown_and_top_is_masked() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mssql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
     assert_eq!(
         redact_sql_for_grammar("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", mssql_grammar),
-        "SELECT * FROM t WHERE id = ? …"
+        "SELECT * FROM t WHERE id = ? OPTION (MAXDOP 1, FAST 10)"
     );
     assert_eq!(
         redact_sql_for_grammar("SELECT TOP 5 x FROM t WHERE y > 3", mssql_grammar),
@@ -965,6 +947,9 @@ fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
 
 #[test]
 fn shared_sqlite_file_health_keeps_wal_history() {
+    use culprit_protocol::own_scan::ScanFacts;
+    use culprit_sqlite_knowledge::{evidence::SqliteFact, file::SqliteFileHealth};
+
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::file(
@@ -974,16 +959,13 @@ fn shared_sqlite_file_health_keeps_wal_history() {
     ));
     let reference = Some(culprit_model::identity::ScanReference::from(&snapshot));
     let taken_at = snapshot.taken_at.clone();
-    crate::facts::sqlite::set_file_health(
-        &mut snapshot,
-        Some(culprit_sqlite_knowledge::file::SqliteFileHealth {
-            wal_bytes: Some(100.0),
-            before: Some(culprit_model::measurement::CounterReading { at: taken_at, count: 50.0, reference }),
-        }),
-    )
-    .unwrap();
+    let health = SqliteFileHealth {
+        wal_bytes: Some(100.0),
+        before: Some(culprit_model::measurement::CounterReading { at: taken_at, count: 50.0, reference }),
+    };
+    snapshot.set_own_fact(SqliteFact::FileHealth(Box::new(health)).into()).unwrap();
     let shared = share_twice(&snapshot);
-    let health = crate::facts::sqlite::file_health(&shared).unwrap();
+    let health = ScanFacts::<SqliteFact>::facts(&shared).find_map(SqliteFact::file_health).unwrap();
     assert_eq!(health.wal_bytes, Some(100.0));
     let baseline = health.before.as_ref().unwrap();
     assert_eq!(baseline.count, 50.0);
@@ -1515,7 +1497,17 @@ fn a_shared_deadlock_finding_names_its_tables() {
     assert_eq!(shared.title, finding.title);
     assert_eq!(shared.verify, finding.verify);
 
-    assert!(shared.facts.deadlock_group.is_none());
+    let group = shared.facts.deadlock_group.as_ref().unwrap();
+    assert_eq!(Some(group), finding.facts.deadlock_group.as_ref());
+    let copy = redact_snapshot_in(&admitted).unwrap();
+    assert!(group.contains(&copy.deadlocks.as_ref().unwrap().deadlocks[0]), "it finds its graph in the shared scan");
+    // Text in the place of a name goes, in the finding as in the graph.
+    let odd = "shop73.orders82 WHERE note = 'private-note'";
+    finding.facts.deadlock_group.as_mut().unwrap().objects.push(odd.into());
+    let shared = redact_finding_in(&finding, &admitted).unwrap();
+    assert_eq!(shared.facts.deadlock_group.as_ref(), Some(group));
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-note"));
+    finding.facts.deadlock_group.as_mut().unwrap().objects.pop();
     let saved: crate::FindingFacts = serde_json::from_slice(&serde_json::to_vec(&finding.facts).unwrap()).unwrap();
     assert_eq!(saved.deadlock_group(), finding.facts.deadlock_group());
 }
@@ -1742,7 +1734,7 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     finding.facts.recommended_plan =
         Some(culprit_model::finding::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
     finding.facts.runtime_variation = None;
-    finding.facts.statement_grant = None;
+    finding.facts.original_row = None;
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let bound = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(bound.summary, "…");
@@ -2357,7 +2349,7 @@ fn a_text_argument_of_any_message_is_withheld_unless_it_names_something() {
     }
     assert!(!tampered_notes.is_empty());
 
-    let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+    let activity = culprit_yugabyte_knowledge::evidence::scan::activity_history_mut(&mut snapshot).unwrap();
     activity.period.notes = tampered_notes;
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_observation_messages();
@@ -2433,7 +2425,7 @@ fn tampered_snapshot_with_nested_and_raw_message_text_leaves_redacts_cleanly() {
     }));
     tampered_notes.push(LocalizedText::engine(CANARY));
 
-    let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
+    let activity = culprit_yugabyte_knowledge::evidence::scan::activity_history_mut(&mut snapshot).unwrap();
     activity.period.notes = tampered_notes;
 
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();

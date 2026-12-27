@@ -9,6 +9,16 @@ pub const MIN_EXTRA_MS: f64 = 2.0;
 pub const MIN_BASELINE_RUNS: f64 = 20.0;
 pub const MIN_RECENT_RUNS: f64 = 10.0;
 
+/// Whether each run of a statement takes much longer than before, with enough runs on both sides to say so.
+pub fn got_slower(earlier_runs: f64, earlier_ms: f64, recent_runs: f64, recent_ms: f64) -> bool {
+    [earlier_runs, earlier_ms, recent_runs, recent_ms].iter().all(|value| value.is_finite())
+        && earlier_runs >= MIN_BASELINE_RUNS
+        && recent_runs >= MIN_RECENT_RUNS
+        && earlier_ms > 0.0
+        && recent_ms >= earlier_ms * MIN_FACTOR
+        && recent_ms - earlier_ms >= MIN_EXTRA_MS
+}
+
 pub struct WorkComparison<'a> {
     before: &'a StatementWorkBaseline,
     after: &'a QueryStat,
@@ -41,17 +51,7 @@ impl<'a> WorkComparison<'a> {
     }
 
     fn increased(after: &'a QueryStat, before: &'a StatementWorkBaseline, old: u64, new: u64) -> Option<Self> {
-        // Count and latency floors are shared with the workload regression check.
-        if !before.executions.is_finite()
-            || !after.executions.is_finite()
-            || !before.mean_time_ms.is_finite()
-            || !after.mean_time_ms.is_finite()
-            || before.executions < MIN_BASELINE_RUNS
-            || after.executions < MIN_RECENT_RUNS
-            || before.mean_time_ms <= 0.0
-            || after.mean_time_ms < before.mean_time_ms * MIN_FACTOR
-            || after.mean_time_ms - before.mean_time_ms < MIN_EXTRA_MS
-        {
+        if !got_slower(before.executions, before.mean_time_ms, after.executions, after.mean_time_ms) {
             return None;
         }
         let old_rate = old as f64 / before.executions;
@@ -87,6 +87,19 @@ mod tests {
     use culprit_model::workload::{QueryCosts, QueryStat, StatementTemporaryWork, StatementWorkBaseline};
 
     #[test]
+    fn slower_calls_need_both_run_counts_and_both_the_relative_and_absolute_increase() {
+        use super::got_slower;
+
+        assert!(got_slower(20.0, 2.0, 10.0, 4.0));
+        assert!(!got_slower(19.0, 2.0, 10.0, 4.0));
+        assert!(!got_slower(20.0, 2.0, 9.0, 4.0));
+        assert!(!got_slower(20.0, 0.0, 10.0, 4.0));
+        assert!(!got_slower(20.0, 10.0, 10.0, 15.0), "less than double");
+        assert!(!got_slower(20.0, 0.5, 10.0, 1.0), "less than two milliseconds slower");
+        assert!(!got_slower(20.0, 2.0, 10.0, f64::INFINITY));
+    }
+
+    #[test]
     fn a_shared_comparison_keeps_its_timestamps() {
         let baseline = StatementWorkBaseline {
             from: "2020-01-01T10:00:00Z".into(),
@@ -105,8 +118,10 @@ mod tests {
         };
         let query = QueryStat {
             recompile_on_execution: None,
+            text_is_cut: false,
             native_identity: None,
             native_plan_identity: None,
+            statement: None,
             requests: None,
             resolved_write_target: None,
             id: "q1".into(),

@@ -5,6 +5,7 @@ import type { NativeIdentity } from "./NativeIdentity";
 import type { NativeReadContext } from "./NativeReadContext";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
 import type { PageIndexOperations } from "./PageIndexOperations";
+import type { PageReadOnce } from "./PageReadOnce";
 import type { PageWaitAddress } from "./PageWaitAddress";
 import type { PageWaitRecheck } from "./PageWaitRecheck";
 import type { PageWaitResolution } from "./PageWaitResolution";
@@ -35,4 +36,8 @@ observed_address?: PageWaitAddress, resolution: PageWaitResolution, target: Mapp
 /**
  * Independently observed index counters remain available when a later page/catalog check cannot link them.
  */
-index_operations?: PageIndexOperations, };
+index_operations?: PageIndexOperations, 
+/**
+ * What the page belonged to at one moment. Only `target` was checked before and after a wait that went on.
+ */
+read_once?: PageReadOnce, };

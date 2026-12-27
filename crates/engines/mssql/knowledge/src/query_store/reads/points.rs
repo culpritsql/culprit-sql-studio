@@ -9,6 +9,7 @@ use crate::{
     session::stops_remaining_reads,
 };
 use crate::{
+    rights,
     session::{FrozenRequest, Opening, SqlServerSession, source_failure},
     subject::{
         DatabaseAuthority, Identity,
@@ -70,11 +71,11 @@ impl QueryPlanRead {
         let source = kind.source().name.to_owned();
         let layout = match layout {
             Ok(layout) => layout,
-            Err(error) => return source_failure(source, error.clone()),
+            Err(error) => return source_failure(source, error.clone(), rights::OPEN),
         };
         match layout.available(kind) {
             Ok(false) => return Ok(StateSourceCoverage::not_applicable(source)),
-            Err(error) => return source_failure(source, error),
+            Err(error) => return source_failure(source, error, rights::DEFINITION),
             Ok(true) => {}
         }
         let remaining = self.admit(io, owner, rows.len()).await?;
@@ -90,7 +91,7 @@ impl QueryPlanRead {
                 Ok(coverage)
             }
             Ok(None) => Ok(StateSourceCoverage::not_applicable(source)),
-            Err(error) => source_failure(source, error),
+            Err(error) => source_failure(source, error, rights::STATE),
         }
     }
 
@@ -105,7 +106,7 @@ impl QueryPlanRead {
         let source = PLAN_CACHE_USE.id.to_owned();
         let (coverage, summary) = match result {
             Ok(summary) => (StateSourceCoverage::collected(source, COUNTERS as u32), Some(summary)),
-            Err(error) => (source_failure(source, error)?, None),
+            Err(error) => (source_failure(source, error, rights::AZURE_SERVER_STATE)?, None),
         };
         Ok((vec![coverage], QueryPlanRows::CacheSummary(summary)))
     }

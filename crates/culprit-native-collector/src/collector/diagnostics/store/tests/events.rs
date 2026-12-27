@@ -126,6 +126,7 @@ impl Harness {
                         source: FocusSourceState::Matched,
                         request: PageWaitRequestState::Missing,
                         wait: PageWaitRelation::Unqualified,
+                        waiters: None,
                     }),
                 }),
             ),
@@ -148,7 +149,7 @@ impl Harness {
         DiagnosticInvestigationEvent {
             attempt: Some(self.files.attempt_receipt(&identity, Some(&owner)).unwrap()),
             source_work: SourceWorkState::Quiescent,
-            outcome: DiagnosticInvestigationOutcome::Captured { capture: input.parent },
+            outcome: DiagnosticInvestigationOutcome::Captured { capture: input.parent, found: None },
             ..self.admitted()
         }
     }
@@ -199,7 +200,7 @@ fn raw_revision(
     mut next: DiagnosticEpisode,
     investigation: Option<DiagnosticInvestigationEvent>,
 ) -> DiagnosticRevision {
-    next.revision = before.revision.checked_next().unwrap();
+    assert!(next.come_after(before, investigation.as_ref()));
     let mut inputs = vec![next.latest.clone()];
     if let Some(event) = &investigation
         && !inputs.contains(event.intent.focus.parent())
@@ -307,7 +308,8 @@ fn the_observed_capture_cannot_move_a_request_to_a_different_row_in_an_admission
     event.intent.focus.activity_participant_mut().unwrap().parent.row_ordinal += 1;
     for distinct_record in [false, true] {
         if distinct_record {
-            event.intent.focus.activity_participant_mut().unwrap().parent.record_id = digest(b"another activity row");
+            event.intent.focus.activity_participant_mut().unwrap().parent.record_id =
+                digest(b"another activity row").into();
         }
         assert!(event.is_valid());
         assert!(!event.matches_episode(&before));
@@ -326,7 +328,7 @@ fn full_event_original_is_authenticated_even_when_its_compact_native_relation_is
 
     let mut altered = harness.admitted();
     altered.intent.focus.activity_participant_mut().unwrap().original.elapsed_ms =
-        Some(culprit_model::Counter::new(90_001));
+        Some(culprit_model::Counter::new(390_001));
     harness.reject(revision(altered));
 
     // The compact history cannot name every intermediate observation. A structurally plausible
@@ -413,7 +415,7 @@ fn stopped_events_reject_foreign_or_missing_attempts_and_forged_manifest_digests
                 OutboxProblem::MissingCapture
             }
             _ => {
-                attempt.manifest_sha256 = Some(digest(b"not-the-recorded-manifest"));
+                attempt.manifest_sha256 = Some(digest(b"not-the-recorded-manifest").into());
                 OutboxProblem::Integrity
             }
         };
@@ -515,7 +517,7 @@ fn captured_events_bind_the_actual_local_capture_scope_and_preserve_pending_nati
     let event = harness.captured();
     let before = harness.episode();
     let mut forged = event.clone();
-    let DiagnosticInvestigationOutcome::Captured { capture } = &mut forged.outcome else { panic!() };
+    let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut forged.outcome else { panic!() };
     capture.source_scope_id = digest(b"unrelated-native-source-scope");
     let revision =
         DiagnosticRevision::with_investigation(&before, before.clone(), forged, ANALYZED_AT).unwrap().unwrap();
@@ -524,7 +526,7 @@ fn captured_events_bind_the_actual_local_capture_scope_and_preserve_pending_nati
         DiagnosticRevision::with_investigation(&before, before.clone(), event.clone(), ANALYZED_AT).unwrap().unwrap();
     harness.commit(revision);
     assert_eq!(harness.episode().analysis, before.analysis, "captured output alone is not completed analysis");
-    let DiagnosticInvestigationOutcome::Captured { capture } = event.outcome else { panic!() };
+    let DiagnosticInvestigationOutcome::Captured { capture, .. } = event.outcome else { panic!() };
     assert_eq!(
         harness.files.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).unwrap(),
         DiagnosticInputState::Pending

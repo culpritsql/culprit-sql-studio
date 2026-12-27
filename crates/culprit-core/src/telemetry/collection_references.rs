@@ -3,9 +3,7 @@ use super::{
     CollectionDescription, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart, DiagnosticRevision,
     SourceObservation, TelemetryRecord,
 };
-use culprit_mssql::request_work::compiler::CompilerParticipants;
-use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
-use culprit_mssql::request_work::memory::focus::GrantReferences;
+use crate::engines::promised_rows::Promises;
 use culprit_protocol::{ReferenceCoverage, capture_references::CaptureReferences};
 
 #[derive(Default)]
@@ -14,8 +12,7 @@ pub struct ObservationReferences {
     pub diagnostic_revisions: Vec<DiagnosticRevision>,
     pub diagnostic_parts: Vec<DiagnosticCheckpointPart>,
     pub activity: super::ActivityRecords,
-    memory: GrantReferences,
-    compiler_admission: CompilerParticipants,
+    promises: Promises,
 }
 impl<'a> FromIterator<&'a TelemetryRecord> for ObservationReferences {
     fn from_iter<T: IntoIterator<Item = &'a TelemetryRecord>>(rows: T) -> Self {
@@ -41,12 +38,7 @@ impl ObservationReferences {
                 self.references.record_plan(&row.id, &row.identity, row.query_definition_id.as_deref());
             }
             TelemetryRecord::Operational(row) => {
-                if let Some(input) = row.compiler_input() {
-                    input.record(&mut self.compiler_admission);
-                }
-                if let Some(grant) = row.body.execution_grant() {
-                    self.memory.record(grant);
-                }
+                self.promises.record(row);
                 if let crate::ObservationBody::DiagnosticRevision(revision) = &row.body {
                     self.diagnostic_revisions.push((**revision).clone());
                 }
@@ -78,19 +70,6 @@ impl ObservationReferences {
         }
     }
 
-    fn grants_complete(&self, source: &CollectionDescription) -> bool {
-        let Some((snapshot, result)) = source.focused_request_memory_result() else {
-            return true;
-        };
-        result.point().is_some_and(|point| self.memory.complete(&point, snapshot.records))
-    }
-
-    pub(crate) fn mssql_focused_complete(&self, source: &CollectionDescription) -> bool {
-        self.grants_complete(source)
-            && source
-                .focused_compilation_admission()
-                .is_none_or(|result| result.matches_participants(&self.compiler_admission))
-    }
     fn diagnostics_complete(&self, source: Option<&CollectionDescription>) -> bool {
         let Some(source) = source else {
             return self.diagnostic_parts.is_empty() && self.diagnostic_revisions.is_empty();
@@ -124,9 +103,7 @@ impl ObservationReferences {
     pub fn coverage(&self, source_rechecked: bool, source: Option<&CollectionDescription>) -> ReferenceCoverage {
         let verified = source_rechecked
             && self.diagnostics_complete(source)
-            && source.is_none_or(|source| {
-                <dyn crate::NativeSourceScope>::for_target(&source.target).focused_references_complete(source, self)
-            });
+            && source.is_none_or(|source| self.promises.are_complete(source));
         let observation = source.map(|source| &source.observation);
         let sources =
             observation.and_then(|observation| observation.snapshot()).map(|snapshot| snapshot.sources.as_slice());

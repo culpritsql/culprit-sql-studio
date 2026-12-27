@@ -8,23 +8,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::SnapshotDraft as Snapshot;
-use culprit_mssql::catalog::index_operations::contention::history::{IndexBaselines, IndexPopulation};
-
-impl Snapshot {
-    /// Only bind a native counter population to the database the provider read.
-    pub fn index_counters(&self) -> IndexPopulation<'_> {
-        let reference = if self.identity_names_this_database() {
-            self.into()
-        } else {
-            culprit_model::identity::ScanReference::dated(&self.taken_at)
-        };
-        IndexPopulation::from_scan(reference, self.indexes.iter().map(|index| (&index.base, index.contention())))
-    }
-
-    pub fn index_baselines_from(&self, previous: &Self) -> IndexBaselines {
-        self.index_counters().baselines_from(previous.index_counters())
-    }
-}
 
 mod telemetry_signals {
     use super::{Deserialize, Serialize, Snapshot, TS};

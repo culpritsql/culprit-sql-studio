@@ -197,12 +197,11 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES"],
     redact_ddl_modifiers: &["TEMP", "TEMPORARY", "UNIQUE"],
-    declares_parameters: None,
+    redact_definition_kinds: &["TRIGGER"],
+    own_syntax: None,
     redact_explain_forms: &[&["QUERY", "PLAN"], &[]],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[
-        &["CREATE", "TRIGGER"],
-        &["DROP", "TRIGGER"],
         &["CREATE"],
         &["ALTER"],
         &["DROP"],
@@ -214,11 +213,24 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         &["ANALYZE"],
         &["REINDEX"],
         &["BEGIN"],
+        &["BEGIN", "TRANSACTION"],
+        &["BEGIN", "DEFERRED"],
+        &["BEGIN", "DEFERRED", "TRANSACTION"],
+        &["BEGIN", "IMMEDIATE"],
+        &["BEGIN", "IMMEDIATE", "TRANSACTION"],
+        &["BEGIN", "EXCLUSIVE"],
+        &["BEGIN", "EXCLUSIVE", "TRANSACTION"],
         &["COMMIT"],
+        &["COMMIT", "TRANSACTION"],
         &["END"],
+        &["END", "TRANSACTION"],
         &["ROLLBACK"],
+        &["ROLLBACK", "TRANSACTION"],
+        &["ROLLBACK", "TO"],
+        &["ROLLBACK", "TO", "SAVEPOINT"],
         &["SAVEPOINT"],
         &["RELEASE"],
+        &["RELEASE", "SAVEPOINT"],
     ],
     redact_batch_terminator: None,
     redact_implicit_boundary_words: &[],
@@ -256,7 +268,45 @@ fn classify_maintenance(tokens: &[SqlToken<'_>]) -> Result<Option<MaintenanceKin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_definition_shows_its_name_and_hides_its_body() {
+        for (sql, shown) in [
+            (
+                "CREATE TEMP TRIGGER IF NOT EXISTS audit AFTER INSERT ON orders BEGIN SELECT 'secret', 7",
+                "CREATE TEMP TRIGGER IF NOT EXISTS audit AFTER INSERT ON orders …",
+            ),
+            ("CREATE VIEW v AS SELECT 7", "CREATE VIEW v AS SELECT ?"),
+            ("DROP TRIGGER audit", "DROP TRIGGER audit"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
     use culprit_model::dialect::Online;
+
+    #[test]
+    fn a_statement_about_a_transaction_keeps_its_keywords_and_hides_every_value() {
+        for (sql, shown) in [
+            ("COMMIT", "COMMIT"),
+            ("begin immediate;", "BEGIN IMMEDIATE;"),
+            ("BEGIN EXCLUSIVE TRANSACTION", "BEGIN EXCLUSIVE TRANSACTION"),
+            ("END TRANSACTION", "END TRANSACTION"),
+            ("SAVEPOINT 'order-4711'", "SAVEPOINT …"),
+            ("ROLLBACK TO SAVEPOINT order_4711", "ROLLBACK TO SAVEPOINT …"),
+            ("RELEASE SAVEPOINT order_4711", "RELEASE SAVEPOINT …"),
+            ("COMMIT /* secret */ TRANSACTION", "COMMIT TRANSACTION …"),
+            (
+                "BEGIN; PRAGMA user_version = 4711; UPDATE t SET n = 4711; COMMIT",
+                "BEGIN; PRAGMA …; UPDATE t SET n = ?; COMMIT",
+            ),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
 
     #[test]
     fn index_ddl_places_the_schema_on_the_index_name() {
@@ -271,6 +321,7 @@ mod tests {
             include: &["payload".into()],
             filter: Some("active = 1"),
             online: Online::Yes,
+            parts: &[],
         };
         assert_eq!(
             granted(Sqlite.create_index_advice(&index)),
@@ -314,6 +365,7 @@ mod tests {
                 include: &[],
                 filter: None,
                 online: Online::No,
+                parts: &[],
             };
             let advice = Sqlite.create_index_advice(&spec).unwrap();
             assert!(advice.render(AdviceDisclosure::Granted, &Sqlite, &GRAMMAR).is_err());
@@ -331,6 +383,7 @@ mod tests {
                 include: &[],
                 filter: None,
                 online: Online::No,
+                parts: &[],
             })
             .unwrap();
         let rendered = valid.render(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).unwrap();

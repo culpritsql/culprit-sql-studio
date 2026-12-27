@@ -1,4 +1,4 @@
-use super::super::{CollectionDescription, SnapshotDataset};
+use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, NativeDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{
     CaptureIdentity, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
@@ -24,7 +24,7 @@ fn resource(kind: SharedResourceKind) -> SharedResourceIdentity {
 
 fn snapshot(observations: Vec<MssqlOutOfMemoryObservation>) -> MemoryFailureSnapshot {
     MemoryFailureSnapshot {
-        source: crate::source_id::MEMORY_FAILURES.into(),
+        source: culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
         observed_from: "2026-11-13T08:00:00Z".into(),
         observed_until: "2026-11-13T08:00:01Z".into(),
         scope: MeasurementScope::Server,
@@ -37,14 +37,17 @@ fn source(records: u32) -> CollectionDescription {
     CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
         target: CollectionTarget::Shared(resource(SharedResourceKind::Instance)),
-        source: crate::source_id::MEMORY_FAILURES.into(),
+        source: culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)),
             observed_from: "2026-11-13T08:00:00Z".into(),
             observed_until: "2026-11-13T08:00:01Z".into(),
             records,
-            sources: vec![StateSourceCoverage::collected(crate::source_id::MEMORY_FAILURES.into(), records)],
+            sources: vec![StateSourceCoverage::collected(
+                culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
+                records,
+            )],
         }),
     }
 }
@@ -109,7 +112,7 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
     let roster = culprit_portable_roster::builtin_roster();
     let native = observation();
     let record = TelemetryRecord::Operational(crate::Observation::sample(
-        crate::source_id::MEMORY_FAILURES,
+        culprit_mssql::read_sources::resources::MEMORY_FAILURES.id,
         native.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
             Box::new(native.clone()),
@@ -146,7 +149,7 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
     let roster = culprit_portable_roster::builtin_roster();
     let native = observation();
     let mut row = crate::Observation::sample(
-        crate::source_id::MEMORY_FAILURES,
+        culprit_mssql::read_sources::resources::MEMORY_FAILURES.id,
         native.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
             Box::new(native),
@@ -190,7 +193,10 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
     snapshot.sources[0].source = substitute.into();
     let error = ExportedRecord::new_in(&substituted, &capture, record, engine)
         .expect_err("substituting both the row and its coverage cannot change the native source of this dataset");
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.mssql_operational_row_matches_dataset"));
+    assert_eq!(
+        error.diagnostic().unwrap().locator_in_test(),
+        Some("telemetry.export.mssql_operational_row_matches_dataset")
+    );
 }
 
 #[test]
@@ -225,10 +231,10 @@ fn a_shared_memory_failure_names_its_pool_and_hides_the_engines_free_text() {
     let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_memory_failures(&mut original, Some(captured.clone())).unwrap();
+    culprit_mssql::facts::scan::set_memory_failures(&mut original, Some(captured.clone())).unwrap();
 
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let evidence = crate::facts::mssql::memory_failures(&shared).unwrap();
+    let evidence = culprit_mssql::facts::scan::memory_failures(&shared).unwrap();
     assert!(evidence.is_valid());
     assert_eq!(evidence.scope, MeasurementScope::Pool);
     assert_eq!(evidence.source, captured.source);
@@ -242,7 +248,7 @@ fn a_shared_memory_failure_names_its_pool_and_hides_the_engines_free_text() {
     row.possible_leaked_memory_clerks.as_mut().unwrap().raw = format!("!{}", culprit_model::REDACTED_PLACEHOLDER);
     assert_eq!(evidence.observations, expected);
     assert_eq!(evidence.resource, Some(pool));
-    assert_eq!(crate::facts::mssql::memory_failures(&original).unwrap(), &captured);
+    assert_eq!(culprit_mssql::facts::scan::memory_failures(&original).unwrap(), &captured);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(
@@ -290,8 +296,8 @@ fn native_buffers_are_omitted_from_the_counters_only_projection() {
     let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_memory_failures(&mut snap, Some(snapshot(vec![observation()]))).unwrap();
-    assert!(crate::facts::mssql::memory_failures(&snap).is_some());
+    culprit_mssql::facts::scan::set_memory_failures(&mut snap, Some(snapshot(vec![observation()]))).unwrap();
+    assert!(culprit_mssql::facts::scan::memory_failures(&snap).is_some());
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("memory_failures").is_none());
     assert_eq!(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)).streams(),
@@ -312,10 +318,10 @@ fn sharing_projects_private_oom_documents_and_descriptions_without_forgetting_na
     assert!(read.is_valid());
     let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
-    crate::facts::mssql::set_memory_failures(&mut original, Some(read.clone())).unwrap();
+    culprit_mssql::facts::scan::set_memory_failures(&mut original, Some(read.clone())).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-oom-"));
-    let retained = crate::facts::mssql::memory_failures(&shared).unwrap();
+    let retained = culprit_mssql::facts::scan::memory_failures(&shared).unwrap();
     assert!(retained.is_valid());
     let public = &retained.observations[0];
     assert_eq!(public.oom_resource_pools, point.oom_resource_pools, "JSON null");
@@ -330,7 +336,7 @@ fn sharing_projects_private_oom_documents_and_descriptions_without_forgetting_na
     );
     assert_eq!(public.oom_cause, point.oom_cause);
     assert_eq!(public.oom_factor, point.oom_factor);
-    assert_eq!(crate::facts::mssql::memory_failures(&original), Some(&read));
+    assert_eq!(culprit_mssql::facts::scan::memory_failures(&original), Some(&read));
     let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
-    assert_eq!(crate::facts::mssql::memory_failures(&repeated), Some(retained));
+    assert_eq!(culprit_mssql::facts::scan::memory_failures(&repeated), Some(retained));
 }

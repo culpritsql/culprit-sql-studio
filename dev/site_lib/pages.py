@@ -1058,7 +1058,7 @@ def build_fleet_page(locale: LocaleSpec, *, version: str) -> str:
 <span class="c">// Deduplicate by: TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion</span>
 ProdRecordedIncidentAlertsDuring("Orders production", ago(5m), now())
 | project FirstRecordedObservation, TargetId, EpisodeId,
-          Severity, Headline, CulpritSql, DeveloperAction</code></pre>
+          Score, Headline, SqlKind, Sql, DeveloperAction</code></pre>
 <pre id="dri-adx-avail" role="tabpanel" aria-labelledby="tab-dri-avail" hidden><code><span class="c">// Evidence freshness &amp; completeness guard (separate from incident alerts)</span>
 ProdStatus("Orders production", now(), 30m)
 | where State != "observed" or not(InputReadComplete) or array_length(ContextIssues) &gt; 0
@@ -1066,7 +1066,7 @@ ProdStatus("Orders production", now(), 30m)
 <pre id="dri-ch-sql" role="tabpanel" aria-labelledby="tab-dri-ch" hidden><code><span class="c">-- ClickHouse parameterized view (SQL SECURITY INVOKER)</span>
 SELECT
   FirstRecordedObservation, TargetId, EpisodeId,
-  Severity, Headline, CulpritSql, DeveloperAction
+  Score, Headline, SqlKind, Sql, DeveloperAction
 FROM ProdRecordedIncidentAlertsDuring(
   resource = 'Orders production',
   window_from = now64(9, 'UTC') - INTERVAL 5 MINUTE,

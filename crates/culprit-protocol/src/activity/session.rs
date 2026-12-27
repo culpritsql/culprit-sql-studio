@@ -1,10 +1,12 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
-use super::ActivitySession;
+use super::{ActivitySession, CountedWaiters, QueryMemory, RunKey, RunningRequest, UnnamedWaiters};
 use culprit_model::{
-    ActivityKey, ClientName, Counter,
+    ActivityKey, ClientName, Counter, NativeIdentity,
+    derived_diagnosis::DerivedUnseen,
     identity::{SessionLifecycle, valid_activity_label},
 };
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -22,20 +24,188 @@ pub struct ActivitySessionContext<Native> {
     pub native: Option<Box<Native>>,
 }
 
-/// Engine-specific consistency rules for the facts observed together in one session row.
+/// What an engine says of its own part of a session row. The host's union of all engines' parts passes each question on.
 pub trait NativeSessionDetails: Sized {
     /// Native details can only establish a generation for the selected owner.
     fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool;
-    fn is_valid_in(&self, context: &ActivitySessionContext<Self>, key: &ActivityKey, idle: bool) -> bool;
+    /// Whether the facts observed together in one row agree. The context may hold this part inside the host's union.
+    fn is_valid_in<Host>(&self, context: &ActivitySessionContext<Host>, key: &ActivityKey, idle: bool) -> bool;
     fn has_established_generation(&self, _key: &ActivityKey) -> bool {
         false
     }
     fn key_has_established_generation(_key: &ActivityKey) -> bool {
         false
     }
+    /// The transaction that this session has open, as the server names it. `None` if the read has no name of it.
+    fn open_transaction(&self) -> Option<&str>;
+    /// When the last request of the session began and ended, as the server says it. A session that runs nothing did
+    /// nothing else since if both are still the same.
+    fn last_request(&self) -> Option<(&str, &str)> {
+        None
+    }
+    /// Whether nothing else ran in the open transaction before the request that the session runs or ran last, by the server's
+    /// own times. An engine says so only if its server keeps both of them exactly.
+    fn transaction_began_with_request(&self) -> bool {
+        false
+    }
+    /// How many statements wait for this session. `None` if the server didn't count them.
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        None
+    }
+    /// How many wait for a lock whom this read can't name. See [`ActivitySession::unnamed_waiters`].
+    fn unnamed_waiters(&self) -> Option<UnnamedWaiters> {
+        None
+    }
+    /// Why this read has no row of the session or the transaction that the request waits for, by its native ID. `None` if
+    /// the server didn't say.
+    fn unseen_owner(&self, _owner: &str) -> Option<&DerivedUnseen> {
+        None
+    }
+    /// What the server's query history calls the current statement, if the server said so while it ran.
+    fn history_name(&self) -> Option<NativeIdentity>;
+    /// Whether the server can still say what a statement was after the request that ran it is over.
+    fn remembers_ended_work(&self) -> bool;
+    /// What the server calls the plan that the session's request runs. None if it doesn't say.
+    fn plan_id(&self) -> Option<&str>;
+    /// What the time of the session's request belongs to, so that it can be compared with earlier runs. Empty if the server
+    /// names only a part of what the request runs.
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
+    /// The memory that the queries of the session's request have or wait for. `None` if this read doesn't say it.
+    fn query_memory(&self) -> Option<&[QueryMemory]>;
+    /// What the open transaction has written to the log so far, if the server says it.
+    fn transaction_log(&self) -> Option<TransactionLog>;
+    /// Hide what a shared copy may not show. An ordinary export keeps it.
+    fn hide_for_sharing(&mut self);
+}
+
+/// For an engine that says nothing of its own about a session.
+impl NativeSessionDetails for Infallible {
+    fn fits_engine(&self, _: &culprit_model::EngineId) -> bool {
+        match *self {}
+    }
+
+    fn is_valid_in<Host>(&self, _: &ActivitySessionContext<Host>, _: &ActivityKey, _: bool) -> bool {
+        match *self {}
+    }
+
+    fn open_transaction(&self) -> Option<&str> {
+        match *self {}
+    }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        match *self {}
+    }
+
+    fn remembers_ended_work(&self) -> bool {
+        match *self {}
+    }
+
+    fn plan_id(&self) -> Option<&str> {
+        match *self {}
+    }
+
+    fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+        match *self {}
+    }
+
+    fn query_memory(&self) -> Option<&[QueryMemory]> {
+        match *self {}
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        match *self {}
+    }
+
+    fn hide_for_sharing(&mut self) {
+        match *self {}
+    }
+}
+
+/// A reader's own session, before the host adds what all engines record alike. The rest of the row says what it does.
+pub trait BareSession: NativeSessionDetails {
+    fn lifecycle_of(key: &ActivityKey, idle: bool) -> SessionLifecycle;
+}
+
+impl<S: BareSession> ActivitySession for S {
+    fn is_valid(&self, key: &ActivityKey, idle: bool) -> bool {
+        let context = ActivitySessionContext::<Infallible>::without_details(S::lifecycle_of(key, idle));
+        self.is_valid_in(&context, key, idle)
+    }
+
+    fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
+        self.has_established_generation(key)
+    }
+
+    fn key_has_session_generation_authority(key: &ActivityKey) -> bool {
+        S::key_has_established_generation(key)
+    }
+
+    fn open_transaction(&self) -> Option<&str> {
+        NativeSessionDetails::open_transaction(self)
+    }
+
+    fn last_request(&self) -> Option<(&str, &str)> {
+        NativeSessionDetails::last_request(self)
+    }
+
+    fn transaction_began_with_request(&self) -> bool {
+        NativeSessionDetails::transaction_began_with_request(self)
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        NativeSessionDetails::counted_waiters(self)
+    }
+
+    fn unnamed_waiters(&self) -> Option<UnnamedWaiters> {
+        NativeSessionDetails::unnamed_waiters(self)
+    }
+
+    fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
+        NativeSessionDetails::unseen_owner(self, owner)
+    }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        NativeSessionDetails::history_name(self)
+    }
+
+    fn remembers_ended_work(&self) -> bool {
+        NativeSessionDetails::remembers_ended_work(self)
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        NativeSessionDetails::run_keys(self, request)
+    }
+
+    fn query_memory(&self) -> Option<&[QueryMemory]> {
+        NativeSessionDetails::query_memory(self)
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        NativeSessionDetails::transaction_log(self)
+    }
+}
+
+/// What one transaction has written to the log of its database.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransactionLog {
+    pub bytes: Counter,
+    /// The server opened the transaction for the statement that the session runs now, so nothing else has written in it.
+    pub of_current_statement: bool,
 }
 
 impl<Native> ActivitySessionContext<Native> {
+    /// A session of which only its state is known.
+    pub fn without_details(lifecycle: SessionLifecycle) -> Self {
+        Self {
+            lifecycle,
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: None,
+        }
+    }
+
     pub fn map_native<Bound>(self, bind: impl FnOnce(Native) -> Bound) -> ActivitySessionContext<Bound> {
         ActivitySessionContext {
             lifecycle: self.lifecycle,
@@ -108,5 +278,49 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn key_has_session_generation_authority(key: &ActivityKey) -> bool {
         key.is_valid() && Native::key_has_established_generation(key)
+    }
+
+    fn open_transaction(&self) -> Option<&str> {
+        self.native.as_deref().and_then(Native::open_transaction)
+    }
+
+    fn last_request(&self) -> Option<(&str, &str)> {
+        self.native.as_deref().and_then(Native::last_request)
+    }
+
+    fn transaction_began_with_request(&self) -> bool {
+        self.native.as_deref().is_some_and(Native::transaction_began_with_request)
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        self.native.as_deref().and_then(Native::counted_waiters)
+    }
+
+    fn unnamed_waiters(&self) -> Option<UnnamedWaiters> {
+        self.native.as_deref().and_then(Native::unnamed_waiters)
+    }
+
+    fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
+        self.native.as_deref().and_then(|native| native.unseen_owner(owner))
+    }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        self.native.as_deref().and_then(Native::history_name)
+    }
+
+    fn remembers_ended_work(&self) -> bool {
+        self.native.as_deref().is_some_and(Native::remembers_ended_work)
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        self.native.as_deref().map(|native| native.run_keys(request)).unwrap_or_default()
+    }
+
+    fn query_memory(&self) -> Option<&[QueryMemory]> {
+        self.native.as_deref().and_then(Native::query_memory)
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        self.native.as_deref().and_then(Native::transaction_log)
     }
 }

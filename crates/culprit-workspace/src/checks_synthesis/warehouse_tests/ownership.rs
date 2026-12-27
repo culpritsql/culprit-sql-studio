@@ -4,13 +4,15 @@ use culprit_model::Counter;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
 
-use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, settings_source};
+use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, Role, TakingPart, settings_source};
 use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::telemetry::*;
-use culprit_model::Roster;
+use culprit_model::{EngineRefusal, Error, Roster};
 use culprit_model::{
     NativeActivityIdentity,
-    derived_diagnosis::{DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, DerivedOutputGap},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, DerivedOutputGap,
+    },
     error_detail::DeliveryProblem,
     identity::SessionLifecycle,
     time::{SourceContinuity, canonical_time},
@@ -100,7 +102,8 @@ async fn scoped_job_redaction_preserves_the_serialized_change() {
 }
 
 async fn rep_gauge_capture(minute: u8, queue: u64) -> EvidenceCapture {
-    use culprit_core::facts::{EngineFact, MysqlFact};
+    use culprit_core::facts::EngineFact;
+    use culprit_mysql_knowledge::facts::MysqlFact;
     let (mut source, mut rows) =
         crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::Queued);
     let from = format!("2020-01-01T00:{minute:02}:00Z");
@@ -151,8 +154,13 @@ async fn scoped_replication_redaction_preserves_the_serialized_change() {
     let earlier = rep_gauge_capture(1, 7).await;
     let later = rep_gauge_capture(4, 107).await;
     let (full, scoped) = replay_with_both_policies(&later, &[&earlier]);
-    assert_eq!(full.description.observed_from, canonical_time(earlier.collected_from()).unwrap());
-    assert_eq!(full.description.observed_until, canonical_time(later.collected_until()).unwrap());
+    // The older read is only what the newer one is compared with.
+    let times = |from: &str, until: &str| [from, until].map(|at| canonical_time(at).unwrap());
+    let description = &full.description;
+    let observed = [&description.observed_from, &description.observed_until];
+    assert_eq!(observed.map(Clone::clone), times("2020-01-01T00:04:00Z", "2020-01-01T00:04:01Z"));
+    let read = [&description.judged_read_from, &description.judged_read_until];
+    assert_eq!(read.map(Clone::clone), times(later.collected_from(), later.collected_until()));
     assert_eq!(full.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
     assert_eq!(
         full.description.output_coverage.incidents,
@@ -251,6 +259,21 @@ fn incident_claim(
     open(reference).unwrap()
 }
 
+/// The incident stays and says why the poll that opened it is left out. What the foreign row recorded reaches neither the
+/// incident nor a finding.
+#[track_caller]
+fn assert_left_out(diagnosis: &DerivedDiagnosis, foreign: &ActivityObservation, why: &Error) {
+    diagnosis.validate().unwrap();
+    let [incident] = diagnosis.incidents.as_slice() else { panic!("one incident") };
+    let says = culprit_checks::case::CasePart::Opening.missing(why);
+    assert!(incident.entry.reasons.iter().any(|reason| reason.source() == Some(&says)), "{:?}", incident.entry.reasons);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+    assert!(incident.case.participants.is_empty() && incident.case.claims.is_empty(), "{:?}", incident.case);
+    assert!(diagnosis.findings.is_empty(), "{:?}", diagnosis.findings);
+    let sql = foreign.statement.whole_text().expect("the foreign row has a statement");
+    assert!(!serde_json::to_string(diagnosis).unwrap().contains(sql), "the foreign statement was published");
+}
+
 #[tokio::test]
 async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     let (source, rows) =
@@ -288,12 +311,15 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
 
     let primary = ReadOnlyFixture::capture_selected(source, rows, 581, at, &[EvidenceFamily::OperationalSamples]).await;
     let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
-    for roster in [
-        culprit_portable_roster::builtin_roster(),
-        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
-    ] {
-        let error = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    // Without the owner of a row, nobody can say what the row means. That costs its capture, and not the incident.
+    let only_the_incidents = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]);
+    let programs = [
+        (culprit_portable_roster::builtin_roster(), DeliveryProblem::Integrity.error()),
+        (only_the_incidents.unwrap(), EngineRefusal::unknown("postgres").into()),
+    ];
+    for (roster, why) in programs {
+        let reply = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display);
+        assert_left_out(&reply.unwrap(), actor, &why);
     }
 }
 
@@ -317,12 +343,16 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
                     request_schema: None,
                     thread_type: None,
                     thread_name: None,
+                    last_statement_ms: None,
+                    unseen_owners: Default::default(),
+                    unnamed_waiters: None,
                 })
             } else {
                 SessionNativeContext::Postgres(BackendSample {
                     database_oid: Some("42".into()),
                     database_name: Some("db".into()),
                     backend_type: Some("client backend".into()),
+                    ..Default::default()
                 })
             };
             actor.session_context = Some(Box::new(ActivitySessionContext {
@@ -348,6 +378,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         let reference = if foreign_native {
             assert!(original.reference(0).is_err());
             DiagnosticEvidenceRef {
+                origin: Default::default(),
                 capture: exported.capture.clone(),
                 manifest_sha256: original.capture_manifest_sha256().into(),
                 source_scope_id: original.source().captured_range().unwrap().scope_id.clone(),
@@ -355,7 +386,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
                 native_key: exported.record.native_identity(),
                 batch_id: exported.batch_id.clone(),
                 record_id: exported.record_id.clone().unwrap(),
-                payload_sha256: exported.payload_sha256().unwrap(),
+                payload_sha256: exported.payload_sha256().unwrap().into(),
                 representation_version: exported.representation_version,
                 row_ordinal: 0,
             }
@@ -393,21 +424,14 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
             ReadOnlyFixture::capture_selected(diagnosis, records, 584, at, &[EvidenceFamily::OperationalSamples]).await;
         let display =
             DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
-        for roster in [
-            culprit_portable_roster::builtin_roster(),
-            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
-        ] {
-            let reply = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display);
+        let without_mysql = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]);
+        // A capture of PostgreSQL with a row of MySQL contradicts itself, also in a program that doesn't know MySQL.
+        for roster in [culprit_portable_roster::builtin_roster(), without_mysql.unwrap()] {
+            let result = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display).unwrap();
             if foreign_database || foreign_native {
-                assert_eq!(
-                    serde_json::to_value(reply.unwrap_err()).unwrap(),
-                    serde_json::to_value(DeliveryProblem::Integrity.error()).unwrap(),
-                );
+                assert_left_out(&result, actor, &DeliveryProblem::Integrity.error());
             } else {
-                let result = reply.unwrap();
-                let query = &result.incidents[0].affected_queries[0];
-                let caller = query.caller.as_ref().unwrap().session_context.as_ref().unwrap();
-                assert!(matches!(caller.native.as_deref(), Some(SessionNativeContext::Postgres(_))));
+                assert!(result.incidents[0].only(Role::Affected).actor.is_some());
             }
         }
     }

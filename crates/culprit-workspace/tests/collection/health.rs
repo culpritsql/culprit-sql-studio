@@ -21,6 +21,10 @@ fn empty_outbox() -> OutboxStatus {
         unfinished: 0,
         connection_controls_pending: 0,
         charged_bytes: 0,
+        dropped_context: Default::default(),
+        failed_work: Vec::new(),
+        unread: Vec::new(),
+        resting_pools: Vec::new(),
         entries: vec![],
         next_cursor: None,
     }
@@ -46,6 +50,7 @@ fn withheld_standard_sources_are_machine_visible_without_blocking_pod_readiness(
             target: "configured-target".into(),
             recipe_id: Some("native.baseline".into()),
             reason: MonitoringGapReason::Unqualified,
+            cause: None,
         }],
         omitted_gaps: 0,
     };
@@ -123,6 +128,8 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         work: FleetWork::Capture,
         status: CollectionStatus::Complete,
         native_coverage: None,
+        unavailable_sources: vec![],
+        cut_lists: vec![],
         capture: None,
         error_code: None,
         diagnostic: None,
@@ -130,7 +137,9 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         gap: None,
         refused_followup: None,
         followup_delay_ms: None,
+        times: Default::default(),
         untracked_sessions: None,
+        resting_definitions: None,
     };
     health.collection(&event).unwrap();
     assert_eq!(schedule_attempts(&health), expected_attempts(0));

@@ -3,10 +3,10 @@
 use super::problem;
 use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent};
 use culprit_core::telemetry::*;
-use culprit_model::Result;
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::locate_error;
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_model::{Error, Result};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, source_observation::ScopeProof};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
@@ -24,12 +24,36 @@ pub enum DiagnosticInputState {
     Consumed,
 }
 
+/// Why nobody can use the answer to a question, as the error that names the rule. Nothing of it is in its incident, so
+/// another try may bring one that can be used.
+#[derive(Debug)]
+pub(crate) enum UnusableAnswer {
+    /// Its file was put into quarantine before its diagnosis.
+    Damaged(Error),
+    /// Its diagnosis found that it doesn't fit, and the incident says so.
+    Misfit(Error),
+}
+
 /// The sample that the analysis works on.
+#[derive(Debug)]
 pub(crate) struct SelectedInput {
     pub observation: String,
-    /// All inputs of one target continue the same checkpoint, so they keep their order.
-    pub target: String,
+    /// All inputs of one target continue the same checkpoint, so they keep their order. None if the input doesn't say it.
+    pub target: Option<String>,
 }
+
+/// What the choice of the next input passes over.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PassedOver {
+    pub targets: Vec<String>,
+    /// Inputs whose target nobody knows.
+    pub inputs: Vec<String>,
+    /// By target, the place of the oldest input that only the archive has. The later ones wait for it.
+    pub from: BTreeMap<String, i64>,
+}
+
+/// An input that was chosen, or why it can't be loaded.
+pub(crate) type ChosenInput = std::result::Result<Box<DiagnosticInput>, (SelectedInput, Error)>;
 
 /// Diagnostic-role rows have verified original receipts. A typed SourceRead control input retains only its
 /// authenticated capture/header/lineage; its history body is not materialized as a diagnostic row roster.
@@ -58,6 +82,14 @@ impl DiagnosticInputRow {
 impl DiagnosticInput {
     pub fn original_rows(&self) -> Vec<DiagnosticOriginalRow<'_>> {
         self.rows.iter().map(DiagnosticInputRow::original).collect()
+    }
+
+    /// What the original rows show, together with the reads before this one.
+    pub(crate) fn original_evidence(&self) -> Result<DiagnosticOriginalEvidence> {
+        let checkpoint = self.checkpoint.as_ref();
+        DiagnosticOriginalEvidence::new(&self.source, &self.parent, &self.original_rows())?
+            .with_history(checkpoint, &self.replication_predecessors)?
+            .with_counter_predecessors(checkpoint, &self.counter_predecessors)
     }
 
     /// Only authenticated prior bodies enter this roster; a native-group index pointer alone is insufficient.
@@ -118,7 +150,7 @@ pub(crate) fn controller_target<'a>(
     source: &'a CollectionDescription,
     investigation: Option<&'a DiagnosticInvestigationLineage>,
 ) -> Result<&'a CollectionTarget> {
-    if !eligible_source(source, investigation)? && source.page_wait_targets().is_none() {
+    if !eligible_source(source, investigation)? && !source.finds_incidents() {
         return Err(locate_error!(problem(OutboxProblem::Integrity)));
     }
     Ok(match &source.observation {

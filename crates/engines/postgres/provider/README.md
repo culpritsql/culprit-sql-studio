@@ -20,7 +20,7 @@ YugabyteDB shares the wire interface and owns its storage and source semantics.
 ## Main entry points
 
 - [`PostgresProvider`](src/lib.rs): native acquisition and sessions.
-- [Workspace registration](../../../culprit-workspace/src/registry/postgres/recipes.rs) declares and selects the installed telemetry routes.
+- [Host recipes](../host/src/recipes.rs) declare and select the installed telemetry routes.
 - [PostgreSQL plan capture](../knowledge/src/plan_capture.rs) finalizes JSON EXPLAIN with the PostgreSQL codec and plan policy.
 - [`wire`](src/wire.rs): shared PostgreSQL transport, bounded readers and activity layouts.
 - [`sources`](src/sources.rs): native sources and their permissions.

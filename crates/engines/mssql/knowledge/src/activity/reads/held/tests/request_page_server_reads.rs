@@ -5,7 +5,6 @@ use crate::activity::reads::held::{ActivityReader, ReadOptions, page_server_read
 use crate::row::{NativeRow, Val};
 use crate::session::ReadError;
 use crate::session::scripted::refusal;
-use crate::sql_parameter::SqlParameter;
 use culprit_model::ErrorCode;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
@@ -72,12 +71,8 @@ async fn same_held_profile_exposes_request_count_once_without_borrowing_session_
             culprit_model::Counter::from_i64(pages)
         );
         assert!(records[0].session_counters.page_server_reads.is_none());
-        assert_eq!(source.query_count(), 3);
-        assert!(source.session().calls[1].sql.contains("r.page_server_reads"));
-        assert!(matches!(
-            &source.session().calls[1].parameters[..],
-            [SqlParameter::Integer(501), SqlParameter::Integer(1)]
-        ));
+        assert_eq!(source.query_count(), 4);
+        assert!(source.session().calls[2].sql.contains("r.page_server_reads"));
         assert!(source.session().calls.iter().all(|call| call.sql.contains("/* culprit */")));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.session().closed, 1);
@@ -95,15 +90,15 @@ async fn unknown_unavailable_or_denied_metadata_never_promotes_a_later_capabilit
         let records = &frame.rows;
         assert_eq!(records[0].request_counters.as_ref().unwrap().page_server_reads, None);
         assert_eq!(records[0].request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
-        assert!(!source.session().calls[1].sql.contains("r.page_server_reads"));
-        assert_eq!(source.query_count(), 3);
+        assert!(!source.session().calls[2].sql.contains("r.page_server_reads"));
+        assert_eq!(source.query_count(), 4);
     }
     let denied = || Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = reader(vec![denied(), Ok(vec![metadata(42)]), denied()], IdentityDetail::AzureDatabase);
     let frame = crate::activity::reads::held::census::capture(&mut source, None).await.unwrap();
     assert!(!frame.snapshot.coverage.complete_scope);
     assert!(frame.rows[0].request_counters.as_ref().unwrap().page_server_reads.is_none());
-    assert_eq!(source.query_count(), 3);
+    assert_eq!(source.query_count(), 4);
 }
 
 #[tokio::test]
@@ -116,7 +111,7 @@ async fn a_changed_final_native_profile_refuses_the_original_positive_request_co
             reader(vec![Ok(vec![initial]), Ok(vec![raw.clone()]), Ok(vec![final_row])], IdentityDetail::AzureDatabase);
         let error = crate::activity::reads::held::census::capture(&mut source, None).await.err().unwrap();
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
-        assert_eq!(source.query_count(), 3);
+        assert_eq!(source.query_count(), 4);
     }
 }
 
@@ -137,7 +132,7 @@ async fn final_optional_authority_denial_withholds_only_the_unattested_optional_
     let coverage = &frame.snapshot.coverage;
     assert!(!coverage.complete_scope);
     assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
-    assert_eq!(source.query_count(), 3);
+    assert_eq!(source.query_count(), 4);
 }
 
 #[tokio::test]
@@ -151,8 +146,8 @@ async fn context_free_metadata_can_observe_capability_without_rereading_or_inven
         .unwrap();
     assert_eq!(frame.context.request_page_server_read_capability, Availability::Available);
     assert_eq!(frame.records[0].facts.request_counters.as_ref().unwrap().page_server_reads, None);
-    assert_eq!(source.query_count(), 1);
-    assert!(!source.session().calls[0].sql.contains("r.page_server_reads"));
+    assert_eq!(source.query_count(), 2);
+    assert!(!source.session().calls[1].sql.contains("r.page_server_reads"));
 }
 
 #[tokio::test]
@@ -171,7 +166,7 @@ async fn terminal_final_authority_stops_never_publish_a_first_point_count_or_ret
         );
         let error = crate::activity::reads::held::census::capture(&mut source, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
-        assert_eq!(source.query_count(), 3);
+        assert_eq!(source.query_count(), 4);
         assert_eq!(source.session().closed, 0, "the capture caller retains the native shutdown owner");
         source.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         assert_eq!(source.close().await, SourceShutdown::Unconfirmed);

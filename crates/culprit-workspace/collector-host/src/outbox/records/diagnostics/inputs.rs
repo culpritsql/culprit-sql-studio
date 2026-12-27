@@ -1,5 +1,12 @@
 //! A missing, cached and pending input have different authority even with identical bodies.
 use super::*;
+
+/// So many are looked at for one read. That is more than half an hour of a poll every few seconds.
+const MAX_OPENINGS: u32 = 512;
+const OPENINGS: &str = "SELECT source_json FROM diagnostic_inputs
+     WHERE connection=?1 AND (acknowledged=0 OR opened=1)
+     ORDER BY opened DESC,rowid DESC LIMIT ?2";
+
 struct StoredDiagnosticInput {
     parent: String,
     source: String,
@@ -101,6 +108,14 @@ pub fn acknowledgement(conn: &JournalRead<'_>, id: &str) -> Result<Option<Stored
             .optional()
             .map_err(failed_here!())
 }
+/// The rule that kept the diagnosis of this input from using anything of it.
+pub fn broken_rule(conn: &JournalRead<'_>, id: &str) -> Result<Option<String>> {
+    conn.db()
+        .query_row("SELECT broken_rule FROM diagnostic_inputs WHERE observation_id=?1", [id], |row| row.get(0))
+        .optional()
+        .map(Option::flatten)
+        .map_err(failed_here!())
+}
 /// Each connection watches one database, and each database keeps one checkpoint.
 pub fn waiting_connections(conn: &JournalRead<'_>, controller_version: u32) -> Result<u32> {
     conn.db()
@@ -123,7 +138,8 @@ pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     ] {
         tx.db().execute(unfinished, [id]).map_err(failed_here!())?;
     }
-    Ok(())
+    super::hours::discard_hours(tx, id)?;
+    super::cases::discard_later_read(tx, id)
 }
 pub fn is_restored(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
     conn.db()
@@ -132,6 +148,26 @@ pub fn is_restored(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
         })
         .optional()
         .map(|restored| restored.unwrap_or(false))
+        .map_err(failed_here!())
+}
+/// Incidents began with these captures.
+pub fn opened_incidents<'a>(tx: &CaptureTx<'_>, captures: impl IntoIterator<Item = &'a str>) -> Result<()> {
+    for id in captures {
+        tx.db()
+            .execute("UPDATE diagnostic_inputs SET opened=1 WHERE observation_id=?1", [id])
+            .map_err(failed_here!())?;
+    }
+    Ok(())
+}
+/// The sources of the captures of this connection with which incidents began, and of those that nobody has diagnosed yet,
+/// because an incident can turn out to have begun with one. The newest come first in both. Such a capture is here for as
+/// long as its incident is open or an analysis of it waits.
+pub fn openings(conn: &JournalRead<'_>, connection: &str) -> Result<Vec<String>> {
+    let mut query = conn.db().prepare_cached(OPENINGS).map_err(failed_here!())?;
+    query
+        .query_map(params![connection, MAX_OPENINGS], |row| row.get(0))
+        .map_err(failed_here!())?
+        .collect::<rusqlite::Result<_>>()
         .map_err(failed_here!())
 }
 /// The oldest pending input behind this position, with its own.
@@ -267,15 +303,16 @@ fn insert_restored(
     checksum: &str,
     evidence_only: bool,
 ) -> Result<u64> {
-    let NewInput { observation_id, version, parent_json, source_json, connection, investigation } = metadata;
+    let place = place(metadata.revision)?;
+    let NewInput { observation_id, version, parent_json, source_json, connection, investigation, .. } = metadata;
     let charge = input_metadata_charge(parent_json, source_json, connection, investigation, 0)?
         .checked_add(encoded.len() as u64)
         .ok_or_else(|| locate_error!(capacity()))?;
     tx.db()
         .execute(
             "INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,
-         acknowledged,restored_json,charged_bytes,restored_sha,evidence_only,lineage_json)
-         VALUES(?1,?2,?3,?4,?5,?9,?6,?7,?8,?9,?10)",
+         acknowledged,restored_json,charged_bytes,restored_sha,evidence_only,lineage_json,rowid)
+         VALUES(?1,?2,?3,?4,?5,?9,?6,?7,?8,?9,?10,?11)",
             params![
                 observation_id,
                 version,
@@ -286,9 +323,13 @@ fn insert_restored(
                 capture_journal::bytes_to_sql(charge)?,
                 checksum,
                 evidence_only,
-                investigation
+                investigation,
+                place
             ],
         )
         .map_err(failed_here!())?;
     Ok(charge)
 }
+
+#[cfg(test)]
+mod tests;

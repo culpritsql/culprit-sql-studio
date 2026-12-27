@@ -1,0 +1,478 @@
+[
+  {
+    "target": {
+      "scope": "shared",
+      "identity": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "native-instance-namespace",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "native-instance-a",
+          "qualifiers": {}
+        }
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "native-instance-namespace",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "native-instance-a",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "native-process-a"
+    },
+    "source": "shared-operational-state",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": "operational",
+          "observed_from": "2020-01-01T12:00:00.000000001Z",
+          "observed_until": "2020-01-01T12:00:00.000000009Z",
+          "records": 3,
+          "sources": [
+            {
+              "source": "memory clerks",
+              "state": "collected",
+              "records": 2,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            },
+            {
+              "source": "independent-native-counters",
+              "state": "collected",
+              "records": 1,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            }
+          ]
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "memory clerks",
+        "key": "60be8b37d87f118aea5249edf6092c97a9c37442056126029cfede0d1a5e7af0",
+        "scope": "server",
+        "body": {
+          "kind": "counter-set",
+          "data": {
+            "identity": {
+              "id": "CACHESTORE_SQLCP",
+              "qualifiers": {
+                "memory_node_id": "0",
+                "name_sha256": "551d4cd67c63579d5023852083daf17fcc5dca61534dfd71d7dec17fefb65a22",
+                "native_object": "sys.dm_os_memory_clerks"
+              }
+            },
+            "scope": "server",
+            "counters": [
+              {
+                "key": "clerk_count",
+                "value": {
+                  "kind": "integer",
+                  "value": "2"
+                },
+                "unit": {
+                  "kind": "count"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "COUNT_BIG(*)",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "pages_kb",
+                "value": {
+                  "kind": "integer",
+                  "value": "9007199254740993"
+                },
+                "unit": {
+                  "kind": "kibibytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "pages_kb",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "virtual_memory_reserved_kb",
+                "value": {
+                  "kind": "integer",
+                  "value": "1024"
+                },
+                "unit": {
+                  "kind": "kibibytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "virtual_memory_reserved_kb",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "virtual_memory_committed_kb",
+                "value": {
+                  "kind": "integer",
+                  "value": "512"
+                },
+                "unit": {
+                  "kind": "kibibytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "virtual_memory_committed_kb",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "awe_allocated_kb",
+                "value": {
+                  "kind": "integer",
+                  "value": "0"
+                },
+                "unit": {
+                  "kind": "kibibytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "awe_allocated_kb",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "shared_memory_committed_kb",
+                "value": {
+                  "kind": "integer",
+                  "value": "0"
+                },
+                "unit": {
+                  "kind": "kibibytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "shared_memory_committed_kb",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "minimum_page_size_in_bytes",
+                "value": {
+                  "kind": "integer",
+                  "value": "8192"
+                },
+                "unit": {
+                  "kind": "bytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "page_size_in_bytes",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "maximum_page_size_in_bytes",
+                "value": {
+                  "kind": "integer",
+                  "value": "65536"
+                },
+                "unit": {
+                  "kind": "bytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "page_size_in_bytes",
+                "native_instance": null,
+                "native_type": null
+              }
+            ],
+            "ratios": [],
+            "ratio_gaps": [],
+            "properties": {
+              "aggregation": "clerk-type-name-and-memory-node",
+              "memory_node_id": "0",
+              "name": "SQL Plans",
+              "type": "CACHESTORE_SQLCP"
+            }
+          }
+        }
+      }
+    },
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "memory clerks",
+        "key": "be6765d494fef2910dcff321d189ba04b2101893b6adcad23bcd4f3b2df04a62",
+        "scope": "server",
+        "body": {
+          "kind": "counter-set",
+          "data": {
+            "identity": {
+              "id": "CACHESTORE_SQLCP",
+              "qualifiers": {
+                "memory_node_id": "1",
+                "name_sha256": "551d4cd67c63579d5023852083daf17fcc5dca61534dfd71d7dec17fefb65a22",
+                "native_object": "sys.dm_os_memory_clerks"
+              }
+            },
+            "scope": "server",
+            "counters": [
+              {
+                "key": "clerk_count",
+                "value": {
+                  "kind": "integer",
+                  "value": "2"
+                },
+                "unit": {
+                  "kind": "count"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "COUNT_BIG(*)",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "pages_kb",
+                "value": {
+                  "kind": "integer",
+                  "value": "9007199254740993"
+                },
+                "unit": {
+                  "kind": "kibibytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "pages_kb",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "virtual_memory_reserved_kb",
+                "value": {
+                  "kind": "integer",
+                  "value": "1024"
+                },
+                "unit": {
+                  "kind": "kibibytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "virtual_memory_reserved_kb",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "virtual_memory_committed_kb",
+                "value": {
+                  "kind": "integer",
+                  "value": "512"
+                },
+                "unit": {
+                  "kind": "kibibytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "virtual_memory_committed_kb",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "awe_allocated_kb",
+                "value": {
+                  "kind": "integer",
+                  "value": "0"
+                },
+                "unit": {
+                  "kind": "kibibytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "awe_allocated_kb",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "shared_memory_committed_kb",
+                "value": {
+                  "kind": "integer",
+                  "value": "0"
+                },
+                "unit": {
+                  "kind": "kibibytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "shared_memory_committed_kb",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "minimum_page_size_in_bytes",
+                "value": {
+                  "kind": "integer",
+                  "value": "8192"
+                },
+                "unit": {
+                  "kind": "bytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "page_size_in_bytes",
+                "native_instance": null,
+                "native_type": null
+              },
+              {
+                "key": "maximum_page_size_in_bytes",
+                "value": {
+                  "kind": "integer",
+                  "value": "65536"
+                },
+                "unit": {
+                  "kind": "bytes"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "sys.dm_os_memory_clerks",
+                "native_name": "page_size_in_bytes",
+                "native_instance": null,
+                "native_type": null
+              }
+            ],
+            "ratios": [],
+            "ratio_gaps": [],
+            "properties": {
+              "aggregation": "clerk-type-name-and-memory-node",
+              "memory_node_id": "1",
+              "name": "SQL Plans",
+              "type": "CACHESTORE_SQLCP"
+            }
+          }
+        }
+      }
+    },
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "independent-native-counters",
+        "key": "d6edc97c49cfd5896d27f9b8d915573308499b11cba81a9c38a1dff14cfcebd5",
+        "scope": "server",
+        "body": {
+          "kind": "counter-set",
+          "data": {
+            "identity": {
+              "id": "unrelated",
+              "qualifiers": {}
+            },
+            "scope": "server",
+            "counters": [
+              {
+                "key": "unrelated",
+                "value": {
+                  "kind": "integer",
+                  "value": "42"
+                },
+                "unit": {
+                  "kind": "count"
+                },
+                "nature": "gauge",
+                "scope": "server",
+                "reset": {
+                  "kind": "unknown"
+                },
+                "native_object": "other-native-view",
+                "native_name": "unrelated",
+                "native_instance": null,
+                "native_type": null
+              }
+            ],
+            "ratios": [],
+            "ratio_gaps": [],
+            "properties": {}
+          }
+        }
+      }
+    }
+  ]
+]

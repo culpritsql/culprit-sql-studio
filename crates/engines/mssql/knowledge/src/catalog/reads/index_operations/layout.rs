@@ -1,4 +1,5 @@
 use crate::catalog::index_operations::MssqlIndexCounter;
+use crate::rights::HAS_DEFINITION;
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean};
 use crate::session::{ReadError, SqlServerSession};
 use MssqlIndexCounter::*;
@@ -79,13 +80,12 @@ impl Layout {
             .join(",");
         format!(
             "DECLARE @operational_id int=OBJECT_ID(N'{RELATION}'), @indexes_id int=OBJECT_ID(N'sys.indexes');
- SELECT /* culprit */ HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,
+ SELECT /* culprit */ {HAS_DEFINITION} AS metadata_visibility,
  COALESCE(MAX(CASE WHEN c.object_id=@indexes_id AND c.name=N'optimize_for_sequential_key' THEN 1 ELSE 0 END),0) AS sequential_option,{presence}
  FROM sys.system_columns c WHERE c.object_id IN (@operational_id,@indexes_id) OPTION(MAXDOP 1)"
         )
     }
 
-    #[cfg(feature = "native-reads")]
     /// With the option for sequential keys and without it, as on a server before 2019.
     pub(crate) fn declared_layouts() -> [Self; 2] {
         let columns: BTreeSet<_> = Self::column_names().map(str::to_owned).collect();

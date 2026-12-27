@@ -6,7 +6,7 @@ use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::instance::fixture::{epoch, metadata};
 use crate::request_work::page_waits::{PageIndexOperations, PageTargetScope, PageWaitTargetKind};
 use crate::row::{NativeRow, Val, replace};
-use crate::session::scripted::FakeRead;
+use crate::session::scripted::{FakeRead, refusal};
 use crate::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
@@ -42,11 +42,8 @@ async fn shared_tempdb_headers_keep_the_original_application_request_and_verify_
     assert!(target.object.is_none());
     assert!(matches!(target.scope, PageTargetScope::SharedResource { .. }));
     assert!(matches!(row.index_operations, Some(PageIndexOperations::Unavailable)));
-    assert!(
-        reader.session().calls.iter().filter(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info(2,")).count()
-            == 2
-    );
-    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info(DB_ID()")));
+    assert!(reader.session().calls.iter().filter(|call| call.sql.contains("FROM sys.dm_db_page_info(2,")).count() == 2);
+    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("FROM sys.dm_db_page_info(DB_ID()")));
     assert!(!reader.session().calls.iter().any(|call| call.sql.contains("sys.dm_db_index_operational_stats")));
     assert!(reader.verify_page_wait_context(&captured.guard).await.unwrap());
     assert_eq!(reader.query_count(), 18);
@@ -63,6 +60,15 @@ async fn another_native_member_cannot_authorize_a_tempdb_read_from_the_configure
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(reader.query_count(), 3);
     assert!(!reader.session().calls.iter().any(|call| call.sql.contains("tempdb.sys")));
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_its_start_time_lacks_a_right_for_its_tempdb_pages() {
+    let refused = Err(refusal(ErrorCode::PermissionDenied, 300));
+    let mut reader = native_reader(vec![Ok(vec![metadata()]), refused, Ok(vec![boxed_context()])]);
+    let error = reader.capture_shared_tempdb_page_wait_targets(&resource().await).await.err().unwrap();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(reader.query_count(), 3);
 }
 
 #[tokio::test]
@@ -100,7 +106,7 @@ async fn shared_permission_gaps_keep_observed_waits_without_running_a_header_fun
         Ok(vec![boxed_context()]),
         Ok(vec![denied.clone()]),
         Ok(vec![wait()]),
-        Ok(vec![details(42, "INSERT dbo.work VALUES(1)")]),
+        Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![boxed_context()]),
@@ -109,7 +115,7 @@ async fn shared_permission_gaps_keep_observed_waits_without_running_a_header_fun
     let captured = reader.capture_shared_tempdb_page_wait_targets(&resource).await.unwrap();
     assert_eq!(captured.snapshot.observations[0].resolution, PageWaitResolution::PermissionDenied);
     assert!(captured.snapshot.observations[0].target.is_none());
-    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")));
     assert_eq!(reader.query_count(), 10);
 }
 
@@ -124,7 +130,7 @@ async fn missing_tempdb_database_identity_keeps_the_application_wait_without_rea
             Ok(vec![boxed_context()]),
             Ok(vec![missing.clone()]),
             Ok(vec![wait()]),
-            Ok(vec![details(42, "INSERT dbo.work VALUES(1)")]),
+            Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]),
             Ok(vec![metadata()]),
             Ok(vec![epoch(100)]),
             Ok(vec![boxed_context()]),
@@ -137,10 +143,7 @@ async fn missing_tempdb_database_identity_keeps_the_application_wait_without_rea
         assert_eq!(row.request.database.as_deref(), Some("shop"), "{field}");
         assert_eq!(row.resolution, PageWaitResolution::UnverifiedSource, "{field}");
         assert!(row.target.is_none(), "{field}");
-        assert!(
-            reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")),
-            "{field}"
-        );
+        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")), "{field}");
         assert_eq!(reader.query_count(), 10, "{field}");
     }
 }
@@ -200,7 +203,7 @@ async fn one_scan_population_can_preserve_app_pages_and_shared_tempdb_pages_with
     scripted[4] = Ok(vec![wait(), app.clone()]);
     scripted[5] = Ok(vec![participant(0, &wait()), participant(1, &app)]);
     scripted[6] = Ok(vec![tempdb_header(0), header(1, 4145)]);
-    scripted[7] = Ok(vec![details(42, "INSERT dbo.work VALUES(1)"), details(43, "INSERT dbo.orders VALUES(1)")]);
+    scripted[7] = Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]);
     scripted[8] = Ok(vec![tempdb_header(0), header(1, 4145)]);
     scripted[9] = Ok(vec![participant(0, &wait()), participant(1, &app)]);
     let mut reader = native_reader(scripted);
@@ -215,16 +218,11 @@ async fn one_scan_population_can_preserve_app_pages_and_shared_tempdb_pages_with
         captured.snapshot.observations[1].target.as_ref().unwrap().scope,
         PageTargetScope::RequestDatabase
     ));
-    assert_eq!(
-        reader.session().calls.iter().filter(|call| call.sql.contains("FROM sys.dm_exec_requests r")).count(),
-        1
-    );
-    let headers = reader
-        .session()
-        .calls
-        .iter()
-        .filter(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info"))
-        .collect::<Vec<_>>();
+    let texts = crate::statement_texts::query();
+    let scans = reader.session().calls.iter().filter(|call| call.sql != texts);
+    assert_eq!(scans.filter(|call| call.sql.contains("FROM sys.dm_exec_requests r")).count(), 1);
+    let headers =
+        reader.session().calls.iter().filter(|call| call.sql.contains("FROM sys.dm_db_page_info")).collect::<Vec<_>>();
     assert_eq!(headers.len(), 2);
     for call in headers {
         assert!(call.sql.contains("sys.dm_db_page_info(DB_ID()"));
@@ -320,7 +318,7 @@ async fn a_shared_subject_is_not_permission_to_inspect_other_foreign_databases()
         Ok(vec![boxed_context()]),
         Ok(vec![tempdb(None)]),
         Ok(vec![foreign]),
-        Ok(vec![details(42, "INSERT dbo.work VALUES(1)")]),
+        Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![boxed_context()]),
@@ -329,7 +327,7 @@ async fn a_shared_subject_is_not_permission_to_inspect_other_foreign_databases()
     let captured = reader.capture_shared_tempdb_page_wait_targets(&resource).await.unwrap();
     assert_eq!(captured.snapshot.observations[0].resolution, PageWaitResolution::OutsideDatabase);
     assert!(captured.snapshot.observations[0].target.is_none());
-    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")));
 }
 
 #[tokio::test]
@@ -359,7 +357,7 @@ async fn unavailable_shared_proof_does_not_remove_readable_application_pages_fro
     scripted[4] = Ok(vec![wait(), app.clone()]);
     scripted[5] = Ok(vec![participant(1, &app)]);
     scripted[6] = Ok(vec![header(0, 4145)]);
-    scripted[7] = Ok(vec![details(42, "INSERT dbo.work VALUES(1)"), details(43, "INSERT dbo.orders VALUES(1)")]);
+    scripted[7] = Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]);
     scripted[8] = Ok(vec![header(0, 4145)]);
     scripted[9] = Ok(vec![participant(1, &app)]);
     scripted[13] = Ok(vec![denied]);
@@ -372,7 +370,7 @@ async fn unavailable_shared_proof_does_not_remove_readable_application_pages_fro
         captured.snapshot.observations[1].target.as_ref().unwrap().scope,
         PageTargetScope::RequestDatabase
     ));
-    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info(2,")));
+    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("FROM sys.dm_db_page_info(2,")));
 }
 
 #[tokio::test]
@@ -389,7 +387,7 @@ async fn an_azure_database_route_does_not_invent_a_tempdb_instance_from_a_replic
             .session()
             .calls
             .iter()
-            .any(|call| call.sql.contains("tempdb.sys") || call.sql.contains("OUTER APPLY sys.dm_db_page_info"))
+            .any(|call| call.sql.contains("tempdb.sys") || call.sql.contains("FROM sys.dm_db_page_info"))
     );
 }
 
@@ -425,7 +423,7 @@ async fn managed_instance_product_version_twelve_uses_observed_function_support_
         Ok(vec![waiting.clone()]),
         Ok(vec![participant(0, &waiting)]),
         Ok(vec![header(0, 4144)]),
-        Ok(vec![details(42, "INSERT dbo.orders VALUES(1)")]),
+        Ok(vec![details(0, "INSERT dbo.orders VALUES(1)")]),
         Ok(vec![header(0, 4144)]),
         Ok(vec![participant(0, &waiting)]),
         Ok(vec![platform]),
@@ -457,6 +455,12 @@ async fn unsupported_boxed_versions_or_missing_native_functions_never_start_shar
         let error = native.capture_shared_tempdb_page_wait_targets(&resource).await.err().unwrap();
         assert_eq!(error.code, ErrorCode::Unsupported);
         assert_eq!(native.query_count(), 3);
-        assert!(native.session().calls.iter().all(|call|!call.sql.contains("FROM tempdb.")&&!call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+        assert!(
+            native
+                .session()
+                .calls
+                .iter()
+                .all(|call| !call.sql.contains("FROM tempdb.") && !call.sql.contains("FROM sys.dm_db_page_info"))
+        );
     }
 }

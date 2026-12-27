@@ -6,7 +6,10 @@ use culprit_checks::views::advisor::{self as portable, Advisor, CandidateSources
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::reports::advice::IndexAdvice;
 
-use crate::analysis::indexes::{diagnosis, foreign_key_coverage, scan_groups_in};
+use crate::analysis::{
+    checks::own::requested_indexes,
+    indexes::{diagnosis, foreign_key_coverage, scan_groups_in},
+};
 
 pub fn index_advice_in(report: &crate::ResolvedReport<'_>) -> IndexAdvice {
     index_advice_with(report, report.snapshot().plans())
@@ -21,8 +24,11 @@ pub(super) fn index_advice_with(
     let s = source.wire();
     let engine = source.access();
     let profile = engine.profile();
+    let incomplete = |reason| {
+        portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason)
+    };
     if let Some(reason) = crate::analysis::evidence::index_catalog_in(s, engine) {
-        return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
+        return incomplete(reason);
     }
     let catalog = diagnosis::catalog_review(s, profile);
     let candidates = || CandidateSources {
@@ -42,8 +48,17 @@ pub(super) fn index_advice_with(
         sources: &s.sources,
         reading: diagnosis::index_usage_reading(s, engine),
     };
-    let native = crate::native_spec(engine.resolved()).catalog();
-    IndexAdvice::worded(|| advisor().compose(candidates(), |links| native.optimizer_candidates(source, plans, links)))
+    let refused = std::cell::Cell::new(false);
+    let advice = IndexAdvice::worded(|| {
+        advisor().compose(candidates(), |links| {
+            requested_indexes(source, plans, links).unwrap_or_else(|_| {
+                refused.set(true);
+                Vec::new()
+            })
+        })
+    });
+    // Rows that don't belong together give no advice, and never a shorter list without a word.
+    if refused.get() { incomplete(culprit_model::message!("evidence.unmeasured").into()) } else { advice }
 }
 
 /// Whether a statement on the child table goes through the foreign key.
@@ -374,7 +389,7 @@ mod tests {
         let label = "shop.eu.orders";
         r.findings[0].id = culprit_model::FindingId::parse(&format!("scan-heavy:{label}")).unwrap();
         r.findings[0].subject.name = label.into();
-        r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
+        crate::dated_counters::counted_for(&mut r.snapshot, 24.0);
         let mut observed = r.snapshot.tables.iter().find(|row| row.name == "orders").unwrap().clone();
         observed.schema = "shop.eu".into();
         observed.rows = Some(100_000.0);
@@ -411,8 +426,18 @@ mod tests {
         table.rows = Some(100_000.0);
         table.seq_scans = Some(100.0);
         table.seq_rows_read = Some(8_000_000.0);
-        for (hours, scans, writes) in [(1.0, None, None), (19.0, None, None), (20.0, Some(96.0), Some(144.0))] {
-            r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(hours);
+        let server_started = r.snapshot.server.started_at.clone();
+        let digests_started = r.snapshot.workload.as_ref().unwrap().window_start.clone();
+        assert_ne!(digests_started, server_started);
+        for (hours, counted_since, scans, writes) in [
+            (1.0, &server_started, None, None),
+            (19.0, &server_started, None, None),
+            (20.0, &server_started, Some(96.0), Some(144.0)),
+            // The digests started over after the server did, and the counters of the tables may have done so too.
+            (20.0, &digests_started, None, None),
+        ] {
+            r.snapshot.workload.as_mut().unwrap().window_start = counted_since.clone();
+            crate::dated_counters::counted_for(&mut r.snapshot, hours);
             let advice = advice_for(&r);
             let row = advice.tables.iter().find(|row| row.kind == TableAdviceKind::ScanHeavy).unwrap();
             assert_eq!(row.finding_id.as_deref(), Some("scan-heavy:shop.orders"));
@@ -420,9 +445,9 @@ mod tests {
             assert_eq!(row.writes_per_day, writes);
             assert_eq!(row.rows_scanned_per_day, scans.map(|n| n * 100_000.0));
         }
-        r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
+        crate::dated_counters::counted_for(&mut r.snapshot, 0.5);
         assert!(advice_for(&r).tables.is_empty());
-        r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
+        crate::dated_counters::counted_for(&mut r.snapshot, 24.0);
         let finding = r.findings.iter_mut().find(|f| f.id == "scan-heavy:shop.orders").unwrap();
         finding.subject.name = "another_schema.orders".into();
         assert!(advice_for(&r).tables.is_empty());
@@ -438,7 +463,7 @@ mod tests {
         finding.facts.catalog_refs =
             vec![culprit_model::finding::CatalogObjectRef::Table { schema: "public".into(), table: "orders".into() }];
         let s = &mut r.snapshot;
-        s.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
+        crate::dated_counters::counted_for(s, 24.0);
         let table = s.tables.iter_mut().find(|row| row.name == "orders").unwrap();
         table.inserts = Some(40_000.0);
         table.updates = Some(20_000.0);
@@ -590,8 +615,12 @@ mod tests {
     fn advisor_resolves_qualified_engine_built_tables_structured_filters_and_yugabyte_invalid_indexes() {
         let mut r = report("yugabyte-demo.report.json");
         r.snapshot.taken_at = "2026-10-25T12:00:00Z".into();
-        let source =
-            r.snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap();
+        let source = r
+            .snapshot
+            .sources
+            .iter_mut()
+            .find(|source| source.source == culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name)
+            .unwrap();
         source.state = culprit_model::coverage::SourceState::Collected;
         source.reason = None;
         let mut invalid =
@@ -600,7 +629,7 @@ mod tests {
         invalid.columns = vec!["status".into()];
         invalid.definition = None;
         invalid.native =
-            Some(crate::NativeIndexFacts::Yugabyte(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default()));
+            Some(crate::NativeIndexFacts::from(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default()));
         invalid.is_disabled = true;
         invalid.state = Some(culprit_model::IndexState::Invalid);
         invalid.maintained = Some(true);
@@ -619,6 +648,11 @@ mod tests {
         assert!(
             advice.cleanups.iter().any(|c| c.index == "idx_orders_unfinished_build"),
             "YugabyteDB invalid indexes share IndexState::Invalid cleanup with PostgreSQL"
+        );
+        r.snapshot.indexes.last_mut().unwrap().state = Some(culprit_model::IndexState::MaybeBuilding);
+        assert!(
+            !advice_for(&r).cleanups.iter().any(|c| c.index == "idx_orders_unfinished_build"),
+            "one node doesn't list the builds of the others, so nobody is told to drop it"
         );
 
         // Two schemas sharing a table name must not bind an unqualified engine-built plan object arbitrarily.

@@ -14,12 +14,12 @@ pub static WAITS: WaitPolicy = WaitPolicy {
             matches!(kind, Some(culprit_model::WorkloadKind::IntervalHistory))
                 .then_some(crate::read_sources::query_store::QUERY_STORE.reads)
         },
-        chatty_locks_key: Some(culprit_model::catalog_key!("check.chatty_query.locks.query_store")),
-        planning_caveat_key: Some(culprit_model::catalog_key!("check.planning_time.caveat.query_store")),
-        unstable_verify_key: Some(culprit_model::catalog_key!("check.unstable_query.verify.query_store")),
-        unstable_waits_fix_key: Some(culprit_model::catalog_key!("check.unstable_query.fix.query_store_waits")),
+        chatty_locks_key: Some(culprit_model::catalog_key!("core.engines.mssql.query_store.lock_share")),
+        compiling: Some(crate::query_store::compilation::WORDS),
+        unstable_verify_key: Some(culprit_model::catalog_key!("core.engines.mssql.query_store.compare_windows")),
+        unstable_waits_fix_key: Some(culprit_model::catalog_key!("core.engines.mssql.query_store.interval_waits")),
         prefers_interval_waits_fix: true,
-        interval_window_key: Some(culprit_model::catalog_key!("support.window.query_store_intervals")),
+        interval_window_key: Some(culprit_model::catalog_key!("core.engines.mssql.query_store.whole_intervals")),
     },
     local_words: None,
     report_notes,

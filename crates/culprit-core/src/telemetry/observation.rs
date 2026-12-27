@@ -2,17 +2,24 @@
 #[cfg(test)]
 export_bindings!(CollectionDescription,);
 
-use crate::telemetry::MetadataLockContextReceipt;
-use culprit_protocol::source_observation::SampleScope;
+use culprit_protocol::{
+    activity::AskedChain,
+    blocking::own_lock::{LockQuestion, LockRead},
+    source_observation::{SampleScope, ScopeProof},
+};
 
 use super::{
-    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CurrentRequestWorkProfile, Deserialize,
-    DiagnosticFocus, DiagnosticScope, FocusedRequestResult, NativeSettingsContext, Result, Serialize,
+    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, Deserialize, DiagnosticFocus,
+    DiagnosticScope, EngineFocus, FocusedRequestResult, NativeSettingsContext, Result, Serialize,
     SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
     StateSnapshotDescription, TS,
 };
-use culprit_model::{error_detail::CollectionStop, runtime_measurement::NativeMeasurementKey, time::SourceContinuity};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_model::{
+    error_detail::CollectionStop,
+    runtime_measurement::NativeMeasurementKey,
+    time::{ObservationBounds, SourceContinuity},
+};
+use culprit_protocol::{ActivitySnapshotDescription, CollectionTarget, SourcePartition, SourceReadHeader};
 
 #[cfg(test)]
 mod acquisition_tests;
@@ -38,10 +45,7 @@ use culprit_protocol::SampleHistoryHeader;
 
 pub type DiagnosticCaptureDescription = culprit_protocol::DiagnosticCaptureDescription<DiagnosticScope>;
 
-pub type FocusedSnapshotHeader =
-    culprit_protocol::FocusedSnapshotHeader<CurrentRequestWorkProfile, FocusedRequestResult>;
-pub type SnapshotCaptureHeader =
-    culprit_protocol::SnapshotCaptureHeader<NativeSettingsContext, CurrentRequestWorkProfile, FocusedRequestResult>;
+pub type SnapshotCaptureHeader = culprit_protocol::SnapshotCaptureHeader<NativeSettingsContext, FocusedRequestResult>;
 pub type PagedCaptureHeader = culprit_protocol::PagedCaptureHeader<NativeSettingsContext>;
 pub type ActivityCaptureHeader = culprit_protocol::ActivityCaptureHeader<ActivityBlockingFocusResult>;
 
@@ -49,7 +53,6 @@ pub type ActivityCaptureHeader = culprit_protocol::ActivityCaptureHeader<Activit
 pub type SourceObservation = culprit_protocol::source_observation::SourceObservation<
     SnapshotDataset,
     NativeSettingsContext,
-    CurrentRequestWorkProfile,
     FocusedRequestResult,
     ActivityBlockingFocusResult,
     DiagnosticScope,
@@ -68,6 +71,41 @@ pub struct CollectionDescription {
     pub continuity: SourceContinuity,
 }
 impl CollectionDescription {
+    /// The header of what one read saw. Nothing proves what happened between two reads, and every capture says so.
+    pub fn of_read(
+        target: CollectionTarget,
+        partition: SourcePartition,
+        source: impl Into<String>,
+        observation: SourceObservation,
+    ) -> Self {
+        Self { target, partition, source: source.into(), observation, continuity: SourceContinuity::Unverified }
+    }
+
+    /// When the server that was read started, if it said it. An answer to a question says nothing about it.
+    pub fn server_started_at(&self) -> Option<&culprit_model::UtcInstant> {
+        match self.observation.activity() {
+            Some(poll) => poll.server_started_at(),
+            None => self.observation.snapshot()?.server_started_at(),
+        }
+    }
+
+    /// When a look at what the server has now was made.
+    pub(in crate::telemetry) fn looked_at(&self) -> Option<culprit_model::UtcInstant> {
+        let at = match self.observation.activity() {
+            Some(poll) => &poll.at,
+            None => &self.observation.snapshot()?.observed_until,
+        };
+        culprit_model::UtcInstant::parse(at).ok()
+    }
+
+    /// Whether the copy of the database that was read said that it's the only one that takes writes.
+    pub(in crate::telemetry) fn is_from_only_writer(&self) -> bool {
+        match self.observation.activity() {
+            Some(poll) => poll.coverage.only_writer,
+            None => self.observation.snapshot().is_some_and(StateSnapshotDescription::is_from_only_writer),
+        }
+    }
+
     pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
         if self != frame.source() {
             return false;
@@ -75,14 +113,50 @@ impl CollectionDescription {
         if let Some((_, focus)) = self.observation.focused_blocking_result() {
             return frame.accepts_focused_blocking(focus);
         }
-        self.metadata_lock_context().is_some_and(|(_, _, context)| context.accepts_frame(frame))
+        self.own_lock_read().is_some_and(|(read, _)| read.accepts_lock_frame(frame))
     }
 
     pub fn activity_blocking_result(&self) -> Option<&ActivityBlockingFocusResult> {
         self.observation
             .focused_blocking_result()
             .map(|(_, result)| result)
-            .or_else(|| self.metadata_lock_context().map(|(_, _, context)| &context.request))
+            .or_else(|| self.own_lock_read().map(|(_, asked)| asked))
+    }
+
+    /// A read of sessions for an engine's own question, with what the engine recorded about it.
+    pub fn asked_sessions(
+        &self,
+    ) -> Option<(&ActivitySnapshotDescription, &SourceReadHeader, &crate::facts::EngineFact)> {
+        match &self.observation {
+            SourceObservation::Activity {
+                snapshot,
+                header: Some(ActivityCaptureHeader::SourceRead(header)),
+                scope: Some(scope),
+            } => Some((snapshot, header, scope)),
+            _ => None,
+        }
+    }
+
+    /// The engine's own read of who queues for a lock, and what it found out about the request it was asked about.
+    pub(crate) fn own_lock_read(&self) -> Option<(&crate::facts::EngineFact, &ActivityBlockingFocusResult)> {
+        let (_, _, scope) = self.asked_sessions()?;
+        Some((scope, scope.asked_lock_wait()?))
+    }
+
+    /// The read that recorded the locks of this capture. `None` if it wasn't about one request that waits.
+    pub(crate) fn lock_read(&self) -> Option<LockRead<'_>> {
+        let snapshot = self.observation.activity()?;
+        let (result, question) = match self.observation.focused_blocking_result() {
+            Some((_, result)) => (result, LockQuestion::WhoBlocksWhom),
+            None => (self.own_lock_read()?.1, LockQuestion::OwnOfEngine),
+        };
+        Some(LockRead {
+            target: &self.target,
+            bounds: ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?,
+            asked: &result.focus.original.key,
+            statement: result.focus.statement_identity.as_ref(),
+            question,
+        })
     }
 
     pub fn focus(&self) -> Option<&ActivityRequestFocus> {
@@ -97,7 +171,7 @@ impl CollectionDescription {
             } => scope.scope_activity_focus(),
 
             SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
+                header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                 scope: None,
                 ..
             } => result.focus.as_deref(),
@@ -108,51 +182,28 @@ impl CollectionDescription {
 
     pub fn diagnostic_focus(&self) -> Option<DiagnosticFocus> {
         match &self.observation {
+            // The others of the chain stand only in the request.
             SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
-                Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()) })
+                Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()), chain: AskedChain::none() })
             }
             SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
+                snapshot,
+                header: Some(SnapshotCaptureHeader::FocusedRequest { result }),
                 scope: None,
-                ..
-            } => result
+            } if snapshot.dataset == SnapshotDataset::CurrentRequestWork => result
                 .focus
                 .as_deref()
                 .map(|focus| DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus.clone()) }),
 
-            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_diagnostic_focus(),
+            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => {
+                EngineFocus::of_answer(scope).map(DiagnosticFocus::Engine)
+            }
             _ => None,
         }
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.target.engine())
-    }
-
-    /// Bind an unadorned completed snapshot to its declared read. The capture name and
-    /// registered read key can differ, so the owner supplies the key together with its scope.
-    pub(crate) fn declared_snapshot<Scope>(
-        &self,
-        dataset: SnapshotDataset,
-        bind: impl FnOnce(Option<&crate::facts::EngineFact>) -> Result<(culprit_model::SourceId, Scope)>,
-    ) -> Result<culprit_protocol::CollectionDescriptionFields<Scope>> {
-        let SourceObservation::Snapshot { snapshot, header: None, scope } = &self.observation else {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        };
-        if snapshot.dataset != dataset || matches!(self.target, CollectionTarget::ConfiguredConnection(_)) {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let (source, scope) = bind(scope.as_ref())?;
-        let description = culprit_protocol::CollectionDescriptionFields {
-            target: self.target.clone(),
-            partition: self.partition.clone(),
-            source,
-            observation: snapshot.observation_frame()?,
-            continuity: self.continuity.clone(),
-            scope,
-        };
-        description.validate()?;
-        Ok(description)
     }
 
     /// Expected `TelemetryStream::ResourceSamples` row count for a completed resource-sample capture.

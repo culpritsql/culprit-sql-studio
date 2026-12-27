@@ -7,7 +7,6 @@ use culprit_model::finding::CatalogObjectRef;
 use culprit_model::plan::{NodeKind, PortablePlan};
 use culprit_model::sql::{ReadDestination, read_destination_for_grammar};
 use culprit_model::{PlanRelationName, Profile};
-use culprit_plans::insights::relational_input_kind;
 
 /// Identifier punctuation is part of the name. Keep the two components separate
 /// even when a rendered schema or table contains a dot.
@@ -98,7 +97,7 @@ impl<'a> StatementTables<'a> {
         }
         let mut tables = Vec::new();
         for node in plan.nodes() {
-            if node.kind == NodeKind::Modify || relational_input_kind(node).is_some() {
+            if node.kind == NodeKind::Modify || node.facts().relational_input.is_some() {
                 return None;
             }
             if let Some(name) = node.advice_relation(profile.plan) {

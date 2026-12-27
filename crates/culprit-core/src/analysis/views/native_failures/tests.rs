@@ -1,10 +1,12 @@
 use super::{SourceOutcome, explain, primary_source, t};
-use crate::facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact};
+use crate::facts::{EngineFact, MssqlFact};
 use culprit_model::SourceState;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
+use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
 fn row(position: u32, code: Option<&str>) -> MysqlErrorLogObservation {
@@ -299,7 +301,7 @@ fn replacing_native_failures_with_another_engines_read_preserves_the_original() 
 fn clearing_another_engines_failure_slot_cannot_erase_the_current_read() {
     let mut snapshot = mysql_snapshot_with_failures();
     let saved = snapshot.observations.clone();
-    assert!(crate::facts::mssql::set_extended_events(&mut snapshot, None).is_err());
+    assert!(culprit_mssql::facts::scan::set_extended_events(&mut snapshot, None).is_err());
     assert_eq!(snapshot.observations, saved);
 }
 
@@ -308,7 +310,7 @@ fn a_draft_never_lends_a_foreign_failure_read_before_admission() {
     let mut snapshot = mysql_snapshot_with_failures();
     snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(snapshot.native_failures_fact().is_err());
-    assert!(crate::facts::mysql::error_log(&snapshot).is_none());
+    assert!(culprit_mysql_knowledge::facts::scan::error_log(&snapshot).is_none());
 }
 
 #[test]

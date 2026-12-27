@@ -5,20 +5,22 @@ use culprit_check_kit::{
     test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity},
 };
 use culprit_model::{
-    Severity,
+    CounterStart, Severity,
     finding::Finding,
     resources::{SignalUnit, signal_id},
     waits::{WaitClass, WaitStat},
 };
 
 use crate::{
-    checks::{ClusterHealthDiagnosis, ConfigDiagnosis, RowLockWaitsDiagnosis},
+    checks::{
+        ClusterHealthDiagnosis, ConfigDiagnosis, RowLockWaitsDiagnosis, metadata_lock_waits::MetadataLockWaitsDiagnosis,
+    },
     galera::ClusterHealth,
     histograms::{HistogramDiagnosis, HistogramQuery, HistogramStep},
 };
 
 fn healthy() -> ScanFixture {
-    ScanFixture::of(&culprit_mysql_portable::PROFILE)
+    ScanFixture::shipped(&culprit_mysql_portable::PROFILE).dating_counters(CounterStart::ServerStart)
 }
 
 #[test]
@@ -37,6 +39,7 @@ fn a_cluster_node_that_cant_serve_or_is_held_back_reports() {
             primary_component: Some(true),
             local_state: None,
             flow_control_paused: paused,
+            ..Default::default()
         };
         findings(&fixture, &ClusterHealthDiagnosis::bind(fixture.contributed(Some(health))))
     };
@@ -67,9 +70,9 @@ fn settings_that_hide_what_statements_cost_report() {
 fn row_locks(ms_an_hour: f64, other_work: f64, lock_share: f64) -> Vec<Finding> {
     let total = ms_an_hour * ScanFixture::WINDOW_HOURS;
     let fixture = healthy()
-        .signal(signal_id::ROW_LOCK_WAITS, 1_000.0, SignalUnit::Count)
-        .signal(signal_id::ROW_LOCK_TIME, total, SignalUnit::Milliseconds)
-        .signal(signal_id::ROW_LOCK_AVG, total / 1_000.0, SignalUnit::Milliseconds)
+        .total(signal_id::ROW_LOCK_WAITS, 1_000.0, SignalUnit::Count)
+        .total(signal_id::ROW_LOCK_TIME, total, SignalUnit::Milliseconds)
+        .total(signal_id::ROW_LOCK_AVG, total / 1_000.0, SignalUnit::Milliseconds)
         .query("q1", "UPDATE orders SET total = ? WHERE id = ?", |query| {
             query.total_time_ms = total;
             query.waits = vec![WaitStat {
@@ -97,6 +100,19 @@ fn rows_that_statements_wait_for_report() {
     assert_eq!(severity(row_locks(10.0 * MINUTE, BUSY, 0.5)), Some(Severity::Medium));
     assert_eq!(severity(row_locks(10.0 * MINUTE, BUSY, 0.49)), Some(Severity::Low), "no statement mostly waits");
     assert_eq!(severity(row_locks(MINUTE, 0.0, 0.5)), Some(Severity::Medium), "all of the database's time");
+}
+
+/// Nothing says what was waited for, and GET_LOCK waits here too. So it stays a small finding.
+#[test]
+fn definitions_that_sessions_wait_for_report() {
+    let waited = |ms_an_hour: f64| {
+        let fixture = healthy().total(signal_id::METADATA_LOCK_TIME, ms_an_hour, SignalUnit::Milliseconds).admit();
+        findings(&fixture, &MetadataLockWaitsDiagnosis)
+    };
+    assert_reports("metadata-lock-waits:server", Severity::Low, waited(60_000.0));
+
+    assert_eq!(severity(waited(59_999.0)), None);
+    assert_eq!(severity(waited(3_600_000.0)), Some(Severity::Low));
 }
 
 /// MySQL guessed that a condition on `orders.status` keeps this percentage of the table.

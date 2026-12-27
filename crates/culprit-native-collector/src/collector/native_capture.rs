@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use culprit_core::{
     retained_synthesis::collected_evidence::native_operations::DeclaredCapture,
-    telemetry::{CollectionDescription, TelemetryRecord},
+    telemetry::{CollectionDescription, TelemetryRecord, check_read},
 };
 use culprit_model::{Engine, EngineId, Roster, error::Result};
 use culprit_protocol::CaptureFileAdmission;
@@ -29,7 +29,7 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
         if let Some(read) = DeclaredCapture::admit(source, owner)? {
             return read.check_description();
         }
-        Ok(())
+        check_read(source)
     }
 
     fn check_record(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
@@ -119,21 +119,24 @@ mod tests {
         let host = DeclaredCaptures::new(Arc::new(roster));
         let (clickhouse, row) = clickhouse_failure();
         host.check_description(&clickhouse).unwrap();
-        host.check_record(&clickhouse, &row).unwrap();
+        row.validate_retained_native_row(&clickhouse).unwrap();
         let mut wrong_family = clickhouse.clone();
         wrong_family.source = culprit_clickhouse_knowledge::evidence::CLICKHOUSE_NODE_SOURCE.into();
         assert!(host.check_description(&wrong_family).is_err());
-        assert!(host.check_record(&wrong_family, &row).is_err());
+        assert!(row.validate_retained_native_row(&wrong_family).is_err());
         let mut foreign_owner = clickhouse.clone();
         let culprit_protocol::CollectionTarget::Database(target) = &mut foreign_owner.target else {
             panic!("expected database target");
         };
         target.engine = engine_ids::MSSQL;
-        let error = host.check_description(&foreign_owner).unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::error::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Integrity))
-        );
+        for error in [host.check_description(&foreign_owner), row.validate_retained_native_row(&foreign_owner)] {
+            assert_eq!(
+                error.unwrap_err().detail,
+                Some(culprit_model::error::ErrorDetail::Delivery(
+                    culprit_model::error_detail::DeliveryProblem::Integrity
+                ))
+            );
+        }
         let (suspect_pages, rows) = suspect_page_history_evidence(SuspectPageHistoryCase::Active);
         host.check_description(&suspect_pages).unwrap();
         host.check_record(&suspect_pages, &rows[0]).unwrap();
@@ -148,7 +151,7 @@ mod tests {
         target.engine = engine_ids::CLICKHOUSE;
         assert!(host.check_description(&foreign).is_err());
         assert!(host.check_record(&foreign, &rows[0]).is_err());
-        assert!(host.check_record(&clickhouse, &rows[0]).is_err());
+        assert!(rows[0].validate_retained_native_row(&clickhouse).is_err());
         assert!(host.check_record(&suspect_pages, &row).is_err());
         let excluded =
             DeclaredCaptures::new(Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()));

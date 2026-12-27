@@ -54,7 +54,7 @@ async fn frozen_redo_reader_observes_and_verifies_the_exact_original_native_cont
     let io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(replies());
     let trace = io.trace.clone();
     let mut source = with_io(io, selection, CollectionBudget::default(), "fixture.invalid".into(), 1433);
-    let read = source.observe().await.unwrap();
+    let read = source.observe().await.unwrap().read;
     assert!(read.context.target.database().unwrap().incarnation.is_none());
     assert_eq!(read.binding, FocusedRequestBinding::Matched);
     assert_eq!(read.membership, FocusedRequestMembership::Observed);

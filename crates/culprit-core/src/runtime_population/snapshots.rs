@@ -44,7 +44,8 @@ impl PopulationAcquisition {
         Ok(Self { requested, selected: Some(SelectedPopulations { acquisitions, catalog }) })
     }
 
-    pub fn from_mssql_pairs(
+    /// The same acquisition with each of its populations as a finished snapshot, within one limit for all of them.
+    pub fn from_checked(
         requested: CheckedSnapshot,
         populations: Vec<CheckedSnapshot>,
         catalog: Option<RuntimePopulationCatalog>,
@@ -66,11 +67,10 @@ impl PopulationAcquisition {
         let batch = PopulationWire { requested: &requested, populations: &populations, catalog: &catalog };
         json_size(&batch, byte_limit).map_err(|error| match error {
             JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-            JsonSizeError::Serialization => culprit_mssql::row::invalid_data(),
+            JsonSizeError::Serialization => invalid(),
         })?;
-        let requested = SnapshotAcquisition::from_mssql(requested)?;
-        let populations = populations.into_iter().map(SnapshotAcquisition::from_mssql).collect::<Result<_>>()?;
-        Self::with_populations(requested, populations, catalog)
+        let populations = populations.into_iter().map(SnapshotAcquisition::from).collect();
+        Self::with_populations(requested.into(), populations, catalog)
     }
 
     /// Admit each source before the host attaches other evidence or publishes any result.

@@ -59,8 +59,22 @@ impl Write for HashWriter {
 }
 
 impl Digest {
-    /// Hash the exact compact JSON representation, without a line terminator.
+    /// Hash the exact compact JSON representation, without a line terminator. It's that of the stored value, so an ID or a
+    /// receipt stays the same whoever reads.
     pub fn json(value: &(impl Serialize + ?Sized)) -> Result<Self, JsonEncodingError> {
+        crate::advice_sql::for_the_store(|| Self::written(value))
+    }
+
+    /// Hash of what every reader sees of `value`, for an ID that somebody is shown. An ID names something, so it's the same
+    /// whatever the hidden values are, and nobody can try values on it. To prove that something is unchanged takes
+    /// [`Self::json`], and such a digest is an [`OriginalDigest`](crate::OriginalDigest).
+    pub fn id(value: &(impl Serialize + ?Sized)) -> Result<Self, JsonEncodingError> {
+        use crate::advice_sql::{for_any_reader, for_the_store};
+        // Whoever reads just now can see more than others.
+        for_the_store(|| for_any_reader(|| Self::written(value)))
+    }
+
+    fn written(value: &(impl Serialize + ?Sized)) -> Result<Self, JsonEncodingError> {
         let mut writer = HashWriter::default();
         serde_json::to_writer(&mut writer, value).map_err(|_| JsonEncodingError)?;
         Ok(Self::from_sha256(writer.0.finalize()))
@@ -78,6 +92,29 @@ mod tests {
         assert_eq!(Digest::json(&value).unwrap(), Digest::sha256(&serde_json::to_vec(&value).unwrap()));
         assert_ne!(Digest::json(&-0.0).unwrap(), Digest::json(&0.0).unwrap());
         assert_eq!(Digest::sha256(b"abc").as_str(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn a_digest_is_that_of_the_stored_value_for_every_reader() {
+        let client: crate::ClientName = serde_json::from_value("Server=zz;Pwd=ZzqPw5hT2kWd".into()).unwrap();
+        let stored = Digest::sha256(&serde_json::to_vec(&client).unwrap());
+        assert_eq!(crate::advice_sql::for_any_reader(|| Digest::json(&client).unwrap()), stored);
+    }
+
+    #[test]
+    fn an_id_covers_what_every_reader_sees_whoever_reads() {
+        use crate::{AdviceDisclosure, OriginalDigest, advice_sql};
+        let of = |original: &[u8]| ("orders", OriginalDigest::from(Digest::sha256(original)));
+        let id = Digest::id(&of(b"WHERE id = 41")).unwrap();
+        assert_eq!(id, Digest::id(&of(b"WHERE id = 42")).unwrap());
+        assert_ne!(Digest::json(&of(b"WHERE id = 41")).unwrap(), Digest::json(&of(b"WHERE id = 42")).unwrap());
+        assert_ne!(id, Digest::id(&("stock", of(b"WHERE id = 41").1)).unwrap());
+        assert_eq!(id, Digest::sha256(br#"["orders","withheld"]"#), "a reader can check it");
+        for disclosure in [AdviceDisclosure::Redacted, AdviceDisclosure::Granted] {
+            advice_sql::with_disclosure(disclosure, || {
+                assert_eq!(Digest::id(&of(b"WHERE id = 41")).unwrap(), id);
+            });
+        }
     }
 
     #[test]

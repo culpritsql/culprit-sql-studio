@@ -1,13 +1,20 @@
-use super::{CollectionDescription, ColumnstoreRowgroupReport, OperationalRows, Result, explain};
-use crate::telemetry::{NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription};
-use culprit_model::{SourceState, t};
+use crate::telemetry::{
+    CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+};
+use crate::{EngineReport, EngineReportKind, retained_synthesis::operational_reports::explain_rows};
+use culprit_model::{Result, SourceState, t};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
-use culprit_mssql::columnstore_rowgroups::MssqlColumnstoreRowgroup;
 use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
+use culprit_mssql::{
+    backup_history,
+    columnstore_rowgroups::{self, ColumnstoreRowgroupReport, MssqlColumnstoreRowgroup},
+    operations::{full_text_populations, table_memory},
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
@@ -93,7 +100,10 @@ fn report(
     rows: &[&crate::Observation],
     complete: bool,
 ) -> Result<ColumnstoreRowgroupReport> {
-    explain(OperationalRows { source, observations: rows, read_complete: complete })
+    let kind = EngineReportKind::Mssql(MssqlReportKind::ColumnstoreRowgroups);
+    let made = explain_rows(kind, source, rows.iter().copied(), complete)?;
+    let EngineReport::Mssql(MssqlReport::ColumnstoreRowgroups(report)) = made else { panic!("another report") };
+    Ok(*report)
 }
 #[test]
 fn original_catalog_rows_keep_exact_native_state_quantities_and_configuration_only_guidance() {
@@ -185,16 +195,12 @@ fn saved_rowgroup_admission_refuses_inconsistent_native_quantities_and_keeps_zer
 
 #[test]
 fn an_empty_retained_body_keeps_the_original_native_selection() {
-    use crate::telemetry::{
-        backup_history_context, columnstore_rowgroup_context, full_text_population_context, table_memory_context,
-    };
-
     let (source, _) = original();
     let partial = report(&source, &[], false).unwrap();
-    assert_eq!(partial.context, columnstore_rowgroup_context(&source).unwrap());
+    assert_eq!(partial.context, columnstore_rowgroups::recorded_context(&source).unwrap());
     assert_eq!(partial.observed_rows, 0);
     assert!(!partial.read_complete);
-    assert!(backup_history_context(&source).is_err());
-    assert!(full_text_population_context(&source).is_err());
-    assert!(table_memory_context(&source).is_err());
+    assert!(backup_history::recorded_context(&source).is_err());
+    assert!(full_text_populations::recorded_context(&source).is_err());
+    assert!(table_memory::recorded_context(&source).is_err());
 }

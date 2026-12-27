@@ -86,7 +86,7 @@ pub struct MssqlPendingIoPoint {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlIoWaitPoint {
-    /// All native tasks sampled before I/O-family classification, including the cap + 1 witness.
+    /// The native tasks with an I/O-related or unknown wait, including the cap + 1 witness.
     pub population_rows: u32,
     pub unknown_types: u32,
     pub observed_rows: u32,

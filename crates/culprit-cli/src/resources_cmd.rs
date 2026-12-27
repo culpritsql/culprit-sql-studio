@@ -9,8 +9,8 @@ use culprit_core::PublishedResources;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_model::{error::Result, error_detail::DeliveryProblem, format, t};
 use culprit_protocol::{
-    PublishedResourceCoverage, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceTime,
-    PublishedResourceWindow,
+    PublishedResourceCoverage, PublishedResourceCursor, PublishedResourceGap, PublishedResourceRequest,
+    PublishedResourceTime, PublishedResourceWindow,
 };
 use culprit_workspace::evidence::EvidenceConfig;
 use std::path::PathBuf;
@@ -116,7 +116,15 @@ fn human(report: &PublishedResources, owners: &[culprit_model::Engine]) -> Strin
     if report.next.is_some() {
         lines.push(t!("resources.cli.more"));
     }
-    if report.gaps.iter().any(|gap| !matches!(gap, culprit_protocol::PublishedResourceGap::MoreCandidates)) {
+    let mut is_unavailable = false;
+    for gap in &report.gaps {
+        match gap {
+            PublishedResourceGap::MoreCandidates => {}
+            PublishedResourceGap::DamagedRows { damaged } => lines.push(damaged.explanation()),
+            _ => is_unavailable = true,
+        }
+    }
+    if is_unavailable {
         lines.push(t!("resources.cli.unavailable"));
     }
     lines.join("\n") + "\n"

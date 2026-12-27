@@ -1,41 +1,13 @@
-//! Compose the portable usage diagnosis and the owner's invalid-index contribution in one slot.
+//! The shared rule for unused indexes. What only the engine of the scan finds beside it is in the engine's own list.
 
 use super::Finding;
 use crate::analysis::checks::context::CheckContext;
-use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
-use culprit_checks::indexes::{CatalogCheck, CatalogRule, filter_groups::PreparedScans};
+use culprit_checks::indexes::{CatalogCheck, CatalogRule, unused::DECLARATION};
 
-check!(UnusedIndexCheck: culprit_checks::indexes::unused::DECLARATION, kit = run);
+check!(UnusedIndexCheck: DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&bind_unused(context.source, context.scans()?)?)
-}
-
-pub(crate) struct UnusedCheck<'a> {
-    portable: CatalogCheck<'a>,
-    invalid: Option<Box<dyn PortableCheck + 'a>>,
-}
-
-impl PortableCheck for UnusedCheck<'_> {
-    fn declaration(&self) -> &CheckDecl {
-        self.portable.declaration()
-    }
-    fn run(&self, scan: &Scan<'_>) -> culprit_model::error::Result<culprit_check_kit::Findings> {
-        let mut findings = self.portable.run(scan)?;
-        if let Some(invalid) = &self.invalid {
-            findings.extend(invalid.run(scan)?);
-        }
-        Ok(findings)
-    }
-}
-
-pub(crate) fn bind_unused<'a>(
-    source: crate::ResolvedSnapshot<'a>,
-    scans: &PreparedScans<'a>,
-) -> culprit_model::error::Result<UnusedCheck<'a>> {
-    let catalog = scans.catalog();
-    let invalid = crate::native_spec(source.engine()).checks().invalid_index(source, scans)?;
-    Ok(UnusedCheck { portable: CatalogCheck::bind(catalog.clone(), CatalogRule::Unused), invalid })
+    context.evaluate(&CatalogCheck::bind(context.catalog()?, CatalogRule::Unused))
 }
 
 /// The unused-index findings of `snapshot`: its cases, each worded.

@@ -6,7 +6,6 @@ use super::{CollectionDescription, Deserialize, Result, Serialize, SnapshotDatas
 use culprit_model::{error_detail::CollectionStop, locate_error};
 use culprit_protocol::query_definitions::{NativeRetainedPlan, QueryDefinition, VersionedDefinition};
 pub type ObjectDefinitionRecord = culprit_protocol::query_definitions::ObjectDefinitionRecord<ObjectDefinitionFact>;
-mod mssql;
 
 use culprit_model::catalog::{CatalogEvidence, NativeCatalogDefinition};
 
@@ -41,7 +40,7 @@ pub enum ObjectDefinitionFact {
 /// Only a native statement can authorize statement-specific interpretation.
 /// Companion rows still have to authenticate their own namespace.
 pub(crate) enum BoundPlan<'a> {
-    Statement(culprit_mssql::plan_capture::StoredStatement<'a>),
+    Statement(Box<dyn crate::engines::cached_statement::BoundStatement + 'a>),
     Retained(&'a NativeRetainedPlan),
     Unsupported,
 }
@@ -106,13 +105,11 @@ impl<'a> BoundPlan<'a> {
                 Ok(BoundPlan::Retained(plan))
             }
             ObjectDefinitionFact::Engine(fact) => {
-                let statement = definition
-                    .fact
-                    .stored_mssql_statement(source)
-                    .map(|statement| statement.map_or(BoundPlan::Unsupported, BoundPlan::Statement))
+                let statement = fact
+                    .cached_statement(source)
                     .map_err(|_| locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match"))?;
-                fact.require_catalog_dataset(source.observation.snapshot_dataset())?;
-                Ok(statement)
+                super::own_rows::require_own_dataset(fact, source.observation.snapshot_dataset())?;
+                Ok(statement.map_or(BoundPlan::Unsupported, BoundPlan::Statement))
             }
             ObjectDefinitionFact::NativeCatalog(_) => Ok(BoundPlan::Unsupported),
         }

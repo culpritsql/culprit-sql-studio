@@ -3,11 +3,15 @@
 use culprit_model::Counter;
 
 use crate::docdb::NodeId;
+use culprit_check_kit::own_statement_counts::OwnStatementCounts;
 use culprit_model::{
-    Metric, Severity,
+    GrammarProfile, Metric, Severity,
     finding::{Actionability, Confidence},
-    format, key, t,
+    format, key,
+    own_facts::ShareOwn,
+    t,
 };
+use culprit_protocol::StatementPoint;
 
 const MIN_CALLS: u64 = 10;
 const MIN_RETRIES: u64 = 10;
@@ -33,16 +37,26 @@ pub struct RetryCase<'a> {
     pub stopped: bool,
 }
 
-/// Only recorded reasons are displayed. A missing native column is not a measured zero.
-pub fn outcome_metrics(counts: &StatementRetryCounts) -> Vec<Metric> {
-    [
-        (key!("view.statement_work.outcome.retries"), counts.total.as_ref()),
-        (key!("view.statement_work.outcome.conflicts"), counts.conflicts.as_ref()),
-        (key!("view.statement_work.outcome.read_restarts"), counts.read_restarts.as_ref()),
-    ]
-    .into_iter()
-    .filter_map(|(label, value)| Some(Metric::said_text(label, digits(*value?))))
-    .collect()
+impl OwnStatementCounts for StatementRetryCounts {
+    fn counted(point: &StatementPoint<'_>) -> Option<Self> {
+        crate::statement_metrics::statement_retries(point)
+    }
+
+    fn metrics(&self) -> Vec<Metric> {
+        [
+            (key!("view.statement_work.outcome.retries"), self.total),
+            (key!("view.statement_work.outcome.conflicts"), self.conflicts),
+            (key!("view.statement_work.outcome.read_restarts"), self.read_restarts),
+        ]
+        .into_iter()
+        .filter_map(|(label, value)| Some(Metric::said_text(label, digits(value?))))
+        .collect()
+    }
+}
+
+/// Numbers name nobody, so a shared copy has them all.
+impl ShareOwn for StatementRetryCounts {
+    fn share(&mut self, _: &GrammarProfile) {}
 }
 
 impl StatementRetryCounts {

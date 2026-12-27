@@ -1,18 +1,45 @@
 //! Structural admission for declared reads, independent of drivers and native owners.
 //! A valid descriptor is a prerequisite. Only the selected provider can authenticate its proof.
 use crate::{CollectionBudget, CollectionSubject, RecipePurpose, valid_key};
-use culprit_model::identity::SharedResourceKind;
+use culprit_model::{coverage::Source, error::DeclaredRight, identity::SharedResourceKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod approval;
+mod asked;
 mod cost;
 mod execution;
+mod read_use;
 mod scope;
+#[cfg(test)]
+mod tests;
 pub use approval::BuiltinRecipeSafety;
+pub use asked::{Asks, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
 pub use cost::RecipeCostReceipt;
 pub use execution::RecipeExecutionAdmission;
+pub use read_use::ReadUse;
 pub use scope::{RecipeCostScope, RecipeDiagnostic};
+
+/// What an engine declares about its reads. A host registers it with the provider.
+#[derive(Clone, Copy)]
+pub struct DeclaredReads {
+    /// Every source that a scan reads.
+    pub sources: &'static [Source],
+    /// What the login needs for the read with this recipe ID. A refusal names it. A read that any login may make needs
+    /// nothing.
+    pub rights: fn(recipe: &str) -> &'static [DeclaredRight],
+    /// Which reads a case asks for, and why it doesn't ask for the others.
+    pub questions: Questions,
+}
+
+/// What the login needs for the read with this recipe ID, from the ID and the rights of each of the engine's reads. For
+/// an unknown read nobody declared anything.
+pub fn rights_among(
+    mut reads: impl Iterator<Item = (&'static str, &'static [DeclaredRight])>,
+    recipe: &str,
+) -> &'static [DeclaredRight] {
+    reads.find(|(id, _)| *id == recipe).map_or(&[], |(_, rights)| rights)
+}
 
 /// The host binds a declared question to a requested target, its native execution scope and accounting.
 /// A selector cannot supply a different kind of receipt from the one its registration validates.
@@ -82,6 +109,11 @@ pub enum RecipeAdmission<S, Scope, Work> {
 }
 
 impl<S: RecipeSelection> RecipeAdmission<S, S::Scope, S::Work> {
+    /// Without a policy of its engine, nobody has said that the cost of a recipe is acceptable.
+    pub fn builtin(policy: Option<BuiltinRecipeSafety<S>>) -> Self {
+        policy.map_or(Self::Unqualified, |policy| Self::BuiltinSafety(Box::new(policy)))
+    }
+
     pub fn matches_component(&self, component: &culprit_model::ComponentVersion) -> bool {
         match self {
             Self::Unqualified => false,
@@ -96,6 +128,8 @@ impl<S: RecipeSelection> RecipeAdmission<S, S::Scope, S::Work> {
 pub struct RecipeDescriptor<S, Scope, Work> {
     pub id: String,
     pub version: u32,
+    /// How long after it happened an event can still reach the source. Each window of events covers this time once more.
+    pub late_by_seconds: u32,
     pub purpose: RecipePurpose,
     pub selector: S,
     pub subjects: Vec<RecipeSubject>,
@@ -103,6 +137,16 @@ pub struct RecipeDescriptor<S, Scope, Work> {
     pub budget: CollectionBudget,
     /// An implementation declaration does not establish live product/version/permission availability.
     pub admission: RecipeAdmission<S, Scope, Work>,
+    /// How long the server keeps the samples that this reads. What nobody has read by then is lost. None if its
+    /// vendor names no time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keeps_seconds: Option<u32>,
+    /// What this read adds to. None only if no read of its engine checks the load of the server, because then nothing
+    /// stops one for a single resource.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub uses: Option<ReadUse>,
 }
 
 impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {
@@ -121,11 +165,12 @@ impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {
             }
     }
 
-    /// Match the exact admitted proof as well as the descriptor that supplied it.
+    /// Match the exact admitted proof as well as the descriptor that supplied it. The key would also fit a receipt whose
+    /// measurement was exchanged.
     pub fn admits_measured(&self, receipt: &RecipeCostReceipt<S, S::Scope, S::Work>) -> bool {
         let RecipeAdmission::Measured(selected) = &self.admission else { return false };
         receipt.matches_recipe(self)
-            && receipt.key().is_ok_and(|key| selected.key().is_ok_and(|selected| key == selected))
+            && receipt.proof().is_ok_and(|proof| selected.proof().is_ok_and(|selected| proof == selected))
     }
 
     pub fn admits_builtin(&self, policy: &BuiltinRecipeSafety<S>) -> bool {

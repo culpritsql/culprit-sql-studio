@@ -74,22 +74,71 @@ fn selectors(frame: &ActivityFrame) -> Result<String> {
     xml.push_str("</activity>");
     Ok(xml)
 }
-pub async fn read<R: SqlServerSession>(
-    reader: &mut ActivityReader<R>,
-    frame: &ActivityFrame,
+/// A schema wait selected from the same complete, scoped census as the text lookup.
+pub(super) struct Selection {
+    owner: crate::local_source::Context,
     limit: u32,
-) -> Result<Snapshot> {
-    let rows = reader
-        .io
-        .query(
-            &sql::query(),
-            vec![SqlParameter::Text(selectors(frame)?), SqlParameter::Integer(i64::from(limit))],
-            frame.records.len() + 1,
-        )
-        .await
-        .map_err(ReadError::into_error)?;
-    Snapshot::decode(rows, frame, limit)
 }
+
+impl Selection {
+    pub(super) fn for_wait(
+        owner: &crate::local_source::Context,
+        frame: &ActivityFrame,
+        actor: &ActivityKey,
+        budget: &CollectionBudget,
+    ) -> Option<Self> {
+        if !BlockingScope::shows_schema_locks(&owner.activity) || !selected(frame, actor) {
+            return None;
+        }
+        let limit = snapshot_limit(frame, budget)?;
+        Some(Self { owner: owner.clone(), limit })
+    }
+
+    /// Enrich a verified chain only when both endpoint snapshots are tied to the same
+    /// session and the native server, process and database are still the ones observed.
+    pub(super) async fn attach_to<R: SqlServerSession>(
+        self,
+        reader: &mut ActivityReader<R>,
+        completed: &mut CompletedActivityFrame,
+    ) -> Result<()> {
+        let frame = &completed.frame;
+        let targets = selectors(frame)?;
+        let parameters = || vec![SqlParameter::Text(targets.clone()), SqlParameter::Integer(i64::from(self.limit))];
+        let rows = frame.records.len() + 1;
+        let connection = self.owner.connection_generation();
+        reader.require_blocking_connection(connection)?;
+        let first = reader.io.query(&sql::query(), parameters(), rows).await.map_err(ReadError::into_error)?;
+        reader.require_blocking_connection(connection)?;
+        let first = Snapshot::decode(first, frame, self.limit)?;
+        let (last, owner) = crate::local_source::instance_batch::read(
+            &mut reader.io,
+            &reader.host,
+            reader.port,
+            &sql::settled(),
+            parameters(),
+            rows,
+        )
+        .await?;
+        reader.require_blocking_connection(connection)?;
+        let last = Snapshot::decode(last, frame, self.limit)?;
+        let verified = self.owner.completed(&owner)?;
+        let interval = ObservationBounds::new(&completed.context.observed_until, &verified.observed_until)
+            .ok_or_else(|| CollectionStop::SourceChanged.error())?;
+        if !owner.database_wide
+            || !owner.is_qualified()
+            || !interval.contains(&first.at)
+            || !interval.contains(&last.at)
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        attach(&mut completed.frame, &first, &last)?;
+        completed.context.observed_until.clone_from(&verified.observed_until);
+        completed.snapshot.observed_until.clone_from(&verified.observed_until);
+        completed.action_context = Some(verified);
+        Ok(())
+    }
+}
+
 pub fn attach(frame: &mut ActivityFrame, first: &Snapshot, last: &Snapshot) -> Result<()> {
     if first.limit != last.limit || ObservationBounds::new(&first.at, &last.at).is_none() {
         return Err(CollectionStop::SourceChanged.error());

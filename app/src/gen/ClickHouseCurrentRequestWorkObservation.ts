@@ -9,4 +9,9 @@ import type { NativeIdentity } from "./NativeIdentity";
  * A typed native projection for both activity and current request work. The native process-list
  * statement projection is intentionally unavailable.
  */
-export type ClickHouseCurrentRequestWorkObservation = { observed_at: string, actor: ActivityKey, database: string, scope: "session-database", statement_identity: NativeIdentity, statement: DefinitionPayload, work: { elapsed_us: Counter, read_rows: Counter, read_bytes: Counter, written_rows: Counter, written_bytes: Counter, memory_bytes: Counter | null, cpu_us: Counter | null, }, interval: ClickHouseProcessInterval, };
+export type ClickHouseCurrentRequestWorkObservation = { observed_at: string, actor: ActivityKey, database: string, scope: "session-database", statement_identity: NativeIdentity, statement: DefinitionPayload, work: { elapsed_us: Counter, read_rows: Counter, read_bytes: Counter, written_rows: Counter, written_bytes: Counter, memory_bytes: Counter | null, cpu_us: Counter | null, 
+/**
+ * How long `sleep()` and `sleepEachRow()` have slept so far, over all threads. Absent before the first sleep has
+ * ended, and before version 21.10.
+ */
+slept_us: Counter | null, }, interval: ClickHouseProcessInterval, };

@@ -1,8 +1,8 @@
 //! Bind the row-level security predicates of one database to the installed snapshot format.
 use super::capture_binding::{CaptureBinding, require_snapshot};
 use super::{EngineFact, MssqlFact};
-use crate::{Observation, ObservationBody, read_adapter::FrozenObservation, telemetry::*};
-use culprit_model::{Result, time::SourceContinuity};
+use culprit_core::{Observation, ObservationBody, read_adapter::FrozenObservation, telemetry::*};
+use culprit_model::Result;
 use culprit_mssql::catalog::reads::security_predicates::{SOURCE, SecurityPredicateFrame, SecurityPredicatesRequest};
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -30,26 +30,18 @@ impl CaptureBinding for SecurityPredicatesRequest {
                 )))
             })
             .collect::<Result<Vec<_>>>()?;
-        let snapshot = StateSnapshotDescription {
-            dataset: DATASET,
-            records: u32::try_from(records.len()).map_err(|_| culprit_mssql::row::invalid_data())?,
-            observed_from: frame.window.observed_from.into_string(),
-            observed_until: frame.window.observed_until.into_string(),
-            sources: vec![frame.coverage],
-        };
+        let snapshot = StateSnapshotDescription::of_rows(
+            DATASET,
+            [frame.window.observed_from.into_string(), frame.window.observed_until.into_string()],
+            records.len(),
+            vec![frame.coverage],
+        )?;
         let observation = match frame.local {
             true => SourceObservation::local_resource(snapshot, true),
             false => SourceObservation::plain_snapshot(snapshot),
         };
-        Ok(FrozenObservation {
-            records,
-            description: CollectionDescription {
-                target: frame.target,
-                partition: frame.partition,
-                source: "security-predicate-state".into(),
-                continuity: SourceContinuity::Unverified,
-                observation,
-            },
-        })
+        let description =
+            CollectionDescription::of_read(frame.target, frame.partition, "security-predicate-state", observation);
+        Ok(FrozenObservation { description, records })
     }
 }

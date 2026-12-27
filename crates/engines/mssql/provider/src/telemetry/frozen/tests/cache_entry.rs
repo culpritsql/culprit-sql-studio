@@ -19,8 +19,8 @@ fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResul
         Ok(native_rows()),
         Ok(final_rows),
         Ok(vec![Rec::of(&[
-            ("plan_handle", Val::Text(statement.identity.plan_handle)),
-            ("sql_handle", Val::Text(statement.identity.sql_handle)),
+            ("plan_handle", Val::Text(statement.identity.plan_handle.for_the_server().unwrap().into())),
+            ("sql_handle", Val::Text(statement.identity.sql_handle.for_the_server().unwrap().into())),
         ])]),
         Ok(vec![final_owner]),
     ]
@@ -158,7 +158,7 @@ async fn altered_sql_handle_binding_or_cache_keys_stops_followup_reads_in_the_sa
 
     let mut data = replies(native_rows(), culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT));
     data[4] = Ok(vec![Rec::of(&[
-        ("plan_handle", Val::Text(original.statements[0].identity.plan_handle.clone())),
+        ("plan_handle", Val::Text(original.statements[0].identity.plan_handle.for_the_server().unwrap().into())),
         ("sql_handle", Val::Text("0x0304".into())),
     ])]);
     let mut source = capture(FakeRead::new(data), original, &CollectionBudget::default()).unwrap();

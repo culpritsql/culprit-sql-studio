@@ -9,6 +9,8 @@ pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;
 #[cfg(not(culprit_browser_catalog))]
+pub mod cause;
+#[cfg(not(culprit_browser_catalog))]
 pub mod check_evidence;
 #[cfg(not(culprit_browser_catalog))]
 pub mod cleanup_report;
@@ -17,6 +19,8 @@ mod client_name;
 pub mod cloud;
 pub mod cloud_provider;
 pub mod connection_security;
+mod original_digest;
+mod original_name;
 // The standalone plan package omits native capture and report presentation.
 pub mod counter_rates;
 #[cfg(not(culprit_browser_catalog))]
@@ -40,15 +44,22 @@ pub mod format;
 pub mod i18n;
 pub mod identity;
 pub mod ids;
+pub mod index_change;
+pub mod index_parts;
 pub mod index_state;
 #[cfg(not(culprit_browser_catalog))]
 pub mod interactive;
+#[cfg(not(culprit_browser_catalog))]
+pub mod ledger;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;
 mod named_fields;
 pub mod native_counters;
 pub mod native_failures;
+#[cfg(not(culprit_browser_catalog))]
+pub mod outlook;
+pub mod own_facts;
 #[cfg(not(culprit_browser_catalog))]
 pub mod period;
 pub mod plan;
@@ -64,6 +75,7 @@ pub mod products;
 pub mod profile;
 mod provenance;
 pub mod proxy_endpoint;
+mod query_hash;
 #[cfg_attr(culprit_browser_catalog, path = "redact/recorded.rs")]
 pub mod redact;
 pub use redact::REDACTED_PLACEHOLDER;
@@ -71,6 +83,8 @@ pub use redact::REDACTED_PLACEHOLDER;
 pub mod refinement;
 #[cfg(not(culprit_browser_catalog))]
 pub mod replication;
+#[cfg(not(culprit_browser_catalog))]
+pub mod request_code;
 #[cfg(not(culprit_browser_catalog))]
 pub mod resources;
 pub mod roster;
@@ -81,6 +95,7 @@ mod secret;
 pub mod sections;
 pub mod serialization;
 pub mod server;
+pub mod server_address;
 #[cfg(not(culprit_browser_catalog))]
 pub use sections::*;
 #[cfg(not(culprit_browser_catalog))]
@@ -106,6 +121,7 @@ pub mod time;
 mod ts_exports;
 #[cfg(not(culprit_browser_catalog))]
 pub mod wait_categories;
+#[cfg(not(culprit_browser_catalog))]
 pub mod wait_resources;
 #[cfg(not(culprit_browser_catalog))]
 pub mod waits;
@@ -145,7 +161,10 @@ pub use client_name::{ClientName, hide_secrets, without_secrets};
 pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
-pub use coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, StateSourceCoverage};
+pub use coverage::{
+    Bounded, ClosedSource, ClosedSources, CollectorNote, Coverage, MissingRight, Source, SourceFailure, SourceOutcome,
+    SourceState, StateSourceCoverage, UnplacedAnswer,
+};
 pub use dialect::*;
 pub use engine::{Engine, EngineId};
 #[cfg(not(culprit_browser_catalog))]
@@ -167,9 +186,16 @@ pub use identity::{
 #[cfg(not(culprit_browser_catalog))]
 pub use ids::ConnectionName;
 pub use ids::{CheckId, FindingId, MetricKey, SourceId, StoreKind};
+pub use index_change::{IndexStep, UnfinishedIndexOperation};
+pub use index_parts::{
+    AttachedIndexPart, MissingIndexPart, MissingIndexParts, NewIndexPart, PartOwner, PartitionKind, PresentIndexPart,
+    RelationName,
+};
 pub use index_state::IndexState;
 pub use live_values::*;
-pub use measurement::MeasurementScope;
+pub use measurement::{LimitedResource, MeasuredLoad, MeasurementScope};
+pub use original_digest::OriginalDigest;
+pub use original_name::{NativeValue, OriginalName, SavedCopy};
 pub use plan::Deadlock;
 #[cfg(culprit_browser_catalog)]
 pub use plan::deadlock;
@@ -185,6 +211,7 @@ pub use presentation::*;
 pub use products::*;
 pub use profile::*;
 pub use provenance::ComponentVersion;
+pub use query_hash::QueryHash;
 #[cfg(not(culprit_browser_catalog))]
 pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
@@ -197,8 +224,9 @@ pub use snapshot::{Environment, SnapshotBase, SnapshotBaseFields};
 pub use span::*;
 pub use statement_metrics::*;
 pub use time::{
-    Comparison, ComparisonReason, CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementSource,
-    ObservationBounds, ObservationWindow, ResetMarker, SourceContinuity, TelemetryInterval, WorkloadKind,
+    Comparison, ComparisonReason, CountedFrom, CounterStart, CounterTransition, MeasurementContext, MeasurementPeriod,
+    MeasurementSource, ObservationBounds, ObservationWindow, ResetMarker, SourceContinuity, TelemetryInterval,
+    WorkloadKind,
 };
 pub use wire_leaves::{
     Counter, Digest, MAX_INSTANT_BYTES, UtcInstant, parse_utc_instant, parse_zero_offset, valid_digest,
@@ -212,6 +240,10 @@ pub fn wire_name<T: serde::Serialize>(value: &T) -> String {
 fn invalid_source() -> Error {
     Error::invalid(t!("collection.invalid_source"))
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod json_changes;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

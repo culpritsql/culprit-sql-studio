@@ -3,7 +3,10 @@ use super::super::focus::holders::PageTaskHolderFocus;
 use culprit_model::i18n::ReportText;
 use culprit_model::{Error, SourceOutcome, SourceState, t};
 use culprit_model::{Result, locate_error};
-use culprit_model::{i18n::Message, message};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::{
     NativeReadContext,
@@ -15,7 +18,7 @@ fn invalid() -> Error {
 }
 
 use super::super::{
-    PageWaitRelation, PageWaitRequestState,
+    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState,
     holders::{MssqlPageTaskHolderPoint, PageTaskHolderObservation, PageTaskHolderRelation},
     writers::PageWriterTargetState,
 };
@@ -46,6 +49,10 @@ where
     Ok(render_report(focus.page.clone(), focus.key()?, observation, source))
 }
 
+pub(super) fn contribution_unknown() -> Message {
+    message!("view.page_holders.limit.contribution")
+}
+
 fn render_report<Request: RequestObservation>(
     original_page: DiagnosticEvidenceRef,
     focus_key: String,
@@ -54,7 +61,7 @@ fn render_report<Request: RequestObservation>(
 ) -> PageTaskHolderReport {
     let mut limitations = vec![
         ReportText::from(message!("view.page_holders.limit.point")),
-        ReportText::from(message!("view.page_holders.limit.contribution")),
+        ReportText::from(contribution_unknown()),
         ReportText::from(message!("view.page_holders.limit.population")),
         ReportText::from(message!("view.page_holders.limit.task")),
     ];
@@ -68,7 +75,11 @@ fn render_report<Request: RequestObservation>(
         limitations.push(ReportText::from(message!("view.page_holders.limit.partial")));
     }
     let entries = observation.map_or_else(Vec::new, |row| {
-        vec![render(PageTaskHolderBound::Before, &row.before), render(PageTaskHolderBound::After, &row.after)]
+        let first = row.page.as_ref().and_then(|page| page.task_wait.as_ref());
+        vec![
+            render(PageTaskHolderBound::Before, &row.before, first),
+            render(PageTaskHolderBound::After, &row.after, row.after_task.as_ref()),
+        ]
     });
     PageTaskHolderReport {
         source_state: super::follow_up_state(observation.is_some(), source),
@@ -111,13 +122,15 @@ fn summary<Request: RequestObservation>(row: &PageTaskHolderObservation<Request>
 fn render<Request: RequestObservation>(
     bound: PageTaskHolderBound,
     point: &MssqlPageTaskHolderPoint<Request>,
+    waiting: Option<&MssqlPageTaskWait>,
 ) -> PageTaskHolderExplanation {
     let (explanation, investigation) = if point.request != PageWaitRequestState::SameStatement {
         (message!("view.page_holders.request.changed"), message!("view.page_holders.investigate.changed"))
     } else if point.wait != PageWaitRelation::OriginalObserved {
         (message!("view.page_holders.wait.changed"), message!("view.page_holders.investigate.changed"))
     } else {
-        relation(point.holder.relation)
+        let (explanation, investigation) = relation(point.holder.relation);
+        (measured(point, waiting).unwrap_or(explanation), investigation)
     };
     let explanation = if point.holder.request.as_ref().is_some_and(|request| !request.has_statement()) {
         Message::paragraph(vec![explanation, message!("view.page_holders.sql.unavailable")])
@@ -143,6 +156,24 @@ fn render<Request: RequestObservation>(
         investigation: investigation.into(),
         verify: message!("view.page_holders.verify").into(),
     }
+}
+
+/// Which session SQL Server named as the holder, and how long the task had waited by then.
+fn measured<Request: RequestObservation>(
+    point: &MssqlPageTaskHolderPoint<Request>,
+    waiting: Option<&MssqlPageTaskWait>,
+) -> Option<Message> {
+    let holder =
+        point.holder.request.as_ref().filter(|_| point.holder.relation == PageTaskHolderRelation::QualifiedRequest)?;
+    let waiting = waiting?;
+    Some(message!(
+        "view.page_holders.relation.measured",
+        session = waiting.session_id.to_string(),
+        time = MessageValue::Duration(waiting.wait_duration_ms?.get() as f64),
+        page = MessageValue::name(&waiting.resource.native.id),
+        wait = waiting.wait_type.as_str(),
+        holder = holder.key().session.id.as_str()
+    ))
 }
 
 fn relation(relation: PageTaskHolderRelation) -> (Message, Message) {

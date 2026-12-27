@@ -76,24 +76,16 @@ impl Files {
         self.quarantine_capture(capture, capture.charged_bytes, rule.as_ref())?;
         Err(error)
     }
-    pub(super) fn is_quarantined(&self, id: &str) -> Result<bool> {
-        match self.journal.capture(id) {
-            Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
-                Ok(false)
-            }
-            capture => Ok(capture?.state == OutboxCaptureState::Quarantined),
-        }
-    }
     pub(super) fn quarantine_archive(
         &mut self,
         id: &str,
         rule: Option<&culprit_model::error::NamedRule>,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         let capture = match self.journal.capture(id) {
             Ok(capture) => capture,
             // An operator discarded it, and its delivery only noticed the missing files afterwards.
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
-                return Ok(false);
+                return Ok(());
             }
             Err(error) => return Err(error),
         };
@@ -101,9 +93,17 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
         }
         if capture.state == OutboxCaptureState::Quarantined {
-            return Ok(false);
+            return Ok(());
         }
-        self.quarantine_capture(&capture, capture.charged_bytes, rule)?;
-        Ok(true)
+        self.quarantine_capture(&capture, capture.charged_bytes, rule)
+    }
+}
+
+impl CaptureStore {
+    pub(crate) fn is_quarantined(&self, id: &str) -> Result<bool> {
+        match self.journal.capture(id) {
+            Err(error) if is_missing(&error) => Ok(false),
+            capture => Ok(capture?.state == OutboxCaptureState::Quarantined),
+        }
     }
 }

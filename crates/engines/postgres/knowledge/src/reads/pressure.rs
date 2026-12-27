@@ -8,7 +8,7 @@ use crate::{
     connection_outcomes::DatabaseOutcomes,
     scan::pressure::{self as knowledge, ScanPressure as Pressure},
 };
-use culprit_model::{Coverage, Result, t, waits::WaitSample};
+use culprit_model::{Coverage, Result, SourceFailure, t, waits::WaitSample};
 use culprit_protocol::text_query::{QueryRead, query, query_one};
 
 /// The pressure counters, each source read through `Coverage::read` (`crate::scan_sources`).
@@ -19,16 +19,14 @@ pub async fn collect(
 ) -> (Pressure, Coverage) {
     let mut p = Pressure::default();
     let mut coverage = Coverage::default();
-    // One existing database-counter statement also retains session outcomes. A database reset belongs to this
-    // point; it is never replaced by a shared writer/archiver reset or published as table/index counter authority.
+    // One statement brings the totals of the database and those of its sessions. The tables show since when they count,
+    // so the totals are added after these were read.
     let from = std::time::SystemTime::now();
     let acquired = crate::reads::native::sessions::acquire(client, target.clone()).await;
     match acquired {
         Ok(read) => {
             coverage.completed(&sources::DATABASE_STATS, read.observation.as_slice().len());
             coverage.completed(&sources::SESSIONS, read.observation.as_slice().len());
-            knowledge::database_signals(&read, &mut p);
-            p.base.signals.extend(knowledge::session_signals(&read));
             p.native.connection_outcomes = Some(read);
         }
         Err(error) => {
@@ -41,7 +39,7 @@ pub async fn collect(
                     context,
                     source: culprit_model::StateSourceCoverage::unavailable(
                         crate::reads::native::sessions::SOURCE.into(),
-                        error.code,
+                        SourceFailure::of(&error, crate::family::rights::OPEN),
                         error.detail.as_ref().map(|_| culprit_protocol::CollectionStop::from_error(&error)),
                     ),
                     observation: None,
@@ -49,18 +47,18 @@ pub async fn collect(
             }
         }
     }
-    let checkpoints = query_one(client, crate::maintenance::checkpoints_sql(probe.version_num))
+    let checkpoints = query_one(client, &crate::maintenance::checkpoints_sql(probe.version_num))
         .await
         .and_then(|row| row.as_ref().map(knowledge::checkpoint_counts).transpose());
     if let Some(Some(counts)) = coverage.read(&crate::PostgresRead::Checkpoints.source(), checkpoints) {
-        knowledge::push_checkpoint_signals(&counts, &mut p);
+        knowledge::push_checkpoint_signals(&counts, &probe.now, &mut p);
     }
     if let Some(sql) = crate::maintenance::wal_sql(probe.version_num)
         // A view that the server doesn't have leaves nothing to record.
-        && let Some(offered) = crate::probe::if_offered(query_one(client, sql).await).transpose()
+        && let Some(offered) = crate::probe::if_offered(query_one(client, &sql).await).transpose()
         && let Some(r) = coverage.read(&sources::WAL_BUFFERS, offered)
     {
-        knowledge::push_wal_buffers_full_signal(&r, &mut p);
+        knowledge::push_wal_buffers_full_signal(&r, &probe.now, &mut p);
     }
     let connections = query_one(client, knowledge::CONNECTIONS_SQL).await;
     if let Some(Some(r)) = coverage.read(&sources::CONNECTIONS, connections) {
@@ -151,64 +149,65 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::waits::SignalScope;
+    use culprit_model::{CountedFrom, CounterStart, MetricKey, UtcInstant, resources::signal_id};
+
+    /// The totals of the fixture's database, which was reset a day before this read, with this start.
+    fn recorded(change: impl Fn(&mut serde_json::Value), start: Option<(&str, CounterStart)>) -> Pressure {
+        let mut values = crate::reads::native::sessions::tests::values();
+        change(&mut values);
+        let mut pressure = Pressure::default();
+        pressure.native.connection_outcomes = Some(crate::reads::native::sessions::tests::snapshot(values));
+        let start = start.map(|(at, proof)| CountedFrom { at: UtcInstant::parse(at).unwrap(), proof });
+        pressure.record_database(start.as_ref());
+        assert!(pressure.base.signals.iter().all(|total| total.counted_from == start));
+        pressure
+    }
+
+    fn total(pressure: &Pressure, key: &'static str) -> Option<f64> {
+        pressure.base.signal(&MetricKey::from_static(key)).map(|signal| signal.value)
+    }
 
     #[test]
-    fn database_counter_period_does_not_become_a_global_or_index_counter_epoch() {
-        let mut values = crate::reads::native::sessions::tests::values();
-        values["stats_reset"] = serde_json::Value::Null;
-        let read = crate::reads::native::sessions::tests::snapshot(values);
-        let mut pressure = Pressure::default();
-        knowledge::database_signals(&read, &mut pressure);
-        assert!(pressure.base.uptime_hours.is_none());
-        assert!(pressure.base.signals.iter().all(|signal| signal.scope == SignalScope::Cumulative));
-        assert!(pressure.base.signal(&culprit_model::MetricKey::from_static("commits")).is_none());
-        assert_eq!(
-            pressure
-                .base
-                .signal(&culprit_model::MetricKey::from_static(culprit_model::resources::signal_id::TEMP_BYTES))
-                .unwrap()
-                .value,
-            512.0
-        );
-        assert_eq!(
-            pressure
-                .base
-                .signal(&culprit_model::MetricKey::from_static(culprit_model::resources::signal_id::CACHE_HIT))
-                .unwrap()
-                .value,
-            100.0
-        );
-        assert_eq!(
-            pressure.base.signal(&culprit_model::MetricKey::from_static("deadlocks")).unwrap().value,
-            0.0,
-            "actual measured zero remains a fact"
-        );
-        let read = crate::reads::native::sessions::tests::snapshot(crate::reads::native::sessions::tests::values());
-        let mut pressure = Pressure::default();
-        knowledge::database_signals(&read, &mut pressure);
-        assert!(pressure.base.uptime_hours.is_none(), "the source period is not an index/shared counter lifetime");
-        assert_eq!(
-            pressure.base.signal(&culprit_model::MetricKey::from_static("commits")).unwrap().value,
-            10.0 / 86400.0
-        );
+    fn a_total_of_the_database_names_its_start_and_has_a_rate_only_with_it() {
+        const RESET: &str = "2020-01-01T00:00:00Z";
+        let since_reset = recorded(|_| {}, Some((RESET, CounterStart::StatisticsReset)));
+        assert_eq!(total(&since_reset, "commits"), Some(10.0 / 86_400.0));
+        assert_eq!(total(&since_reset, signal_id::NEW_CONNECTIONS), Some(9_007_199_254_740_993u64 as f64 / 86_400.0));
+        assert!(since_reset.native.connection_outcomes.unwrap().reset().is_some());
+
+        // Somebody reset a single table a day ago. The database counts since it was set up, ten days before that.
+        let set_up = recorded(|_| {}, Some(("2019-12-22T00:00:00Z", CounterStart::ServerSetUp)));
+        assert_eq!(total(&set_up, "commits"), Some(10.0 / (11.0 * 86_400.0)));
+        assert_eq!(set_up.native.connection_outcomes.unwrap().reset(), None, "nobody may divide by that reset");
+
+        for unknown in
+            [recorded(|_| {}, None), recorded(|values| values["stats_reset"] = serde_json::Value::Null, None)]
+        {
+            assert_eq!(total(&unknown, "commits"), None);
+            assert_eq!(total(&unknown, signal_id::NEW_CONNECTIONS), None);
+            assert_eq!(total(&unknown, signal_id::TEMP_BYTES), Some(512.0));
+            assert_eq!(total(&unknown, signal_id::CACHE_HIT), Some(100.0));
+            assert_eq!(total(&unknown, signal_id::SESSIONS_ABANDONED), Some(0.0));
+            assert_eq!(total(&unknown, "deadlocks"), Some(0.0), "actual measured zero remains a fact");
+            assert_eq!(unknown.native.connection_outcomes.unwrap().reset(), None);
+        }
     }
 
     #[test]
     fn unavailable_database_counters_are_omitted_not_healthy_zeros() {
-        let mut values = crate::reads::native::sessions::tests::values();
-        for key in ["blks_hit", "blks_read", "temp_bytes", "deadlocks", "xact_commit", "xact_rollback"] {
-            values[key] = serde_json::Value::Null;
-        }
-        let read = crate::reads::native::sessions::tests::snapshot(values);
-        let mut pressure = Pressure::default();
-        knowledge::database_signals(&read, &mut pressure);
-        assert!(pressure.base.signals.is_empty());
-        assert!(pressure.base.uptime_hours.is_none());
-        assert!(
-            !read.observation.unwrap().counters.counters.is_empty(),
-            "independent native session measurements survive"
+        let unread = recorded(
+            |values| {
+                for key in
+                    ["blks_hit", "blks_read", "temp_bytes", "deadlocks", "xact_commit", "xact_rollback", "sessions"]
+                {
+                    values[key] = serde_json::Value::Null;
+                }
+            },
+            None,
         );
+        assert!(unread.base.signals.is_empty(), "{:?}", unread.base.signals);
+        let read = unread.native.connection_outcomes.unwrap();
+        assert!(!read.observation.unwrap().counters.counters.is_empty(), "the other session counters survive");
     }
 
     /// The settings checks need their own sources whole, so what they don't use must not be recorded there.
@@ -235,7 +234,7 @@ mod tests {
             assert_eq!(unread.reason_text(), Some(CollectionStop::TimedOut.error().message.as_str()));
         }
         let needed = crate::analysis_policy::EVIDENCE_POLICY.settings_sources;
-        assert!(needed.iter().all(|source| source_outcome(&outcomes, source).is_none()));
+        assert!(needed.iter().all(|(source, _)| source_outcome(&outcomes, source).is_none()));
     }
 
     #[test]

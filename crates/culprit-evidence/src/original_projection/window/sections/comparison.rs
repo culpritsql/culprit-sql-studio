@@ -2,7 +2,7 @@
 //! while the complete workload still includes every qualified preceding interval.
 use super::super::{
     comparison::{PeriodSelection, RULES_VERSION},
-    history::{HistoryPlan, HistoryPopulation},
+    history::{HistoryPlan, HistoryPopulation, index::RemoteStatistics},
     invalid,
     merge::WindowRuntime,
 };
@@ -76,7 +76,7 @@ impl<'a, D: HistoryDomain, Catalog> WindowPart<'a, D, Catalog> {
         Self::runtime(&parts)?.merge(parts.into_iter().map(|part| part.prepared), observed, parse)
     }
 
-    fn runtime(parts: &[Self]) -> Result<WindowRuntime<'a, D::Pages>> {
+    fn runtime(parts: &[Self]) -> Result<WindowRuntime<'a, RemoteStatistics<D>>> {
         let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
         let mut runtime = WindowRuntime::new(first.source.history.source(), first.prepared.population.clone());
         for part in parts {

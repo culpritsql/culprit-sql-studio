@@ -21,7 +21,8 @@ use tokio_util::sync::CancellationToken;
 pub const OUTPUT_APPLICATION: &str = "mssql-output-retention-owner";
 pub const OUTPUT_WAITER_APPLICATION: &str = "mssql-output-collateral-waiter";
 pub const OUTPUT_STREAM_ROWS: u32 = 10_000;
-const CASE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Two polls that show a client that has stopped lie almost a minute apart.
+const CASE_TIMEOUT: Duration = Duration::from_secs(150);
 const PAUSED_STREAM_SQL: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 20000;BEGIN TRANSACTION;SELECT s.id,REPLICATE(CAST(CHAR(65+(s.id%26)) AS varchar(max)),32768) AS payload FROM dbo.page_fixture_select AS s WITH(HOLDLOCK,TABLOCK) CROSS JOIN dbo.page_fixture_select AS x ORDER BY CHECKSUM(s.id*97+x.id*31) DESC,s.id DESC,x.id DESC OPTION(MAXDOP 1,MIN_GRANT_PERCENT=25)";
 const COLLATERAL_WAITER_SQL: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 20000;BEGIN TRANSACTION;ALTER TABLE dbo.page_fixture_select ADD output_retention_col int NULL;ROLLBACK TRANSACTION;SELECT CONVERT(bigint,1) AS completed";
 
@@ -40,20 +41,12 @@ impl OutputRetentionFixture<'_> {
         SourceEndpoint::from_fixture(self.fixture)
     }
 
-    pub async fn start(
-        &mut self,
-        cancellation: &CancellationToken,
-    ) -> Result<(NativeActivityIdentity, NativeActivityIdentity)> {
+    /// Returns once the client has stopped taking rows. The result first fills the buffers on its way to the client. While
+    /// that goes on, no wait lasts for a second.
+    pub async fn start(&mut self, cancellation: &CancellationToken) -> Result<NativeActivityIdentity> {
         owned_case::require_active(cancellation)?;
         self.fixture.require_idle_workload()?;
         let (mut output_client, output_identity) = self.connect_actor(OUTPUT_APPLICATION, cancellation).await?;
-        let (waiter_client, waiter_identity) = match self.connect_actor(OUTPUT_WAITER_APPLICATION, cancellation).await {
-            Ok(pair) => pair,
-            Err(err) => {
-                let _ = owned_case::retire(output_client).await;
-                return Err(err);
-            }
-        };
 
         let (first_tx, first_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
@@ -100,10 +93,24 @@ impl OutputRetentionFixture<'_> {
             .map_err(|_| invalid("owned output actor did not produce its first row within bound"))?
             .map_err(|_| invalid("owned output actor exited before producing its first row"))?;
         if first_rows != 1 {
-            let _ = owned_case::retire(waiter_client).await;
             return Err(invalid("owned output actor first item was not a data row"));
         }
+        let output = session_number(&output_identity)?;
+        let stopped = format!(
+            "SELECT 1 FROM sys.dm_exec_requests r JOIN sys.dm_exec_query_memory_grants mg ON mg.session_id=r.session_id AND mg.request_id=r.request_id WHERE r.session_id={output} AND r.wait_type=N'ASYNC_NETWORK_IO' AND r.wait_time>=1000 AND mg.granted_memory_kb>0"
+        );
+        self.wait_for_native_state(&output_identity, &stopped, cancellation).await?;
+        Ok(output_identity)
+    }
 
+    /// Returns once somebody has waited for `lasts_ms` for the lock that the stopped request holds.
+    pub async fn block_somebody(
+        &mut self,
+        output: &NativeActivityIdentity,
+        lasts_ms: u64,
+        cancellation: &CancellationToken,
+    ) -> Result<NativeActivityIdentity> {
+        let (waiter_client, waiter_identity) = self.connect_actor(OUTPUT_WAITER_APPLICATION, cancellation).await?;
         actors::start(
             &mut self.fixture.workers,
             vec![(waiter_client, 0u8, COLLATERAL_WAITER_SQL.into())],
@@ -111,14 +118,12 @@ impl OutputRetentionFixture<'_> {
         )
         .await?;
 
-        self.wait_for_native_state(&output_identity, &waiter_identity, cancellation).await?;
-        // Ensure both native elapsed_ms and wait_time cross the 1,000 ms minimum ActivityPolicy floor.
-        tokio::select! {
-            _ = cancellation.cancelled() => return Err(CollectionStop::Cancelled.error()),
-            _ = tokio::time::sleep(Duration::from_millis(1150)) => (),
-        }
-        owned_case::require_active(cancellation)?;
-        Ok((output_identity, waiter_identity))
+        let (holder, waiter) = (session_number(output)?, session_number(&waiter_identity)?);
+        let blocked = format!(
+            "SELECT 1 FROM sys.dm_exec_requests w WHERE w.session_id={waiter} AND w.blocking_session_id={holder} AND w.wait_time>={lasts_ms}"
+        );
+        self.wait_for_native_state(output, &blocked, cancellation).await?;
+        Ok(waiter_identity)
     }
 
     async fn connect_actor(
@@ -155,50 +160,42 @@ impl OutputRetentionFixture<'_> {
         }
     }
 
+    /// `reached` has a row once the state is there. The message says what the server showed of the stopped request instead.
     async fn wait_for_native_state(
         &self,
         output: &NativeActivityIdentity,
-        waiter: &NativeActivityIdentity,
+        reached: &str,
         cancellation: &CancellationToken,
     ) -> Result<()> {
         let mut observer = self.fixture.client("mssql-output-retention-oracle").await?;
-        let out_spid: i64 = output.id.parse().map_err(|_| invalid("invalid output spid"))?;
-        let wait_spid: i64 = waiter.id.parse().map_err(|_| invalid("invalid waiter spid"))?;
+        let output = session_number(output)?;
         let probe_sql = format!(
             "SELECT /* culprit fixture */
-                CONVERT(bigint, CASE WHEN EXISTS(
-                    SELECT 1 FROM sys.dm_exec_requests r
-                    JOIN sys.dm_exec_query_memory_grants mg ON mg.session_id=r.session_id AND mg.request_id=r.request_id
-                    WHERE r.session_id={out_spid} AND r.wait_type=N'ASYNC_NETWORK_IO' AND ISNULL(mg.granted_memory_kb,0)>0
-                ) THEN 1 ELSE 0 END) AS output_ready,
-                CONVERT(bigint, CASE WHEN EXISTS(
-                    SELECT 1 FROM sys.dm_exec_requests w
-                    WHERE w.session_id={wait_spid} AND w.blocking_session_id={out_spid}
-                ) THEN 1 ELSE 0 END) AS waiter_ready,
-                ISNULL((SELECT TOP(1) NULLIF(r.wait_type, N'') FROM sys.dm_exec_requests r WHERE r.session_id={out_spid}), N'NONE') AS out_wait,
-                CONVERT(bigint, ISNULL((SELECT TOP(1) mg.granted_memory_kb FROM sys.dm_exec_query_memory_grants mg WHERE mg.session_id={out_spid}), 0)) AS out_grant,
-                CONVERT(bigint, ISNULL((SELECT TOP(1) w.blocking_session_id FROM sys.dm_exec_requests w WHERE w.session_id={wait_spid}), 0)) AS wait_blocker"
+                CONVERT(bigint, CASE WHEN EXISTS({reached}) THEN 1 ELSE 0 END) AS reached,
+                CONVERT(bigint, ISNULL((SELECT TOP(1) r.wait_time FROM sys.dm_exec_requests r WHERE r.session_id={output}), 0)) AS out_waited_ms,
+                ISNULL((SELECT TOP(1) NULLIF(r.wait_type, N'') FROM sys.dm_exec_requests r WHERE r.session_id={output}), N'NONE') AS out_wait,
+                CONVERT(bigint, ISNULL((SELECT TOP(1) mg.granted_memory_kb FROM sys.dm_exec_query_memory_grants mg WHERE mg.session_id={output}), 0)) AS out_grant,
+                CONVERT(bigint, ISNULL((SELECT COUNT(*) FROM sys.dm_exec_requests w WHERE w.blocking_session_id={output}), 0)) AS out_blocks"
         );
         let outcome = async {
             let mut last = String::new();
-            for _ in 0..80 {
+            for _ in 0..200 {
                 owned_case::require_active(cancellation)?;
                 let rows = crate::conn::query(&mut observer, &probe_sql).await.map_err(map_error)?;
                 let [row] = rows.as_slice() else { return Err(invalid("oracle returned no row")) };
-                if integer(row, "output_ready")? == 1 && integer(row, "waiter_ready")? == 1 {
+                if integer(row, "reached")? == 1 {
                     return Ok(());
                 }
                 last = format!(
-                    "out_wait={}, out_grant={}, wait_blocker={}",
+                    "out_wait={}, out_waited_ms={}, out_grant={}, out_blocks={}",
                     text(row, "out_wait")?,
+                    integer(row, "out_waited_ms")?,
                     integer(row, "out_grant")?,
-                    integer(row, "wait_blocker")?
+                    integer(row, "out_blocks")?
                 );
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            Err(invalid(&format!(
-                "owned output retention state (ASYNC_NETWORK_IO + grant + blocked waiter) was not observed ({last})"
-            )))
+            Err(invalid(&format!("the state of the stopped request was not observed ({last})")))
         }
         .await;
         let retired = owned_case::retire(observer).await;
@@ -223,6 +220,10 @@ impl OutputRetentionFixture<'_> {
         }
         Ok(drained)
     }
+}
+
+fn session_number(session: &NativeActivityIdentity) -> Result<i64> {
+    session.id.parse().map_err(|_| invalid("owned output actor session is no number"))
 }
 
 impl Drop for OutputRetentionFixture<'_> {

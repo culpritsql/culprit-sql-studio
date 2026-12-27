@@ -5,7 +5,7 @@ pub(crate) mod analyze;
 pub(crate) mod cluster;
 pub(crate) mod copy;
 pub(crate) mod index;
-pub(crate) use index::read_wait;
+pub(crate) use index::{can_be_maintenance, read_wait};
 pub(crate) mod maintenance;
 pub mod reader;
 #[cfg(test)]

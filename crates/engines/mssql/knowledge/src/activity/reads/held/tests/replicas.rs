@@ -5,7 +5,7 @@ use crate::activity::reads::held::fixture::{FakeRead, authority, metadata, reade
 use crate::row::{NativeRow, Val};
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::SourceState;
+use culprit_model::{SourceState, UnplacedAnswer};
 use culprit_protocol::activity::ActivityFrame as NativeActivityFrame;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
@@ -54,6 +54,58 @@ async fn native_process_restart_changes_the_scope_epoch_without_inventing_a_new_
     assert_ne!(before.snapshot.epoch, after.snapshot.epoch);
 }
 
+/// After a failover another copy takes the writes. Its first poll then shows that nothing goes on in the one before.
+#[tokio::test]
+async fn only_the_writable_copy_of_a_hyperscale_database_says_that_no_other_one_takes_writes() {
+    let says = async |fields: &[(&str, Val)]| {
+        let frame = captured(replace(&metadata(42), fields)).await;
+        (frame.snapshot.coverage.only_writer, frame.snapshot.server_started_at().is_some())
+    };
+    let other = ("replica_id", Val::Text(OTHER_REPLICA.into()));
+    assert_eq!(says(&[]).await, (true, true));
+    assert_eq!(says(std::slice::from_ref(&other)).await, (true, true));
+    assert_eq!(says(&[other, ("updateability", Val::Text("READ_ONLY".into()))]).await, (false, true));
+    let general = [("replica_id", Val::Null), ("database_edition", Val::Text("GeneralPurpose".into()))];
+    assert_eq!(says(&general).await, (false, true), "there the writable copy keeps its name");
+    assert!(!says(&[("updateability", Val::Null)]).await.0);
+}
+
+/// The rows of the tiers without a replica ID follow Microsoft's documentation. None was recorded there.
+#[tokio::test]
+async fn a_poll_follows_a_database_without_replica_ids_and_says_why_it_cannot_follow_another() {
+    let tier = |name: &str| {
+        let tier = [("replica_id", Val::Null), ("database_edition", Val::Text(name.into()))];
+        replace(&metadata(42), &tier)
+    };
+    let general = captured(tier("GeneralPurpose")).await;
+    assert!(general.context.partition.is_qualified());
+    assert_eq!((general.snapshot.coverage.state, general.snapshot.coverage.unplaced), (SourceState::Collected, None));
+
+    let answer = |product| Some(UnplacedAnswer::new("ReplicaID", product));
+    for (row, expected) in [
+        (tier("Hyperscale"), answer(Some("Hyperscale"))),
+        (tier("Another Tier"), answer(Some("Another Tier"))),
+        (replace(&tier("Hyperscale"), &[("database_edition", Val::Null)]), answer(None)),
+    ] {
+        let frame = captured(row).await;
+        assert!(frame.context.partition.continuity_gap().is_some());
+        assert_eq!((frame.snapshot.coverage.state, frame.snapshot.coverage.unplaced), (SourceState::Partial, expected));
+        assert_eq!(frame.rows.len(), 1);
+    }
+
+    for (database_wide, right) in [(1, "##MS_ServerStateReader##"), (0, "VIEW DATABASE STATE")] {
+        let mut native = replies(replace(&tier("Standard"), &[("database_wide", Val::Int(database_wide))]));
+        for index in [0, 2] {
+            let rows = native[index].as_mut().unwrap();
+            rows[0] = replace(&rows[0], &crate::activity::reads::held::database_context::fixture::epoch_fields(false));
+        }
+        let mut owner = reader(native, IdentityDetail::AzureDatabase);
+        let frame = crate::activity::reads::held::census::capture(&mut owner, None).await.unwrap();
+        let expected = UnplacedAnswer::new("sqlserver_start_time", Some("Standard")).needs(right);
+        assert_eq!(frame.snapshot.coverage.unplaced, Some(expected));
+    }
+}
+
 #[tokio::test]
 async fn missing_member_native_epoch_or_role_preserves_positive_rows_without_current_head_or_focus_authority() {
     for missing in ["member", "process", "role"] {
@@ -78,7 +130,7 @@ async fn missing_member_native_epoch_or_role_preserves_positive_rows_without_cur
         assert!(!frame.snapshot.coverage.complete_scope);
         assert_eq!(frame.snapshot.coverage.stopped, Some(CollectionStop::SourceUnavailable));
         assert!(frame.snapshot.epoch.is_none());
-        assert_eq!(owner.query_count(), 3);
+        assert_eq!(owner.query_count(), 4);
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -98,7 +150,7 @@ async fn member_role_and_native_process_changes_during_one_reader_stop_publicati
         let mut owner = reader(native, IdentityDetail::AzureDatabase);
         let error = crate::activity::reads::held::census::capture(&mut owner, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
-        assert_eq!(owner.query_count(), 3);
+        assert_eq!(owner.query_count(), 4);
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -109,6 +161,9 @@ struct Reconnecting {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for Reconnecting {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::test_support::engine()
     }
@@ -130,10 +185,10 @@ impl SqlServerSession for Reconnecting {
 async fn reconnecting_to_the_same_native_member_and_process_cannot_reuse_an_earlier_reader_authority() {
     let base = reader(replies(metadata(42)), IdentityDetail::AzureDatabase);
     let (inner, options) = base.fixture_parts();
-    let mut owner = ActivityReader::new(Reconnecting { inner, after: 2 }, options, "fixture.invalid".into(), 1433);
+    let mut owner = ActivityReader::new(Reconnecting { inner, after: 3 }, options, "fixture.invalid".into(), 1433);
     let error = crate::activity::reads::held::census::capture(&mut owner, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert_eq!(owner.query_count(), 3);
+    assert_eq!(owner.query_count(), 4);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }
 
@@ -176,7 +231,8 @@ async fn terminal_authority_and_replica_baseline_cancellation_preserve_source_fe
         owner.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         let error = crate::activity::reads::held::census::capture(&mut owner, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
-        assert_eq!(owner.query_count(), stage as u32 + 1);
+        // Two queries read the sessions, and one reply answers both.
+        assert_eq!(owner.query_count(), stage as u32 + 1 + u32::from(stage == 2));
         assert_eq!(owner.close().await, SourceShutdown::Unconfirmed);
         assert_eq!(owner.session().closed, 1);
     }

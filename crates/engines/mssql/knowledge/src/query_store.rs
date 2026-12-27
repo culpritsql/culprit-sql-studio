@@ -9,6 +9,7 @@ pub mod history;
 pub mod identity;
 pub mod intervals;
 pub mod layout;
+pub mod matching;
 mod mode;
 pub mod options;
 pub mod page_server_reads;
@@ -26,7 +27,6 @@ pub mod timeline;
 pub mod variants;
 pub mod wait_fragments;
 pub mod waits;
-#[cfg(feature = "plan-codecs")]
 pub mod window;
 pub use mode::QueryStoreReadMode;
 pub(crate) use mode::RecordedMode;
@@ -77,11 +77,12 @@ pub const fn verify_window_state(retained: bool, wait_capture_changed: bool) -> 
     }
 }
 
-pub const QUERY_STORE: culprit_model::Source = culprit_model::Source {
-    name: crate::read_sources::query_store::QUERY_STORE.id,
-    reads: crate::read_sources::query_store::QUERY_STORE.reads,
-    delivers: &[culprit_model::Capability::IntervalHistory],
-};
+pub const QUERY_STORE: culprit_model::Source =
+    crate::read_sources::query_store::QUERY_STORE.delivering(&[culprit_model::Capability::IntervalHistory]);
+
+/// The database's time per bucket and each query's trend. The checks of single plans don't rest on it.
+pub const QUERY_STORE_TIMELINE: culprit_model::Source =
+    crate::read_sources::query_store::QUERY_STORE_TIMELINE.delivering(&[]);
 
 #[cfg(test)]
 mod tests {

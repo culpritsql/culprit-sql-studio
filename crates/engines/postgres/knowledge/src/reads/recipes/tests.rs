@@ -1,5 +1,6 @@
 //! Every row runs against servers that answer by the text of a statement, so a row and its reader must agree on that text.
 use super::*;
+use crate::family::rights;
 use crate::{
     backend_activity, family,
     fixtures::{
@@ -7,9 +8,10 @@ use crate::{
         scripted::{AT, BACKEND, REQUEST, member, row},
     },
     instance::{MetadataCatalogs, decode_instance, instance_sql, metadata_sql},
-    memory,
+    memory, prepared_transactions,
     reads::{
         fixture_owner,
+        focused::ReadEndpoint,
         native::{
             activity::{blocking::capture as locks, decode_row},
             jobs,
@@ -20,16 +22,21 @@ use crate::{
         paged::PageRequest,
         progress::reader::{self as progress, Mode},
     },
+    relation_locks,
     retention::{self, RetentionCoverage},
-    statements::GUARDED_COLUMNS,
+    statements::shipped_catalog,
 };
-use culprit_model::{ActivityKey, NativeIdentity};
+use culprit_model::{ActivityKey, NativeIdentity, UtcInstant, error::SourceRefusal};
 use culprit_protocol::{
-    CollectionSubject, LocalResourceReadScope, NativeReadContext,
+    CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, QueryAllowance,
+    list_parts::Took,
+    query_definitions::seen::{SeenStatement, SeenStatements},
     request_work::RequestOrigin,
-    text_query::{ArrayParameter, MeteredQuery, QueryRead, ReadBinding, Row},
+    text_query::{ArrayParameter, MeteredQuery, QueryRead, ReadBinding, Row, SESSION_SETUP_QUERIES, TimedQuery},
 };
 use std::collections::BTreeSet;
+
+mod blocking;
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 9;
@@ -43,6 +50,8 @@ struct Host {
     first: bool,
     second: bool,
     profiled: bool,
+    lock_at: &'static str,
+    lock_complete: bool,
 }
 
 impl Host {
@@ -53,12 +62,15 @@ impl Host {
             first: case & 2 != 0,
             second: case & 4 != 0,
             profiled: case & 8 != 0,
+            lock_at: AT,
+            lock_complete: true,
         })
     }
 
     fn metadata(&self) -> Row {
         let flag = |set| Some(if set { "t" } else { "f" });
-        let columns = serde_json::to_string(GUARDED_COLUMNS).unwrap();
+        let counters = shipped_catalog(self.version);
+        let columns = serde_json::to_string(&counters.columns).unwrap();
         row(&[
             ("build", Some(&format!("PostgreSQL {}.0", self.version / 10_000))),
             ("database_oid", Some("16384")),
@@ -74,10 +86,26 @@ impl Host {
             ("replay_pause_state_access", flag(self.second)),
             ("pgss_schema", Some("public")),
             ("pgss_columns", Some(&columns)),
-            ("pgss_info", flag(self.first)),
-            ("pgss_version", Some("1.12")),
-            ("pgss_max_entries", Some("5000")),
+            ("pgss_info", flag(self.first && counters.info)),
+            ("pgss_version", counters.extension_version.as_deref()),
+            ("pgss_max_entries", Some("5001")),
         ])
+    }
+
+    /// The first state has more tables than one statement of a list takes. When a list ends, there is a new one.
+    fn tables(&self, again: bool) -> Vec<Row> {
+        let there_are = if self.first { 600 } else { 2 } + u32::from(again);
+        let table = |oid: u32| {
+            row(&[("table_oid", Some(&oid.to_string())), ("schema_name", Some("public")), ("table_name", Some("t"))])
+        };
+        (1..=there_are).map(table).collect()
+    }
+
+    /// The second state has one statement more than a read lists.
+    fn survey(&self) -> Row {
+        let statements = (culprit_check_kit::statement_changes::MAX_LISTED + u32::from(self.second)).to_string();
+        let work = ["w0", "w1", "w2", "w3", "w4", "calls"].map(|name| (name, Some("1")));
+        row(&[&work[..], &[("statements", Some(statements.as_str())), ("observed_at", Some(AT))]].concat())
     }
 
     /// The first state gives the aggregates their newest column. The second hides the older views and the catalog.
@@ -125,6 +153,13 @@ fn aggregates(view: &Row, granular: bool, materialization: bool) -> Row {
 struct Session {
     host: Host,
     sent: Vec<String>,
+    allowance: QueryAllowance,
+}
+
+/// What the collector lets a read send that it starts by itself, after the driver has set up the session.
+fn allowance(read: &Registration) -> QueryAllowance {
+    let budget = CollectionBudget::default().intersection(&read.limit);
+    QueryAllowance::of(budget.max_queries - SESSION_SETUP_QUERIES)
 }
 
 #[async_trait::async_trait]
@@ -133,7 +168,7 @@ impl QueryRead for Session {
         Some(1)
     }
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
-        self.sent.push(sql.into());
+        self.send(sql)?;
         Ok(self.answer(sql))
     }
     async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
@@ -142,38 +177,76 @@ impl QueryRead for Session {
 }
 impl MeteredQuery for Session {
     fn queries(&self) -> u32 {
-        self.sent.len() as u32
+        SESSION_SETUP_QUERIES + self.sent.len() as u32
+    }
+}
+
+impl TimedQuery for Session {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
+}
+
+/// A store that has forgotten every statement.
+struct Forgetful;
+#[async_trait::async_trait]
+impl SeenStatements for Forgetful {
+    async fn known(&self, _: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        Ok(vec![None; ids.len()])
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        Ok(())
     }
 }
 
 impl Session {
+    fn send(&mut self, sql: &str) -> Result<()> {
+        self.allowance.charge(1)?;
+        self.sent.push(sql.into());
+        Ok(())
+    }
+
     fn answer(&self, sql: &str) -> Vec<Row> {
         let version = self.host.version;
         let is = |known: String| shape(&known) == shape(sql);
         let catalogs = [MetadataCatalogs::Activity, MetadataCatalogs::Statements, MetadataCatalogs::Operational];
         let coverage = |standby| serde_json::to_string(&retention::read::coverage(standby)).unwrap();
         match sql {
+            _ if sql.starts_with("SELECT k.oid::text AS table_oid") => {
+                self.host.tables(self.sent.iter().filter(|before| *before == sql).count() > 1)
+            }
             _ if catalogs.into_iter().any(|catalogs| sql == metadata_sql(catalogs)) => vec![self.host.metadata()],
             _ if sql == instance_sql(version).unwrap() => vec![member("127.0.0.1")],
             _ if sql == memory::access_sql() => {
                 vec![row(&[("can_read", Some(if self.host.second { "t" } else { "f" }))])]
             }
-            _ if sql == family::catalog::statistics_visibility_sql() => vec![row(&[("visible", Some("t"))])],
+            _ if sql == family::catalog::withheld_sql() => {
+                vec![row(&["tables", "filtered", "sequences"].map(|kind| (kind, Some("f"))))]
+            }
             _ if sql == backend_activity::blocking_edges_sql() => {
-                vec![row(&[("pid", Some("42")), ("owners", Some("[43]"))])]
+                vec![row(&[("pid", Some("42")), ("owners", Some("[0,43]"))])]
             }
             _ if is(backend_activity::blocking_owner_context_sql(version, &[43].into())) => {
                 vec![session("43", version)]
             }
+            _ if is(backend_activity::poll_blockers_sql(version, activity::MAX_BLOCKERS)) => {
+                let prepared =
+                    [("observed_at", AT), ("owner_pid", "0"), ("blockers", "2"), ("blocking_waiters", "[42]")];
+                vec![session("43", version), row(&prepared.map(|(name, value)| (name, Some(value))))]
+            }
+            _ if sql == prepared_transactions::holders_sql() => vec![prepared_lock()],
+            _ if sql.starts_with("WITH k AS ") => vec![self.host.survey()],
             _ if sql.contains("cleanup_holders") => vec![row(&[
                 ("native_source", Some(RetentionCoverage::SOURCE)),
                 ("native_values", Some(&coverage(self.host.standby))),
             ])],
             _ if sql.contains("timescaledb_information") && sql.contains("view_oid") => self.host.job_views(),
-            _ if sql.contains("pg_recovery_process") => recovery_rows(),
+            _ if sql.contains("pg_recovery_process") => recovery_rows(version),
+            _ if is(relation_locks::focused_locks_sql()) => {
+                vec![snapshot_lock(self.host.lock_at, self.host.lock_complete)]
+            }
             _ if sql.contains("pg_stat_progress") || sql.contains("query_bytes") || sql.contains("snapshot_rows") => {
                 vec![]
             }
+            _ if self.host.second && is(backend_activity::poll_sql(version, 1)) => vec![calm_session(version)],
             _ if sql.contains("pg_stat_activity") || sql.contains("pg_stat_get_activity") => {
                 vec![session("42", version)]
             }
@@ -182,7 +255,8 @@ impl Session {
     }
 }
 
-/// Session 42 waits for a snapshot that session 43 holds, and overflowed its subtransaction cache.
+/// Session 42 waits for a snapshot that session 43 holds, and overflowed its subtransaction cache. A prepared transaction
+/// is in its way, too.
 fn session(pid: &str, version: u32) -> Row {
     let waits = pid == "42";
     row(&[
@@ -199,6 +273,9 @@ fn session(pid: &str, version: u32) -> Row {
         ("transaction_ms", Some("60000")),
         ("wait_event_type", waits.then_some("Lock")),
         ("wait_event", waits.then_some("virtualxid")),
+        ("lock_wait_ms", waits.then_some("60000")),
+        ("owner_pid", Some(pid)),
+        ("blockers", Some("2")),
         ("blocking_waiters", Some("[42]")),
         ("native_backend_id", Some("7")),
         ("native_cached_subxids", Some("64")),
@@ -207,7 +284,61 @@ fn session(pid: &str, version: u32) -> Row {
     ])
 }
 
-fn recovery_rows() -> Vec<Row> {
+/// The lock of the prepared transaction that session 42 waits for.
+fn prepared_lock() -> Row {
+    row(&[
+        ("pid", Some("42")),
+        ("wanted", Some("ShareLock")),
+        ("waited", None),
+        ("granted", Some("ExclusiveLock")),
+        ("number", Some("-1/733")),
+        ("xid", Some("733")),
+        ("gid", Some("order-17")),
+    ])
+}
+
+/// Session 42 waits for nobody. A server that names statements says which one it runs.
+fn calm_session(version: u32) -> Row {
+    const COLUMNS: [&str; 11] = [
+        "observed_at",
+        "pid",
+        "backend_type",
+        "backend_start",
+        "query_start",
+        "transaction_start",
+        "database_oid",
+        "database",
+        "state",
+        "elapsed_ms",
+        "transaction_ms",
+    ];
+    let session = session("42", version);
+    let named = ("query_id".to_owned(), (version >= 140_000).then(|| "7".to_owned()));
+    Row::from_fields(COLUMNS.map(|name| (name.to_owned(), session.text(name))).into_iter().chain([named]))
+}
+
+/// What session 42 waits for, and that session 43 holds it. The read asks this from 14 on.
+fn snapshot_lock(at: &str, complete: bool) -> Row {
+    let owners = serde_json::json!([{
+        "pid":"43","actor_matches":true,"single_backend":true,"granted":[],"waiting":[],"active":true,
+        "wait_event_type":null,"wait_event":null
+    }]);
+    row(&[
+        ("pid", Some("42")),
+        ("observed_at", Some(at)),
+        ("waiter_matches", Some("true")),
+        ("single_backend", Some("true")),
+        ("actor_rows", Some("2")),
+        ("snapshot_rows", Some("2")),
+        ("blockers_complete", Some(if complete { "true" } else { "false" })),
+        ("locktype", Some("virtualxid")),
+        ("mode", Some("ShareLock")),
+        ("elapsed_ms", Some("60000")),
+        ("owners", Some(&owners.to_string())),
+    ])
+}
+
+fn recovery_rows(version: u32) -> Vec<Row> {
     let raw = |source, id, values: serde_json::Value| {
         row(&[("native_source", Some(source)), ("native_id", Some(id)), ("native_values", Some(&values.to_string()))])
     };
@@ -224,7 +355,7 @@ fn recovery_rows() -> Vec<Row> {
             "pg_recovery",
             "local",
             serde_json::json!({
-                "kind":"standby","name":"this server","server_version_num":"180000","read_database_oid":"16384",
+                "kind":"standby","name":"this server","server_version_num":version.to_string(),"read_database_oid":"16384",
                 "read_standby":true,"observed_at":AT,"full_visibility":true,"receive_lsn":"0/2000",
                 "replay_lsn":"0/1000","behind":"4096","receiver":"streaming","streaming_configured":true,"delay_s":"0"
             }),
@@ -256,7 +387,7 @@ struct Seen {
 }
 impl Seen {
     async fn on(host: Host) -> Result<Self> {
-        let mut session = Session { host, sent: vec![] };
+        let mut session = Session { host, sent: vec![], allowance: QueryAllowance::of(u32::MAX) };
         let metadata = native::metadata::activity(&mut session, HOST, PORT).await?;
         let owner = Context::observe(&mut session, &metadata).await?.unwrap();
         let point = decode_row(super::tests::session("42", host.version), "16384")?.facts.unwrap();
@@ -271,6 +402,7 @@ impl Seen {
             observed_at: AT,
             actor: &self.actor,
             statement_identity: Some(&self.statement),
+            code: None,
         }
     }
 }
@@ -281,7 +413,14 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
     let profile: Option<&dyn ReadBinding> = host.profiled.then_some(&Admitted);
     let seen = Seen::on(host).await?;
     match read.route {
-        Route::Activity => activity::capture(session, HOST, PORT, &budget, profile, None).await.map(drop),
+        Route::Activity => {
+            let poll = activity::capture(session, HOST, PORT, &budget, profile, None).await?;
+            let coverage = poll.with_last_question(session, Some(&Forgetful)).await.snapshot.coverage;
+            assert_eq!((coverage.unread_blockers, coverage.unread_texts), (vec![], None));
+            let started = UtcInstant::parse("2026-11-14T00:00:00Z").unwrap();
+            assert_eq!(coverage.server_started_at, Some(started), "a restart since the last poll ends every wait");
+            Ok(())
+        }
         Route::MaintenanceProgress | Route::CurrentRequestWork => {
             let mode =
                 if matches!(read.route, Route::MaintenanceProgress) { Mode::Retained } else { Mode::CurrentWork };
@@ -310,7 +449,8 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
                 statement: &seen.statement,
                 continuation: None,
             };
-            Box::pin(transaction::capture(session, HOST, PORT, selection, &budget, grammar)).await.map(drop)
+            let endpoint = ReadEndpoint { host: HOST.into(), port: PORT, grammar, budget, approved: Ok(None) };
+            Box::pin(transaction::capture(session, selection, &endpoint)).await.map(drop)
         }
         Route::Snapshot(recipe) => {
             let subject = match read.subject {
@@ -318,11 +458,28 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
                 Shared(_) => CollectionSubject::Shared { resource: decode_instance(&member("127.0.0.1"))?.identity },
             };
             let owner = fixture_owner();
-            let request =
-                PageRequest { owner, subject, required_major: None, budget, recipe, host: HOST.into(), port: PORT };
+            let request = PageRequest {
+                owner,
+                subject,
+                approved: None,
+                budget,
+                recipe,
+                host: HOST.into(),
+                port: PORT,
+                earlier: None,
+            };
             let metadata = request.metadata(session).await?;
-            let (_, statement, observation) = request.describe(session, metadata, profile).await?;
-            session.sent.push(statement.sql);
+            let (_, statement, mut observation) = request.describe(session, metadata, profile).await?;
+            let is_list = matches!(recipe, Tables | Indexes);
+            let mut statement = Some(statement);
+            while let Some(sent) = statement {
+                session.send(&sent.sql)?;
+                if is_list {
+                    observation.decode(&session.answer(&sent.sql), true)?;
+                }
+                let time = std::time::Duration::from_millis(1);
+                statement = observation.next_statement(Took { statement: time, read: time });
+            }
             let after = observation.metadata(session).await?;
             observation.recheck(session, after).await.map(drop)
         }
@@ -353,8 +510,9 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
             let mut sent = BTreeSet::new();
             let mut finished_here = false;
             for host in Host::cases(version) {
-                let mut session = Session { host, sent: vec![] };
+                let mut session = Session { host, sent: vec![], allowance: allowance(read) };
                 let outcome = run(read, &mut session, host).await;
+                assert!(!session.allowance.refused(), "{} needs more queries than it may send to {version}", read.id);
                 assert!(!refused || outcome.is_err(), "{} has no statements for {version}", read.id);
                 finished_here |= outcome.is_ok();
                 sent.extend(session.sent.iter().map(|sql| shape(sql)));
@@ -368,6 +526,8 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
                 let unsent: Vec<_> = declared.difference(&sent).collect();
                 assert!(unsent.is_empty(), "{} never sends {version} a statement of its row: {unsent:#?}", read.id);
             }
+            let approved = read.approved.contains(&(version / 10_000));
+            assert!(finished_here || !approved, "{} is approved for {version} and doesn't finish there", read.id);
             finished |= finished_here;
         }
         assert!(finished, "{} finishes on no server, so its row is not proven", read.id);
@@ -378,15 +538,21 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
 fn each_capture_keeps_its_queries_and_its_deadline() {
     for read in REGISTRATIONS {
         assert_eq!(read.route.declared().id, read.id);
-        assert_eq!(read.guarded_templates().is_ok(), read.guarded, "{}", read.id);
+        assert_eq!(read.guarded_templates().is_ok(), read.is_guarded(), "{}", read.id);
         read.limit.validate().unwrap();
         let queries = match read.route {
-            Route::Activity | Route::Snapshot(Settings | Statements | Definitions) => 6,
-            Route::CurrentRequestWork => 8,
+            Route::Snapshot(Settings | Definitions) => 6,
+            Route::Snapshot(Tables | Indexes) => {
+                assert_eq!((read.limit.max_queries, read.limit.total_timeout_ms), (115, 15_000), "{}", read.id);
+                assert_eq!((read.limit.statement_timeout_ms, read.limit.max_snapshot_rows), (1_000, 100_000));
+                continue;
+            }
+            Route::Snapshot(Statements) => 7,
+            Route::Activity | Route::CurrentRequestWork => 8,
             Route::ReadableSecondaryRecovery | Route::Jobs => 9,
             Route::MaintenanceProgress => 11,
             Route::TransactionMetadata => 12,
-            Route::Blocking => 25,
+            Route::Blocking => 27,
             Route::Snapshot(_) => {
                 assert_eq!(read.limit, CollectionBudget::upper_limits());
                 continue;
@@ -398,4 +564,60 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
             CollectionBudget { statement_timeout_ms: 37, total_timeout_ms: 43, max_queries: 1, ..read.limit.clone() };
         assert_eq!(read.route.bounded(&tighter), tighter);
     }
+}
+
+#[test]
+fn only_an_approved_release_is_read_and_another_one_is_named() {
+    assert!(check_release(None, 150_004).is_ok());
+    for version in [160_000, 179_999] {
+        assert!(check_release(Some(&[16, 17]), version).is_ok(), "{version}");
+    }
+    for (version, found) in [(159_999, "PostgreSQL 15"), (180_006, "PostgreSQL 18")] {
+        let refused = check_release(Some(&[16, 17]), version).unwrap_err();
+        let expected = SourceRefusal::unapproved_release(found, &["PostgreSQL 16", "PostgreSQL 17"]);
+        assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
+    }
+}
+
+#[test]
+fn a_row_names_the_right_that_opens_what_its_statements_read() {
+    let mut wrong = vec![];
+    for read in REGISTRATIONS {
+        let own: BTreeSet<_> = read.rights.iter().map(|right| right.right).collect();
+        let sent: Vec<_> = VERSIONS.iter().filter_map(|version| read.statements(*version).ok()).flatten().collect();
+        let timescale = sent.iter().any(|sql| sql.contains("timescaledb_information."));
+        let of_views = sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap());
+        let needed: BTreeSet<_> =
+            of_views.chain(timescale.then_some(jobs::RIGHTS)).flatten().map(|right| right.right).collect();
+        if own != needed {
+            wrong.push((read.id, own, needed));
+        }
+    }
+    assert!(wrong.is_empty(), "read, rights of its row, rights of its statements: {wrong:#?}");
+}
+
+#[test]
+fn a_read_without_a_policy_is_approved_for_no_release() {
+    assert_eq!(approved("postgres.transaction-metadata"), &[16, 17, 18]);
+    for read in ["postgres.sequences", "postgres.unknown"] {
+        assert!(approved(read).is_empty(), "{read}");
+    }
+}
+
+/// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.
+#[test]
+fn the_docs_name_the_releases_that_each_read_is_approved_for() {
+    let reads: Vec<_> = REGISTRATIONS.iter().filter(|read| read.is_guarded()).collect();
+    let releases: BTreeSet<u32> = reads.iter().flat_map(|read| read.approved).copied().collect();
+    let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
+    let mut table = line(
+        std::iter::once("Read".to_owned()).chain(releases.iter().map(|major| format!("PostgreSQL {major}"))).collect(),
+    );
+    table.push_str(&format!("|---|{}\n", "---|".repeat(releases.len())));
+    for read in reads {
+        let approved = releases.iter().map(|major| if read.approved.contains(major) { "yes" } else { "no" }.to_owned());
+        table.push_str(&line(std::iter::once(format!("`{}`", read.id)).chain(approved).collect()));
+    }
+    let docs = include_str!("../../../../../../../docs/collector.md");
+    assert!(docs.contains(&table), "docs/collector.md needs this table:\n{table}");
 }

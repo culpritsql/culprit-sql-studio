@@ -33,6 +33,11 @@ impl Room {
         }
         full
     }
+    /// Somebody looked again, and now it fits. Room that is freed between a look and its refusal wakes the reader, but
+    /// doesn't take back what the reader says only afterwards.
+    pub fn found(&self) {
+        self.refusal.send_if_modified(|refusal| refusal.take().is_some());
+    }
     #[cfg(any(test, feature = "analytical-delivery"))]
     pub fn refusal(&self) -> Option<Error> {
         self.refusal.borrow().clone()

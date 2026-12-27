@@ -1,10 +1,14 @@
+import type { ActivityPoint } from "../gen/ActivityPoint";
+import type { ActivitySessionContext } from "../gen/ActivitySessionContext";
 import type { ExecutionGrantState } from "../gen/ExecutionGrantState";
 import type { MemoryParticipantExplanation } from "../gen/MemoryParticipantExplanation";
-import type { SectionBody } from "../lib/report-sections";
+import type { MemoryParticipantsReport } from "../gen/MemoryParticipantsReport";
 import type { NativeIdentity } from "../gen/NativeIdentity";
-import type { Pressure } from "../gen/Pressure";
+import type { NativeLockEvidence } from "../gen/NativeLockEvidence";
+import type { RequestMemorySnapshot } from "../gen/RequestMemorySnapshot";
 import type { SessionMemoryObservation } from "../gen/SessionMemoryObservation";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
+import type { SessionNativeContext } from "../gen/SessionNativeContext";
 import { type ReactNode } from "react";
 import { digits } from "../lib/format";
 import { key, t } from "../lib/i18n";
@@ -13,17 +17,19 @@ import { activityPresentationKey } from "../lib/live-census";
 import { observationRows } from "../lib/observation-rows";
 import { NativeProperties, NativeReference, NativeTime, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
+import { RequestCodeDetails } from "./RequestCodeDetails";
 import { TimedText } from "./ui/When";
 
-type ParticipantReport = SectionBody<"request_memory" | "session_memory">;
+/** Which requests hold memory for their queries or wait for it, as the scan read them. */
+export type RequestMemoryEvidence = RequestMemorySnapshot<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>;
 
-export function RequestMemoryParticipants({ evidence, report }: { evidence: NonNullable<Pressure["request_memory"]>; report: ParticipantReport }) {
+export function RequestMemoryParticipants({ evidence, report }: { evidence: RequestMemoryEvidence; report: MemoryParticipantsReport }) {
   return <ParticipantList observations={evidence.observations} source={evidence.source} report={report}
     scope={t("ui.memory_participants.request_scope")} time={<TimedText message={key("ui.memory_participants.observed_at")} times={{ at: evidence.observed_at }} />}
     renderNative={(row, entry) => <RequestMetadata row={row} entry={entry} />} />;
 }
 
-export function SessionMemoryParticipants({ evidence, report }: { evidence: SessionMemorySnapshot; report: ParticipantReport }) {
+export function SessionMemoryParticipants({ evidence, report }: { evidence: SessionMemorySnapshot; report: MemoryParticipantsReport }) {
   return <ParticipantList observations={evidence.observations} source={evidence.source} report={report}
     scope={t("ui.memory_failures.scope.server")} time={<TimedText message={key("ui.memory_participants.observed_between")} times={{ from: evidence.observed_from, until: evidence.observed_until }} />}
     renderNative={(row) => <SessionMetadata row={row} />} />;
@@ -32,7 +38,7 @@ export function SessionMemoryParticipants({ evidence, report }: { evidence: Sess
 function ParticipantList<Row extends { identity: NativeIdentity; source: string }>({ observations, source, report, scope, time, renderNative }: {
   observations: Row[];
   source: string;
-  report: ParticipantReport;
+  report: MemoryParticipantsReport;
   scope: string;
   time: ReactNode;
   renderNative: (row: Row, entry: MemoryParticipantExplanation) => ReactNode;
@@ -80,7 +86,7 @@ const GRANT_STATE: Record<ExecutionGrantState, () => string> = {
   granted: () => t("ui.memory_participants.state.granted"),
 };
 
-function RequestMetadata({ row, entry }: { row: NonNullable<Pressure["request_memory"]>["observations"][number]; entry: MemoryParticipantExplanation }) {
+function RequestMetadata({ row, entry }: { row: RequestMemoryEvidence["observations"][number]; entry: MemoryParticipantExplanation }) {
   // Display equality only. The backend owns native qualification across the whole supplied population.
   const request = entry.qualified_request && row.request
     && activityPresentationKey(entry.qualified_request) === activityPresentationKey(row.request.key) ? row.request : null;
@@ -117,10 +123,11 @@ function RequestMetadata({ row, entry }: { row: NonNullable<Pressure["request_me
       <summary>{t("ui.memory_participants.current_statement")}</summary>
       <pre className="observation-statement">{request.statement.text}</pre>
     </details>}
+    {row.request_association === "generation-checked" && request?.code && <RequestCodeDetails code={request.code} />}
   </>;
 }
 
-function SharedGrantResource({ row }: { row: NonNullable<Pressure["request_memory"]>["observations"][number] }) {
+function SharedGrantResource({ row }: { row: RequestMemoryEvidence["observations"][number] }) {
   const resource = row.resource_observation;
   const memory = (value: unknown, signed = false) => {
     const native = resourceNumber(value, signed);

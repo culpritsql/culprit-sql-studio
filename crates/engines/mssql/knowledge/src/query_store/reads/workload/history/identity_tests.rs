@@ -35,8 +35,7 @@ async fn already_read_complete_native_definition_supplies_private_compilation_po
     assert_eq!(statement.origin, StatementOrigin::Application);
     let DefinitionPayload::Available { text, recompile_on_execution, .. } = &statement.statement else { panic!() };
     assert_eq!(*recompile_on_execution, Some(true));
-    assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? …");
-    assert!(!text.contains("OPTION"));
+    assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? OPTION (RECOMPILE)");
     assert!(!text.contains("987654321"));
 }
 
@@ -356,7 +355,7 @@ async fn requesters_use_a_stable_bounded_database_read_and_optional_failure_keep
         assert_eq!(result.workload.queries.len(), 1);
         let request = &reader.session().calls[3];
         assert_eq!(request.parameters, [crate::sql_parameter::SqlParameter::Integer(201)]);
-        assert!(request.sql.contains("mid.database_id=DB_ID()"));
+        assert!(request.sql.contains("sys.dm_db_missing_index_details WHERE database_id=DB_ID()"));
         assert!(request.sql.contains("ORDER BY qsq.last_execution_time DESC, qsq.query_id ASC"));
         let unavailable = culprit_model::message!("provider.mssql.query_store.requesters_unavailable");
         let notes = result.coverage.finish().2;

@@ -1,9 +1,9 @@
 //! Portable replay description and its canonical input membership.
 use super::{
-    DerivedChangeEvaluation, DerivedFindingEvaluations, DerivedInputReference, MAX_DERIVED_ROWS,
+    DerivedChangeEvaluation, DerivedFindingEvaluations, DerivedInputReference, DerivedLeftOut, MAX_DERIVED_ROWS,
     valid_derived_utc as utc,
 };
-use crate::{DiagnosticEvidenceRef, MAX_SYNTHESIS_CAPTURES};
+use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_SYNTHESIS_CAPTURES};
 use culprit_model::{
     AnalysisOrigin, CheckStatus, ComponentVersion, ObservationBounds, Result,
     derived_diagnosis::{
@@ -15,6 +15,9 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 use ts_rs::TS;
+
+/// Which of the inputs was judged. The evaluations name it by this number, and the others by theirs.
+pub const JUDGED_INPUT: u16 = 0;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -28,8 +31,13 @@ pub struct DerivedDiagnosisDescription {
     /// Explicitly approved labels remain available even when evaluation emits no rows.
     pub display: DerivedDisplayContext,
     pub recorded_at: String,
+    /// When it happened: the server's time of what was judged. Older captures that it's compared with don't move it. Only
+    /// with [`DerivedContextIssue::UnknownServerTime`], it's the time of the read.
     pub observed_from: String,
     pub observed_until: String,
+    /// When the collector read what was judged, which says how fresh the answer is.
+    pub judged_read_from: String,
+    pub judged_read_until: String,
     pub inputs: Vec<DerivedInputReference>,
     pub origin: AnalysisOrigin,
     /// Completeness of the explicitly selected original inputs, never a healthy native population verdict.
@@ -39,10 +47,14 @@ pub struct DerivedDiagnosisDescription {
     pub finding_evaluations: DerivedFindingEvaluations,
     pub change_evaluations: Vec<DerivedChangeEvaluation>,
     pub context_issues: Vec<DerivedContextIssue>,
+    /// What the analysis found and couldn't save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub left_out: Option<DerivedLeftOut>,
 }
 impl DerivedDiagnosisDescription {
     pub fn expected_analysis_id(&self) -> Result<String> {
-        culprit_model::Digest::json(&(
+        culprit_model::Digest::id(&(
             "culprit-derived-analysis-v2",
             &self.analyzer,
             &self.rules_version,
@@ -67,6 +79,9 @@ impl DerivedDiagnosisDescription {
             && utc(&self.observed_from)
             && utc(&self.observed_until)
             && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+            && utc(&self.judged_read_from)
+            && utc(&self.judged_read_until)
+            && ObservationBounds::new(&self.judged_read_from, &self.judged_read_until).is_some()
             && !self.inputs.is_empty()
             && self.inputs.len() <= MAX_SYNTHESIS_CAPTURES
             && self.inputs.iter().all(|input| input.is_valid() && refs.insert(&input.capture.capture))
@@ -81,6 +96,7 @@ impl DerivedDiagnosisDescription {
             && self.context_issues.iter().map(|issue| *issue as u8).collect::<BTreeSet<_>>().len()
                 == self.context_issues.len()
             && self.counts.total().is_some_and(|count| count as usize <= MAX_DERIVED_ROWS)
+            && self.left_out.as_ref().is_none_or(DerivedLeftOut::is_valid)
             && self.expected_analysis_id().is_ok_and(|id| id == self.analysis_id)
     }
     pub fn limitations(&self) -> Vec<String> {
@@ -92,6 +108,7 @@ impl DerivedDiagnosisDescription {
                 reasons.push(reason);
             }
         }
+        reasons.extend(self.left_out.iter().flat_map(DerivedLeftOut::limitations));
         if self.finding_evaluations.omitted_assessments > 0 {
             reasons.push(culprit_model::t!(
                 "view.synthesis.context.omitted_evaluations",
@@ -111,5 +128,9 @@ impl DerivedDiagnosisDescription {
     /// Structural capture membership only. The verified input/resolver owns exact row ordinal/digest authentication.
     pub fn contains_capture_for(&self, reference: &DiagnosticEvidenceRef) -> bool {
         self.inputs.iter().any(|input| reference.belongs_to(&input.capture))
+    }
+
+    pub fn contains_capture(&self, capture: &DiagnosticCaptureRef) -> bool {
+        self.inputs.iter().any(|input| input.capture == *capture)
     }
 }

@@ -132,20 +132,6 @@ pub async fn altered_client_lifetimes_large_totals_nullable_fields_or_connection
         let mut detail: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *detail.pointer_mut(pointer).unwrap() = value;
         rows[0][column] = json!(serde_json::to_string(&detail).unwrap());
-        fixture.replies(vec![rows]);
-        let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-        assert!(
-            fixture
-                .reader()
-                .read_capture(
-                    &fixture.range,
-                    &[EvidenceFamily::ActivityObservations],
-                    EvidenceReadBudget::default(),
-                    Some(fixture.recovery.as_ref())
-                )
-                .await
-                .is_err()
-        );
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::ActivityObservations], &rows).await;
     }
 }

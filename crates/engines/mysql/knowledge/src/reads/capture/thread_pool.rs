@@ -26,7 +26,7 @@ pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     request.intersection(&budget())
 }
 
-use super::instance::InstanceQuery;
+use super::{instance::InstanceQuery, recipes::rights::PROCESS};
 use crate::{
     frozen_capture::{FrozenCapture, InstanceCapture},
     reads::{native, session::QueryRead},
@@ -35,7 +35,7 @@ use crate::{
     galera::MARIADB_SERVER_UID_NAMESPACE,
     thread_pool::{CONFIGURATION_QUERY, MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup, groups_query},
 };
-use culprit_model::{Error, ErrorCode, NativeIdentity, StateSourceCoverage};
+use culprit_model::{Error, ErrorCode, NativeIdentity, SourceFailure, StateSourceCoverage};
 use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeMap;
@@ -84,7 +84,10 @@ impl Pool {
         }
         let rows = match io.read(&groups_query(), vec![], count as usize).await {
             Err(error) if local_context::unavailable(&error) => {
-                return Ok((vec![], StateSourceCoverage::unavailable(source, error.code, None)));
+                return Ok((
+                    vec![],
+                    StateSourceCoverage::unavailable(source, SourceFailure::of(&error, PROCESS), None),
+                ));
             }
             result => result?,
         };
@@ -122,6 +125,8 @@ impl InstanceQuery for ThreadPool {
             return Err(CollectionStop::SourceChanged.error());
         }
         let (groups, coverage) = before.capture(reader, u32::try_from(limit).map_err(|_| native::invalid())?).await?;
+        // Nobody polls a server by itself, so this read has to say whether its queues are those of another process.
+        let coverage = coverage.with_server_start(local_context::started_at(before.member.started_second));
         let (after, until) = Pool::identify(reader).await?;
         if before != after || ObservationBounds::new(&from, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());

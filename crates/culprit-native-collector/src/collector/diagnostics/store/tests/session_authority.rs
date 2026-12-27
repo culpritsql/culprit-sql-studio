@@ -40,7 +40,7 @@ async fn cold_canonical_originals_keep_raw_peers_but_refuse_positive_row_authori
         let result = files.verify_focus_parent(selected.participant());
         let negative = matches!(lifecycle, Some(SessionLifecycle::Connecting | SessionLifecycle::PoolResetPrelogin));
         if negative {
-            assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged);
+            assert_eq!(CollectionStop::from_error(&result.unwrap_err().into()), CollectionStop::SourceChanged);
         } else {
             result.unwrap();
         }
@@ -75,7 +75,7 @@ async fn another_real_capture_cannot_lend_its_positive_peer_population_to_a_genu
     let TelemetryRecord::Activity(original) = &bad.rows[0].row.record else { panic!() };
     assert!(selected.matches_parent(&bad.source, original, &bad.rows[0].reference));
     assert_eq!(
-        CollectionStop::from_error(&files.verify_focus_parent(selected.participant()).unwrap_err()),
+        CollectionStop::from_error(&files.verify_focus_parent(selected.participant()).unwrap_err().into()),
         CollectionStop::SourceChanged
     );
     assert!(files.diagnostic_reference(&bad.rows[0].reference).is_ok());

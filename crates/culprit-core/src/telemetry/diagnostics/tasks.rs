@@ -1,28 +1,25 @@
-//! A parallel task address is a point locator, never a generation or a lifecycle/absence proof.
-use super::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal, PageTaskHolderFocus};
+//! What a signal was made from, and what the incident's history has to say about it.
+use super::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal};
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger};
+use culprit_check_kit::own_signals::OwnSignal;
 use culprit_model::i18n::Message;
-use culprit_mssql::diagnostic_signal::TaskPoint;
-use culprit_protocol::{DiagnosticEvidenceRef, diagnostic_revision::RevisionEpisode};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeRecordIdentity,
+    diagnostic_revision::{NativeIncident, RevisionEpisode},
+    own_focus::SeenByRead,
+};
 
 impl DiagnosticSignal {
-    /// A parallel task has two independent prerequisites, even before a holder lookup.
-    pub fn task_point(&self) -> Option<TaskPoint<'_>> {
-        match self {
-            Self::Mssql(signal) => signal.task_point(),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn is_task_point(&self) -> bool {
-        self.task_point().is_some()
+    /// What it is about, if no poll shows that.
+    pub fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
+        self.of_its_engine()?.seen_by_read()
     }
 
     /// Original prerequisites remain immutable revision inputs before any investigation result exists.
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        self.task_point()
+        self.seen_by_read()
             .into_iter()
-            .flat_map(|point| [point.parent, point.page])
+            .flat_map(|seen| [seen.request, seen.row])
             .chain(self.counter_interval().into_iter().flat_map(|interval| interval.evidence().prerequisites()))
             .chain(
                 self.replication_pressure()
@@ -39,10 +36,10 @@ impl DiagnosticSignal {
     }
     pub fn recorded_details(&self) -> Vec<Message> {
         match self {
-            Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } => {
-                incident.native().recorded_details()
+            Self::OriginalObservation { condition: DiagnosticOriginalCondition::HeavyStatement { opened }, .. } => {
+                culprit_checks::work_share::incident::details(opened)
             }
-            _ => Vec::new(),
+            _ => self.native_incident().map(NativeIncident::recorded_details).unwrap_or_default(),
         }
     }
 
@@ -61,50 +58,30 @@ impl DiagnosticEpisode {
         if activity != self.signal.activity_key().is_some() {
             return false;
         }
+        // Others can carry the case on, but its signal names the one that opened it.
+        let opened_by = match &self.signal {
+            DiagnosticSignal::LockWait { key, head: Some(_) } => Some(key),
+            signal if signal.is_only_slow() => signal.activity_key(),
+            _ => None,
+        };
+        if opened_by
+            .is_some_and(|key| !matches!(&self.first.native_key, NativeRecordIdentity::Activity(first) if first == key))
+        {
+            return false;
+        }
         if let DiagnosticSignal::OriginalObservation { condition, .. } = &self.signal
             && !condition.fits_original_scope(&self.scope)
         {
             return false;
         }
-        let origin = if let Some(point) = self.signal.task_point() {
-            if !point.belongs_to(&self.scope) || !history.is_single_point(point.page, point.observed_at()) {
-                return false;
-            }
-            point.parent
-        } else {
-            &self.first
+        if self.signal.of_its_engine().is_some_and(|own| !own.fits_scope(&self.scope)) {
+            return false;
+        }
+        let origin = match self.signal.seen_by_read() {
+            Some(seen) if !history.is_single_point(seen.row, seen.observed_at) => return false,
+            Some(seen) => seen.request,
+            None => &self.first,
         };
-        history.validates_observations(origin, |reference| self.signal.matches_reference(reference))
-    }
-
-    /// Each reopened prerequisite can independently contradict the saved task,
-    /// even if the other original or a subsequent holder report is absent.
-    pub(crate) fn matches_task_input(
-        &self,
-        reference: &DiagnosticEvidenceRef,
-        source: &super::CollectionDescription,
-        row: &crate::telemetry::TelemetryRecord,
-    ) -> Option<bool> {
-        let point = self.signal.task_point()?;
-        if reference == point.parent {
-            return Some(
-                row.activity_observation().is_some_and(|request| point.matches_parent(&self.scope, source, request)),
-            );
-        }
-        if reference == point.page {
-            return Some(
-                row.operational()
-                    .and_then(|row| row.body.page_wait())
-                    .is_some_and(|page| point.matches_page(&self.scope, source, page)),
-            );
-        }
-        None
-    }
-
-    /// The task keeps its own original receipt and resource even if its coordinator waited on something else.
-    pub fn matches_page_task_holder_focus(&self, focus: &PageTaskHolderFocus) -> bool {
-        self.is_valid()
-            && matches!(&self.signal, DiagnosticSignal::Mssql(signal)
-            if signal.matches_task(&self.scope, focus))
+        history.validates_observations(origin, |reference| self.matches_reference(reference))
     }
 }

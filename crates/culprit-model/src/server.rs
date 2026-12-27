@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Capability, Engine, EngineId, MissingCapability, Platform, ProductDescriptor, ServerPolicyInput};
+use crate::{
+    Capability, Engine, EngineId, MissingCapability, Platform, ProductDescriptor, ServerPolicyInput,
+    identity::{DatabaseIdentity, DatabaseLocation},
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -50,8 +53,41 @@ impl ServerInfo {
         }
     }
 
+    /// The database that was read, with what the read found out about its place. Without that it only has its name, and
+    /// compares with nothing.
+    pub fn database_read(&self, identity: Option<&DatabaseIdentity>) -> DatabaseIdentity {
+        identity.cloned().unwrap_or_else(|| DatabaseIdentity {
+            engine: self.engine.clone(),
+            database: self.database.clone(),
+            location: DatabaseLocation::Unknown,
+            incarnation: None,
+        })
+    }
+
+    /// How long the server had been up at that time.
+    pub fn hours_up(&self, at: &str) -> Option<f64> {
+        let started = crate::format::epoch_seconds(self.started_at.as_deref()?)?;
+        let hours = (crate::format::epoch_seconds(at)? - started) / 3_600.0;
+        (hours >= 0.0).then_some(hours)
+    }
+
     pub fn has(&self, capability: Capability) -> bool {
         self.capabilities.contains(&capability)
+    }
+
+    /// What was read supplies this, so nothing may say any more that it is missing.
+    pub fn deliver(&mut self, capability: Capability) {
+        if !self.has(capability) {
+            self.capabilities.push(capability);
+        }
+        self.missing.retain(|missing| missing.capability != capability);
+    }
+
+    /// What was read shows that this is missing, and why.
+    pub fn lose(&mut self, missing: MissingCapability) {
+        self.capabilities.retain(|capability| *capability != missing.capability);
+        self.missing.retain(|known| known.capability != missing.capability);
+        self.missing.push(missing);
     }
 
     /// The managed service it runs on, as the provider detected it.

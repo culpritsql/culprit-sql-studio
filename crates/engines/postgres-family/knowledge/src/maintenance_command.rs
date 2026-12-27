@@ -1,5 +1,6 @@
 //! The closed vocabulary of maintenance commands in the shared SQL family.
 
+use culprit_model::{GrammarProfile, own_facts::ShareOwn};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -17,6 +18,11 @@ pub enum MaintenanceCommand {
     Analyze,
     Cluster,
     VacuumFull,
+}
+
+/// The name of a statement.
+impl ShareOwn for MaintenanceCommand {
+    fn share(&mut self, _: &GrammarProfile) {}
 }
 
 impl MaintenanceCommand {

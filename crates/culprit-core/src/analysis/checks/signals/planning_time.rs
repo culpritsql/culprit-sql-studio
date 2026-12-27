@@ -19,7 +19,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Plan
         .collect();
     PlanningTimeDiagnosis::bind(
         Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), memory),
-        crate::native_spec(source.engine()).waits().history,
+        crate::own_policies(&source.engine().id()).waits.history.compiling,
     )
 }
 

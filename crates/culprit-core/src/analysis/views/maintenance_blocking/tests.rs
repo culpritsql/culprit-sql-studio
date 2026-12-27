@@ -4,7 +4,7 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, explain,
 };
 use crate::analysis::views::focused_blocking::tests::evidence;
-use crate::facts::{EngineFact, PostgresFact};
+use crate::facts::EngineFact;
 use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -14,13 +14,15 @@ use culprit_model::{
     t,
     time::SourceContinuity,
 };
+use culprit_postgres_knowledge::facts::PostgresFact;
 use culprit_postgres_knowledge::{
     family::maintenance_command::MaintenanceCommand,
     maintenance_progress::{
-        PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+        PostgresIndexBuildProgress, PostgresIndexBuildWait, PostgresMaintenanceProgressObservation,
+        PostgresMaintenanceWork,
     },
 };
-use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef};
+use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, own_rows::Lends};
 
 struct Pair {
     source: CollectionDescription,
@@ -74,7 +76,7 @@ impl Pair {
             partition: later.partition.clone(),
             source: "postgres-maintenance-progress".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::maintenance_progress(
+            observation: SourceObservation::focused_request(
                 StateSnapshotDescription {
                     dataset: SnapshotDataset::MaintenanceProgress,
                     observed_from: point.observed_at.clone(),
@@ -91,7 +93,11 @@ impl Pair {
             ),
         };
         let (native, result) = source.observation.maintenance_progress_result().unwrap();
-        let obs = crate::telemetry::bind_postgres_maintenance(point, native.sources[0].source.clone()).unwrap();
+        let obs = crate::Observation::engine_sample(
+            native.sources[0].source.as_str(),
+            point.key().unwrap(),
+            culprit_postgres_knowledge::facts::PostgresFact::MaintenanceProgress(Box::new(point)).into(),
+        );
         let snapshot = MaintenanceProgressSnapshot {
             source: native.sources[0].source.clone(),
             context: result.read_context(&source, native),
@@ -165,7 +171,8 @@ fn canonical_explanations_keep_distinct_native_receipts_and_do_not_assign_the_la
     assert_eq!(report.maintenance_observation.as_ref(), Some(&pair.receipt));
     assert_eq!(report.original, report.blocking.original);
     assert_ne!(report.maintenance_observation.as_ref().unwrap().capture, report.original.capture);
-    assert_eq!(report.maintenance.entries[0].wait.as_ref().unwrap().unresolved_locker_pid.as_deref(), Some("43"));
+    let wait: Option<&PostgresIndexBuildWait> = report.maintenance.entries[0].wait.as_ref().unwrap().lend();
+    assert_eq!(wait.unwrap().unresolved_locker_pid.as_deref(), Some("43"));
     assert_eq!(report.blocking.blocking.as_ref().unwrap().chains[0].tree.session, "44");
     assert_eq!(
         serde_json::to_value(report.maintenance).unwrap(),
@@ -221,7 +228,7 @@ fn current_member_proof_cannot_upgrade_the_original_target_scope() {
 #[test]
 fn an_altered_progress_payload_or_receipt_and_a_blocking_frame_without_receipts_are_rejected() {
     let mut pair = Pair::new(true);
-    pair.receipt.payload_sha256 = digest(b"other native body");
+    pair.receipt.payload_sha256 = digest(b"other native body").into();
     assert!(
         explain(pair.progress(true), &pair.frame(&[0, 1], true), &culprit_portable_roster::builtin_roster()).is_err()
     );

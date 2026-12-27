@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::TuningObservations];
@@ -50,13 +49,7 @@ pub async fn changed_tuning_scopes_plan_ids_counts_keys_or_source_fail_the_origi
             let index = schema.columns().iter().position(|field| field.name == column).unwrap();
             rows[0][index] = value;
         }
-        fixture.replies(vec![rows]);
-        let error = fixture.reader().read_capture(&fixture.range, FAMILIES, tuning_budget(), None).await.unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
-            "{column}{pointer}"
-        );
+        assert_changes_cost_only_themselves(&fixture, FAMILIES, &rows).await;
     }
 }
 

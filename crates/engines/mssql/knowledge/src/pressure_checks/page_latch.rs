@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
-    evidence::{requirements::Requirement, severity_for_amount},
+    evidence::{MEDIUM_MS_A_DAY, requirements::Requirement, severity_for_amount},
     workload_finding::number,
 };
 use culprit_model::catalog::IndexStat;
@@ -54,6 +54,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::LastPageInsert,
         Category::Indexes,
+        crate::who::PAGE,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.last_page_insert.info.title"),
@@ -92,6 +93,9 @@ impl Diagnosis for PageLatchDiagnosis {
             if !(contention.page_latch_waits >= MIN_PAGE_LATCH_WAITS
                 && contention.page_latch_wait_ms >= MIN_PAGE_LATCH_WAIT_MS)
             {
+                continue;
+            }
+            if contention.daily_wait_ms.is_some_and(|a_day| a_day < MEDIUM_MS_A_DAY) {
                 continue;
             }
             // One insert can wait many times. The ratio cannot identify the page or operation behind the waits.

@@ -2,12 +2,17 @@
 use super::coverage::index_usage_unreadable;
 use crate::catalog::reads::indexes::IndexRead;
 use crate::{
-    catalog::{indexes::MssqlIndexedViewCatalog, projection::CatalogRows, reads},
-    probe::{self, Probe},
+    catalog::{
+        indexes::MssqlIndexedViewCatalog,
+        projection::{CatalogRows, ProjectedTable},
+        reads,
+    },
+    probe::Probe,
+    rights,
     session::SqlServerSession,
     sources,
 };
-use culprit_model::{Capability, Coverage, catalog::MissingIndex};
+use culprit_model::{Capability, Coverage, catalog::MissingIndex, error::Held};
 
 #[derive(Default)]
 pub struct SchemaPart {
@@ -64,20 +69,38 @@ async fn collect_missing_indexes(
     read.indexes
 }
 
+/// Dates the usage counters of every table. The probe's start may be another server's, because its connection went back
+/// to the pool. If even that one couldn't be read, this one isn't asked for.
+async fn date_table_usage(
+    client: &mut impl SqlServerSession,
+    probe: &Probe,
+    tables: &mut [ProjectedTable],
+    outcome: &mut Coverage,
+) {
+    if tables.is_empty() || probe.started_at.is_err() {
+        return;
+    }
+    match reads::server_start::read(client).await {
+        Ok(started) => tables.iter_mut().for_each(|table| table.row.counted_from = Some(started.from.clone())),
+        Err(error) => outcome.source_failed(&sources::SERVER_START, &error),
+    }
+}
+
 pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -> SchemaPart {
     let mut part = SchemaPart::default();
     let dmv = probe.can_read_dmvs();
     let grant = || probe.grant_hint();
     let out = &mut part.outcome;
-    let mut catalog_complete = probe.can_view_definition == Some(true);
     if let Some(read) = sources::read(out, &sources::TABLES, reads::tables::application(client, dmv).await, grant) {
         out.completed(&sources::TABLES, read.tables.len());
         out.unread_counts(&sources::TABLES, &read.unread_counts);
-        catalog_complete &= read.complete_scope;
         part.rows.tables = read.tables;
         out.delivered(Capability::TableStats);
     }
     let indexes = collect_indexes(client, probe, out).await;
+    if dmv {
+        date_table_usage(client, probe, &mut part.rows.tables, out).await;
+    }
     part.rows.columns = sources::read_rows(out, &sources::COLUMNS, reads::columns::application(client).await, grant)
         .unwrap_or_default();
     part.rows.foreign_keys =
@@ -88,6 +111,7 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
             .unwrap_or_default();
     if let Some(read) = sources::read(out, &sources::STATISTICS, reads::statistics::application(client).await, grant) {
         out.completed(&sources::STATISTICS, read.statistics.len());
+        out.unread_counts(&sources::STATISTICS, &read.unread_counts);
         if !read.properties_complete {
             out.partial(&sources::STATISTICS, culprit_model::message!("provider.mssql.statistics.partial_properties"));
         }
@@ -97,18 +121,13 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
     if dmv {
         part.rows.missing_indexes = collect_missing_indexes(client, out, grant).await;
     }
-    match reads::visibility::complete(client).await {
-        Ok(complete) => catalog_complete &= complete,
-        Err(error) => out.sources_failed(sources::SCHEMA, &error),
+    let sees_all = reads::visibility::complete(client).await;
+    if let Err(error) = &sees_all {
+        out.sources_failed(sources::SCHEMA, error);
     }
-    if !catalog_complete {
-        let reason = if probe.can_view_definition.is_none() {
-            probe::permission_unknown("VIEW DEFINITION")
-        } else {
-            culprit_model::message!("provider.mssql.catalog.partial_metadata")
-        };
-        restrict_catalog_scope(out, reason);
-    }
+    let held = |right: &str| held_until_now(probe.held(right), sees_all.as_ref().ok());
+    let catalog_complete = held(rights::EVERY_OBJECT) == Held::Yes;
+    *out = std::mem::take(out).seen_with(held);
     if let Some(source) = out.outcomes().into_iter().find(|row| row.source == sources::INDEXES.name) {
         let complete =
             matches!(source.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty);
@@ -129,20 +148,12 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
     part
 }
 
-pub fn restrict_catalog_scope(outcome: &mut Coverage, reason: culprit_model::i18n::Message) {
-    let collected = outcome.outcomes();
-    let mut restricted = false;
-    for source in sources::SCHEMA {
-        if collected.iter().any(|result| {
-            result.source == source.name
-                && matches!(result.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
-        }) {
-            outcome.recorded(source, culprit_model::SourceState::Partial, reason.clone());
-            restricted = true;
-        }
-    }
-    if restricted {
-        outcome.note(culprit_model::coverage::CATALOG_SOURCE, reason);
+/// Somebody can take the right back while the scan reads, and give it after the first rows.
+fn held_until_now(before: Held, sees_all: Option<&bool>) -> Held {
+    match (before, sees_all) {
+        (Held::Yes, Some(false)) => Held::No,
+        (Held::Yes, None) => Held::NotKnown,
+        (before, _) => before,
     }
 }
 
@@ -156,6 +167,19 @@ mod tests {
     };
     use culprit_check_kit::test_support::ScanFixture;
     use culprit_model::{SourceState, coverage::source_outcome};
+
+    #[test]
+    fn a_right_counts_only_if_the_login_had_it_from_the_first_row_to_the_last() {
+        for (before, sees_all, held) in [
+            (Held::Yes, Some(true), Held::Yes),
+            (Held::Yes, Some(false), Held::No),
+            (Held::Yes, None, Held::NotKnown),
+            (Held::No, Some(true), Held::No),
+            (Held::NotKnown, Some(true), Held::NotKnown),
+        ] {
+            assert_eq!(held_until_now(before, sees_all.as_ref()), held, "{before:?} {sees_all:?}");
+        }
+    }
 
     /// Two requests are all we know of, not all there are, so "no missing index" isn't something we can say.
     #[tokio::test]
@@ -172,7 +196,7 @@ mod tests {
             let outcome = source_outcome(&outcomes, sources::MISSING_INDEXES.name).unwrap();
             assert_eq!(outcome.state, state);
             assert_eq!(outcome.reason_text().is_some_and(|reason| reason.contains("user_seeks")), kept == 2);
-            let scan = ScanFixture::of(&culprit_mssql_portable::PROFILE)
+            let scan = ScanFixture::shipped(&culprit_mssql_portable::PROFILE)
                 .source(sources::MISSING_INDEXES.name, outcome.state)
                 .admit();
             assert_eq!(crate::optimizer_index_check::DECLARATION.can_assess_absence(&scan.scan()), kept == 3);

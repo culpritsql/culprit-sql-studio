@@ -1,6 +1,6 @@
-//! Compares a report with its shared copy, field by field. What changes or goes is a planted value of a table or is on a
-//! list below. Everything else (names, numbers, times, typed codes, operator numbers, fixed sentences) has to arrive as
-//! it was. A masked text may lose a value, but no name that the scan lists, and it may not gain a word.
+//! Compares an answer with its masked copy, field by field. What changes or goes is a planted value of a table or is on
+//! the test's list. Everything else (names, numbers, times, typed codes, operator numbers, fixed sentences) has to
+//! arrive as it was. A masked text may lose a value, but no name that the scan lists, and it may not gain a word.
 //!
 //! A path ends in `*` when it covers everything below it, and in `[]` when entries of a list may go. The entries that
 //! stay are still compared.
@@ -8,68 +8,36 @@ use super::disclosure_probe::violation;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Parts a shared report leaves out, each with its reason.
-const WITHHELD: &[(&str, &str)] = &[
-    ("evidence", "the raw scan that the report was made from"),
-    ("snapshot.observations[].key", "an observation that doesn't confirm its key can hold any text there"),
-    ("snapshot.observations[].identity*", "an observation that doesn't confirm its identity can hold any text there"),
-    ("snapshot.deadlocks.deadlocks[].resources[].id", "a lock's native ID can hold the key of a row"),
-    ("snapshot.workload.queries[].plan.raw", "the engine's own plan document"),
-    ("snapshot.workload.queries[].plan.view*", "the reader derives it again from the shared plan"),
-    ("snapshot.workload.queries[].plan.insights*", "the reader derives it again from the shared plan"),
-];
+type Reasons = &'static [(&'static str, &'static str)];
 
-/// Facts that only the shared copy states.
-const ADDED: &[(&str, &str)] = &[
-    ("snapshot.indexes[].filter_facts", "read from the filter before its values are hidden"),
-    ("snapshot.workload.queries[].plan.facts.statement_hints", "read from the statement before its text is masked"),
-    ("snapshot.workload.queries[].plan.facts.constants_redacted", "says that the values of the plan are hidden"),
-    (
-        "snapshot.observations[].body.data.fact.data.read.origin.positions[].payload_sha256",
-        "covers the row of the copy",
-    ),
-    ("snapshot.observations[].body.data.fact.data.read.origin.shared_copy", "says that the copy hides a digest"),
-];
+/// The paths where a copy may differ, each with its reason.
+pub struct Differences {
+    /// Parts that the copy leaves out.
+    pub withheld: Reasons,
+    /// Facts that only the copy states.
+    pub added: Reasons,
+    /// Fields whose text holds a private value.
+    pub masked: Reasons,
+    /// Texts that may hide a value, but not everything they say.
+    pub sentences: Reasons,
+    /// Arguments of a finding's sentences that hold a private value.
+    pub arguments: Reasons,
+}
 
-/// Fields whose text holds a private value.
-const MASKED: &[(&str, &str)] = &[
-    ("snapshot.observations[].body.data.fact.data.observation.partition_id", "made from the partition's values"),
-    (
-        "snapshot.observations[].body.data.fact.data.read.observations[].body.data.fact.data.filter.native_sha256",
-        "a digest of SQL with literals, which a guess could confirm",
-    ),
-    ("snapshot.workload.queries[].text", "SQL with literals"),
-    ("snapshot.workload.queries[].plan.statement", "SQL with literals"),
-    ("snapshot.workload.queries[].plans[].compiled", "parameter values"),
-    ("findings[].metrics[].text", "an engine's error, which can quote a value"),
-    ("snapshot.workload.queries[].plan.props.*", "expressions with literals"),
-    ("snapshot.workload.queries[].plan.facts.compiled_parameters", "parameter values"),
-    ("snapshot.workload.queries[].plan.facts.conversions[].expression", "an expression with literals"),
-    ("snapshot.workload.queries[].plan.root.predicate", "an expression with literals"),
-    ("snapshot.workload.queries[].plan.root.seek_predicate", "an expression with literals"),
-    ("snapshot.workload.queries[].plan.root.detail", "an expression with literals"),
-    ("snapshot.workload.queries[].plan.root.props.*", "expressions with literals"),
-    ("snapshot.workload.queries[].plan.root.facts.conditions[]", "expressions with literals"),
-];
-
-/// Arguments of a finding's sentences that hold a private value.
-const PRIVATE_ARGUMENTS: &[(&str, &str)] = &[("expression", "a condition of the plan, which can hold a literal")];
-
-/// Compares reports, and remembers which listed paths a difference needed.
-#[derive(Default)]
+/// Compares answers, and remembers which listed paths a difference needed.
 pub struct Comparison {
+    listed: &'static Differences,
     /// The names that the scan lists: its database, schemas, tables, columns and indexes.
     names: BTreeSet<String>,
     found: Vec<String>,
     needed: BTreeSet<&'static str>,
 }
 
-/// The texts of a finding. Each has a recipe under `facts.messages`, where its arguments are compared one by one.
-const SENTENCES: &[&str] = &["title", "summary", "fix.summary", "fix.cost", "verify[]", "caveats[]", "impact.label"];
-
 /// Whether `shared` says what `original` says, with something hidden inside. A text that is hidden whole doesn't.
 fn hides_a_part(original: &Value, shared: &Value) -> bool {
     let (Some(original), Some(shared)) = (original.as_str(), shared.as_str()) else { return false };
+    // A value that says its type goes with the type.
+    let original = original.replace("TIMESTAMP'", "'");
     let shared = shared.replace(culprit_model::REDACTED_PLACEHOLDER, "…");
     // A name or a message goes as `…`, and a value inside a condition or a statement as `?`.
     let mut parts = shared.split(['…', '?']);
@@ -129,25 +97,32 @@ fn below(path: &str, name: &str) -> String {
 }
 
 impl Comparison {
-    /// What differs between a report and its shared copy without being planted or listed.
-    pub fn differences(&mut self, original: &Value, shared: &Value) -> Vec<String> {
-        self.names = listed_names(original);
+    pub fn new(listed: &'static Differences) -> Self {
+        Self { listed, names: BTreeSet::new(), found: Vec::new(), needed: BTreeSet::new() }
+    }
+
+    /// What differs between an answer and its copy without being planted or listed. `report` has the scan that lists the
+    /// names.
+    pub fn differences(&mut self, report: &Value, original: &Value, shared: &Value) -> Vec<String> {
+        self.names = listed_names(report);
         self.compare("", original, shared);
         std::mem::take(&mut self.found)
     }
 
     /// Listed paths that no difference needed, so the lists only hold what sharing really hides.
     pub fn unused(&self) -> Vec<&'static str> {
-        let arguments = PRIVATE_ARGUMENTS.iter().map(|(name, _)| *name);
-        Self::listed().chain(arguments).filter(|path| !self.needed.contains(path)).collect()
+        let Differences { sentences, arguments, .. } = self.listed;
+        let texts = sentences.iter().chain(*arguments).map(|(name, _)| *name);
+        self.listed().chain(texts).filter(|path| !self.needed.contains(path)).collect()
     }
 
-    fn listed() -> impl Iterator<Item = &'static str> {
-        WITHHELD.iter().chain(ADDED).chain(MASKED).map(|(path, _)| *path)
+    fn listed(&self) -> impl Iterator<Item = &'static str> + use<> {
+        let Differences { withheld, added, masked, .. } = self.listed;
+        withheld.iter().chain(*added).chain(*masked).map(|(path, _)| *path)
     }
 
     fn entry(&self, path: &str) -> Option<&'static str> {
-        Self::listed().find(|listed| covers(listed, path))
+        self.listed().find(|listed| covers(listed, path))
     }
 
     /// Whether a difference at `path` is on a list.
@@ -161,8 +136,8 @@ impl Comparison {
     fn argument(&self, path: &str) -> Option<&'static str> {
         let (sentence, argument) = path.rsplit_once(".arguments.")?;
         let argument = argument.strip_suffix(".value")?;
-        let mut listed = PRIVATE_ARGUMENTS.iter().map(|(name, _)| *name);
-        listed.find(|listed| *listed == argument && sentence.starts_with("findings[].facts.messages."))
+        let mut listed = self.listed.arguments.iter().map(|(name, _)| *name);
+        listed.find(|listed| *listed == argument && sentence.contains(".facts.messages."))
     }
 
     fn compare(&mut self, path: &str, original: &Value, shared: &Value) {
@@ -183,16 +158,17 @@ impl Comparison {
             }
             _ if planted(original) => {}
             _ if self.allowed(path) => {
-                if MASKED.iter().any(|(listed, _)| covers(listed, path)) {
+                if self.listed.masked.iter().any(|(listed, _)| covers(listed, path)) {
                     self.compare_words(path, original, shared);
                 }
             }
-            _ if path.strip_prefix("findings[].").is_some_and(|text| SENTENCES.contains(&text))
-                && hides_a_part(original, shared) =>
-            {
-                self.compare_words(path, original, shared);
-            }
-            _ => self.found.push(format!("{path}: {original} became {shared}")),
+            _ => match self.listed.sentences.iter().find(|(listed, _)| covers(listed, path)) {
+                Some((listed, _)) if hides_a_part(original, shared) => {
+                    self.needed.insert(listed);
+                    self.compare_words(path, original, shared);
+                }
+                _ => self.found.push(format!("{path}: {original} became {shared}")),
+            },
         }
     }
 

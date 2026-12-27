@@ -296,6 +296,16 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
     }
 }
 impl ReadOnlyStore {
+    /// The publications of the database that a question about a window names.
+    fn published(
+        &self,
+        request: &crate::analytical::evidence::PublishedResourceQuery,
+    ) -> Vec<serde_json::Map<String, Value>> {
+        let database = request.database.as_ref().map(|database| database.key());
+        let publications =
+            self.publications.values().map(|row| self.catalog.publication().logical_values(row).unwrap());
+        publications.filter(|values| values["DatabaseSelector"].as_str() == database).collect()
+    }
     pub fn fleet_queries(&self) -> usize {
         self.fleet_queries.load(Ordering::SeqCst)
     }
@@ -305,7 +315,7 @@ impl ReadOnlyStore {
 }
 
 // The query result contains physical cells, not the logical input used to compute its immutable projection digest.
-fn physical_values(schema: &JsonProjection, projected: &[Value]) -> Vec<Value> {
+pub(super) fn physical_values(schema: &dyn RowProjection, projected: &[Value]) -> Vec<Value> {
     let object: Map<String, Value> = serde_json::from_slice(&schema.encode(projected).unwrap()).unwrap();
     schema.columns().iter().map(|column| object[&column.name].clone()).collect()
 }
@@ -342,6 +352,37 @@ impl AnalyticalReadStore for ReadOnlyStore {
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
         Ok(AnalyticalReadPage { rows, response_bytes })
     }
+    async fn window_analyses(
+        &self,
+        contract: &Contract,
+        request: &crate::analytical::evidence::PublishedResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        request.validate(contract)?;
+        let rows = |batch: &str, stream: TelemetryStream| {
+            let schema = self.catalog.get(stream).unwrap();
+            self.rows.get(batch).into_iter().flatten().map(|row| schema.logical_values(row).unwrap()).collect()
+        };
+        Ok(super::window_analyses(&self.published(request), rows, request))
+    }
+    async fn window_arrival(
+        &self,
+        contract: &Contract,
+        request: &crate::analytical::evidence::PublishedResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        request.validate(contract)?;
+        Ok(super::window_arrival(&self.published(request), request))
+    }
+    async fn window_parts(
+        &self,
+        contract: &Contract,
+        request: &crate::analytical::evidence::WindowPartsQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        request.validate(contract)?;
+        Ok(super::window_parts(&self.published(&request.window), request))
+    }
     async fn fleet_candidates(
         &self,
         contract: &Contract,
@@ -351,35 +392,17 @@ impl AnalyticalReadStore for ReadOnlyStore {
         self.fleet_queries.fetch_add(1, Ordering::SeqCst);
         request.validate(contract)?;
         let contract_id = contract.id()?;
-        let mut selected = Vec::new();
-        for publication in self.publications.values() {
-            let values = self.catalog.publication().logical_values(publication)?;
-            let include = values.get("ContractId").and_then(Value::as_str) == Some(contract_id.as_str())
-                && values.get("SchemaDigest").and_then(Value::as_str) == Some(contract.schema_digest())
-                && values.get("RecoveryStoreId").and_then(Value::as_str) == Some(request.recovery_store_id.as_str())
-                && values.get("ResourceKind").and_then(Value::as_str) == Some("database")
-                && values
-                    .get("CollectedFrom")
-                    .and_then(Value::as_str)
-                    .zip(values.get("CollectedUntil").and_then(Value::as_str))
-                    .is_some_and(|(from, until)| request.selection.accepts_acquisition(from, until))
-                && request.selection.after.as_ref().is_none_or(|cursor| {
-                    values.get("ResourceId").and_then(Value::as_str).is_some_and(|id| id > cursor.resource_id.as_str())
-                });
-            if include {
-                selected.push((values["ResourceId"].as_str().unwrap().to_owned(), publication.clone()));
-            }
-        }
-        if !selected.is_empty()
+        let publications =
+            self.publications.values().map(|row| (row, self.catalog.publication().logical_values(row).unwrap()));
+        let of_the_contract = publications.filter(|(_, values)| values["ContractId"].as_str() == Some(&contract_id));
+        let mut page = super::fleet_candidates(of_the_contract, request);
+        if let Some(hint) = &self.fleet_lookahead
+            && !page.rows.is_empty()
             && request.selection.after.is_none()
-            && let Some(hint) = &self.fleet_lookahead
         {
-            selected.push(("f".repeat(64), hint.clone()));
+            page.rows.push(hint.clone());
+            page.response_bytes = serde_json::to_vec(&page.rows).unwrap().len();
         }
-        selected.sort_by(|(left, _), (right, _)| left.cmp(right));
-        let rows =
-            selected.into_iter().take(request.selection.page_rows as usize + 1).map(|(_, row)| row).collect::<Vec<_>>();
-        let response_bytes = serde_json::to_vec(&rows).unwrap().len();
-        Ok(AnalyticalReadPage { rows, response_bytes })
+        Ok(page)
     }
 }

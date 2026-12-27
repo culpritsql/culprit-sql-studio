@@ -20,7 +20,7 @@ pub(crate) async fn resolve(
     }
     reader.batch_execute(&format!("BEGIN READ ONLY; {CATALOG_PATH}")).await?;
     let result = lookup(reader, &expected, elevated, profile).await;
-    let cleanup = reader.batch_execute("ROLLBACK").await;
+    let cleanup = culprit_pgwire_host::trust::clean_up(reader, "ROLLBACK").await;
     match result {
         Ok(text) => cleanup.map(|_| text),
         Err(error) => Err(error),

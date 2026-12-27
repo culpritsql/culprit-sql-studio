@@ -2,7 +2,7 @@ use culprit_model::{
     MeasurementScope, NativeIdentity, ObservationBounds,
     native_counters::{CounterNature, CounterUnit, NativeCounterSet},
 };
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
 
 use super::YB_SERVERS_METRICS_SOURCE;
 
@@ -23,6 +23,31 @@ pub fn node_at_hard_limit<'a>(
     captured_from: &str,
     captured_until: &str,
 ) -> Option<&'a str> {
+    let (node, used, limit) = node_memory(counters, captured_from, captured_until)?;
+    (used >= limit).then_some(node)
+}
+
+/// Whether the node measured its memory again and is below its limit.
+pub fn node_below_hard_limit(counters: &NativeCounterSet, captured_from: &str, captured_until: &str) -> bool {
+    node_memory(counters, captured_from, captured_until).is_some_and(|(_, used, limit)| used < limit)
+}
+
+/// The name of the row with the metrics of this node.
+fn metrics_of(node: &str) -> NativeIdentity {
+    NativeIdentity::new(node).qualified("node", node)
+}
+
+/// Whether it is the row with the metrics of this node.
+pub fn has_metrics_of(node: &str, row: &NativeRecordIdentity) -> bool {
+    matches!(row, NativeRecordIdentity::Operational { key, .. } if metrics_of(node).key().as_ref().ok() == Some(key))
+}
+
+/// The node, what it uses, and its limit.
+fn node_memory<'a>(
+    counters: &'a NativeCounterSet,
+    captured_from: &str,
+    captured_until: &str,
+) -> Option<(&'a str, u64, u64)> {
     let node = counters.identity.id.as_str();
     crate::statements::node_member(node)?;
     let bounds = ObservationBounds::new(captured_from, captured_until)?;
@@ -30,7 +55,7 @@ pub fn node_at_hard_limit<'a>(
     let until = counters.properties.get("observed-until")?;
     ObservationBounds::new(from, until)?;
     if counters.scope != MeasurementScope::Node
-        || counters.identity != NativeIdentity::new(node).qualified("node", node)
+        || counters.identity != metrics_of(node)
         || counters.properties.get("available")? != "true"
         || counters.properties.get("shared-host")? != "true"
         || !bounds.contains(from)
@@ -44,31 +69,16 @@ pub fn node_at_hard_limit<'a>(
     };
     let used = gauge("tserver-root-tracked-bytes", "tracked")?;
     let limit = gauge("tserver-root-hard-limit", "hard_limit")?;
-    (limit > 0 && used >= limit).then_some(node)
+    (limit > 0).then_some((node, used, limit))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operational_fixture::{FROM, NODE, UNTIL, gauges};
 
     #[test]
     fn a_hard_limit_incident_needs_a_qualified_node_clock_and_two_exact_gauges() {
-        const NODE: &str = "aaaaaaaa111122223333bbbbbbbbbbbb";
-        const FROM: &str = "2026-01-03T00:00:00Z";
-        const UNTIL: &str = "2026-01-03T00:00:01Z";
-        let mut sample = NativeCounterSet {
-            identity: NativeIdentity::new(NODE).qualified("node", NODE),
-            scope: MeasurementScope::Node,
-            properties: std::collections::BTreeMap::from([
-                ("observed-from".into(), FROM.into()),
-                ("observed-until".into(), UNTIL.into()),
-                ("available".into(), "true".into()),
-                ("shared-host".into(), "true".into()),
-            ]),
-            counters: vec![],
-            ratios: vec![],
-            ratio_gaps: vec![],
-        };
         for (used, limit, expected) in [
             (Some(u64::MAX), Some(u64::MAX), Some(NODE)),
             (Some(0), Some(1), None),
@@ -77,22 +87,10 @@ mod tests {
             (None, Some(1), None),
             (Some(1), Some(1), Some(NODE)),
         ] {
-            sample.counters =
-                [("tserver-root-tracked-bytes", "tracked", used), ("tserver-root-hard-limit", "hard_limit", limit)]
-                    .into_iter()
-                    .filter_map(|(key, name, value)| {
-                        Some(culprit_model::native_counters::NativeCounterSample::gauge(
-                            key,
-                            value?,
-                            CounterUnit::Bytes,
-                            MeasurementScope::Node,
-                            YB_SERVERS_METRICS_SOURCE,
-                            name,
-                        ))
-                    })
-                    .collect();
+            let sample = gauges(NODE, used, limit);
             assert_eq!(node_at_hard_limit(&sample, FROM, UNTIL), expected);
         }
+        let mut sample = gauges(NODE, Some(1), Some(1));
         assert_eq!(node_at_hard_limit(&sample, FROM, FROM), None);
         sample.counters[0].unit = CounterUnit::Count;
         assert_eq!(node_at_hard_limit(&sample, FROM, UNTIL), None);

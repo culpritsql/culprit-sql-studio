@@ -24,6 +24,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::CompilationPolicy,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[
             Requirement::Source(crate::read_sources::query_store::QUERY_COMPILATION.id),
             Requirement::Incomplete(culprit_model::key!("evidence.compilation_policy_historical")),
@@ -34,9 +35,13 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         },
     );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    // The statement asks for a new plan on every run in its own text, with OPTION (RECOMPILE), and the fix is to take that
+    // out of it. No setting changes it.
+    declaration.work = Some(culprit_model::workload::share::WorkMeasure::Planning);
     declaration
 });
 
+#[derive(Clone)]
 pub struct CompilationPolicyDiagnosis<'a>(Contributed<Vec<RecordedRecompilation<'a>>>);
 impl<'a> CompilationPolicyDiagnosis<'a> {
     pub(super) fn bind(origin: SectionProvenance, mut cases: Vec<RecordedRecompilation<'a>>) -> Self {

@@ -5,19 +5,19 @@ import { openConnection, waitForReport } from "./demo";
 async function inject(page: Page, withheld = false) {
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath, withheld, words }) => {
-    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, setState, setOwn } = await import(storePath) as typeof import("./report-store");
     const { tableMemoryReport } = await import(fixturePath) as typeof import("../src/test/table-memory");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
-    setNative(report, { kind: "table_memory", body: Array.from({ length: withheld ? 1 : 13 }, (_, index) => {
+    setOwn(report, { engine: "mssql", report: { kind: "table_memory", body: Array.from({ length: withheld ? 1 : 13 }, (_, index) => {
       const original = tableMemoryReport(index);
       return withheld ? {
         ...original, original: null, native_rows: null, observed_rows: 0, read_complete: false,
         source: { source: original.source.source, state: "unavailable" as const, reason: { text: words["view.table_memory.invalid"] } },
         summary: words["view.table_memory.invalid"], metrics: [],
       } : original;
-    }) });
+    }) } });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/table-memory.ts", withheld, words: english });
 }

@@ -1,10 +1,10 @@
-//! A setting from one client session cannot establish a database or server observation.
+//! What a session or its login chose cannot establish a database or server observation.
 //! Keep raw observations available even when their scope precludes advice or historical comparison.
-use super::Configurations;
+use super::{Configurations, ReadByBoth};
 use crate::original_projection::{
     OriginalProjection,
     catalog::{CatalogSource, ReadOwner},
-    state::{SnapshotRow, complete_catalog},
+    state::SnapshotRow,
 };
 use culprit_model::{EngineId, MeasurementScope, catalog::Setting, derived_diagnosis::DerivedContextIssue as Issue};
 use culprit_protocol::{
@@ -32,10 +32,14 @@ pub fn project(
     owner: &EngineId,
     purpose: SettingUse,
 ) -> Result<Option<Setting>, Issue> {
+    // A session can choose its own value, so the one that we got is no advice about all of them. But if the server's
+    // configuration gave it to us and it changes, somebody changed the server.
+    let is_no_advice = value.scope == MeasurementScope::Session && purpose == SettingUse::Advice;
     if &source.target().engine() != owner
         || !value.is_valid()
         || value.nature == SettingNature::Unknown
-        || matches!(value.scope, MeasurementScope::Session | MeasurementScope::Unknown)
+        || value.scope == MeasurementScope::Unknown
+        || is_no_advice
     {
         return Err(Issue::PartialCatalog);
     }
@@ -54,19 +58,20 @@ pub fn project(
 impl Configurations {
     pub(super) fn read<Row: RetainedRecord>(
         original: &OriginalProjection<'_, Row>,
+        groups: &ReadByBoth<'_>,
         owner: &EngineId,
     ) -> Result<Self, Issue>
     where
         Row::Source: SettingSource,
         SettingObservation: SnapshotRow<Row>,
     {
-        if !complete_catalog(original) {
-            return Err(Issue::PartialCatalog);
-        }
         let source = original.source();
         let mut settings = Self::default();
         for (position, row) in original.records().iter().enumerate() {
-            let (_, value) = SettingObservation::read(source, &row.row().record).ok_or(Issue::PartialCatalog)?;
+            let (group, value) = SettingObservation::read(source, &row.row().record).ok_or(Issue::PartialCatalog)?;
+            if !groups.contains(group) {
+                continue;
+            }
             match value.nature {
                 SettingNature::State | SettingNature::Measurement => continue,
                 SettingNature::Unknown => return Err(Issue::PartialCatalog),

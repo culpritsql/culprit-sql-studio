@@ -34,7 +34,7 @@ async fn performance_schema_off_keeps_one_independent_current_session_without_a_
         assert_eq!(io.query_count(), 13);
         assert_eq!(io.closed, 1);
         assert_eq!(process_reads(&io), 1);
-        assert!(io.explains.is_empty());
+        assert!(io.live_plans().is_empty());
     }
 }
 
@@ -49,7 +49,7 @@ async fn disabled_statement_consumers_do_not_hide_a_processlist_point_or_enable_
     assert!(progress.current_work.is_none());
     assert_eq!(io.query_count(), 19);
     assert_eq!(process_reads(&io), 1);
-    assert!(io.explains.is_empty());
+    assert!(io.live_plans().is_empty());
     assert!(!io.queries.iter().any(
         |(sql, _, _)| sql.contains("LEFT JOIN performance_schema.events_statements_current")
             || sql.contains("FROM performance_schema.events_stages_current")
@@ -72,7 +72,7 @@ async fn safely_denied_optional_current_statement_can_read_one_independent_point
         assert_eq!(io.query_count(), 21);
         assert_eq!(io.closed, 1);
         assert_eq!(process_reads(&io), 1);
-        assert!(io.explains.is_empty());
+        assert!(io.live_plans().is_empty());
     }
 }
 
@@ -165,7 +165,7 @@ async fn explicit_foreign_native_request_never_falls_back_to_its_session_default
     assert_eq!(progress.running, None);
     assert!(progress.session_context.is_none());
     assert_eq!(process_reads(&io), 0);
-    assert!(io.explains.is_empty());
+    assert!(io.live_plans().is_empty());
 }
 
 #[tokio::test]
@@ -186,7 +186,7 @@ async fn terminal_or_malformed_native_work_never_dispatches_a_processlist_fallba
         assert_eq!(live(&mut io).await.err().unwrap().code, code);
         assert_eq!(process_reads(&io), 0);
         assert_eq!(io.closed, 1);
-        assert!(io.explains.is_empty());
+        assert!(io.live_plans().is_empty());
     }
 }
 

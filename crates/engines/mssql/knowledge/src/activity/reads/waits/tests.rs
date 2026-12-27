@@ -165,7 +165,7 @@ async fn pool_waits_share_the_exact_decoder_with_parameterized_lookahead_and_no_
     assert!(matches!(reader.calls[0].parameters[0], SqlParameter::Integer(3)));
     assert!(
         reader.calls[0].sql.contains("TOP (@P1)")
-            && reader.calls[0].sql.contains("ORDER BY wait_type")
+            && !reader.calls[0].sql.contains("ORDER BY")
             && reader.calls[0].sql.contains("/* culprit */")
     );
     let mut reader = FakeRead::new(vec![Ok(vec![row("WRITELOG", 10), row("OTHER", 10), row("SLEEP_TASK", 10)])]);

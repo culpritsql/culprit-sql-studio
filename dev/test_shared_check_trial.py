@@ -128,17 +128,17 @@ class SharedCheckTrial(unittest.TestCase):
             "extra: only in the trial",
         ])
 
-    def test_a_pinned_digest_counts_as_an_edit_and_has_to_stay_below_its_anchor(self):
-        (self.root / "pin.rs").write_text(f'digest(checks),\n    "{"0" * 64}"\n', encoding="utf-8")
+    def test_a_pinned_count_counts_as_an_edit_and_has_to_stay_below_its_anchor(self):
+        (self.root / "pin.rs").write_text("let all = checks();\n    assert_eq!(all.len(), 7);\n", encoding="utf-8")
         with (self.trial / "trial.toml").open("a", encoding="utf-8") as steps:
-            steps.write('\n[[step]]\nname = "pin"\nfile = "pin.rs"\nafter = "digest(checks),"\npinned = "pin test"\n')
+            steps.write('\n[[step]]\nname = "pin"\nfile = "pin.rs"\nafter = "let all = checks();"\npinned = "pin test"\n')
         problems, output = self.run_trial()
         self.assertEqual(problems, ["a rule takes 4 hand edits, but the list says 3",
                                     "pin.rs takes 1 of them, but the list says 0"])
         self.assertRegex(output, r"(?m)^pin +not tried: pin test fails$")
-        self.edit("pin.rs", "0" * 64, "gone")
-        with self.assertRaisesRegex(trial.TrialError, r"step pin: expected the line 'digest\(checks\),' once in pin.rs, "
-                                                      "followed by a digest or a count"):
+        self.edit("pin.rs", "7", "many")
+        with self.assertRaisesRegex(trial.TrialError, r"step pin: expected the line 'let all = checks\(\);' once in pin.rs, "
+                                                      "followed by a count"):
             self.run_trial()
 
     def test_an_anchor_that_moved_names_the_step_and_the_file(self):

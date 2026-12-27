@@ -25,9 +25,9 @@ pub(super) fn redact(
         ReplicationReadContext::Observation {
             context: ObservationReadContext::Collector { observed_from, observed_until },
         } => public((observed_from, observed_until)),
-        ReplicationReadContext::Hyperscale { context, scope } => {
+        ReplicationReadContext::Member { context, member } => {
             redact_read_context(context);
-            public(scope);
+            member.redact_replication_for_sharing()?;
         }
     }
     for row in &mut read.observations {

@@ -1,6 +1,7 @@
 //! Exercise receipt-based diagnostics against the recovery store.
 
 use super::*;
+use culprit_core::telemetry::{DiagnosticEpisode, DiagnosticReport};
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{CaptureIdentity, plan::digest};
 use culprit_native_collector::collector::delivery::{
@@ -8,6 +9,7 @@ use culprit_native_collector::collector::delivery::{
     object_store::{ObjectRecoveryStore, files::FileObjects},
     recovery::RecoveryStore,
 };
+use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle, diagnostic_revision::MomentTime};
 
 pub(super) struct SealedHistory {
     harness: Harness,
@@ -15,6 +17,27 @@ pub(super) struct SealedHistory {
     owner: Fence,
     contract: Contract,
     _directory: tempfile::TempDir,
+}
+
+/// The two rows that the report of an incident compares, the earlier one first.
+pub(super) fn compared_rows(episode: &DiagnosticEpisode) -> [&DiagnosticEvidenceRef; 2] {
+    let Some(DiagnosticReport::OriginalObservation { observation, compared_with: Some(before), .. }) = &episode.report
+    else {
+        panic!("a report about two rows")
+    };
+    assert_eq!(observation, &episode.latest);
+    [&**before, observation]
+}
+
+/// How many times the incident counts. It's over, and these two reads show the last time.
+pub(super) fn times(revision: &DiagnosticRevision, reads: [&CaptureIdentity; 2]) -> u32 {
+    let episode = &revision.episode;
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Happened);
+    assert_eq!(compared_rows(episode).map(|row| &row.capture), reads);
+    assert!(compared_rows(episode).iter().all(|row| revision.inputs.contains(row)));
+    let moments = episode.moments.as_ref().expect("when it happened");
+    assert!(matches!(moments.last.at, Some(MomentTime::Between { .. })));
+    moments.times
 }
 
 impl SealedHistory {
@@ -46,6 +69,10 @@ impl SealedHistory {
         let capture = self.harness.capture(frame).await;
         self.publish(&capture).await;
         capture
+    }
+
+    pub(super) fn native_calls(&self) -> [u32; 4] {
+        self.harness.calls.counts()
     }
 
     pub(super) async fn analyze_and_replay(&mut self, parent: &CaptureIdentity) -> Vec<DiagnosticRevision> {

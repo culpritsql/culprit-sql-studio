@@ -2,7 +2,7 @@
 use crate::{
     analytical::{
         ProjectionCatalog,
-        evidence::{DefinitionRequest, EvidenceDomain},
+        evidence::{ArchivedCopy, DefinitionRequest, EvidenceDomain},
         publication::{CaptureContext, PublicationContent, PublicationRow},
         schema::{ProjectedRow, capture::DefinitionInventory, samples::Resource},
     },
@@ -14,7 +14,7 @@ use crate::{
     },
 };
 use async_trait::async_trait;
-use culprit_model::time::SourceContinuity;
+use culprit_model::time::{SourceContinuity, canonical_time};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, Engine, EngineId, Result, error_detail::DeliveryProblem, plan::digest,
 };
@@ -69,7 +69,7 @@ impl CaptureExport for FixtureRow {
             representation_version: REPRESENTATION_VERSION,
             capture: capture.clone(),
             batch_id: batch_id(&capture.observation_id, STREAM)?,
-            record_id: Some(digest(&serde_json::to_vec(&(&source.scope_id, &record)).map_err(|_| invalid())?)),
+            record_id: Some(digest(&serde_json::to_vec(&(&source.scope_id, &record)).map_err(|_| invalid())?).into()),
             record,
         })
     }
@@ -155,6 +155,8 @@ impl RangeDomain for FixtureDomain {
 impl EvidenceDomain for FixtureDomain {
     type Row = FixtureRow;
     type DefinitionBinding = ();
+    /// The public copy contains just the sample time, regardless of timestamp precision in the store.
+    type PublicCopy = String;
     type MetricsSummary = ();
 
     fn definition_requests(_: &FixtureSource, _: &FixtureRow) -> Result<Vec<DefinitionRequest<()>>> {
@@ -223,6 +225,18 @@ impl EvidenceDomain for FixtureDomain {
         let row = FixtureRow { stream, data: FixtureSample { at, data_io_accounting } };
         row.validate_retained(source)?;
         Ok(DecodedProjection::Record(Box::new(row)))
+    }
+
+    fn archived_copy(
+        _: &FixtureSource,
+        _: TelemetryStream,
+        fields: &Map<String, Value>,
+    ) -> Result<ArchivedCopy<String>> {
+        let at = fields.get("SampleAt").and_then(Value::as_str).ok_or_else(invalid)?;
+        Ok(ArchivedCopy::Whole(canonical_time(at)?))
+    }
+    fn public_copy(row: &FixtureRow) -> Result<Option<String>> {
+        Ok(Some(canonical_time(&row.data.at)?))
     }
 }
 

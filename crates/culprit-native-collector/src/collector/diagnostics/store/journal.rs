@@ -5,8 +5,8 @@ pub(crate) use crate::collector::outbox::repository::pin;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::{
-    DiagnosticCaptureRef,
-    collector_diagnostics::{CheckedTransition, UpdateViolation},
+    DiagnosisRefusal, DiagnosticCaptureRef,
+    collector_diagnostics::{CheckedTransition, IncidentViolation, UpdateViolation},
     diagnostic_revision::TransitionViolation,
 };
 #[cfg(test)]
@@ -23,7 +23,7 @@ pub(crate) fn prepare_commit(
     let source = validated.manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     let parent = DiagnosticCaptureRef {
         capture: capture.identity.clone(),
-        manifest_sha256: validated.manifest_sha.clone(),
+        manifest_sha256: validated.manifest_sha.clone().into(),
         source_scope_id: source.captured_range()?.scope_id,
     };
     if eligible_manifest(source, validated.manifest.investigation.as_ref(), &validated.manifest.references)? {
@@ -34,6 +34,7 @@ pub(crate) fn prepare_commit(
             tx,
             stored::NewInput {
                 observation_id: &capture.identity.observation_id,
+                revision: capture.identity.revision.as_ref(),
                 version: DIAGNOSTIC_CONTROLLER_VERSION,
                 parent_json: &parent_json,
                 source_json: &source_json,
@@ -76,14 +77,15 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     if current.as_ref().map(|(receipt, _)| &receipt.capture.observation_id) != expected.as_ref() {
         return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
-    let transition = validate_transition(current.as_ref().map(|(_, checkpoint)| checkpoint), &update)?;
+    let current = current.as_ref().map(|(_, checkpoint)| checkpoint);
+    let transition = validate_transition(current, &update).map_err(culprit_model::Error::from)?;
     let head_owner = stored::head_owner(&scope);
     capture_journal::unpin_owner(tx, &head_owner)?;
     checkpoint.visit_episode_captures(|observation| pin(tx, &head_owner, observation))?;
     pin(tx, &head_owner, &capture.identity.observation_id)?;
     let result = DiagnosticCaptureRef {
         capture: capture.identity.clone(),
-        manifest_sha256: validated.manifest_sha.clone(),
+        manifest_sha256: validated.manifest_sha.clone().into(),
         source_scope_id: validated.range()?.scope_id,
     };
     stored::replace_checkpoint(tx, &scope, checkpoint, &result)?;
@@ -94,21 +96,71 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
         pin(tx, &derived_owner, id)?;
     }
     capture_journal::pins::transfer(tx, &format!("focus:{input_id}"), &derived_owner)?;
-    stored::complete_step(tx, &input_id, checkpoint.controller_version, &result)?;
+    let broken_rule = broken_answer(validated.manifest.description.as_ref());
+    let is_first = !stored::acknowledged(tx, &input_id, checkpoint.controller_version)?;
+    stored::complete_step(tx, &input_id, checkpoint.controller_version, &result, broken_rule)?;
+    let openings = update.revisions.iter().map(|revision| revision.episode.opened_in());
+    stored::opened_incidents(tx, openings.map(|opened| opened.capture.observation_id.as_str()))?;
+    follow_cases(tx, &scope, &capture.identity.observation_id, &update)?;
+    if is_first && is_history_read(tx, &input_id)? {
+        stored::add_later_read(tx, &scope, &input_id, &update.analyzed_at)?;
+    }
     super::retirement::compact(tx)
+}
+
+/// The rule that the answer broke which this diagnosis was about.
+fn broken_answer(diagnosis: Option<&CollectionDescription>) -> Option<&str> {
+    let SourceObservation::Diagnostics(diagnosis) = &diagnosis?.observation else { return None };
+    diagnosis.refusals.iter().find_map(|refusal| match refusal {
+        DiagnosisRefusal::Answer { rule } => Some(rule.as_deref().unwrap_or_default()),
+        _ => None,
+    })
+}
+
+fn is_history_read(tx: &CaptureTx<'_>, input_id: &str) -> Result<bool> {
+    let input = stored::contents(tx, input_id)?.ok_or_else(|| locate_error!(integrity()))?;
+    Ok(decode::<CollectionDescription>(&input.source)?.query_history().is_some())
+}
+
+/// A later read of the query history can say more about the incidents of this step. Also about one that was a single
+/// moment: a deadlock often names a statement only by its hash, and the hour in which it ran has the text.
+fn follow_cases(tx: &CaptureTx<'_>, scope: &str, capture: &str, update: &DiagnosticUpdate) -> Result<()> {
+    let open = update.checkpoint.episodes.iter().map(|episode| episode.id.as_str()).collect();
+    let steps: Vec<_> = update
+        .revisions
+        .iter()
+        .map(|revision| &revision.episode)
+        .map(|episode| {
+            Ok(stored::CaseStep {
+                incident: &episode.id,
+                news: episode.told.revision,
+                over: (!episode.retained_in_checkpoint()).then_some(episode),
+                server: episode.scope.partition.member().map(|server| server.telemetry_id()).transpose()?,
+            })
+        })
+        .collect::<Result<_>>()?;
+    stored::follow_cases(tx, scope, capture, &open, &steps, &update.analyzed_at)
 }
 
 pub(super) fn validate_transition<'a>(
     previous_checkpoint: Option<&'a DiagnosticCheckpoint>,
     update: &'a DiagnosticUpdate,
-) -> Result<CheckedTransition<'a, DiagnosticEpisode>> {
+) -> std::result::Result<CheckedTransition<'a, DiagnosticEpisode>, Unfit> {
     if culprit_model::serialization::json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err() {
-        return Err(locate_error!(integrity()));
+        return Err(Unfit::Diagnosis(locate_error!(integrity())));
     }
-    update.checked_transition(previous_checkpoint).map_err(|error| match error {
-        UpdateViolation::Transition(TransitionViolation::PreviousRevision) => {
+    let broken = |violation| match violation {
+        IncidentViolation::Transition(TransitionViolation::PreviousRevision) => {
             locate_error!(DeliveryProblem::Conflict.error())
         }
-        _ => locate_error!(integrity()),
+        IncidentViolation::Transition(_) | IncidentViolation::Revision => locate_error!(integrity()),
+    };
+    update.checked_transition(previous_checkpoint).map_err(|violation| match violation {
+        UpdateViolation::Checkpoint | UpdateViolation::History => Unfit::Diagnosis(locate_error!(integrity())),
+        UpdateViolation::Incidents(refused) => {
+            let refused =
+                refused.into_iter().map(|(incident, violation)| (incident, StepRefused::Rule(broken(violation))));
+            Unfit::Incidents(refused.collect())
+        }
     })
 }

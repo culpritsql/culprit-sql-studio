@@ -3,6 +3,8 @@ use ts_rs::TS;
 
 use culprit_model::snapshot_options::SnapshotOptions;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod live_fixture;
 mod native_facts;
 #[cfg(test)]
 mod snapshot_admission_tests;
@@ -11,7 +13,10 @@ mod snapshot_pair;
 mod tests;
 mod workload;
 
-pub use native_facts::{NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, NativeTableFacts};
+pub use native_facts::{
+    NativeIndexFacts, NativeMaintenanceCommand, NativeMaintenanceWait, NativeQueryCosts, NativeRecoveryConflict,
+    NativeSnapshotFacts, NativeStatementRetries, NativeTableFacts,
+};
 pub use snapshot_pair::{IndexNative, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative};
 
 pub use workload::{
@@ -49,7 +54,10 @@ mod telemetry_model {
         Deserialize, QueryStat, Serialize, SnapshotOptions, TS, Workload, native_facts::validate_native_facts,
     };
     use culprit_model::{Environment, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo};
-    use culprit_protocol::{Session, SessionActionRequest, SessionActionRoute, SessionActionTarget};
+    use culprit_protocol::{
+        ActivityBlockingStatus, Session, SessionActionRequest, SessionActionRoute, SessionActionTarget,
+        blocking::LiveShortage,
+    };
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
@@ -106,7 +114,7 @@ mod telemetry_model {
             &self,
             engine: &culprit_model::EngineId,
         ) -> culprit_checks::indexes::catalog::KeyLayout<'_> {
-            crate::engines::native_spec_for_id(engine).catalog().index_key_layout(self)
+            crate::engines::own_catalog::own_catalog(engine).key_layout(self)
         }
     }
 
@@ -197,6 +205,9 @@ mod telemetry_model {
                 // recorded: nothing is concluded from it, neither a problem nor a clean result.
                 #[serde(default, skip_serializing_if = "Vec::is_empty")]
                 pub sources: Vec<culprit_model::coverage::SourceOutcome>,
+                // What the login may not read, once for each right that it lacks.
+                #[serde(default, skip_serializing_if = "Vec::is_empty")]
+                pub closed: Vec<culprit_model::coverage::ClosedSources>,
                 // Endpoint identity captured with the scan, never borrowed from today's connection.
                 #[serde(default, skip_serializing_if = "Option::is_none")]
                 pub identity: Option<culprit_model::identity::DatabaseIdentity>,
@@ -266,6 +277,9 @@ mod telemetry_model {
             for source in &mut self.sources {
                 source.refresh_language();
             }
+            for closed in &mut self.closed {
+                closed.refresh_language();
+            }
         }
 
         pub fn missing_workload(&self) -> Option<&MissingCapability> {
@@ -326,6 +340,11 @@ mod telemetry_model {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]
         pub notes_beside_blocking: bool,
+        /// What sessions wait for because there isn't enough of it for all of them, and who has it. The server names nobody
+        /// whom they wait for, so none of this is in `blocking`. Empty also if the engine's read doesn't show such waits.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<LiveShortage>>", optional)]
+        pub shortages: Vec<LiveShortage>,
     }
 
     impl FinishedRead {
@@ -365,7 +384,8 @@ mod telemetry_model {
 
     impl LiveState {
         /// Records what only the finished read can say: which sessions `profile`, the engine's own classifier, calls
-        /// idle in a transaction, and whether everyone who waits was found.
+        /// idle in a transaction, whether everyone who waits was found, and who is responsible for each chain and for each
+        /// shortage.
         pub fn finish_read(&mut self, profile: &culprit_model::Profile) {
             let idle_in_transaction = self
                 .sessions
@@ -377,6 +397,34 @@ mod telemetry_model {
                 .collect();
             self.finished.blocking_incomplete = self.blocking_incomplete();
             self.finished.idle_in_transaction = idle_in_transaction;
+            match self.shortages(profile) {
+                Ok(shortages) => self.finished.shortages = shortages,
+                Err(failed) => self.notes.push(culprit_checks::case::live::no_answer(&failed)),
+            }
+            let Some(blocking) = &mut self.blocking else { return };
+            let read = culprit_checks::case::live::LiveRead {
+                engine: profile.id,
+                grammar: profile.grammar,
+                taken_at: &self.taken_at,
+                sessions: &self.sessions,
+                is_complete: !self.finished.blocking_incomplete,
+            };
+            self.notes.extend(culprit_checks::case::live::answer(blocking, profile, &read));
+        }
+
+        /// Only a read with the rows of an activity poll shows who has what the others wait for. The same signals are
+        /// asked as for an incident.
+        fn shortages(&self, profile: &culprit_model::Profile) -> culprit_model::error::Result<Vec<LiveShortage>> {
+            use culprit_checks::{
+                blocking::SeenAt,
+                case::live::{SeenSessions, shortages},
+            };
+            let Some(read) = &self.activity_census else { return Ok(Vec::new()) };
+            let frame = read.live_frame()?;
+            let wait_rules = crate::own_policies(profile.id).wait_rules;
+            let seen = SeenAt::from(&frame).with_wait_rules(wait_rules);
+            let sessions = SeenSessions { engine: profile.id, seen, coverage: &frame.native().coverage };
+            shortages(sessions, profile, |row| crate::engines::signals::seen_in(profile.id, row))
         }
 
         /// How many sessions wait for another one. Every answer about live sessions gives this number.
@@ -384,12 +432,20 @@ mod telemetry_model {
             self.blocking.as_ref().map_or(0, |blocking| blocking.waiting)
         }
 
+        /// Everything that a reader has to know about this answer. What concerns the chains comes first.
+        pub fn all_notes(&self) -> impl Iterator<Item = &culprit_model::i18n::ReportText> {
+            self.blocking.iter().filter_map(|blocking| blocking.note.as_ref()).chain(&self.notes)
+        }
+
         /// Whether someone who waits may be missing: the read has limitations that concern blocking, or a session waits
-        /// for a lock and the read names no other session that holds it.
+        /// and the read names no other session that it waits for.
         pub fn blocking_incomplete(&self) -> bool {
             let unnamed = |s: &Session| s.blocked_by.as_ref().is_none_or(|blocker| *blocker == s.id);
             let limited = !self.notes.is_empty() && !self.finished.notes_beside_blocking;
-            limited || self.sessions.iter().any(|s| s.waiting_on_lock == Some(true) && unnamed(s))
+            let waits = |s: &Session| {
+                s.waiting_on_lock == Some(true) || s.blocking_status == Some(ActivityBlockingStatus::Unknown)
+            };
+            limited || self.sessions.iter().any(|s| waits(s) && unnamed(s))
         }
 
         pub fn action_request_in(

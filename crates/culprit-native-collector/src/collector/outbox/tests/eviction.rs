@@ -50,6 +50,11 @@ async fn failure_after_unlink_resumes_from_durable_intent_without_clearing_sourc
     assert!(!root.path().join("outbox/captures").join(&manifest.capture.observation_id).exists());
     journal_fault(&outbox, "DROP TRIGGER fail_evict").await;
     drop(delivery);
+    let path = root.path().join("outbox");
+    let answer = why_no_result(&path, &mut outbox, &manifest.capture.observation_id).await;
+    assert!(answer.contains("Use the one in the archive"), "{answer}");
+    let inspected = Outbox::inspect_manifest(&path, &manifest.capture.observation_id).await.unwrap_err();
+    assert_eq!((kind(&inspected), inspected.message), (OutboxProblem::NoResult, answer));
     drop(outbox);
     let mut outbox =
         Outbox::open(crate::collector::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();
@@ -92,19 +97,21 @@ pub(super) async fn activity(
 pub(super) async fn activity_in_partition(
     outbox: &mut Outbox,
     at: &str,
-    observation: Option<ActivityObservation>,
+    seen: impl IntoIterator<Item = ActivityObservation>,
     partition: SourcePartition,
 ) -> CollectionManifest {
-    capture_activity(outbox, at, observation, partition, None).await
+    capture_activity(outbox, at, seen, partition, None).await
 }
 
 pub(super) async fn capture_activity(
     outbox: &mut Outbox,
     at: &str,
-    observation: Option<ActivityObservation>,
+    seen: impl IntoIterator<Item = ActivityObservation>,
     partition: SourcePartition,
     binding: Option<crate::collector::outbox::CaptureRoute<'_>>,
 ) -> CollectionManifest {
+    let rows: Vec<_> = seen.into_iter().map(TelemetryRecord::from).collect();
+    let native_rows = u32::try_from(rows.len()).unwrap();
     let epoch = match &partition {
         SourcePartition::Target => Some("native-activity-epoch".into()),
         SourcePartition::InstanceLocal { epoch, .. } => epoch.clone(),
@@ -129,9 +136,10 @@ pub(super) async fn capture_activity(
         observed_until: at.into(),
         at: at.into(),
         scope: culprit_model::MeasurementScope::Database,
-        native_rows: u32::from(observation.is_some()),
-        observations: u32::from(observation.is_some()),
-        coverage: StateSourceCoverage::collected("live_requests".into(), u32::from(observation.is_some())),
+        native_rows,
+        counted: Default::default(),
+        observations: native_rows,
+        coverage: StateSourceCoverage::collected("live_requests".into(), native_rows),
     });
     let mut files = crate::collector::record_verification::create_bound(
         crate::collector::capture::test_capture_admission(),
@@ -144,9 +152,9 @@ pub(super) async fn capture_activity(
     .unwrap();
     lease.source_started().await.unwrap();
     files.describe(source).unwrap();
-    if let Some(observation) = observation {
+    if !rows.is_empty() {
         files.begin_page(0).unwrap();
-        assert!(files.write_page(0, &[TelemetryRecord::from(observation)]).unwrap().is_none());
+        assert!(files.write_page(0, &rows).unwrap().is_none());
     }
     files.seal(0).unwrap();
     files.confirm_source(SourceCompletion::Verified).unwrap();
@@ -235,8 +243,32 @@ async fn retire_a_released_baseline(lost: bool) {
     let left = left.iter().map(|entry| (&entry.capture.observation_id, entry.state)).collect::<Vec<_>>();
     assert_eq!(left, [(&first.capture.observation_id, OutboxCaptureState::Quarantined)]);
     let told = delivery.take_quarantined();
-    let told = told.iter().map(|(id, rule)| (id, rule.as_ref().unwrap().as_str())).collect::<Vec<_>>();
-    assert_eq!(told, [(&first.capture.observation_id, ONLY_COPY)], "once, although it stays");
+    let told = told.iter().map(|capture| (&capture.observation_id, capture.rule.clone())).collect::<Vec<_>>();
+    assert_eq!(
+        told,
+        [(&first.capture.observation_id, culprit_collector::quarantine::only_copy())],
+        "once, although it stays"
+    );
+}
+
+/// The delivery is often the first that opens a capture again, so it's also the first that misses one.
+#[tokio::test]
+async fn a_capture_that_the_delivery_finds_gone_is_named_once_with_its_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let (_store, _owner, contract, mut outbox) = remote_box(root.path()).await;
+    let lost = complete(&mut outbox).await.capture.observation_id;
+    std::fs::remove_dir_all(root.path().join("outbox/captures").join(&lost)).unwrap();
+    let delivery = outbox.delivery();
+    for told in [1, 0] {
+        assert!(delivery.prepare(&lost, contract.clone(), vec![]).await.is_err());
+        let named = delivery.take_quarantined();
+        assert_eq!(named.len(), told, "whoever finds it says so once");
+        for capture in named {
+            assert_eq!((&capture.observation_id, capture.connection.as_str()), (&lost, "fixture"));
+            assert_eq!(capture.rule.unwrap().to_string(), "outbox.artifacts.directory_metadata");
+        }
+    }
+    assert_eq!(outbox.status(1, None).await.unwrap().entries[0].state, OutboxCaptureState::Quarantined);
 }
 
 #[tokio::test]
@@ -356,7 +388,7 @@ async fn archive_acknowledgement_and_independent_eviction_both_refuse_changed_ca
             delivery.evict(&committed).await.unwrap_err()
         };
         assert_eq!(kind(&error), OutboxProblem::Integrity, "archive acknowledgement={acknowledgement}");
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.record_file.file.matches_descriptor"));
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("outbox.record_file.file.matches_descriptor"));
         assert!(directory.exists());
         assert!(delivery.archive_range(&manifest.capture.observation_id).await.unwrap().is_none());
         let status = outbox.status(50, None).await.unwrap();

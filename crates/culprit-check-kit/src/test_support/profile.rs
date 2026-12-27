@@ -1,7 +1,7 @@
 //! A synthetic engine that supports every shared check. No production profile is installed.
 
 use culprit_model::{
-    CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, Engine, EngineAbilities, EngineId, IndexState,
+    CleanupEvidence, ConstraintValidation, Dialect, Engine, EngineAbilities, EngineId, IndexState,
     IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanningStep, ProductDescriptor,
     Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat,
     StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
@@ -19,7 +19,6 @@ use culprit_model::{
 
 pub const ID: EngineId = EngineId::from_static("fixture-owner");
 const SHARDED_ID: EngineId = EngineId::from_static("fixture-sharded");
-const PER_NODE_ID: EngineId = EngineId::from_static("fixture-per-node");
 const QUALIFIED_ID: EngineId = EngineId::from_static("fixture-qualified");
 const KEY_TEXT: &str = "common.impact.setting";
 const FIXTURE_KEY: CatalogKey<'static> = catalog_key!("common.impact.setting");
@@ -30,10 +29,6 @@ pub fn engine() -> Engine {
 
 pub fn sharded_engine() -> Engine {
     Roster::new([&SHARDED_PROFILE], &[]).unwrap().require(&SHARDED_ID).unwrap()
-}
-
-pub fn per_node_reset_engine() -> Engine {
-    Roster::new([&PER_NODE_PROFILE], &[]).unwrap().require(&PER_NODE_ID).unwrap()
 }
 
 struct FixtureDialect;
@@ -76,17 +71,13 @@ static SHARDED_CAPABILITIES: CapabilityProfile = capabilities(true);
 
 static SHARDED_PROFILE: Profile = Profile { id: &SHARDED_ID, capabilities: &SHARDED_CAPABILITIES, ..PROFILE };
 
-static PER_NODE_REPORTING: ReportingProfile = reporting(true);
-
-static PER_NODE_PROFILE: Profile = Profile { id: &PER_NODE_ID, reporting: &PER_NODE_REPORTING, ..PROFILE };
-
 static QUALIFIED_GRAMMAR: GrammarProfile = GrammarProfile {
     modes: &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
     ..base_grammar()
 };
 
 static QUALIFIED_REPORTING: ReportingProfile =
-    ReportingProfile { strips_bracketed_database_prefix: true, ..reporting(false) };
+    ReportingProfile { strips_bracketed_database_prefix: true, ..reporting() };
 
 /// Double quotes always name something here, and advice leaves out the database it was measured in.
 pub static QUALIFIED_PROFILE: Profile =
@@ -164,16 +155,15 @@ static PLAN: PlanProfile = PlanProfile {
     native_plan_extension: None,
     native_plan_save_label: KEY_TEXT,
     native_plan_save_hint: KEY_TEXT,
-    at_prefixed_compiled_parameters: false,
+    captured_parameters: None,
     primary_key_size_note: None,
     distributed_query_workers: false,
     plans_may_be_generic: false,
     plan_omits_filter_predicates: true,
     supports_plan_trigger_timings: false,
-    deadlock_key_lookup_uses_rcsi: false,
+    deadlock_key_lookup_avoided_by_row_versions: false,
     deadlock_write_lock_hint_sql: "",
     has_uncosted_plan_sort_and_temp_steps: false,
-    supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: false,
     preserve_subplan_references: false,
     redact_parameter_type: None,
@@ -199,6 +189,7 @@ static PLAN: PlanProfile = PlanProfile {
 static CATALOG: CatalogProfile = CatalogProfile {
     tables_dataset_proves_statistics_coverage: false,
     inactive_index_state: |_| IndexState::Active,
+    before_an_index_change: |_, _| None,
     hide_index: |_, _, _, _| None,
     unused_index_advice: |_, _| String::new(),
     change_setting: |_, _, _| unreachable!(),
@@ -229,7 +220,10 @@ pub const fn capabilities(requires_sharding_for_index_catalog: bool) -> Capabili
             generic_plan_context: KEY_TEXT,
             statistics_freshness: StatisticsFreshness::Unavailable,
             statistics_absence_known: false,
-            workload_windowed_by_default: false,
+            windowed_history: None,
+            spill_hint: None,
+            reads_hint: None,
+            large_values_hint: None,
             deadlock_source: KEY_TEXT,
             wait_history: KEY_TEXT,
             deadlock_time_window: false,
@@ -258,6 +252,7 @@ pub const fn capabilities(requires_sharding_for_index_catalog: bool) -> Capabili
         refusals: &[],
         refusal_fallback: RefusalKeys { message: FIXTURE_KEY, hint: None },
         preserves_generated_index_name_case: false,
+        every_index_matters: false,
         requires_sharding_for_index_catalog,
         counts_per_index_writes: false,
         enforces_integer_column_bounds: true,
@@ -267,9 +262,9 @@ pub const fn capabilities(requires_sharding_for_index_catalog: bool) -> Capabili
     }
 }
 
-static REPORTING: ReportingProfile = reporting(false);
+static REPORTING: ReportingProfile = reporting();
 
-const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
+pub(crate) const fn reporting() -> ReportingProfile {
     ReportingProfile {
         unavailable_wait_categories: None,
         query_family_grouping: Some(QueryFamilyGrouping::CachedStatements),
@@ -279,7 +274,7 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
             planning: PlanningStep::Planning,
             planning_label: KEY_TEXT,
             planning_setting: None,
-            compilation_history: false,
+            statement_history: None,
             reads: ReadUnit::Pages,
             reads_label: KEY_TEXT,
             write_rows: None,
@@ -320,13 +315,11 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         strips_bracketed_database_prefix: false,
         rounds_windowed_workload_to_intervals: false,
         statement_digests_reset_with_table_counters: false,
-        per_node_index_usage_resets,
-        counter_reset_basis: CounterResetBasis::ServerRestart,
         counter_start_override: |_| None,
         many_keys_phrase: |_| unreachable!(),
         bulk_insert_phrase: TextSpec { key: FIXTURE_KEY, args: &[] },
         sequence_allocation_advice: |_| unreachable!(),
-        deadlocks_keep_latest_only: false,
+        undated_latest_deadlock: None,
         unstable_query_guidance: UnstableQueryGuidance {
             verify_log_key: KEY_TEXT,
             storage_wait_key: KEY_TEXT,
@@ -340,11 +333,14 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         connection_slot_uses_processes: Some(false),
         session_wait_reports_lock_type: true,
         idle_in_transaction_prevention_advice: TextSpec { key: FIXTURE_KEY, args: &[] },
-        reader_lock_rcsi_advice: None,
+        prepared_transaction_advice: None,
+        reader_lock_advice: None,
         session_activity: culprit_model::profile::default_session_activity,
         blocking_lock_kind: culprit_model::profile::no_lock_kind,
         is_lock_wait_type: culprit_model::profile::no_wait_match,
         is_reader_lock_wait: culprit_model::profile::no_wait_match,
+        start_times_round_to_ms: 0,
+        lock_can_belong_to_session: culprit_model::profile::no_session_lock,
         wait_log_category_meaning: TextSpec { key: FIXTURE_KEY, args: &[] },
         wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
         explain_aggregate_run_variation: false,
@@ -430,7 +426,8 @@ pub const fn base_grammar() -> GrammarProfile {
         maintenance: Some(&MaintenanceGrammar { classify_non_create: |_| Ok(None), create_index: None }),
         redact_template_leads: &[],
         redact_ddl_modifiers: &[],
-        declares_parameters: None,
+        redact_definition_kinds: &[],
+        own_syntax: None,
         redact_explain_forms: &[],
         redact_explain_paren_options: &[],
         redact_known_non_template_leads: &[],

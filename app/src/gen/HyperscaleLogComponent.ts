@@ -9,4 +9,8 @@ role: number, role_desc: string | null, current_max_log_rate_bps: Counter, catch
 /**
  * Native datetime has no offset. It is not compared with acquisition UTC or a wait incident.
  */
-last_reported_time_without_offset: string | null, };
+last_reported_time_without_offset: string | null, 
+/**
+ * What the database may write at most, read by the same statement. It isn't a limit of this component.
+ */
+configured_max_log_rate_bps: Counter | null, };

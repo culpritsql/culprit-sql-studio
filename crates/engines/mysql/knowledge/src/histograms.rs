@@ -10,6 +10,7 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
     Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::requirements::{QueryMeasure, Requirement},
+    guessed_filters::{SMALL_TABLE_ROWS, table_of_step},
     predicate_columns::predicate_columns,
     statement_handle::mentions_word,
     workload_finding::{query_impact, severity_for_statement_share},
@@ -24,33 +25,22 @@ use culprit_model::{
     workload::QueryStat,
 };
 
-fn observed_position(base: &SnapshotBase, target: &culprit_model::PlanRelationName) -> Option<usize> {
-    let schema = if target.schema.is_none() && target.catalog.is_none() {
-        None
-    } else {
-        Some(culprit_check_kit::index_findings::relation_target_in(&base.fields().server.database, target)?.0)
-    };
-    base.table_match(schema, target.relation.as_str())?.position()
+fn observed_position(base: &SnapshotBase, named: &culprit_model::PlanRelationName) -> Option<usize> {
+    let fields = base.fields();
+    let tables = fields.tables.iter().map(|table| (table.schema.as_str(), table.name.as_str()));
+    table_of_step(tables, &fields.server.database, named)
 }
 
 /// Admit this owner's plans before taking the most expensive statements.
-/// A plan from another engine cannot supply histogram evidence or spend a slot.
-pub fn histogram_queries<F: culprit_model::plan::NativePlanFacts, C, V, W>(
-    base: &SnapshotBase,
-    originals: &[QueryStat<culprit_model::plan::PlanWire<F>, C, V, W>],
-    plans: culprit_model::CheckPlans<'_>,
-) -> Result<Vec<HistogramQuery>> {
-    Ok(culprit_check_kit::statement_handle::application_plan_rows(base, originals, plans)?
-        .filter_map(|(position, query, reading)| {
-            let plan = reading.portable().filter(|plan| plan.engine == crate::ID)?;
-            Some(HistogramQuery {
-                id: query.id.clone(),
-                position,
-                total_time_ms: query.total_time_ms,
-                steps: histogram_steps(base, &query.text, plan),
-            })
+/// A plan from another engine cannot supply histogram evidence or spend a slot. `plans` has one place for each statement.
+pub fn histogram_queries(scan: &Scan<'_>, plans: &[Option<&PortablePlan>]) -> Vec<HistogramQuery> {
+    let own = |position: usize| plans.get(position).copied().flatten().filter(|plan| plan.engine == crate::ID);
+    scan.application_queries()
+        .filter_map(|(position, query)| {
+            let steps = histogram_steps(scan.base(), &query.text, own(position)?);
+            Some(HistogramQuery { id: query.id.clone(), position, total_time_ms: query.total_time_ms, steps })
         })
-        .collect())
+        .collect()
 }
 
 pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) -> Vec<HistogramStep> {
@@ -105,6 +95,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MysqlCheck::MissingHistogram,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Query(QueryMeasure::Histograms)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.missing_histogram.info.title"),
@@ -349,7 +340,7 @@ pub fn decide_missing_histograms<'s>(
     let mut by_table = BTreeMap::<(String, String), (Vec<String>, f64, Vec<&HistogramQuery>)>::new();
     for query in queries {
         for step in &query.steps {
-            if step.rows.unwrap_or(0.0) < 1_000.0 {
+            if step.rows.is_none_or(|rows| rows < SMALL_TABLE_ROWS) {
                 continue;
             }
             if step.one_table_scan

@@ -34,6 +34,7 @@ pub fn point(task: &NativeRow, owners: &[NativeRow]) -> Vec<NativeRow> {
             &participant(1, owner),
             &[
                 ("task_visibility", Val::Bool(true)),
+                ("waits_listed", Val::Bool(true)),
                 ("actor_user_process", Val::Bool(true)),
                 ("holder_task_address", Val::Text("00000000AAAA0001".into())),
                 ("holder_session_id", Val::Int(43)),
@@ -52,7 +53,7 @@ pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
     let healthy = replies[3].as_ref().unwrap().clone();
     replies[1] = Ok(point(&task, std::slice::from_ref(&owner)));
     replies.extend([
-        Ok(vec![details(43, "INSERT dbo.orders(id) VALUES(7)")]),
+        Ok(vec![details(0, "INSERT dbo.orders(id) VALUES(7)")]),
         Ok(healthy),
         Ok(vec![header(0, 4144)]),
         Ok(point(&task, &[owner])),

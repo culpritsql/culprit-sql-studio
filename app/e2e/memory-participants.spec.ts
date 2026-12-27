@@ -55,7 +55,7 @@ async function inject(page: Page, evidence: SessionMemorySnapshot | null, view: 
     return report.status === "ready" && !report.scanning;
   }, "/src/lib/store.ts")).toBe(true);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
+    const { getState, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
     const report = structuredClone(state.report.report);
@@ -68,7 +68,7 @@ async function inject(page: Page, evidence: SessionMemorySnapshot | null, view: 
       : [];
     report.snapshot.sources = [source];
     removeDetail(report, "memory_failures", "native_failures", "request_memory", "session_memory");
-    if (view) setNative(report, { kind: "session_memory", body: view });
+    if (view) setOwn(report, { engine: "mysql", report: { kind: "session_memory", body: view } });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source });
 }
@@ -127,15 +127,13 @@ test("original grant output-wait details use the shared qualified request and wi
   for (const name of ["qualified", "negative_mars_peer"] as const) {
     const { evidence, report } = requestMemoryCase(name);
     await page.evaluate(async ({ path, evidence, view }) => {
-      const { getState, setState, setNative } = await import(path) as typeof import("./report-store");
+      const { getState, setState, setOwn } = await import(path) as typeof import("./report-store");
       const state = getState();
       if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
       const report = structuredClone(state.report.report);
-      report.snapshot.pressure = {
-        uptime_hours: null, signals: [], grants: [], oldest_transaction: null, files: [], replicas: [], cpus: null, numa_nodes: null,
-        request_memory: evidence,
-      };
-      setNative(report, { kind: "request_memory", body: view });
+      report.snapshot.pressure = null;
+      report.snapshot.observations = [{ source: evidence.source, scope: "server", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "request-memory", data: evidence } } } }];
+      setOwn(report, { engine: "mssql", report: { kind: "request_memory", body: view } });
       report.snapshot.sources = [{ source: evidence.source, state: view.source_state ?? "partial", reason: null }];
       setState({ report: { ...state.report, report } });
     }, { path: "/e2e/report-store.ts", evidence, view: report });

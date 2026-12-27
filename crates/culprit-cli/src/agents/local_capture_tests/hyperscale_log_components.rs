@@ -1,7 +1,6 @@
 use super::*;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_protocol::SourceShutdown;
-use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::recorded::hyperscale_log_component_evidence_cases;
 
 fn component_originals(count: usize) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -40,13 +39,7 @@ async fn original_component_capture_reaches_real_mcp_action_in_english_with_boun
         let server = server(&fixture, native_calls.clone());
         let (error, result) = culprit_model::i18n::scope_async(
             "fr",
-            analyze(
-                &server,
-                &fixture.manifest.capture.observation_id,
-                LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                    culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
-                )),
-            ),
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::HyperscaleLogComponents)),
         )
         .await;
         assert!(!error, "{index}: {result}");
@@ -98,14 +91,9 @@ async fn original_component_capture_reaches_real_mcp_action_in_english_with_boun
         }
         assert!(text.len() <= 64 * 1024);
         assert_eq!(native_calls.load(Ordering::SeqCst), 0);
-        let (error, again) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
-            )),
-        )
-        .await;
+        let (error, again) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::HyperscaleLogComponents))
+                .await;
         assert!(!error);
         assert_eq!(result, again, "original capture/position references remain stable");
     }
@@ -127,14 +115,9 @@ async fn corrupt_original_component_values_and_unconfirmed_sources_never_return_
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, result) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
-            )),
-        )
-        .await;
+        let (error, result) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::HyperscaleLogComponents))
+                .await;
         assert!(error, "{failure}");
         assert!(result.get("hyperscale_log_components").is_none());
         assert_eq!(calls.load(Ordering::SeqCst), 0);

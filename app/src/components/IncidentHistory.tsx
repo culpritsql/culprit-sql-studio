@@ -6,6 +6,7 @@ import { contextPreview } from "../lib/context-preview";
 import { digits } from "../lib/format";
 import { t, useLanguage } from "../lib/i18n";
 import { useArtifact } from "../lib/use-artifact";
+import { Happened } from "./IncidentTime";
 import { NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 import "./incident-import.css";
@@ -49,22 +50,29 @@ export function IncidentHistory({ report }: { report: IncidentHistoryReport }) {
   );
 }
 export function IncidentRevision({ entry }: { entry: IncidentHistoryEntry }) {
+  const { moments } = entry;
+  const recorded = <NativeValue label={t("view.incident_history.field.recorded")} value={text(entry.recorded_at)} />;
   return (
     <article className="operational-card">
       <h4>{text(entry.title)}</h4>
       <p>{text(entry.phase)}</p>
       <p className="muted">{text(entry.scope_label)}</p>
-      <dl>
+      {moments ? <p><Happened moments={moments} /></p> : <dl>
         <NativeValue label={t("view.incident_history.field.first")} value={text(entry.first_seen_at)} />
         <NativeValue label={t("view.incident_history.field.latest")} value={text(entry.last_seen_at)} />
-        <NativeValue label={t("view.incident_history.field.recorded")} value={text(entry.recorded_at)} />
-      </dl>
+        {recorded}
+      </dl>}
       {entry.reasons.map((reason, index) => (
         <p key={index}>{text(reason)}</p>
       ))}
       <details>
         <summary>{t("view.incident_history.evidence.details")}</summary>
         <dl>
+          {moments && <>
+            <NativeValue label={t("view.incident_history.field.first_read")} value={text(entry.first_seen_at)} />
+            <NativeValue label={t("view.incident_history.field.latest_read")} value={text(entry.last_seen_at)} />
+            {recorded}
+          </>}
           <NativeValue label={t("view.incident_history.field.episode")} value={text(entry.episode_id)} />
           <NativeValue
             label={t("view.incident_history.field.controller")}

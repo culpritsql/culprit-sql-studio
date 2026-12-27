@@ -40,7 +40,7 @@ pub(crate) fn pool_history() -> (CollectionDescription, TelemetryRecord) {
     let (mut source, mut record) = shared_resource(SharedResourceKind::Pool, "fixture-server");
     let CollectionTarget::Shared(resource) = &mut source.target else { unreachable!() };
     resource.engine = culprit_portable_roster::engine_ids::MSSQL;
-    source.source = culprit_core::source_id::POOL_RESOURCES.into();
+    source.source = culprit_mssql::read_sources::resources::POOL_RESOURCES.id.into();
     let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } =
         &mut source.observation
     else {
@@ -101,6 +101,7 @@ pub(crate) fn interval_queries(destination: &str, schema: &str) -> Recovery {
             ),
         ],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     });
@@ -108,7 +109,7 @@ pub(crate) fn interval_queries(destination: &str, schema: &str) -> Recovery {
         key: NativeMeasurementKey { cohort: None, native: NativeIdentity::new("wait-1"), references },
         category: "native-io".into(),
         unit: RuntimeMetricUnit::Microseconds,
-        total: MeasurementValue::Real(1.25),
+        total: Some(MeasurementValue::Real(1.25)),
         average: None,
         minimum: None,
         maximum: None,

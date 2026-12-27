@@ -15,6 +15,7 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
+use culprit_mssql_portable::{Handle, reports::statements::Twins};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,11 +47,8 @@ pub fn validate(focus: &CacheEntryMemoryFocus, budget: &CollectionBudget) -> Res
         return Err(invalid_data());
     }
     budget.validate()?;
-    let handles = focus
-        .statements
-        .iter()
-        .map(|statement| statement.identity.plan_handle.to_ascii_lowercase())
-        .collect::<BTreeSet<_>>();
+    let handles =
+        focus.statements.iter().map(|statement| statement.identity.plan_handle.canonical()).collect::<BTreeSet<_>>();
     if handles.len() > budget.max_snapshot_rows as usize {
         return Err(CollectionStop::RowLimit.error());
     }
@@ -86,8 +84,8 @@ fn parameter(focus: &CacheEntryMemoryFocus) -> Result<SqlParameter> {
         }
         xml.push_str(&format!(
             "<statement plan=\"{}\" sql=\"{}\" start=\"{}\" end=\"{}\" created=\"{}\" generation=\"{}\" database=\"{}\"/>",
-            identity.plan_handle,
-            identity.sql_handle,
+            identity.plan_handle.for_the_server().ok_or_else(invalid_data)?,
+            identity.sql_handle.for_the_server().ok_or_else(invalid_data)?,
             identity.statement_start_bytes,
             identity.statement_end_bytes,
             identity.created_without_offset,
@@ -107,7 +105,7 @@ struct Entry {
 }
 
 pub fn decode(rows: Vec<NativeRow>, focus: &CacheEntryMemoryFocus, budget: &CollectionBudget) -> Result<Point> {
-    let mut entries = BTreeMap::<String, Entry>::new();
+    let mut entries = BTreeMap::<Handle, Entry>::new();
     let mut seen_statements = BTreeSet::new();
     let mut at = None;
     let mut clock_seen = false;
@@ -121,23 +119,22 @@ pub fn decode(rows: Vec<NativeRow>, focus: &CacheEntryMemoryFocus, budget: &Coll
             point_clock(&row, &mut at)?;
             continue;
         }
-        let plan = text(&row, "plan_handle")?.to_ascii_lowercase();
-        if !focus.statements.iter().any(|statement| statement.identity.plan_handle.eq_ignore_ascii_case(&plan)) {
-            return Err(invalid_data());
-        }
+        let plan = Handle::from(text(&row, "plan_handle")?).canonical();
+        let focused = focus.statements.iter().find(|statement| statement.identity.plan_handle.is_same(&plan));
+        let focused = focused.ok_or_else(invalid_data)?;
         let entry = entries.entry(plan).or_default();
         match kind.as_str() {
             "statement" => {
                 point_clock(&row, &mut at)?;
                 let context = cached_statements::context(&row)?;
-                let key = context.identity.key()?;
+                let key = context.identity.proof()?;
                 if !seen_statements.insert(key.clone()) {
                     return Err(invalid_data());
                 }
                 let expected = focus
                     .statements
                     .iter()
-                    .find(|expected| expected.identity.key().is_ok_and(|expected| expected == key))
+                    .find(|expected| expected.identity.proof().is_ok_and(|expected| expected == key))
                     .ok_or_else(|| CollectionStop::SourceChanged.error())?;
                 if !matches_context(expected, &context) {
                     return Err(CollectionStop::SourceChanged.error());
@@ -164,8 +161,8 @@ pub fn decode(rows: Vec<NativeRow>, focus: &CacheEntryMemoryFocus, budget: &Coll
                 }
                 entry.metadata = Some(MssqlCacheEntryMemory {
                     observed_at: text(&row, "observed_at")?,
-                    plan_handle: text(&row, "plan_handle")?,
-                    sql_handle: text(&row, "sql_handle")?,
+                    plan_handle: text(&row, "plan_handle")?.into(),
+                    sql_handle: text(&row, "sql_handle")?.into(),
                     size_bytes: count(&row, "size_in_bytes")?,
                     cache_object_type: text(&row, "cacheobjtype")?,
                     object_type: text(&row, "objtype")?,
@@ -176,11 +173,12 @@ pub fn decode(rows: Vec<NativeRow>, focus: &CacheEntryMemoryFocus, budget: &Coll
                 });
             }
             "key" => {
-                let attribute = CacheKeyAttribute {
-                    name: text(&row, "attribute_name")?,
-                    native_type: optional_text(&row, "native_type")?,
-                    value: optional_text(&row, "attribute_value")?,
-                };
+                let attribute = CacheKeyAttribute::of(
+                    &focused.identity.sql_handle,
+                    text(&row, "attribute_name")?,
+                    optional_text(&row, "native_type")?,
+                    optional_text(&row, "attribute_value")?,
+                );
                 if !attribute.is_valid() || entry.attributes.insert(attribute.name.clone(), attribute).is_some() {
                     return Err(invalid_data());
                 }
@@ -196,6 +194,7 @@ pub fn decode(rows: Vec<NativeRow>, focus: &CacheEntryMemoryFocus, budget: &Coll
     }
     let at = at.ok_or_else(|| CollectionStop::SourceChanged.error())?;
     let mut observations = Vec::new();
+    let mut twins = Twins::default();
     for entry in entries.into_values() {
         if entry.statements.is_empty() {
             continue;
@@ -203,6 +202,9 @@ pub fn decode(rows: Vec<NativeRow>, focus: &CacheEntryMemoryFocus, budget: &Coll
         let mut metadata = entry.metadata.ok_or_else(|| CollectionStop::SourceChanged.error())?;
         metadata.statements = entry.statements;
         metadata.statements.sort_by_key(|statement| statement.context.identity.statement_start_bytes);
+        for statement in &mut metadata.statements {
+            twins.number(&mut statement.context.identity)?;
+        }
         metadata.cache_keys = entry.attributes.into_values().collect();
         if !metadata.is_valid() {
             return Err(CollectionStop::SourceChanged.error());
@@ -239,30 +241,28 @@ fn point_clock(row: &NativeRow, at: &mut Option<String>) -> Result<()> {
 pub fn same_bindings(before: &Point, after: &Point) -> bool {
     before.entries.len() == after.entries.len()
         && before.entries.iter().all(|before| {
-            after.entries.iter().find(|after| before.plan_handle.eq_ignore_ascii_case(&after.plan_handle)).is_some_and(
-                |after| {
-                    before.sql_handle.eq_ignore_ascii_case(&after.sql_handle)
-                        && before.cache_object_type == after.cache_object_type
-                        && before.object_type == after.object_type
-                        && !before.cache_keys.is_empty()
-                        && before
-                            .cache_keys
+            after.entries.iter().find(|after| before.plan_handle.is_same(&after.plan_handle)).is_some_and(|after| {
+                before.sql_handle.is_same(&after.sql_handle)
+                    && before.cache_object_type == after.cache_object_type
+                    && before.object_type == after.object_type
+                    && !before.cache_keys.is_empty()
+                    && before
+                        .cache_keys
+                        .iter()
+                        .all(|attribute| attribute.native_type.is_some() && attribute.value.is_some())
+                    && before.cache_keys == after.cache_keys
+                    && before.statements.len() == after.statements.len()
+                    && before.statements.iter().all(|statement| {
+                        after
+                            .statements
                             .iter()
-                            .all(|attribute| attribute.native_type.is_some() && attribute.value.is_some())
-                        && before.cache_keys == after.cache_keys
-                        && before.statements.len() == after.statements.len()
-                        && before.statements.iter().all(|statement| {
-                            after
-                                .statements
-                                .iter()
-                                .find(|other| statement.context.identity.same_statement(&other.context.identity))
-                                .is_some_and(|other| {
-                                    matches_context(&statement.context, &other.context)
-                                        && matches_context(&other.context, &statement.context)
-                                })
-                        })
-                },
-            )
+                            .find(|other| statement.context.identity.same_statement(&other.context.identity))
+                            .is_some_and(|other| {
+                                matches_context(&statement.context, &other.context)
+                                    && matches_context(&other.context, &statement.context)
+                            })
+                    })
+            })
         })
 }
 

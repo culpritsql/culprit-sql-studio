@@ -1,6 +1,5 @@
 use super::*;
 use crate::capture_fixtures::jobs::{JobsCase, assert_jobs_capture, jobs_evidence, jobs_evidence_cases};
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -55,7 +54,6 @@ pub async fn altered_native_outcome_clock_or_reported_label_is_rejected_before_a
     let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
     let kind = schema.columns().iter().position(|column| column.name == "FactKind").unwrap();
     let index = fixture.rows.iter().position(|row| row[kind] == json!("postgres:timescale-job-run")).unwrap();
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     for (pointer, value) in [
         ("/succeeded", json!(true)),
         ("/started_at", json!("2026-11-15T11:00:00.000002Z")),
@@ -66,14 +64,7 @@ pub async fn altered_native_outcome_clock_or_reported_label_is_rejected_before_a
         let mut details: Value = serde_json::from_str(rows[index][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = value;
         rows[index][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
-        assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }
 
@@ -116,12 +107,6 @@ pub async fn agent_job_guid_local_time_and_history_status_tamper_fail_before_rec
         let mut details: Value = serde_json::from_str(rows[history][details_column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = replacement;
         rows[history][details_column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        let error = fixture
-            .reader()
-            .read_capture(&fixture.range, FAMILY, EvidenceReadBudget::default(), None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_changes_cost_only_themselves(&fixture, FAMILY, &rows).await;
     }
 }

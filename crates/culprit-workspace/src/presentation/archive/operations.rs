@@ -1,4 +1,5 @@
 use super::{CaptureView, EvidencePresenter, Result, native, resources, wire};
+use culprit_check_kit::presentation::retained_failures::retained_failures;
 
 impl<P: EvidencePresenter> CaptureView<'_, P> {
     pub(super) fn incident_history(&mut self) -> Result<()> {
@@ -6,14 +7,9 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         self.output.emit(&analysis, || native::incident_history(&analysis.report))
     }
 
-    pub(super) fn memory_failures(&mut self) -> Result<()> {
-        let analysis = resources::memory_failures_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::retained(&analysis.report))
-    }
-
     pub(super) fn native_failures(&mut self) -> Result<()> {
         let analysis = resources::native_failures_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::retained(&analysis.report))
+        self.output.emit(&analysis, || retained_failures(&analysis.report))
     }
 
     pub(super) fn jobs(&mut self) -> Result<()> {
@@ -50,34 +46,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
             || wire::wait_counters::value(&analysis.report),
             || native::wait_counters(&analysis.report),
         )
-    }
-
-    pub(super) fn group_replication(&mut self) -> Result<()> {
-        let analysis = resources::group_replication_in(self.capture, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| wire::member_replication::value(analysis.report.public_view(), policy),
-            || native::member_replication(analysis.report.public_view()),
-        )
-    }
-
-    pub(super) fn galera(&mut self) -> Result<()> {
-        let analysis = resources::galera_in(self.capture, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| wire::member_replication::value(analysis.report.public_view(), policy),
-            || native::member_replication(analysis.report.public_view()),
-        )
-    }
-
-    pub(super) fn backup_history(&mut self) -> Result<()> {
-        let analysis = resources::backup_history_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::backup_history(&analysis.report))
-    }
-
-    pub(super) fn tuning(&mut self) -> Result<()> {
-        let analysis = resources::tuning_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::tuning(&analysis.report))
     }
 
     pub(super) fn cleanup(&mut self) -> Result<()> {

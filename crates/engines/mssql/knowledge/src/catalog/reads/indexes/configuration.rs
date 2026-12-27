@@ -3,8 +3,9 @@ use crate::catalog::indexes::{
     MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlIndexSnapshot, MssqlPartitionCompression,
     MssqlStoredIndexOptions,
 };
+use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::MssqlTableSnapshot;
-use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text};
+use crate::row::{NativeRow, invalid_data, optional_boolean, optional_text};
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
@@ -32,6 +33,9 @@ const COMPRESSION: [Field; 4] = [
     Field { name: "xml_compression", kind: "bit", sql_type: "bit", major: 16 },
     Field { name: "xml_compression_desc", kind: "varchar", sql_type: "varchar(3)", major: 16 },
 ];
+/// What the JSON of a partition calls them.
+const COMPRESSION_ALIASES: [&str; 4] =
+    ["data_compression", "data_compression_description", "xml_compression", "xml_compression_description"];
 impl Field {
     fn variable(self) -> String {
         format!("@culprit_cfg_{}", self.name)
@@ -104,9 +108,31 @@ pub fn arguments(options: bool) -> String {
         .collect()
 }
 
-/// The existing SELECT evaluates a correlated catalog/JSON projection for each returned parent.
-/// TOP bounds its returned prefix, not internal reads/sorts. At the 10,000-parent cap the projection can return 650,000
-/// native metadata rows; ordinary use needs owned scale/cost evidence, not dispatch-count equivalence.
+/// The nested statement begins with this. It reads the partitions of all its objects once: the server finds a partition by
+/// its own number only, so a question for each index reads those of the whole database every time. With 5,000 tables, that
+/// was more than half of the work.
+pub fn partitions(index: bool, window: CatalogWindow) -> String {
+    let compression = || COMPRESSION.into_iter().zip(COMPRESSION_ALIASES);
+    let columns = compression().map(|(field, alias)| format!("{alias} {} NULL,", field.sql_type)).collect::<String>();
+    let values =
+        compression().map(|(field, alias)| field.value_expression("cp", alias)).collect::<Vec<_>>().join("+N','+");
+    let table = crate::sql_parameter::nested_sql(&format!(
+        "DECLARE @culprit_partition TABLE(object_id int NOT NULL,index_id int NOT NULL,partition_number int NOT NULL,partition_id bigint NOT NULL,hobt_id bigint NULL,{columns}PRIMARY KEY(object_id,index_id,partition_number,partition_id));\n"
+    ));
+    let insert = crate::sql_parameter::nested_sql(&crate::statement_origin::nested_beginning(
+        "INSERT @culprit_partition SELECT cp.object_id,cp.index_id,cp.partition_number,cp.partition_id,cp.hobt_id,",
+    ));
+    let source = crate::sql_parameter::nested_sql(&format!(
+        " FROM sys.partitions cp WHERE cp.index_id{} AND cp.partition_number<={}{} OPTION(MAXDOP 1);\n",
+        if index { ">0" } else { "=0" },
+        MAX_MSSQL_CONFIGURATION_PARTITIONS + 1,
+        window.objects("AND", "cp.object_id")
+    ));
+    format!(
+        "CAST({table} AS nvarchar(max))+CASE WHEN @culprit_cfg_partitions=0 THEN CAST({insert} AS nvarchar(max))+{values}+{source} ELSE N'' END"
+    )
+}
+
 pub fn columns_expression(index: bool, parent_alias: &str) -> String {
     let mut columns = Vec::new();
     if index {
@@ -115,23 +141,13 @@ pub fn columns_expression(index: bool, parent_alias: &str) -> String {
             columns.push(field.availability_expression());
         }
     }
-    let aliases =
-        ["data_compression", "data_compression_description", "xml_compression", "xml_compression_description"];
-    let values = COMPRESSION
-        .into_iter()
-        .zip(aliases)
-        .map(|(field, alias)| field.value_expression("cp", alias))
-        .collect::<Vec<_>>()
-        .join("+N','+");
     let count = MAX_MSSQL_CONFIGURATION_PARTITIONS + 1;
     let index_id = if index { "i.index_id" } else { "0" };
-    let prefix = crate::sql_parameter::nested_sql(&format!(
-        "ISNULL((SELECT TOP({count}) cp.object_id,cp.index_id,CONVERT(varchar(20),cp.partition_id) AS partition_id,cp.partition_number,CONVERT(varchar(20),cp.hobt_id) AS hobt_id,"
+    let rows = crate::sql_parameter::nested_sql(&format!(
+        "ISNULL((SELECT TOP({count}) cp.object_id,cp.index_id,CONVERT(varchar(20),cp.partition_id) AS partition_id,cp.partition_number,CONVERT(varchar(20),cp.hobt_id) AS hobt_id,{} FROM @culprit_partition cp WHERE cp.object_id={parent_alias}.object_id AND cp.index_id={index_id} ORDER BY cp.partition_number FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]')",
+        COMPRESSION_ALIASES.map(|alias| format!("cp.{alias}")).join(",")
     ));
-    let suffix = crate::sql_parameter::nested_sql(&format!(
-        " FROM sys.partitions cp WHERE cp.object_id={parent_alias}.object_id AND cp.index_id={index_id} ORDER BY cp.partition_number FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]')"
-    ));
-    columns.push(format!("(CASE WHEN @culprit_cfg_partitions=0 THEN CAST({prefix} AS nvarchar(max))+{values}+{suffix} ELSE N'CAST(NULL AS nvarchar(max))' END)+N' AS configuration_partitions'"));
+    columns.push(format!("(CASE WHEN @culprit_cfg_partitions=0 THEN CAST({rows} AS nvarchar(max)) ELSE N'CAST(NULL AS nvarchar(max))' END)+N' AS configuration_partitions'"));
     columns.push("N'@culprit_cfg_partitions AS configuration_partition_identity_availability'".into());
     columns.extend(COMPRESSION.into_iter().map(Field::availability_expression));
     columns.join("+N','+")
@@ -237,7 +253,7 @@ fn options(row: &NativeRow) -> Result<MssqlStoredIndexOptions> {
     let boolean = |name| optional_boolean(row, &format!("configuration_{name}"));
     Ok(MssqlStoredIndexOptions {
         fill_factor_availability: availability("fill_factor")?,
-        fill_factor: optional_integer(row, "configuration_fill_factor")?.map(crate::row::narrow::<u8>).transpose()?,
+        fill_factor: crate::row::optional_code::<u8>(row, "configuration_fill_factor")?,
         padded_availability: availability("is_padded")?,
         padded: boolean("is_padded")?,
         ignore_duplicate_key_availability: availability("ignore_dup_key")?,

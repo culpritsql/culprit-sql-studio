@@ -31,16 +31,16 @@ caller limits; they are not measured production-cost claims.
 | Azure SQL elastic pool: `operational` | Native pool-scoped clerks, schedulers, performance counters, member file I/O and shared tempdb allocation; topology/compiler admission remain unavailable | 22 |
 
 Pool tempdb belongs to the observed pool replica, not the selected member database or query. Missing member,
-process, role or permission evidence remains unavailable. All MSSQL recipes remain `Unqualified` for automatic
-admission pending the released upstream Tiberius cancellation prerequisite and native revalidation. Local SQL
-Server 16 correctness passes do not qualify Azure/MI/Hyperscale support, production cost or active cancellation.
+process, role or permission evidence remains unavailable. A recipe with a built-in safety profile can run
+automatically, and the others stay `Unqualified`. The profile bounds the read and doesn't measure its cost. Local
+SQL Server 16 correctness passes do not qualify Azure/MI/Hyperscale support, production cost or active cancellation.
 
 ## Main entry points
 
 - [`src/lib.rs`](src/lib.rs): `MssqlProvider`, native acquisition and sessions.
 - [`src/collect.rs`](src/collect.rs): snapshot acquisition and shared population collection.
 - [`src/sources.rs`](src/sources.rs): source declarations and coverage requirements.
-- [Workspace recipes](../../../culprit-workspace/src/registry/mssql/recipes.rs) bind telemetry registrations to native readers.
+- [The recipes of the host package](../host/src/recipes.rs) bind telemetry registrations to native readers.
 - [`src/read.rs`](src/read.rs): bounded native reads and shutdown ownership.
 - [Portable plan parser](../portable/src/plan/mod.rs) decodes SQL Server plans.
 

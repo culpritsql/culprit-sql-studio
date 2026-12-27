@@ -8,7 +8,7 @@ use culprit_model::connection_security::ConnectionReview;
 use culprit_model::profile::{AzureDiscovery, FlexibleEntraSource, FlexibleServerDiscovery};
 use culprit_model::{
     AuthKind, EngineId, Environment,
-    error::{Error, Result},
+    error::{Error, ErrorCode, Result},
     t,
 };
 use culprit_model::{Engine, Profile, Roster};
@@ -19,6 +19,7 @@ use crate::{AwsCloud, AzureCloud};
 use culprit_model::cloud::aws;
 
 mod paging;
+use paging::AzureTransport;
 
 const RESOURCE_GRAPH: &str =
     "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01";
@@ -116,7 +117,8 @@ impl InventoryDiscovery {
 impl DiscoveryResult {
     pub fn require_complete_inventory(&self) -> Result<()> {
         if self.has_more || !self.warnings.is_empty() {
-            return Err(Error::invalid(t!("onboarding.discovery_incomplete")));
+            let refused = Error::invalid(t!("onboarding.discovery_incomplete"));
+            return Err(if self.warnings.is_empty() { refused } else { refused.with_hint(self.warnings.join("\n")) });
         }
         Ok(())
     }
@@ -188,6 +190,26 @@ pub(crate) async fn resource_graph<T: serde::de::DeserializeOwned>(client: &Azur
     paging::resource_graph(client, query).await
 }
 
+/// Reads the settings that Resource Manager keeps beside one resource, with one sign-in for all of them.
+pub(crate) struct ResourceSettings<'a> {
+    client: &'a AzureCloud,
+    token: culprit_model::Secret,
+    id: &'a str,
+    resource_type: &'a str,
+}
+
+impl<'a> ResourceSettings<'a> {
+    pub(crate) async fn of(client: &'a AzureCloud, id: &'a str, resource_type: &'a str) -> Result<Self> {
+        Ok(Self { client, token: client.token().await?, id, resource_type })
+    }
+
+    pub(crate) async fn read<T: serde::de::DeserializeOwned>(&self, child: &str, version: &str) -> Result<T> {
+        let unreadable = || Error::new(ErrorCode::QueryFailed, t!("engine.discover.unreadable_resource"));
+        let url = resource_url(self.id, child, self.resource_type, version).ok_or_else(unreadable)?;
+        serde_json::from_value(self.client.arm(&url, &self.token).await?).map_err(|_| unreadable())
+    }
+}
+
 pub(crate) async fn azure_in(
     client: &AzureCloud,
     terms: &[String],
@@ -231,12 +253,17 @@ fn system_database(profile: &Profile, service: FlexibleServerDiscovery, name: &s
         || (service.skip_default && name == profile.default_database())
 }
 
-/// Resource ids from Resource Graph become Resource Manager URLs; anything but a plain flexible-server id is refused.
-fn flexible_server_url(id: &str, child: &str, resource_type: &str, version: &str) -> Option<String> {
+/// Resource ids from Resource Graph become Resource Manager URLs. Anything but the plain id of such a resource, or a child
+/// that would lead away from it, is refused.
+fn resource_url(id: &str, child: &str, resource_type: &str, version: &str) -> Option<String> {
     let provider = format!("/providers/{}/", resource_type.to_ascii_lowercase());
+    let is_plain = |path: &str| {
+        !path.contains("..")
+            && path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '(' | ')'))
+    };
     let plain = id.starts_with("/subscriptions/")
-        && !id.contains("..")
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '(' | ')'))
+        && is_plain(id)
+        && is_plain(child)
         && id.to_ascii_lowercase().contains(&provider)
         && !version.is_empty()
         && version.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
@@ -473,16 +500,24 @@ pub fn authentication(cloud: Cloud, profile: &Profile, host: &str, token_enabled
     Ok(auth)
 }
 
+/// What one page of AWS's answer lists.
+#[derive(Default)]
+struct RdsRows {
+    found: Vec<DiscoveredDatabase>,
+    /// The server and the database of each one that AWS gives no address, such as one that is still being created.
+    without_address: Vec<(String, String)>,
+}
+
 /// Rows for one region's `describe-db-instances` and `describe-db-clusters` output. Aurora members are reached through their
-/// cluster's writer and reader endpoints rather than one by one.
+/// cluster's writer and reader endpoints rather than one by one. `profile_for` gets no host for a database without one.
 fn rds_rows(
     region: &str,
     account: &str,
     instances: &serde_json::Value,
     clusters: &serde_json::Value,
-    mut profile_for: impl FnMut(&str, &str, Option<&str>, &str) -> Option<&'static Profile>,
-) -> Result<Vec<DiscoveredDatabase>> {
-    let mut out = Vec::new();
+    mut profile_for: impl FnMut(&str, &str, Option<&str>, Option<&str>) -> Option<&'static Profile>,
+) -> Result<RdsRows> {
+    let mut out = RdsRows::default();
     let row = |server: &str,
                profile: &Profile,
                host: &str,
@@ -519,17 +554,21 @@ fn rds_rows(
         let (Some(id), Some(tag)) = (str_of(i, "DBInstanceIdentifier"), str_of(i, "Engine")) else {
             continue;
         };
-        let Some(endpoint) = i.get("Endpoint") else { continue };
-        let Some(host) = str_of(endpoint, "Address") else { continue };
+        let endpoint = i.get("Endpoint");
+        let host = endpoint.and_then(|endpoint| str_of(endpoint, "Address"));
         let db = str_of(i, "DBName");
         let Some(profile) = profile_for(tag, id, db, host) else { continue };
+        let Some(host) = host else {
+            out.without_address.push((id.into(), db.unwrap_or(profile.default_database()).into()));
+            continue;
+        };
         let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(i));
         let iam = i.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
-        out.push(row(
+        out.found.push(row(
             id,
             profile,
             host,
-            endpoint.get("Port").and_then(|p| p.as_u64()),
+            endpoint.and_then(|endpoint| endpoint.get("Port")?.as_u64()),
             db,
             str_of(i, "MasterUsername"),
             iam,
@@ -542,14 +581,22 @@ fn rds_rows(
         };
         let db = str_of(c, "DatabaseName");
         let reader = format!("{id}-reader");
-        for (endpoint, name) in [("Endpoint", id), ("ReaderEndpoint", reader.as_str())] {
-            let Some(host) = str_of(c, endpoint) else { continue };
-            let Some(profile) = profile_for(tag, name, db, host) else { continue };
+        let (writers, readers) = (str_of(c, "Endpoint"), str_of(c, "ReaderEndpoint"));
+        // Not every cluster has both addresses. With one of them it can be watched.
+        if writers.or(readers).is_none() {
+            if let Some(profile) = profile_for(tag, id, db, None) {
+                out.without_address.push((id.into(), db.unwrap_or(profile.default_database()).into()));
+            }
+            continue;
+        }
+        for (host, name) in [(writers, id), (readers, reader.as_str())] {
+            let Some(host) = host else { continue };
+            let Some(profile) = profile_for(tag, name, db, Some(host)) else { continue };
             let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(c));
             let iam = c.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
             let port = c.get("Port").and_then(|p| p.as_u64());
             let user = str_of(c, "MasterUsername");
-            out.push(row(name, profile, host, port, db, user, iam, environment)?);
+            out.found.push(row(name, profile, host, port, db, user, iam, environment)?);
         }
     }
     Ok(out)
@@ -654,6 +701,7 @@ mod tests {
             |tag, _, _, _| rds_owner(&roster, tag).unwrap().map(|engine| engine.spec()),
         )
         .unwrap()
+        .found
     }
 
     #[test]
@@ -673,7 +721,8 @@ mod tests {
                 discovery_profile(&owner.id(), &roster)
             },
         )
-        .unwrap();
+        .unwrap()
+        .found;
         assert_eq!(list.len(), 3);
         for row in list {
             assert_eq!(row.engine, engine_ids::POSTGRES);

@@ -241,7 +241,7 @@ fn duplicate_object_keys_discard_the_whole_journal() {
     let mut state = DeduplicationState::default();
     state.findings.insert("shop".into(), [("slow".into(), tracking(true, STAMP))].into());
     state.regressions.insert("shop".into(), [("query".into(), STAMP.into())].into());
-    let shape = serde_json::json!({"format":"culprit.notify.v5","state":state});
+    let shape = serde_json::json!({"format":"culprit.notify.v6","state":state});
     let clean = serde_json::to_string(&shape).unwrap();
     for (key, value) in [
         ("slow", &shape["state"]["findings"]["shop"]["slow"]),

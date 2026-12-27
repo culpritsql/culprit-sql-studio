@@ -1,9 +1,9 @@
 use super::*;
 use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase as Case;
-use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_result;
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
+use crate::capture_fixtures::mysql_metadata_context::{metadata_lock_context_evidence, metadata_lock_context_result};
 use culprit_model::derived_diagnosis::DerivedAttributionStatus;
-use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_mysql_knowledge::source_question::{MetadataLockContextAnswer, MysqlAnswer, MysqlQuestion};
 #[cfg(feature = "collector")]
 use culprit_protocol::CollectionStatus;
 use culprit_protocol::{
@@ -25,6 +25,49 @@ fn an_empty_metadata_ticket_result_cannot_change_the_selected_source() {
     snapshot.coverage.source = source.source.clone();
     assert!(!source.observation.covers_request());
     assert!(!source.partition_is_consistent());
+}
+
+/// A session without a ticket for the table, and in front of nobody who has one, isn't part of this queue. It refuses the
+/// whole read, also when every count includes it.
+#[test]
+fn a_stranger_in_the_frame_refuses_the_queue() {
+    use culprit_core::telemetry::{
+        ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, SourceObservation,
+    };
+    let (mut source, records) = metadata_lock_context_evidence(Case::Mysql);
+    let mut rows = records
+        .into_iter()
+        .map(|record| match record {
+            TelemetryRecord::Activity(row) => *row,
+            _ => panic!("the read of a metadata lock records sessions"),
+        })
+        .collect::<Vec<_>>();
+    fn queue(
+        source: &CollectionDescription,
+        rows: &[ActivityObservation],
+    ) -> culprit_model::Result<culprit_core::blocking::MetadataQueueEvidence> {
+        let rows = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
+        culprit_core::blocking::metadata_queue(&ActivityFrameEvidence::new(source, &rows, true).unwrap())
+    }
+    assert_eq!(queue(&source, &rows).unwrap().candidates.len(), 1);
+    let mut stranger = rows[2].clone();
+    stranger.key.session.id = "704".into();
+    let SourceObservation::Activity { snapshot, scope: Some(scope), .. } = &mut source.observation else {
+        panic!("the read of a metadata lock saves its scope")
+    };
+    let culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::MetadataLockContextScope(
+        context,
+    )) = scope
+    else {
+        panic!("the scope of a metadata lock read")
+    };
+    context.cohort.push(stranger.key.clone());
+    rows.push(stranger);
+    (snapshot.native_rows, snapshot.observations) = (4, 4);
+    snapshot.coverage = culprit_model::coverage::StateSourceCoverage::observed(source.source.clone(), 4, false);
+    assert!(source.partition_is_consistent());
+    let refused = queue(&source, &rows).unwrap_err();
+    assert_eq!(refused.message, culprit_model::error_detail::CollectionStop::InvalidPage.error().message);
 }
 
 async fn scenario(
@@ -61,8 +104,7 @@ async fn scenario(
     .unwrap()
     .unwrap();
     let execution =
-        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
-            .unwrap();
+        SourceReadExecutionScope::from_context(focus.question, &basis.source().source_read_context().unwrap()).unwrap();
     let (source, rows) = metadata_lock_context_result(&focus, &execution, case);
     let result = retained(source, rows, sequence + 1).await;
     let retained = result.verified_original().unwrap();
@@ -90,7 +132,7 @@ async fn scenario(
     (basis, result, episode, answer)
 }
 #[tokio::test]
-async fn canonical_both_flavor_tickets_publish_affected_and_candidate_native_callers_without_a_proved_sandwich() {
+async fn canonical_both_flavor_tickets_show_everybody_with_a_ticket_without_a_proved_sandwich() {
     for (index, case) in [Case::Mysql, Case::Mariadb, Case::MixedTickets, Case::MissingSql, Case::UnknownTransaction]
         .into_iter()
         .enumerate()
@@ -101,9 +143,10 @@ async fn canonical_both_flavor_tickets_publish_affected_and_candidate_native_cal
         let incident = &output.incidents[0];
         assert!(answer.is_valid());
         assert_eq!(answer.evidence.candidates.len(), 1);
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-        assert_eq!(incident.candidate_queries.len(), 2);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+        assert!(incident.blames_no_statement());
+        let others = incident.with(Role::Context);
+        assert_eq!((others.len(), incident.others().len()), (2, 2));
         let case = &answer.evidence.candidates[0];
         let expected = answer
             .observations
@@ -113,21 +156,12 @@ async fn canonical_both_flavor_tickets_publish_affected_and_candidate_native_cal
                 if case.pending_exclusive.iter().chain(&case.granted_holders).any(|entry| &entry.actor == actor))
             })
             .collect::<Vec<_>>();
-        let observed = incident.candidate_queries.iter().map(|query| {
-            let [reference] = query.evidence.as_slice() else { panic!() };
-            assert_eq!(query.caller.as_ref().map(|caller| &caller.evidence), Some(reference));
-            assert!(matches!((&query.identity, &reference.native_key),
-                (Some(DerivedQueryIdentity::Activity { actor, .. }), culprit_protocol::NativeRecordIdentity::Activity(owner))
-                if actor == owner));
-            reference
-        }).collect::<Vec<_>>();
+        assert!(others.iter().all(|other| other.client.is_some()));
+        let mut observed = others.iter().flat_map(|other| other.receipts()).collect::<Vec<_>>();
+        observed.sort_by_key(|reference| expected.iter().position(|cited| cited == reference));
         assert_eq!(observed, expected);
-        assert!(incident.candidate_queries.iter().all(|query| query.causal_role.is_none() && query.caller.is_some()));
-        assert!(incident.affected_queries.iter().any(
-            |query| matches!(&query.identity,Some(DerivedQueryIdentity::Activity {actor,..}) if actor.session.id=="701")
-        ));
-        let sleeping=incident.candidate_queries.iter().find(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity {actor,..}) if actor.session.id=="703")).unwrap();
-        assert!(!sleeping.sql.is_available());
+        assert_eq!(incident.only(Role::Affected).session_id().as_deref(), Some("701"));
+        assert!(incident.session("703").sql().is_none(), "it was asleep");
         assert!(!incident.developer_action.is_empty());
         assert!(!incident.verification.is_empty());
         assert!(!serde_json::to_string(&output).unwrap().contains("mdl-private-canary"));
@@ -153,9 +187,8 @@ async fn canonical_partial_changed_ended_unknown_or_other_object_context_cannot_
         let output = project(&[&history, &basis, &result], vec![]).unwrap();
         let incident = &output.incidents[0];
         assert!(answer.evidence.candidates.is_empty());
-        assert!(incident.culprit_queries.is_empty());
-        assert!(incident.candidate_queries.is_empty());
-        assert!(!incident.affected_queries.is_empty());
+        assert!(incident.others().is_empty());
+        assert_eq!(incident.with(Role::Affected).len(), 1);
         assert!(!incident.entry.reasons.is_empty());
     }
 }
@@ -171,7 +204,7 @@ async fn reopened_metadata_context_requires_every_original_actor_without_the_bas
         answer.observations.pop().unwrap();
         assert!(answer.is_valid());
     });
-    assert!(authentic.candidates.is_empty() && authentic.culprits.is_empty());
+    assert!(authentic.others().is_empty());
 }
 
 #[tokio::test]
@@ -303,7 +336,7 @@ async fn the_existing_local_capture_owner_seals_the_selected_cohort_and_reopens_
     assert_eq!(fixture.manifest.source_queries, 0);
     // This canonical-file fixture has no database/provider and adds no synthesis reread.
     let source = fixture.manifest.description.as_ref().unwrap();
-    assert!(source.metadata_lock_context().is_some());
+    assert!(source.asked_sessions().is_some());
 }
 
 #[tokio::test]
@@ -312,9 +345,8 @@ async fn a_recorded_answer_without_its_selected_native_cohort_keeps_history_and_
     let history = history(episode, 984_002).await;
     let output = project(&[&history, &basis], vec![]).unwrap();
     let incident = &output.incidents[0];
-    assert!(incident.culprit_queries.is_empty());
-    assert!(incident.candidate_queries.is_empty());
-    assert!(!incident.affected_queries.is_empty());
+    assert!(incident.others().is_empty());
+    assert_eq!(incident.with(Role::Affected).len(), 1);
     assert!(
         incident
             .entry
@@ -327,18 +359,18 @@ async fn a_recorded_answer_without_its_selected_native_cohort_keeps_history_and_
 #[tokio::test]
 async fn mysql_and_mariadb_permission_unavailable_and_three_ticket_cohorts_never_manufacture_a_proved_queue() {
     // Even with three same-table tickets across both MySQL and MariaDB flavors, the absent pending-blocker edge
-    // keeps culprits empty (CandidatesOnly) and never claims a proved three-actor sandwich or lock escalation.
+    // keeps the cause open and never claims a proved three-actor sandwich or lock escalation.
     for (idx, case) in [Case::Mysql, Case::Mariadb].into_iter().enumerate() {
         let (basis, result, episode, answer) = scenario(case, 985_000 + (idx as u64) * 10).await;
         let history = history(episode.clone(), 985_002 + (idx as u64) * 10).await;
         let output = project(&[&history, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+        assert!(incident.blames_no_statement());
         assert!(
             answer.evidence.issues.contains(&culprit_model::blocking::MetadataQueueIssue::PendingBlockerNotExposed)
         );
-        assert!(!incident.mechanism.as_deref().unwrap_or_default().to_ascii_lowercase().contains("escalat"));
+        assert!(!incident.claimed().to_ascii_lowercase().contains("escalat"));
     }
 
     // Deferred / permission-denied Performance Schema metadata_locks stage retains the victim without healthy absence.
@@ -382,10 +414,9 @@ async fn mysql_and_mariadb_permission_unavailable_and_three_ticket_cohorts_never
     let deferred_hist = history(deferred, 985_042).await;
     let deferred_out = project(&[&deferred_hist, &basis], vec![]).unwrap();
     let [deferred_inc] = deferred_out.incidents.as_slice() else { panic!() };
-    assert_eq!(deferred_inc.affected_queries.len(), 1);
-    assert!(deferred_inc.culprit_queries.is_empty());
-    assert!(deferred_inc.candidate_queries.is_empty());
-    assert_eq!(deferred_inc.attribution_status, DerivedAttributionStatus::Unestablished);
+    assert_eq!(deferred_inc.with(Role::Affected).len(), 1);
+    assert!(deferred_inc.others().is_empty());
+    assert_eq!(deferred_inc.case.status, DerivedAttributionStatus::Unestablished);
 }
 
 #[cfg(all(feature = "collector", feature = "mysql-native-tests"))]

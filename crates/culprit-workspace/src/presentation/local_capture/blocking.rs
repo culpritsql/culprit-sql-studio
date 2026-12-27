@@ -1,10 +1,11 @@
 //! Only a closed two-capture owner may present a retained closure as bound to its original participant.
 
-use crate::presentation::mask::{mask_activity_key, project_report_text, shown_wait};
+use crate::presentation::mask::{project_report_text, shown_wait};
 use crate::{LocalActivityRead, LocalBlockingAnalysis};
+use culprit_check_kit::{lock_advice::OwnLockResource as _, presentation::activity::mask_activity_key};
 use culprit_core::{
     MetadataQueueReport,
-    blocking::{BlockNode, BlockingChain, LockWait, MetadataQueueResource},
+    blocking::{BlockNode, BlockingChain, LockWait, NativeLockResource},
     telemetry::*,
 };
 use culprit_model::disclosure::SqlDisclosure;
@@ -113,69 +114,25 @@ fn mask_lock_wait(lock: &LockWait) -> Value {
     })
 }
 
+/// The kind stays, so that a reader still knows whose lock it is. What may be shown of the rest is the engine's to say.
+fn redacted_resource(resource: &NativeLockResource, policy: SqlDisclosure) -> Value {
+    let mut shown = json!(resource);
+    shown["native"] = resource.redacted(policy);
+    shown
+}
+
 fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure) -> Value {
-    let candidates = report
-        .evidence
-        .candidates
-        .iter()
-        .map(|candidate| {
-            let mask_actor = |actor: &culprit_model::blocking::MetadataQueueCandidateActor| {
-                json!({
-                    "actor": mask_activity_key(&actor.actor),
-                    "modes": actor.modes,
-                    "durations": actor.durations,
-                    "requesting_events": actor
-                        .requesting_events
-                        .iter()
-                        .map(|event| without_secrets(event).into_owned())
-                        .collect::<Vec<_>>(),
-                })
-            };
-            json!({
-                "key": without_secrets(&candidate.key).into_owned(),
-                "observed_at": candidate.observed_at,
-                "resource": {
-                    "object_type": candidate.resource.object_type,
-                    "schema": without_secrets(&candidate.resource.schema).into_owned(),
-                    "name": without_secrets(&candidate.resource.name).into_owned(),
-                },
-                "affected": mask_activity_key(&candidate.affected),
-                "requested_mode": candidate.requested_mode,
-                "pending_exclusive": candidate.pending_exclusive.iter().map(mask_actor).collect::<Vec<_>>(),
-                "granted_holders": candidate.granted_holders.iter().map(mask_actor).collect::<Vec<_>>(),
-            })
-        })
-        .collect::<Vec<_>>();
+    let candidates =
+        report.evidence.candidates.iter().map(|candidate| redacted_resource(candidate, policy)).collect::<Vec<_>>();
     let cascades = report
         .evidence
         .cascades
         .iter()
         .map(|cascade| {
-            let resource = match &cascade.resource {
-                MetadataQueueResource::PostgresRelation(tag) => json!({
-                    "kind": "postgres-relation",
-                    "native": {
-                        "database_oid": without_secrets(&tag.database_oid).into_owned(),
-                        "relation_oid": without_secrets(&tag.relation_oid).into_owned(),
-                    },
-                }),
-                MetadataQueueResource::MssqlObject(tag) => json!({
-                    "kind": "mssql-object",
-                    "native": {
-                        "resource_type": tag.resource_type,
-                        "subtype": tag.subtype,
-                        "database_id": Value::Null,
-                        "description": tag.description.as_deref().map(|value| policy.opaque(value)),
-                        "associated_entity_id": without_secrets(&tag.associated_entity_id).into_owned(),
-                        "lock_partition": tag.lock_partition,
-                        "created_without_offset": tag.created_without_offset,
-                    },
-                }),
-            };
             json!({
                 "key": without_secrets(&cascade.key).into_owned(),
                 "observed_at": cascade.observed_at,
-                "resource": resource,
+                "resource": redacted_resource(&cascade.resource, policy),
                 "object_label": cascade.object_label.as_deref().map(|label| without_secrets(label).into_owned()),
                 "gatekeeper": mask_activity_key(&cascade.gatekeeper),
                 "requested_mode": cascade.requested_mode,
@@ -320,7 +277,9 @@ fn reference(read: &LocalActivityRead, key: &str) -> String {
     digest(
         format!(
             "local-blocking:{}:{}:{}:{key}",
-            capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
+            capture.manifest_sha256.as_str(),
+            capture.source_scope_id,
+            capture.capture.observation_id
         )
         .as_bytes(),
     )

@@ -1,24 +1,24 @@
-//! A settings change needs two complete native observations. Clock order alone
+//! A settings change needs two native observations that read its group in full. Clock order alone
 //! cannot establish a common source, physical owner, or configuration roster.
 use super::{
     OriginalProjection,
     catalog::CatalogScope,
     invalid,
-    state::{SnapshotEnvelope, SnapshotRow},
+    state::{SnapshotEnvelope, SnapshotRow, delivered_sources},
 };
 use chrono::{DateTime, Utc};
 use culprit_model::{
-    MeasurementScope, Result, catalog::Setting, derived_diagnosis::DerivedContextIssue as Issue,
-    error_detail::DeliveryProblem, locate_error, time::canonical_time,
+    MeasurementScope, Result, SourceState, catalog::Setting, coverage::StateSourceCoverage,
+    derived_diagnosis::DerivedContextIssue as Issue, error_detail::DeliveryProblem, locate_error, time::canonical_time,
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, RetainedRecord, SourcePartition, StateSnapshotDescription,
-    derived_diagnosis::DerivedChangeEvaluation,
+    derived_diagnosis::{DerivedChangeEvaluation, JUDGED_INPUT},
     settings::SettingObservation,
     synthesis_catalog::{CatalogCutoff, CatalogRole},
 };
 use projection::SettingSource;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub mod projection;
 pub mod recorded;
@@ -74,7 +74,7 @@ impl<'a, D: RetainedRecord> Candidates<'a, D> {
             self.selected.issue(Issue::UnqualifiedCatalogScope);
             return Ok(());
         };
-        let role = if input == 0 { CatalogRole::Primary } else { CatalogRole::Companion };
+        let role = if input == usize::from(JUDGED_INPUT) { CatalogRole::Primary } else { CatalogRole::Companion };
         match self.cutoff.admit(original.collected_until(), role) {
             Ok(until) => self.records.push(Candidate {
                 original,
@@ -133,7 +133,10 @@ where
 {
     pub fn compare(mut self, owner: &culprit_model::EngineId) -> ComparisonPlan<'a, Row> {
         let comparison = self.pair.take().and_then(|pair| match pair.compare(owner) {
-            Ok(valid) => Some(valid),
+            Ok((valid, left_out)) => {
+                left_out.into_iter().for_each(|issue| self.issue(issue));
+                Some(valid)
+            }
             Err(issue) => {
                 self.issue(issue);
                 None
@@ -145,6 +148,29 @@ where
 
 fn time(value: &str) -> Result<DateTime<Utc>> {
     culprit_model::parse_utc_instant(value).map_err(|_| locate_error!(invalid()))
+}
+
+/// The groups of settings that both captures read in full. One that either of them couldn't read says nothing about a
+/// change, and the others still do.
+struct ReadByBoth<'a> {
+    groups: BTreeSet<&'a str>,
+    left_out: Option<Issue>,
+}
+
+impl<'a> ReadByBoth<'a> {
+    fn new(previous: &'a [StateSourceCoverage], current: &'a [StateSourceCoverage]) -> Self {
+        let read = |sources: &'a [StateSourceCoverage]| -> BTreeSet<&'a str> {
+            sources.iter().filter(|group| group.fully_observed()).map(|group| group.source.as_str()).collect()
+        };
+        let groups = &read(previous) & &read(current);
+        let mut expected = previous.iter().chain(current).filter(|group| group.state != SourceState::NotApplicable);
+        let left_out = expected.any(|group| !groups.contains(group.source.as_str())).then_some(Issue::PartialCatalog);
+        Self { groups, left_out }
+    }
+
+    fn contains(&self, group: &str) -> bool {
+        self.groups.contains(group)
+    }
 }
 
 #[derive(Default)]
@@ -192,18 +218,24 @@ where
     Row::Source: SettingSource,
     SettingObservation: SnapshotRow<Row>,
 {
-    fn compare(self, owner: &culprit_model::EngineId) -> std::result::Result<Comparison<'a, Row>, Issue> {
+    /// With what the comparison had to leave out.
+    fn compare(
+        self,
+        owner: &culprit_model::EngineId,
+    ) -> std::result::Result<(Comparison<'a, Row>, Option<Issue>), Issue> {
         let previous = self.previous.source().target().database().ok_or(Issue::UnqualifiedCatalogScope)?;
         let current = self.current.source().target().database().ok_or(Issue::UnqualifiedCatalogScope)?;
         if previous.engine != *owner || !previous.comparison(current).allows_comparison() {
             return Err(Issue::UnqualifiedCatalogScope);
         }
-        let before = Configurations::read(self.previous, owner)?;
-        let after = Configurations::read(self.current, owner)?;
+        let sources = |original| delivered_sources(original).ok_or(Issue::PartialCatalog);
+        let groups = ReadByBoth::new(sources(self.previous)?, sources(self.current)?);
+        let before = Configurations::read(self.previous, &groups, owner)?;
+        let after = Configurations::read(self.current, &groups, owner)?;
         if !before.has_same_roster(&after) {
             return Err(Issue::PartialCatalog);
         }
-        Ok(Comparison { pair: self, before, after })
+        Ok((Comparison { pair: self, before, after }, groups.left_out))
     }
 }
 
@@ -262,6 +294,29 @@ impl<'a, D: RetainedRecord> Comparison<'a, D> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_the_judged_read_can_finish_after_the_start_of_the_analysis() {
+        use crate::original_projection::tests::{captured, fixture};
+        let saved = fixture(1);
+        let original = captured(&saved, 0);
+        let header = StateSnapshotDescription {
+            dataset: (),
+            observed_from: original.collected_from().into(),
+            observed_until: original.collected_until().into(),
+            records: 0,
+            sources: Vec::new(),
+        };
+        let collect = |input| {
+            let scope = CatalogScope { name: "settings", partition: &SourcePartition::Target, owner: None };
+            let mut candidates = Candidates::new(original.collected_from()).unwrap();
+            candidates.consider(input, &original, &header, Some(scope)).unwrap();
+            (candidates.records.len(), candidates.finish().unwrap().issues)
+        };
+        let judged = usize::from(JUDGED_INPUT);
+        assert_eq!(collect(judged), (1, vec![]));
+        assert_eq!(collect(judged + 1), (0, vec![Issue::CatalogNotRetainedAsOf]));
+    }
+
     fn setting(name: &str) -> Setting {
         Setting { name: name.into(), value: "on".into(), default_value: None, scope: "server".into() }
     }
@@ -284,6 +339,39 @@ mod tests {
         );
         assert_eq!(rows.position("beta").unwrap(), 4);
         assert!(rows.position("Alternative").is_err());
+    }
+
+    #[test]
+    fn a_group_that_one_of_two_captures_did_not_read_costs_only_its_own_settings() {
+        use culprit_model::{ErrorCode, coverage::SourcePart};
+        let read = |name: &str| StateSourceCoverage::collected(name.into(), 2);
+        let denied = |name: &str| StateSourceCoverage::unavailable(name.into(), ErrorCode::PermissionDenied, None);
+        let cut = read("server").with_part(Some(SourcePart::FirstRows { of: None }));
+        let absent = StateSourceCoverage::not_applicable("server".into());
+        let whole = [read("database"), read("server")];
+        for (case, other, both, left_out) in [
+            ("read", vec![read("database"), read("server")], vec!["database", "server"], false),
+            (
+                "empty",
+                vec![read("database"), StateSourceCoverage::collected("server".into(), 0)],
+                vec!["database", "server"],
+                false,
+            ),
+            ("denied", vec![read("database"), denied("server")], vec!["database"], true),
+            ("cut", vec![read("database"), cut], vec!["database"], true),
+            ("came or went", vec![read("database"), absent.clone()], vec!["database"], true),
+            ("not asked", vec![read("database")], vec!["database"], true),
+            ("nothing", vec![denied("database"), denied("server")], vec![], true),
+        ] {
+            for (before, after) in [(&whole[..], &other[..]), (&other[..], &whole[..])] {
+                let groups = ReadByBoth::new(before, after);
+                assert_eq!(groups.groups.iter().copied().collect::<Vec<_>>(), both, "{case}");
+                assert_eq!(groups.left_out, left_out.then_some(Issue::PartialCatalog), "{case}");
+            }
+        }
+        // A group that this service doesn't have isn't missing.
+        let without = [read("database"), absent];
+        assert_eq!(ReadByBoth::new(&without, &without).left_out, None);
     }
 
     #[test]

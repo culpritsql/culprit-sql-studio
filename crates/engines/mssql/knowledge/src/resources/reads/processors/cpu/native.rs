@@ -12,30 +12,33 @@ use culprit_protocol::CollectionStop;
 use std::collections::BTreeMap;
 pub const MAX_RING_RECORD_BYTES: usize = 16 * 1024;
 
+/// In no order. Even a small sort waits when no query gets memory any more.
 pub fn pool_sql() -> String {
     format!(
         r#"SELECT /* culprit */ {},i.cpu_count AS host_processors,
  ISNULL((SELECT TOP (@P1) p.pool_id,
  CONVERT(varchar(40),CAST(p.statistics_start_time AS datetime2),126) AS statistics_started_without_offset,
  CONVERT(varchar(40),p.total_cpu_usage_ms) AS total_cpu_usage_ms
- FROM sys.dm_resource_governor_resource_pools p ORDER BY p.pool_id
+ FROM sys.dm_resource_governor_resource_pools p
  FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]') AS pool_cpu_rows
  FROM sys.dm_os_sys_info i OPTION(MAXDOP 1)"#,
         instance_point_columns(InstancePointClock::CurrentUtc)
     )
 }
+/// The newest record is found by its time and not by a sort, which would wait when no query gets memory any more.
 pub fn history_sql() -> String {
     // Microsoft documents these scheduler-monitor fields. It explicitly says Linux idle is always zero.
     // https://techcommunity.microsoft.com/blog/azuresqlblog/monitor-cpu-usage-on-sql-server-and-azure-sql/680777/
     // https://techcommunity.microsoft.com/blog/sqlserver/sql-server-cpu-usage-available-in-sys-dm-os-ring-buffers-dmv-starting-sql-server/825361
+    const RECORDS: &str = "FROM sys.dm_os_ring_buffers
+ WHERE ring_buffer_type=N'RING_BUFFER_SCHEDULER_MONITOR' AND record LIKE N'%<SystemHealth>%'";
     format!(
         r#"SELECT /* culprit */ {},h.host_platform,b.[timestamp] AS record_ms_ticks,
  DATALENGTH(b.record) AS record_bytes,
  CASE WHEN DATALENGTH(b.record)<=@P2 THEN b.record END AS cpu_record
  FROM sys.dm_os_sys_info i CROSS JOIN sys.dm_os_host_info h
- OUTER APPLY(SELECT TOP (@P1) [timestamp],record FROM sys.dm_os_ring_buffers
- WHERE ring_buffer_type=N'RING_BUFFER_SCHEDULER_MONITOR' AND record LIKE N'%<SystemHealth>%'
- ORDER BY [timestamp] DESC) b OPTION(MAXDOP 1)"#,
+ OUTER APPLY(SELECT TOP (@P1) [timestamp],record {RECORDS}
+ AND [timestamp]=(SELECT MAX([timestamp]) {RECORDS})) b OPTION(MAXDOP 1)"#,
         instance_point_columns(InstancePointClock::CurrentUtc)
     )
 }
@@ -71,13 +74,14 @@ pub async fn read_pools(
     if host == "0" {
         return Err(invalid_data());
     }
-    let pools: Vec<PoolRow> = serde_json::from_str(&text(row, "pool_cpu_rows")?).map_err(|_| invalid_data())?;
+    let mut pools: Vec<PoolRow> = serde_json::from_str(&text(row, "pool_cpu_rows")?).map_err(|_| invalid_data())?;
     if pools.is_empty() {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     if pools.len() > MAX_MSSQL_CPU_POOLS as usize {
         return Err(CollectionStop::RowLimit.error());
     }
+    pools.sort_by_key(|pool| pool.pool_id);
     let mut seen = std::collections::BTreeSet::new();
     pools
         .into_iter()
@@ -155,7 +159,7 @@ pub async fn read_history(
             return Err(CollectionStop::SourceUnavailable.error());
         }
     }
-    let bytes = crate::row::narrow::<usize>(integer(row, "record_bytes")?)?;
+    let bytes = crate::row::code::<usize>(row, "record_bytes")?;
     if bytes == 0 || bytes > MAX_RING_RECORD_BYTES {
         return Err(CollectionStop::SourceUnavailable.error());
     }

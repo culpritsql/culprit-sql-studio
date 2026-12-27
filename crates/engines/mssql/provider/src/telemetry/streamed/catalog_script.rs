@@ -6,10 +6,11 @@ use super::{
 use culprit_mssql_knowledge::session::scripted::traced::ReadTrace;
 use culprit_mssql_knowledge::session::{Opening, StreamRequest};
 use culprit_mssql_knowledge::{
-    catalog::{capture::CatalogRead, reads::capture::CatalogRequest},
+    catalog::{capture::CatalogRead, reads::capture::fixture::known_objects},
     row::NativeRow,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject};
+use culprit_read::ReadBatch;
 use std::sync::Arc;
 pub fn row(read: CatalogRead) -> NativeRow {
     match read {
@@ -37,13 +38,26 @@ pub fn clock(at: &str) -> NativeRow {
 pub fn pressure() -> NativeRow {
     fixture_stream::pressure()
 }
+/// How many data queries a catalog with a few objects takes. A list first asks which objects there are.
+pub fn statements(read: CatalogRead) -> u32 {
+    1 + u32::from(known_objects(read, []).is_some())
+}
 impl StreamScript {
+    /// The script has the rows. Their list first asks which objects they belong to.
+    pub fn with_known_objects(mut self, read: CatalogRead) -> Self {
+        let rows = self.batches.iter().flatten().flat_map(|batch| &batch.rows);
+        if let Some(rows) = known_objects(read, rows) {
+            self.batches.insert(0, Ok(ReadBatch { rows, complete: true }));
+        }
+        self
+    }
+
     pub fn catalog(
         self,
-        request: CatalogRequest,
+        read: CatalogRead,
         budget: &CollectionBudget,
-    ) -> culprit_model::Result<(StreamedCapture<CatalogRequest>, Arc<ReadTrace>)> {
-        let budget = crate::capture_budgets::catalog(request.read, budget);
+    ) -> culprit_model::Result<(StreamedCapture<CatalogRead>, Arc<ReadTrace>)> {
+        let budget = crate::capture_budgets::catalog(read, budget);
         let (io, trace) = self.reader(&budget)?;
         let opening = Opening {
             subject: CollectionSubject::Database,
@@ -52,6 +66,6 @@ impl StreamScript {
             port: 1433,
             approval: None,
         };
-        Ok((request.declare(opening, OnSession(io)), trace))
+        Ok((read.declare(opening, OnSession(io)), trace))
     }
 }

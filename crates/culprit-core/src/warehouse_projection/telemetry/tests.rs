@@ -1,9 +1,15 @@
-use super::ordered_samples;
-use crate::telemetry::ResourceMeasurement;
+use super::{BuiltinWarehouseProjection, EvidenceFamily, WarehouseWindowGap, ordered_samples, tells_of};
+use crate::EngineReportKind;
+use crate::telemetry::{
+    CollectionDescription, ResourceMeasurement, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+};
+use crate::test_support::captures::{self, ReadOnlyFixture};
+use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
-    MeasurementScope,
+    DatabaseIdentity, MeasurementScope, StateSourceCoverage,
     resources::{DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
 };
+use culprit_mssql::own_reports::MssqlReportKind;
 
 fn resource(at: &str, value: f64) -> ResourceMeasurement {
     ResourceMeasurement {
@@ -20,6 +26,28 @@ fn resource(at: &str, value: f64) -> ResourceMeasurement {
             limit_basis: ResourceLimitBasis::DatabaseLimit,
             value: Some(value),
         }],
+    }
+}
+
+/// A capture that the window doesn't expect is never read, so its report would be missing without a word.
+#[test]
+fn a_window_reads_every_capture_that_an_engines_own_report_puts_into_it() {
+    let (mut source, _) = captures::session_memory();
+    let header = source.observation.snapshot().unwrap().clone();
+    let reports = EngineReportKind::of_captures().filter_map(EngineReportKind::saved);
+    let listed: Vec<_> = reports.filter(|saved| saved.window.is_some()).collect();
+    assert!(!listed.is_empty());
+    for saved in listed {
+        source.target = DatabaseIdentity::server(saved.engine.clone(), "orders", "server.invalid", 1, None).into();
+        for &dataset in &saved.datasets {
+            let mut header = StateSnapshotDescription { dataset, ..header.clone() };
+            if let Some(only) = saved.only_sources() {
+                header.sources = vec![StateSourceCoverage::collected(only[0].into(), 0)];
+            }
+            source.observation = SourceObservation::plain_snapshot(header);
+            assert!(tells_of(&source, &BuiltinWarehouseProjection), "{:?}: {dataset:?}", saved.kind);
+            assert!(EngineReportKind::in_windows(&source).any(|(kind, _)| kind == saved.kind), "{:?}", saved.kind);
+        }
     }
 }
 
@@ -172,4 +200,81 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
     assert!(mysql_projected.processes.iter().all(|p| p.database.as_deref() == Some("canary_mysql_replay_db")));
     let mysql_wire = serde_json::to_string(&mysql_projected).unwrap();
     assert!(!mysql_wire.contains("CANARY_MYSQL_REPLAY_VAL"), "MySQL replay leaked val: {mysql_wire}");
+}
+
+type Read = (CollectionDescription, Vec<TelemetryRecord>);
+
+/// What a window tells about one read, and how often it names the read as one that it can't explain.
+/// `refused` is set for a row that today's export no longer writes.
+async fn window((source, rows): Read, refused: Option<OriginalRefusal>) -> (crate::WindowTelemetry, usize) {
+    let (at, families) = ("2020-01-01T12:00:00Z", [EvidenceFamily::OperationalSamples]);
+    let capture = match refused {
+        None => ReadOnlyFixture::capture_selected(source, rows, 980_001, at, &families).await,
+        Some(refusal) => {
+            ReadOnlyFixture::capture_selected_for_refusal(source, rows, 980_001, at, &families, refusal).await
+        }
+    };
+    let captures = [&capture];
+    let windows = super::recorded_windows(&captures, &|| Ok(())).unwrap();
+    let mut gaps = Vec::new();
+    let roster = crate::telemetry::fixture::fixture_roster();
+    let telemetry =
+        super::project(&captures, windows, roster, &super::BuiltinWarehouseProjection, &mut gaps, &|| Ok(())).unwrap();
+    let original = super::from_capture(&capture).unwrap();
+    for gap in &gaps {
+        assert!(matches!(gap, WarehouseWindowGap::UnsupportedOriginal { original: named } if *named == original));
+    }
+    (telemetry.unwrap_or_default(), gaps.len())
+}
+
+/// These reads used to disappear from the window without a word when one of their rows was damaged.
+#[tokio::test]
+async fn a_window_names_the_read_that_it_cannot_explain() {
+    let listed = |telemetry: &crate::WindowTelemetry, kind| {
+        telemetry.engine_reports.iter().filter(|one| one.report.kind() == EngineReportKind::Mssql(kind)).count()
+    };
+    let told = |telemetry: &crate::WindowTelemetry| {
+        let [storage, clerks] = [MssqlReportKind::Storage, MssqlReportKind::MemoryClerks];
+        assert_eq!(telemetry.engine_reports.len(), listed(telemetry, storage) + listed(telemetry, clerks));
+        [listed(telemetry, storage), listed(telemetry, clerks), telemetry.memory_grants.len()]
+    };
+    let late = "2020-01-01T12:00:02Z";
+    let clock = Some(OriginalRefusal::UnscopedSample);
+    for (read, path, value, refused, whole) in [
+        (captures::storage as fn() -> Read, "/0/data/body/data/fact/data/observed_at", late, clock, [1, 0, 0]),
+        (captures::memory_clerks, "/0/data/body/data/counters/1/native_object", "another-native-view", None, [0, 1, 0]),
+        (captures::session_memory, "/0/data/body/data/fact/data/observed_at", late, clock, [0, 0, 1]),
+    ] {
+        let (telemetry, gaps) = window(read(), None).await;
+        assert_eq!((told(&telemetry), gaps), (whole, 0), "a whole read is told, and none of the others is missed");
+        let (source, rows) = read();
+        let mut rows = serde_json::to_value(rows).unwrap();
+        *rows.pointer_mut(path).unwrap() = value.into();
+        let (telemetry, gaps) = window((source, serde_json::from_value(rows).unwrap()), refused).await;
+        assert_eq!((told(&telemetry), gaps), ([0, 0, 0], 1), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_window_names_a_capture_once_however_many_of_its_reads_are_damaged() {
+    let mut captured = Vec::new();
+    for (sequence, (source, rows)) in [(980_001, captures::storage()), (980_002, captures::memory_clerks())] {
+        let (at, families) = ("2020-01-01T12:00:00Z", [EvidenceFamily::OperationalSamples]);
+        captured.push(ReadOnlyFixture::capture_selected(source, rows, sequence, at, &families).await);
+    }
+    let mut gaps = Vec::new();
+    for capture in [&captured[0], &captured[0], &captured[1]] {
+        let (native_clock, roster) = (&super::WindowNativeClock::Unknown, crate::telemetry::fixture::fixture_roster());
+        let damaged = Err::<(), _>(culprit_model::Error::invalid("damaged"));
+        let told = super::WindowCapture { capture, native_clock, roster }.explained(Some(damaged), &mut gaps);
+        assert_eq!(told.unwrap(), None);
+    }
+    let named = gaps.iter().map(|gap| match gap {
+        WarehouseWindowGap::UnsupportedOriginal { original } => original.clone(),
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(
+        named.collect::<Vec<_>>(),
+        captured.iter().map(|one| super::from_capture(one).unwrap()).collect::<Vec<_>>()
+    );
 }

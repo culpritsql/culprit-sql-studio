@@ -1,0 +1,29 @@
+let Published=$PUBLISHED
+    | where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database' and DatabaseSelector == pDatabase
+    | where CollectedUntil <= pAsOf;
+let Heads=Published
+    | where Dataset in ($CATALOGS)
+    | project Dataset,CollectedUntil,Moment=parse_json(pCatalogsAsOf)
+    | mv-expand Moment to typeof(datetime)
+    | where CollectedUntil <= Moment
+    | summarize CollectedUntil=max(CollectedUntil) by Dataset,Moment
+    | summarize Moment=max(Moment) by Dataset,CollectedUntil;
+let Catalogs=materialize(Published
+    | join kind=inner Heads on Dataset,CollectedUntil
+    | summarize Moment=max(Moment),Batches=take_any(Batches) by RangeId);
+let Others=Published
+    | where CollectedUntil >= pFrom and $KIND !in (pAnalysis,pHistory)
+    | extend AboutFrom=coalesce(IntervalFrom,ObservedFrom,ObservedAt,CollectedFrom),AboutUntil=coalesce(IntervalUntil,ObservedUntil,ObservedAt,CollectedUntil)
+    | where AboutFrom < pUntil and (AboutUntil > pFrom or AboutFrom >= pFrom)
+    | join kind=leftanti Catalogs on RangeId
+    | summarize take_any(LogicalSourceId,Dataset,AboutUntil,Batches) by RangeId;
+union (Catalogs | project RangeId,Moment,LogicalSourceId='',Dataset='',AboutUntil=datetime(null),Batches),(Others | extend Moment=datetime(null))
+| extend Batches=parse_json(tostring(Batches))
+| mv-apply Batch=iff(array_length(Batches) > 0,Batches,dynamic([{}])) on (summarize Rows=sum(tolong(Batch.rows)))
+| extend Rows=coalesce(Rows,0),IsOther=isnull(Moment)
+| extend IsEmpty=IsOther and Rows == 0
+| order by IsOther asc,LogicalSourceId asc,Dataset asc,IsEmpty asc,AboutUntil desc,RangeId asc
+| extend Turn=iff(IsOther,row_number(1,LogicalSourceId != prev(LogicalSourceId) or Dataset != prev(Dataset)),0)
+| order by Turn asc,Moment desc,Rows asc,RangeId asc
+| take $LIMIT
+| project RangeId

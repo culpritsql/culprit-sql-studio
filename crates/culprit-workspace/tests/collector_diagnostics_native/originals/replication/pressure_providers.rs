@@ -2,9 +2,9 @@ use super::*;
 use crate::capture_fixtures::galera::GaleraCase;
 use crate::capture_fixtures::galera::galera_evidence;
 use crate::capture_fixtures::group_replication::GroupReplicationCase;
-use crate::capture_fixtures::group_replication::group_replication_evidence;
-use culprit_core::telemetry::{MysqlReplicationGauge, PostgresReplicationGauge};
+use crate::capture_fixtures::group_replication::{group_read_at, group_replication_evidence};
 use culprit_model::Counter;
+use culprit_model::resources::REPLICA_BEHIND_BYTES;
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity,
     identity::NativeIdentity,
@@ -12,6 +12,8 @@ use culprit_model::{
     replication::NativeReplicationSample,
 };
 use culprit_mysql_knowledge::group_replication::MysqlGroupReplicationPoint;
+use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
+use culprit_postgres_knowledge::replication::PostgresReplicationGauge;
 use culprit_protocol::DiagnosticLifecycle;
 
 fn timestamps(index: u32) -> (String, String) {
@@ -23,7 +25,10 @@ pub(super) fn galera(index: u32, queue: u64) -> Frame {
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::GaleraScope {
+                metadata,
+            })),
     } = &mut source.observation
     else {
         unreachable!()
@@ -32,7 +37,7 @@ pub(super) fn galera(index: u32, queue: u64) -> Frame {
     metadata.observed_at.clone_from(&snapshot.observed_from);
     let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MariadbGalera(point),
+        culprit_mysql_knowledge::facts::MysqlFact::MariadbGalera(point),
     )) = &mut row.body
     else {
         unreachable!()
@@ -45,33 +50,29 @@ pub(super) fn galera(index: u32, queue: u64) -> Frame {
 }
 
 pub(super) fn group(index: u32, queue: u64) -> Frame {
-    let (mut source, mut records) = group_replication_evidence(GroupReplicationCase::Queued);
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: None,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { metadata })),
-    } = &mut source.observation
-    else {
-        unreachable!()
-    };
-    (snapshot.observed_from, snapshot.observed_until) = timestamps(index);
-    metadata.observed_at.clone_from(&snapshot.observed_from);
+    let (source, records) = group_replication_evidence(GroupReplicationCase::Queued);
+    group_at(index, source, records, Some(queue))
+}
+
+/// This read of a group at another time, with this queue on its server if there is one.
+pub(super) fn group_at(
+    index: u32,
+    source: CollectionDescription,
+    records: Vec<TelemetryRecord>,
+    queue: Option<u64>,
+) -> Frame {
+    let (source, mut records) = group_read_at((source, records), timestamps(index).into());
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-            culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+            culprit_mysql_knowledge::facts::MysqlFact::MysqlGroupReplication(point),
         )) = &mut row.body
         else {
             unreachable!()
         };
-        match point.as_mut() {
-            MysqlGroupReplicationPoint::Member(member) => member.observed_at.clone_from(&metadata.observed_at),
-            MysqlGroupReplicationPoint::Statistics(stats) => {
-                stats.observed_at.clone_from(&metadata.observed_at);
-                stats.applier_queue = Some(Counter::new(queue));
-                stats.certification_queue = Some(Counter::new(queue));
-            }
+        if let (MysqlGroupReplicationPoint::Statistics(stats), Some(queue)) = (point.as_mut(), queue.map(Counter::new))
+        {
+            (stats.applier_queue, stats.certification_queue) = (Some(queue), Some(queue));
         }
     }
     Frame { source, records }
@@ -157,16 +158,32 @@ async fn verify_lifecycle(frame: impl Fn(u32, u64) -> Frame, threshold: u64, exp
 async fn postgres_consumer_generation_qualifies_advancing_slot_and_sender_positions() {
     verify_lifecycle(
         |i, n| postgres(i, n, true),
-        64 << 20,
+        REPLICA_BEHIND_BYTES,
         &[ReplicationGauge::Postgres(PostgresReplicationGauge::RetainedWal)],
     )
     .await;
     verify_lifecycle(
         |i, n| postgres(i, n, false),
-        64 << 20,
+        REPLICA_BEHIND_BYTES,
         &[ReplicationGauge::Postgres(PostgresReplicationGauge::SenderReplayBytes)],
     )
     .await;
+}
+
+/// Every bulk load lets a replica fall behind for a moment.
+#[tokio::test]
+async fn a_replica_that_is_only_a_little_behind_opens_nothing_although_it_falls_behind_further() {
+    for slot in [true, false] {
+        let mut harness = Harness::new().await;
+        for (index, value) in [1, 100 << 20, 200 << 20, 300 << 20, REPLICA_BEHIND_BYTES - 1].into_iter().enumerate() {
+            harness.capture(postgres(index as u32, value, slot)).await;
+            assert_eq!(harness.work(1).await, 1);
+            assert!(harness.checkpoint().await.episodes.is_empty(), "opened at {value} bytes");
+        }
+        harness.capture(postgres(5, REPLICA_BEHIND_BYTES + (100 << 20), slot)).await;
+        assert_eq!(harness.work(1).await, 1);
+        assert_eq!(harness.checkpoint().await.episodes.len(), 1, "it is far behind now and still falls behind");
+    }
 }
 
 #[tokio::test]

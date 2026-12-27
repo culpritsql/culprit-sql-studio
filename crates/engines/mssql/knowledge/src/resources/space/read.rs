@@ -1,15 +1,22 @@
 //! A SQL Server storage read binds original measurements to their declared populations.
 //! The caller admits each typed observation envelope before lending its native point.
 use super::{OperationalSpace, StoragePopulation};
-use crate::facts::snapshot::SnapshotSample;
-use crate::{pressure_checks::allocation::CAPACITY_SOURCES, resources::files::MssqlDatabaseFile};
+use crate::{
+    facts::{
+        MssqlFact,
+        snapshot::{FactRow, SnapshotSample},
+    },
+    pressure_checks::allocation::CAPACITY_SOURCES,
+    resources::files::MssqlDatabaseFile,
+};
 use culprit_model::{ObservationBounds, SourceState, StateSourceCoverage};
 use culprit_model::{
     Result,
     resources::{SpaceUsage, StoragePointRef},
 };
-use culprit_protocol::CollectionStop;
-use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext, saved_report::SavedRead,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -18,6 +25,18 @@ const MAX_STORAGE_RETAINED_ROWS: usize = 30_000;
 
 pub trait StorageEvidence: SnapshotSample {
     fn storage_row(&self) -> Option<StorageObservationRow<'_>>;
+}
+
+impl<Row: FactRow> StorageEvidence for Row {
+    fn storage_row(&self) -> Option<StorageObservationRow<'_>> {
+        let row = match self.native_fact()? {
+            MssqlFact::OperationalSpace(space) => StorageRow::OperationalSpace(space),
+            MssqlFact::MssqlDatabaseFile(file) => StorageRow::DatabaseFile(file),
+            _ => return None,
+        };
+        let sample = self.sample_identity();
+        Some(StorageObservationRow { source: sample.source.as_str(), key: sample.key, row })
+    }
 }
 
 pub struct StorageCapture<'a> {
@@ -30,6 +49,17 @@ pub trait StorageSource {
     /// An acquisition page can prove a lower clock bound, but never a complete read.
     fn opening_storage_window(&self) -> Option<(&CollectionTarget, &str)>;
     fn storage_capture(&self) -> Result<StorageCapture<'_>>;
+}
+
+/// A saved report gets only captures that ended.
+impl<Fact, Dataset> StorageSource for SavedRead<'_, Fact, Dataset> {
+    fn opening_storage_window(&self) -> Option<(&CollectionTarget, &str)> {
+        None
+    }
+
+    fn storage_capture(&self) -> Result<StorageCapture<'_>> {
+        Ok(StorageCapture { target: &self.context.target, context: self.context.clone(), sources: self.declared })
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

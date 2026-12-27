@@ -1,5 +1,7 @@
 //! A replication-pressure episode retains its three source measurements unchanged.
-use crate::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use crate::derived_diagnosis::responsibility::Responsibility;
+use crate::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident};
+use crate::recipes::{Asks, Trigger};
 use crate::{DiagnosticEvidenceRef, NativeRecordIdentity, valid_key};
 use culprit_model::{Counter, NativeIdentity};
 use serde::{Deserialize, Serialize};
@@ -7,9 +9,11 @@ use ts_rs::TS;
 
 mod frame;
 mod history;
+mod members;
 mod readings;
 pub use frame::{ReplicationHistoryFrame, ReplicationMemberSource};
-pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, replication_history};
+pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, replication_history, replication_series};
+pub use members::{MemberRow, OwnMembers};
 pub use readings::{
     ReplicationGaugeKey, ReplicationGaugeReading, ReplicationGaugeSample, ReplicationPressureConfirmation,
     ReplicationReadings,
@@ -23,15 +27,19 @@ pub struct ReplicationHeader<'a, Dataset> {
     pub snapshot: &'a crate::StateSnapshotDescription<Dataset>,
 }
 
-impl<Dataset> ReplicationHeader<'_, Dataset> {
+impl<Dataset: PartialEq> ReplicationHeader<'_, Dataset> {
+    /// Two kinds of captures can have the same source, such as the counters and the texts of statements.
     fn same_series(&self, other: &Self) -> bool {
-        self.source == other.source && self.target == other.target && self.partition == other.partition
+        self.source == other.source
+            && self.target == other.target
+            && self.partition == other.partition
+            && self.snapshot.dataset == other.snapshot.dataset
     }
 }
 
 /// Native bindings qualify the owner and extract typed readings from a record in that scope.
 pub trait ReplicationSource {
-    type Dataset;
+    type Dataset: PartialEq;
     type Record;
     type Gauge: ReplicationMeasurement + Ord;
 
@@ -58,6 +66,8 @@ pub trait ReplicationMeasurement: Copy + Serialize {
     fn minimum_growth(self) -> u64;
     fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message;
     fn verification(self) -> culprit_model::i18n::Message;
+    /// Who or what can hold up the replica.
+    fn responsible(self) -> Responsibility;
 
     fn observed_growth(self, earlier: u64, later: u64) -> bool {
         later.checked_sub(earlier).is_some_and(|increase| increase >= self.minimum_growth())
@@ -95,12 +105,29 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
         self.gauge.accepts_identity(identity)
     }
 
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.confirmation.reference.native_key == *identity
+    }
+
     fn recovery_policy(&self) -> IncidentRecovery {
-        IncidentRecovery::CompleteScope
+        IncidentRecovery::CompleteScope(AfterRestart::GoesOn)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
     }
 
     fn title(&self) -> culprit_model::i18n::Message {
         self.gauge.change(&self.subject, self.baseline.value.get(), self.confirmation.value.get())
+    }
+
+    fn responsible(&self) -> Responsibility {
+        self.gauge.responsible()
+    }
+
+    /// Its three readings are the whole evidence.
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(("ReplicationPressure", Asks::OwnReport))
     }
 
     fn guidance(&self) -> culprit_model::i18n::Message {
@@ -142,10 +169,10 @@ impl<Gauge: ReplicationMeasurement> ReplicationPressureTrigger<Gauge> {
         value <= self.baseline.value.get()
     }
 
+    /// The incident itself says from which captures the point can be.
     pub fn accepts_recovery(&self, point: &ReplicationPressurePoint) -> bool {
         point.reference.is_valid()
             && self.gauge.accepts_identity(&point.reference.native_key)
-            && point.reference.source_scope_id == self.baseline.reference.source_scope_id
             && self.points().iter().all(|prior| prior.reference.capture != point.reference.capture)
             && self.returned_to_baseline(point.value.get())
     }

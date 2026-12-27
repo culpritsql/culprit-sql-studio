@@ -1,0 +1,133 @@
+//! What MySQL counts since its start, from a saved capture to the finding.
+use culprit_core::{Observation, telemetry::*};
+use culprit_model::{
+    MeasurementScope, NativeIdentity, Severity, StateSourceCoverage,
+    check_evidence::CheckStatus,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+};
+use culprit_mysql_knowledge::operations::{GLOBAL_STATUS, METADATA_LOCKS, TABLE_IO, WAITS};
+use culprit_protocol::SourcePartition;
+
+use super::{
+    catalog_tests::mysql,
+    operational_tests::{RECORDED_AT, display, policy, seal_between, seal_operational},
+    saved_source_tests::Capture,
+};
+
+const DAYS: u64 = 10;
+const HOURS: u64 = DAYS * 24;
+
+fn capture(reads: &[&str], records: Vec<TelemetryRecord>) -> Capture {
+    let rows = |read: &str| records.iter().filter(|row| sample(row).source.as_str() == read).count() as u32;
+    let source = CollectionDescription {
+        target: mysql::shop(),
+        partition: SourcePartition::Target,
+        source: "synthetic-mysql".into(),
+        continuity: culprit_model::time::SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            records: records.len() as u32,
+            sources: reads.iter().map(|read| StateSourceCoverage::collected((*read).into(), rows(read))).collect(),
+        }),
+    };
+    (source, records)
+}
+
+fn sample(row: &TelemetryRecord) -> &Observation {
+    let TelemetryRecord::Operational(sample) = row else { panic!("only counters are saved here") };
+    sample
+}
+
+/// Counters of one thing since the start of the server.
+fn counted(source: &str, identity: NativeIdentity, counters: &[(&str, u64, CounterUnit)]) -> TelemetryRecord {
+    let scope = if source == TABLE_IO { MeasurementScope::Database } else { MeasurementScope::Server };
+    let counters = counters.iter().map(|&(name, value, unit)| NativeCounterSample {
+        nature: CounterNature::Cumulative,
+        ..NativeCounterSample::gauge(name, value, unit, scope, source, name)
+    });
+    let set = NativeCounterSet {
+        identity,
+        scope,
+        counters: counters.collect(),
+        properties: Default::default(),
+        ratios: vec![],
+        ratio_gaps: vec![],
+    };
+    TelemetryRecord::Operational(Observation::from_counters(source, set).unwrap())
+}
+
+/// The status of a server that started ten days ago, with this row of another read.
+fn beside_the_status(row: Option<TelemetryRecord>) -> Vec<TelemetryRecord> {
+    let status = |name, value, unit| counted(GLOBAL_STATUS, NativeIdentity::new(name), &[(name, value, unit)]);
+    let uptime = status("Uptime", HOURS * 3_600, CounterUnit::Seconds);
+    let statements = status("Questions", 1_000_000, CounterUnit::Count);
+    [uptime, statements].into_iter().chain(row).collect()
+}
+
+/// The findings of a check for a capture that is judged beside the saved tables. The table `orders` has seven indexes.
+async fn judged(check: &str, reads: &[&str], rows: Vec<TelemetryRecord>) -> (CheckStatus, Vec<(Severity, String)>) {
+    let columns: Vec<_> = (1..=7).map(|number| format!("column_{number}")).collect();
+    let columns: Vec<_> = columns.iter().map(String::as_str).collect();
+    let names: Vec<_> = columns.iter().map(|column| format!("ix_{column}")).collect();
+    let indexes: Vec<_> = names.iter().map(String::as_str).zip(columns.chunks(1)).collect();
+    let mut beside = Vec::new();
+    for (source, records) in mysql::table("orders", &columns, &indexes) {
+        beside.push(seal_between(source, records, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z").await);
+    }
+    let beside: Vec<_> = beside.iter().collect();
+
+    let (source, rows) = capture(reads, rows);
+    let counters = seal_operational(source, rows).await;
+    let output = policy().synthesize_captures(&counters, &beside, RECORDED_AT, &display()).unwrap();
+    output.validate().unwrap();
+    let checks = &output.description.finding_evaluations.checks;
+    let status = checks.iter().find(|state| state.check == check).unwrap().status;
+    let found = output.findings.iter().filter(|row| row.finding.check == check);
+    // A finding leads to the saved row that it rests on.
+    let found = found.inspect(|row| assert!(!row.inputs.is_empty()));
+    (status, found.map(|row| (row.finding.severity, row.finding.title.clone())).collect())
+}
+
+#[tokio::test]
+async fn seven_indexes_are_reported_when_the_saved_counters_show_fifty_thousand_written_rows_a_day() {
+    let written = async |rows_a_day: u64| {
+        let count = |name, value| (name, value, CounterUnit::Count);
+        let rows =
+            [count("fetches", 0), count("inserts", rows_a_day * DAYS - 2), count("updates", 1), count("deletes", 1)];
+        let orders = counted(TABLE_IO, NativeIdentity::new("orders").qualified("schema", "shop"), &rows);
+        judged("over-indexed", &[GLOBAL_STATUS, TABLE_IO], beside_the_status(Some(orders))).await
+    };
+    assert_eq!(written(49_999).await, (CheckStatus::Assessed, vec![]));
+    let (status, found) = written(50_000).await;
+    assert_eq!(status, CheckStatus::Findings);
+    let [(severity, title)] = found.as_slice() else { panic!("{found:?}") };
+    assert_eq!(*severity, Severity::Low);
+    assert!(title.contains("orders"), "{title}");
+}
+
+#[tokio::test]
+async fn saved_metadata_locks_are_reported_from_a_minute_an_hour_and_never_ruled_out() {
+    const CHECK: &str = "metadata-lock-waits";
+    let reads = [GLOBAL_STATUS, WAITS];
+    let waited = async |ms_an_hour: u64| {
+        let time = ("wait-time", ms_an_hour * HOURS * 1_000_000_000, CounterUnit::Picoseconds);
+        let locks = counted(
+            WAITS,
+            NativeIdentity::new(METADATA_LOCKS),
+            &[("tasks", ms_an_hour.min(1), CounterUnit::Count), time],
+        );
+        judged(CHECK, &reads, beside_the_status(Some(locks))).await
+    };
+    // The capture doesn't say if somebody emptied performance_schema a moment ago.
+    for quiet in [0, 59_999] {
+        assert_eq!(waited(quiet).await, (CheckStatus::InsufficientEvidence, vec![]), "{quiet}");
+    }
+    let (status, found) = waited(60_000).await;
+    assert_eq!(status, CheckStatus::Findings);
+    let title = "Sessions on this server waited 4 h for metadata locks since MySQL started 10 days ago";
+    assert_eq!(found, [(Severity::Low, title.to_string())]);
+    let (status, found) = judged(CHECK, &reads, beside_the_status(None)).await;
+    assert_eq!((status, found), (CheckStatus::InsufficientEvidence, vec![]));
+}

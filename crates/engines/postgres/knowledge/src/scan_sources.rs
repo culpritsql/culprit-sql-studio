@@ -3,7 +3,11 @@
 //! detail some checks use (a table's HOT updates, a replica's lag); without it those checks say less, never something
 //! wrong.
 
-use crate::{PostgresRead, family::FamilyRead, retention::read::Kind};
+use crate::{
+    PostgresRead,
+    family::{FamilyRead, rights},
+    retention::read::Kind,
+};
 use culprit_model::{Capability, Source};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 pub const MULTIXACTS: Source = PostgresRead::Freeze.source();
@@ -12,16 +16,19 @@ pub const SUBSCRIPTION_ERRORS: Source = Source {
     name: "subscription_errors",
     reads: culprit_model::key!("provider.postgres.source.subscription_errors"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 pub const STANDBY_CONFLICTS: Source = Source {
     name: "standby_conflicts",
     reads: culprit_model::key!("provider.postgres.source.standby_conflicts"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 pub const CHECKSUM_FAILURES: Source = Source {
     name: "checksum_failures",
     reads: culprit_model::key!("provider.postgres.source.checksum_failures"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 /// These are the independent sources of cumulative operational failures on PostgreSQL.
 pub const OPERATIONAL_COUNTER_SOURCES: &[&str] =
@@ -34,6 +41,13 @@ pub const STATEMENTS: Source = FamilyRead::StatementCounters.source();
 pub const TABLES: Source = FamilyRead::Tables.source();
 /// pg_index with pg_stat_user_indexes: keys, kinds, sizes and reads per index.
 pub const INDEXES: Source = Source { delivers: &[Capability::IndexUsage], ..FamilyRead::Indexes.source() };
+/// pg_total_relation_size and pg_relation_size: what tables and indexes take on disk.
+pub const SIZES: Source = Source {
+    name: culprit_model::coverage::sources::SIZES,
+    reads: culprit_model::key!("provider.postgres.source.sizes"),
+    delivers: &[],
+    needs: rights::OPEN,
+};
 pub const COLUMNS: Source = FamilyRead::Columns.source();
 pub const FOREIGN_KEYS: Source = FamilyRead::ForeignKeys.source();
 /// pg_settings: the settings checks read, and what changed them.
@@ -41,12 +55,14 @@ pub const SETTINGS: Source = Source {
     name: culprit_model::coverage::sources::SETTINGS,
     reads: culprit_model::key!("provider.postgres.source.settings"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 /// pg_stat_database: cache hits, temp files, commits and rollbacks, deadlocks, and how long they have counted.
 pub const DATABASE_STATS: Source = Source {
     name: "database statistics",
     reads: culprit_model::key!("provider.postgres.source.database_stats"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 /// pg_stat_checkpointer (17+) or pg_stat_bgwriter: checkpoints timed and requested.
 pub const CHECKPOINTS: Source = PostgresRead::Checkpoints.source();
@@ -55,21 +71,35 @@ pub const CONNECTIONS: Source = Source {
     name: "connection-use",
     reads: culprit_model::key!("provider.postgres.source.connections"),
     delivers: &[],
+    needs: rights::ALL_STATS,
 };
 /// pg_stat_wal: how often the WAL buffers were full (14+).
-pub const WAL_BUFFERS: Source =
-    Source { name: "wal-buffers", reads: culprit_model::key!("provider.postgres.source.wal_buffers"), delivers: &[] };
+pub const WAL_BUFFERS: Source = Source {
+    name: "wal-buffers",
+    reads: culprit_model::key!("provider.postgres.source.wal_buffers"),
+    delivers: &[],
+    needs: rights::OPEN,
+};
 /// pg_stat_statements_info: when the statement statistics began, and how often statements were dropped (14+).
 pub const STATEMENT_RESET: Source = Source {
     name: "statement-reset",
     reads: culprit_model::key!("provider.postgres.source.statement_reset"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 /// pg_stat_ssl and pg_stat_gssapi: the sessions of this database that nothing encrypts.
 pub const UNENCRYPTED_SESSIONS: Source = Source {
     name: "unencrypted-sessions",
     reads: culprit_model::key!("provider.postgres.source.unencrypted_sessions"),
     delivers: &[],
+    needs: rights::ALL_STATS,
+};
+/// pg_settings and pg_db_role_setting: whether pgaudit or the server's log records who changes rights and objects.
+pub const AUDIT_TRAIL: Source = Source {
+    name: culprit_model::posture::AUDIT_TRAIL_SOURCE,
+    reads: culprit_model::key!("provider.postgres.source.audit_trail"),
+    delivers: &[],
+    needs: rights::OPEN,
 };
 /// pg_stat_activity: the oldest transaction holding cleanup back.
 pub const OPEN_TRANSACTIONS: Source = PostgresRead::Autovacuum.source();
@@ -77,31 +107,38 @@ pub const CLEANUP_SLOTS: Source = Source {
     name: "cleanup slots",
     reads: culprit_model::key!("provider.postgres.source.cleanup_slots"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 pub const CLEANUP_PREPARED: Source = Source {
     name: "cleanup prepared",
     reads: culprit_model::key!("provider.postgres.source.cleanup_prepared"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 /// Planning, JIT and WAL per statement (pg_stat_statements' newer columns).
 pub const QUERY_COSTS: Source = Source {
     name: culprit_model::coverage::sources::QUERY_COSTS,
     reads: culprit_model::key!("provider.postgres.source.query_costs"),
     delivers: &[],
+    needs: rights::ALL_STATS,
 };
 /// Statements that differ only in the length of their value lists.
 pub const QUERY_FAMILIES: Source = Source {
     name: culprit_model::coverage::sources::QUERY_FAMILIES,
     reads: culprit_model::key!("provider.postgres.source.query_families"),
     delivers: &[],
+    needs: rights::ALL_STATS,
 };
 /// HOT and new-page updates and fillfactor per table.
 pub const TABLE_STORAGE: Source = PostgresRead::HeapStorage.source();
+/// pg_control_system: when the server's data was set up. The counters of a table are never older.
+pub const SET_UP: Source = PostgresRead::SetUp.source();
 /// pg_stats: the estimated bloat per table.
 pub const BLOAT_ESTIMATE: Source = Source {
     name: "bloat-estimate",
     reads: culprit_model::key!("provider.postgres.source.bloat_estimate"),
     delivers: &[],
+    needs: rights::TABLES,
 };
 /// CHECK constraints added NOT VALID.
 pub const CONSTRAINTS: Source = FamilyRead::Constraints.source();
@@ -110,6 +147,7 @@ pub const ADVICE_SETTINGS: Source = Source {
     name: "advice settings",
     reads: culprit_model::key!("provider.postgres.source.advice_settings"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 /// pg_stat_io, pg_stat_database and pg_stat_wal: read and write latency.
 pub const FILE_LATENCY: Source = PostgresRead::Wal.source();
@@ -117,10 +155,15 @@ pub const SHARED_MEMORY_ALLOCATIONS: Source = Source {
     name: crate::scan::SHARED_MEMORY_ALLOCATIONS,
     reads: culprit_model::key!("provider.postgres.source.shared_memory_allocations"),
     delivers: &[],
+    needs: rights::ALL_STATS,
 };
 /// Sessions opened and abandoned (14+).
-pub const SESSIONS: Source =
-    Source { name: "sessions", reads: culprit_model::key!("provider.postgres.source.sessions"), delivers: &[] };
+pub const SESSIONS: Source = Source {
+    name: "sessions",
+    reads: culprit_model::key!("provider.postgres.source.sessions"),
+    delivers: &[],
+    needs: rights::OPEN,
+};
 /// Replicas, this server's own lag as a standby, and replication slots (10+).
 pub const REPLICATION: Source = PostgresRead::Replication.source();
 
@@ -141,6 +184,7 @@ pub const MISC: &[Source] = &[
     CONNECTIONS,
     WAL_BUFFERS,
     UNENCRYPTED_SESSIONS,
+    AUDIT_TRAIL,
     OPEN_TRANSACTIONS,
     CLEANUP_SLOTS,
     CLEANUP_PREPARED,
@@ -163,6 +207,7 @@ pub const ALL: &[Source] = &[
     STATEMENTS,
     TABLES,
     INDEXES,
+    SIZES,
     COLUMNS,
     FOREIGN_KEYS,
     SETTINGS,
@@ -171,6 +216,7 @@ pub const ALL: &[Source] = &[
     CONNECTIONS,
     WAL_BUFFERS,
     UNENCRYPTED_SESSIONS,
+    AUDIT_TRAIL,
     OPEN_TRANSACTIONS,
     CLEANUP_SLOTS,
     CLEANUP_PREPARED,
@@ -178,6 +224,7 @@ pub const ALL: &[Source] = &[
     QUERY_COSTS,
     QUERY_FAMILIES,
     TABLE_STORAGE,
+    SET_UP,
     BLOAT_ESTIMATE,
     CONSTRAINTS,
     ADVICE_SETTINGS,
@@ -205,6 +252,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         Kind::Prepared.source(),
     ],
     retained_plans: None,
+    query_history: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
         session_memory: &[],
@@ -214,4 +262,9 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         native_failures: &[JOBS.name, JOB_RUNS.name, CONTINUOUS_AGGREGATES.name],
         shared_resources: &[SHARED_MEMORY_ALLOCATIONS.name],
     },
+    in_app: &[
+        ("TIMESCALE_CONTINUOUS_AGGREGATES", CONTINUOUS_AGGREGATES.name),
+        ("TIMESCALE_JOBS", JOBS.name),
+        ("TIMESCALE_JOB_RUNS", JOB_RUNS.name),
+    ],
 };

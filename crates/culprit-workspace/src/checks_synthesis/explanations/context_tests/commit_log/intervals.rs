@@ -75,16 +75,10 @@ async fn shared_pg17_and_pg18_native_epochs_explain_sync_work_without_database_c
         let output = project(&input, vec![]).unwrap();
         output.validate().unwrap();
         let incident = &output.incidents[0];
-        assert!(!incident.affected_queries.is_empty());
-        assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
-        assert!(
-            incident
-                .mechanism
-                .as_deref()
-                .unwrap()
-                .contains(&culprit_model::t!("view.commit_pipeline.interval.mechanism"))
-        );
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        assert!(incident.others().is_empty());
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+        assert!(incident.claimed().contains(&culprit_model::t!("view.commit_pipeline.interval.mechanism")));
         assert!(incident.developer_action.contains(&culprit_model::t!("view.commit_pipeline.interval.action.sync")));
         assert!(incident.verification.contains(&culprit_model::t!("view.commit_pipeline.interval.verify")));
         assert!(
@@ -171,8 +165,8 @@ async fn zero_or_missing_timing_and_no_recorded_work_never_prove_fast_storage_or
         input.extend(captures.iter());
         let output = project(&input, vec![]).unwrap();
         let incident = &output.incidents[0];
-        assert!(incident.culprit_queries.is_empty());
-        assert!(!incident.affected_queries.is_empty());
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        assert!(incident.blames_no_statement());
         assert_ne!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
     }
 }

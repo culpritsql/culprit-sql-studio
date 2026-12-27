@@ -34,6 +34,8 @@ fn original(count: usize) -> CapturedQueryHistoryRead {
         source: "native-query-history".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             interval: TelemetryInterval {
                 native_id: "1".into(),
@@ -74,7 +76,7 @@ fn original(count: usize) -> CapturedQueryHistoryRead {
                 },
                 category: "native-category".into(),
                 unit: RuntimeMetricUnit::Milliseconds,
-                total: MeasurementValue::count(9_007_199_254_740_993),
+                total: Some(MeasurementValue::count(9_007_199_254_740_993)),
                 average: Some(1.25),
                 minimum: None,
                 maximum: None,

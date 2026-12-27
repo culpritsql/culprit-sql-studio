@@ -4,12 +4,16 @@
 use super::{EngineFact, NativeFact, NativeSlot};
 use crate::ProviderAcquisitionSummary;
 use crate::observation::PROVIDER_ACQUISITION;
-use crate::telemetry::MaintenanceProgressSnapshot;
 use crate::telemetry::StatementCounterSnapshot;
+use crate::telemetry::{CollectionDescription, MaintenanceProgressSnapshot};
 use crate::{Observation, ObservationBody, SnapshotDraft};
 use culprit_model::catalog::IndexUsageScope;
+use culprit_model::{EngineId, EngineOwners, MeasurementScope, posture::PostureSnapshot};
 use culprit_model::{EngineRefusal, Result};
-use culprit_model::{MeasurementScope, posture::PostureSnapshot};
+use culprit_protocol::{
+    own_rows::{Lends, LendsMut},
+    own_scan::{HostScan, Place, ScanFacts},
+};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,20 +42,26 @@ impl ObservationBody {
     }
 }
 
+impl Observation {
+    /// A fact that a scan holds once stands in the row that its own read made: about the whole scan, and without a gap that
+    /// only the row names. In any other row nobody knows what it counts. Samples have a row for each key and always fit.
+    pub(crate) fn is_the_row_of_its_read(&self) -> bool {
+        self.body.snapshot_binding().is_none_or(|(_, source, scope)| self.is_snapshot_envelope(source, scope))
+    }
+}
+
 pub(crate) fn validate_snapshot_facts(rows: &[Observation]) -> Result<()> {
     let mut occupied = HashSet::new();
     for row in rows {
-        let Some((slot, source, scope)) = row.body.snapshot_binding() else {
+        let Some((slot, ..)) = row.body.snapshot_binding() else {
             continue;
         };
-        if !row.is_snapshot_envelope(source, scope) || !occupied.insert(slot) {
+        if !row.is_the_row_of_its_read() || !occupied.insert(slot) {
             return Err(EngineRefusal::InvalidSource.into());
         }
     }
     Ok(())
 }
-
-pub(super) type Select = fn(&EngineFact) -> bool;
 
 pub(super) fn is_maintenance(fact: &EngineFact) -> bool {
     fact.maintenance_progress().is_some()
@@ -66,9 +76,9 @@ impl SnapshotDraft {
             if !select(&row.body) {
                 continue;
             }
-            let (_, source, scope) = row.body.snapshot_binding().ok_or(EngineRefusal::InvalidSource)?;
             if selected.is_some()
-                || !row.is_snapshot_envelope(source, scope)
+                || row.body.snapshot_binding().is_none()
+                || !row.is_the_row_of_its_read()
                 || row.body.engine_fact().is_some_and(|fact| fact.engine() != self.server.engine)
             {
                 return Err(EngineRefusal::InvalidSource.into());
@@ -100,13 +110,6 @@ impl SnapshotDraft {
             .and_then(ObservationBody::engine_fact_mut))
     }
 
-    pub(super) fn take_singleton(&mut self, select: Select) -> Result<Option<EngineFact>> {
-        match self.take_body(|body| body.engine_fact().is_some_and(select))? {
-            Some(ObservationBody::Engine(fact)) => Ok(Some(fact)),
-            _ => Ok(None),
-        }
-    }
-
     /// Validate a replacement before removing any originals. An explicit clear
     /// or a valid replacement also repairs duplicate entries in a draft.
     fn replace_body(
@@ -135,6 +138,12 @@ impl SnapshotDraft {
         self.replace_body(|body| body.engine_fact().is_some_and(&select), value.map(ObservationBody::Engine))
     }
 
+    /// Put a fact that an engine made of a saved capture in its own place, instead of an earlier one.
+    pub(crate) fn set_own_fact(&mut self, fact: EngineFact) -> Result<()> {
+        let (place, ..) = fact.snapshot_binding().ok_or(EngineRefusal::InvalidSource)?;
+        self.try_replace_singleton(|other| other.snapshot_binding().is_some_and(|(slot, ..)| slot == place), Some(fact))
+    }
+
     pub(super) fn replace_singleton<T: NativeFact>(
         &mut self,
         select: impl Fn(&EngineFact) -> bool,
@@ -144,6 +153,11 @@ impl SnapshotDraft {
             return Err(EngineRefusal::InvalidSource.into());
         }
         self.try_replace_singleton(select, value.map(Into::into))
+    }
+
+    /// The fact that an engine read whole from this source, if the scan has exactly one.
+    pub(crate) fn fact_read_from(&self, source: &str) -> Result<Option<&EngineFact>> {
+        self.singleton(|fact| fact.singleton_envelope().is_some_and(|(own, _)| own == source))
     }
 
     pub fn jobs_fact(&self) -> Result<Option<&EngineFact>> {
@@ -172,6 +186,55 @@ impl SnapshotDraft {
 
     pub fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
         self.singleton_mut(is_maintenance).ok()??.maintenance_progress_mut()
+    }
+}
+
+impl HostScan for SnapshotDraft {
+    type Source = CollectionDescription;
+}
+
+/// Lend each engine its own facts without naming the engine.
+impl<Own> ScanFacts<Own> for SnapshotDraft
+where
+    EngineFact: LendsMut<Own>,
+    Own: Into<EngineFact> + EngineOwners<EngineId>,
+{
+    fn facts<'a>(&'a self) -> impl Iterator<Item = &'a Own>
+    where
+        Own: 'a,
+    {
+        self.observations.iter().filter_map(|row| row.body.engine_fact()?.lend())
+    }
+
+    fn place(&self, place: Place<'_, Own>) -> Result<Option<&Own>> {
+        Ok(self.singleton(|fact| belongs_in(&place, fact))?.and_then(Lends::lend))
+    }
+
+    fn place_mut(&mut self, place: Place<'_, Own>) -> Result<Option<&mut Own>> {
+        Ok(self.singleton_mut(|fact| belongs_in(&place, fact))?.and_then(LendsMut::lend_mut))
+    }
+
+    fn fill(&mut self, place: Place<'_, Own>, fact: Option<Own>) -> Result<()> {
+        self.replace_singleton(|other| belongs_in(&place, other), fact)
+    }
+
+    fn add(&mut self, source: &str, scope: MeasurementScope, fact: Own) {
+        self.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact.into())));
+    }
+
+    fn remove(&mut self, unwanted: &dyn Fn(&Own) -> bool) {
+        self.observations.retain(|row| !row.body.engine_fact().and_then(Lends::lend).is_some_and(unwanted));
+    }
+}
+
+fn belongs_in<Own>(place: &Place<'_, Own>, fact: &EngineFact) -> bool
+where
+    EngineFact: Lends<Own>,
+{
+    match place {
+        Place::Jobs => fact.is_jobs_fact(),
+        Place::Failures => fact.is_native_failures_fact(),
+        Place::Own(rule) => fact.lend().is_some_and(rule),
     }
 }
 
@@ -248,64 +311,3 @@ impl SnapshotDraft {
         }
     }
 }
-
-/// Declare the native variant once for every supported operation. Fields with
-/// the same Rust payload (for example memory clerks and log components) are
-/// distinguished by the variant, never a caller-provided label.
-macro_rules! snapshot_field {
-    ($owner:ident, $fact:ident::$variant:ident($ty:ty) => $get:ident
-        $(, via $($select:ident)::+)?
-        $(, edit $(#[$edit_attr:meta])* $edit:ident)?
-        $(, take $take:ident)?
-        $(, set $(#[$set_attr:meta])* $set:ident($input:ty))?
-    ) => {
-        mod $get {
-            pub(super) const SELECT: $crate::facts::singleton::Select =
-                $crate::facts::singleton::snapshot_field!(@select $owner, $fact::$variant $(, $($select)::+)?);
-        }
-
-        pub fn $get(snapshot: &Snapshot) -> Option<&$ty> {
-            match snapshot.singleton($get::SELECT).ok()?? {
-                EngineFact::$owner($fact::$variant(value)) => Some(value),
-                _ => None,
-            }
-        }
-
-        $(
-            $(#[$edit_attr])*
-            pub fn $edit(snapshot: &mut Snapshot) -> Option<&mut $ty> {
-                match snapshot.singleton_mut($get::SELECT).ok()?? {
-                    EngineFact::$owner($fact::$variant(value)) => Some(value),
-                    _ => None,
-                }
-            }
-        )?
-
-        $(
-            pub fn $take(snapshot: &mut Snapshot) -> Option<Box<$ty>> {
-                match snapshot.take_singleton($get::SELECT).ok()?? {
-                    EngineFact::$owner($fact::$variant(value)) => Some(value),
-                    _ => None,
-                }
-            }
-        )?
-
-        $(
-            $(#[$set_attr])*
-            pub fn $set(snapshot: &mut Snapshot, value: Option<$input>) -> culprit_model::Result<()> {
-                snapshot.replace_singleton(
-                    $get::SELECT,
-                    value.map(Into::into).map($fact::$variant),
-                )
-            }
-        )?
-    };
-    (@select $owner:ident, $fact:ident::$variant:ident) => {
-        |fact| matches!(fact, super::EngineFact::$owner(super::$fact::$variant(_)))
-    };
-    (@select $owner:ident, $fact:ident::$variant:ident, $($select:ident)::+) => {
-        super::$($select)::+
-    };
-}
-
-pub(super) use snapshot_field;

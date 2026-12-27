@@ -14,7 +14,7 @@ use culprit_protocol::CollectionTarget;
 /// label does not identify where allocations belong. Known zero, NULL and disabled tracking remain distinct.
 pub fn session_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let (mut manifest, _) = fixture();
-    let source_id = culprit_core::source_id::SESSION_MEMORY;
+    let source_id = culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name;
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
@@ -102,6 +102,6 @@ fn record(observation: SessionMemoryObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         observation.source.clone(),
         observation.key().unwrap(),
-        culprit_core::facts::MysqlFact::SessionMemory(Box::new(observation)).into(),
+        culprit_mysql_knowledge::facts::MysqlFact::SessionMemory(Box::new(observation)).into(),
     ))
 }

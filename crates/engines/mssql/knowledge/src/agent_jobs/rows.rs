@@ -130,14 +130,19 @@ impl MssqlAgentHistory {
         agent_guid(job) && positive_i32(instance)
     }
 
-    pub(super) fn instance_key(instance: &str) -> String {
+    pub(crate) fn instance_key(instance: &str) -> String {
         digest(instance.as_bytes())
     }
 
-    /// The history instance identifies the row independently of the visible job name.
-    pub fn matches_run(instance: &str, identity: &NativeRecordIdentity) -> bool {
-        matches!(identity, NativeRecordIdentity::Operational { source, key }
-            if source == HISTORY && *key == Self::instance_key(instance))
+    /// Whether a record of the history has this identity. Which run it was says the record itself.
+    pub fn is_a_record(identity: &NativeRecordIdentity) -> bool {
+        identity.is_operational_from(HISTORY)
+    }
+
+    /// Whether it is the record of this run. The number of the run is what names a record.
+    pub fn is_the_record_of(instance: &str, identity: &NativeRecordIdentity) -> bool {
+        matches!(identity, NativeRecordIdentity::Operational { key, .. } if *key == Self::instance_key(instance))
+            && Self::is_a_record(identity)
     }
 
     pub fn key(&self) -> Result<String> {

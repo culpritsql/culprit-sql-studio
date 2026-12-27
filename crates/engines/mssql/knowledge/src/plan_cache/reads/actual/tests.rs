@@ -5,7 +5,7 @@ use crate::plan_capture as mssql;
 use culprit_model::Counter;
 
 #[test]
-fn retained_runtime_rows_do_not_borrow_the_cache_counters_or_last_start_as_their_execution_identity() {
+fn a_kept_plan_says_when_it_last_ran_without_borrowing_the_cache_counters() {
     let row = retained_row();
     assert_eq!(row.executions, Counter::new(9_007_199_254_740_993));
     assert!(row.last_start_without_offset.is_some());
@@ -16,7 +16,7 @@ fn retained_runtime_rows_do_not_borrow_the_cache_counters_or_last_start_as_their
     .unwrap();
     assert_eq!(plan.kind, PlanKind::Actual);
     assert_eq!(plan.root.act_rows, Some(10000.0));
-    assert!(plan.facts().last_run_at.is_none());
+    assert_eq!(plan.facts().last_run_at.as_ref().map(|at| at.as_str()), Some("2020-01-01T08:01:00Z"));
     assert!(!plan.props.contains_key("LastRunAt"));
     assert!(!plan.props.contains_key("CachedExecutions"));
 }

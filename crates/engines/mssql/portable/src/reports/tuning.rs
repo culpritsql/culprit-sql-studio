@@ -1,6 +1,6 @@
 //! SQL Server tuning records shared by interpretation and presentation.
 use culprit_model::SourceOutcome;
-use culprit_model::i18n::Message;
+use culprit_model::i18n::ReportText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -25,9 +25,9 @@ pub enum QueryStoreScope {
 #[engine_owners(api = culprit_model)]
 pub struct TuningReport {
     pub sources: Vec<SourceOutcome>,
-    pub title: Message,
-    pub summary: Message,
-    pub limitations: Vec<Message>,
+    pub title: ReportText,
+    pub summary: ReportText,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<TuningExplanation>,
 }
 
@@ -41,8 +41,8 @@ pub struct TuningExplanation {
     pub observation_key: String,
     /// Plan-reference scope for recommendations/forcing; each hint retains its own scope. None for options.
     pub scope: Option<QueryStoreScope>,
-    pub title: Message,
-    pub explanation: Message,
-    pub investigation: Message,
-    pub verify: Message,
+    pub title: ReportText,
+    pub explanation: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }

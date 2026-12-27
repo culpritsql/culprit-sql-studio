@@ -5,12 +5,12 @@ import { exactTime, openEvidence } from "./evidence";
 
 async function setStorage(page: Page, name: "file_census_large" | "file_census_unknown_basis" | "file_census_denied") {
   await page.evaluate(async ({ storePath, fixturePath, name }) => {
-    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, setState, setOwn } = await import(storePath) as typeof import("./report-store");
     const { storageReport } = await import(fixturePath);
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The original demo report must be settled");
     const report = structuredClone(current.report);
-    setNative(report, { kind: "storage", body: storageReport(name) });
+    setOwn(report, { engine: "mssql", report: { kind: "storage", body: storageReport(name) } });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/storage.ts", name });
 }

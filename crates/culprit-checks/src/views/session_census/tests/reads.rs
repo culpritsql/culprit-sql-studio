@@ -1,25 +1,12 @@
 //! What a census counts in one read of the sessions, and what it says the read left out.
-use super::super::{MAX_CENSUS_PRESENTED_ROWS, Participant, client_groups, explain};
+use super::super::{MAX_CENSUS_PRESENTED_ROWS, explain};
 use crate::views::activity_fixture::{Point, Source, frame, quiet, request, running, source};
-use culprit_model::{Counter, SourceState, t};
-use culprit_protocol::{ActivityPopulation, reports::session_census_report::SessionCensusReport};
-
-fn participant(point: &Point) -> Participant<'_, impl Sized> {
-    Participant {
-        point: point.activity_identity(),
-        context: point.session_context.as_deref(),
-        scope: point.scope,
-        open_transactions: point.open_transactions,
-        session_database_id: None,
-        session_database_name: None,
-        request_database_id: None,
-    }
-}
+use culprit_model::{Counter, SourceState, coverage::UnreadLockWaits, t};
+use culprit_protocol::{ActivityPopulation, CollectionStop, reports::session_census_report::SessionCensusReport};
+use std::convert::Infallible;
 
 fn census_of(source: &Source, rows: &[Point], complete: bool) -> SessionCensusReport {
-    let frame = frame(source, rows, complete);
-    let clients = client_groups::explain::<_, (), _>(&frame, |_| None, None).unwrap();
-    explain(&frame, clients, |point| point.idle, None, |point, reference| participant(point).entry(reference)).unwrap()
+    explain::<Infallible, _, _, _>(&frame(source, rows, complete)).unwrap()
 }
 
 fn census(rows: &[Point]) -> SessionCensusReport {
@@ -73,4 +60,27 @@ fn a_census_says_what_the_read_left_out() {
     unsure.snapshot.coverage.complete_scope = false;
     unsure.snapshot.coverage.state = SourceState::Partial;
     assert_eq!(added(&unsure, true), (vec![coverage()], false));
+}
+
+#[test]
+fn a_census_says_why_a_read_stopped_and_why_it_does_not_know_when_a_wait_began() {
+    let rows = [running("1"), quiet("2")];
+    let locks = UnreadLockWaits { possible_locks: 640_000, limit: 350_000 };
+    let why = |stopped: Option<CollectionStop>, locks: Option<UnreadLockWaits>| {
+        let mut read = source(2);
+        read.snapshot.coverage = read.snapshot.coverage.with_unread_lock_waits(locks);
+        if stopped.is_some() {
+            read.snapshot.coverage.complete_scope = false;
+            read.snapshot.coverage.state = SourceState::Partial;
+            read.snapshot.coverage.stopped = stopped;
+        }
+        census_of(&read, &rows, true).sources[0].reason_text().map(str::to_owned)
+    };
+    let limit = CollectionStop::RowLimit;
+    let (stop, start) = (limit.message().render(), locks.message().render());
+    assert_eq!(why(None, None), None);
+    assert_eq!(why(Some(limit), None).as_ref(), Some(&stop));
+    assert_eq!(why(None, Some(locks.clone())).as_ref(), Some(&start));
+    let both = why(Some(limit), Some(locks)).unwrap();
+    assert!(both.starts_with(&stop) && both.ends_with(&start), "{both}");
 }

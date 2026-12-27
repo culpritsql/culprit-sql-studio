@@ -421,7 +421,11 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         })),
         (
             "Can't tell which database engine this is".into(),
-            Some("Choose the engine explicitly: PostgreSQL, SQL Server, MySQL or SQLite (--engine in the CLI)".into())
+            Some(
+                "Choose the engine explicitly: SQL Server, PostgreSQL, YugabyteDB, \
+                 MySQL, SQLite or ClickHouse (--engine in the CLI)"
+                    .into()
+            )
         )
     );
     let file = home.join("app.db");

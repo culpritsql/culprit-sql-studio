@@ -1,6 +1,6 @@
 //! Versioned sender, slot and recovery projections; the provider supplies qualified endpoint and pause access.
 
-use culprit_model::{Result, measurement::CounterUnit};
+use culprit_model::{Result, measurement::CounterUnit, replication::NativeReplicationSample};
 
 pub const SOURCE: &str = "postgres-replication";
 pub const MIN_REPLICATION_VERSION: u32 = 100_000;
@@ -14,14 +14,18 @@ pub fn slot_source() -> &'static str {
     crate::retention::read::Kind::Slot.source()
 }
 
+/// Every source of the read, on a primary or a standby.
+pub(crate) const DECLARED: [&str; 3] = [PRIMARY, STANDBY, SLOT];
+const SLOT: &str = crate::retention::read::Kind::Slot.source();
+
 pub fn sources(standby: bool) -> Vec<String> {
-    let source = if standby { STANDBY } else { PRIMARY };
-    vec![source.into(), slot_source().into()]
+    let elsewhere = if standby { PRIMARY } else { STANDBY };
+    DECLARED.into_iter().filter(|source| *source != elsewhere).map(str::to_owned).collect()
 }
 
 /// Coverage names the measured native view, independently of the capture route.
-pub fn view_owner(name: &str) -> Option<culprit_model::EngineId> {
-    (matches!(name, PRIMARY | STANDBY) || name == slot_source()).then_some(crate::ID)
+pub fn owns_view(name: &str) -> bool {
+    matches!(name, PRIMARY | STANDBY) || name == slot_source()
 }
 
 /// Native field, unit and whether the reader requires an exact integer.
@@ -162,11 +166,14 @@ pub fn validate_scan_context(row: &ReplicationPoint, context: &ReplicationScanCo
     Ok(())
 }
 
-pub fn belongs_to_legacy_projection(row: &ReplicationPoint, database_oid: &str) -> bool {
-    let properties = &row.sample.measurements.properties;
+/// A logical sender of another database isn't a copy of this one.
+pub fn concerns_database(sample: &NativeReplicationSample) -> bool {
+    let properties = &sample.measurements.properties;
     !(properties.get("kind").map(String::as_str) == Some("sender")
         && properties.get("logical").map(String::as_str) == Some("true")
-        && properties.get("database_oid").is_some_and(|observed| observed != database_oid))
+        && properties
+            .get("database_oid")
+            .is_some_and(|sent| properties.get("read_database_oid").is_some_and(|read| read != sent)))
 }
 
 fn iso(expression: &str) -> String {
@@ -375,4 +382,20 @@ pub struct ReplicationRead {
     pub context: culprit_protocol::ObservationReadContext,
     pub sources: Vec<culprit_model::StateSourceCoverage>,
     pub observations: Vec<ReplicationPoint>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_server_reports_its_own_replication_view_and_slot_coverage() {
+        let slots = "pg_replication_slots";
+        assert_eq!(sources(false), ["pg_stat_replication", slots]);
+        assert_eq!(sources(true), ["pg_recovery", slots]);
+        for view in ["pg_stat_replication", "pg_recovery", slots] {
+            assert!(owns_view(view), "{view}");
+        }
+        assert!(!owns_view("pg_stat_activity"));
+    }
 }

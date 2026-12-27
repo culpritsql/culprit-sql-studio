@@ -2,8 +2,13 @@
 import type { DeadlockPattern } from "./DeadlockPattern";
 import type { PostgresLogDeadlockProcess } from "./PostgresLogDeadlockProcess";
 import type { PostgresLogDeadlockResource } from "./PostgresLogDeadlockResource";
+import type { Sha256Digest } from "./Sha256Digest";
 
 /**
- * Only native graph inputs are retained. IDs, translated explanations and fixes are derived on read.
+ * Only native graph inputs are retained. Translated explanations and fixes are derived on read.
  */
-export type PostgresLogDeadlock = { processes: Array<PostgresLogDeadlockProcess>, resources: Array<PostgresLogDeadlockResource>, pattern: DeadlockPattern, };
+export type PostgresLogDeadlock = { 
+/**
+ * Made when the log was read, because a shared copy lacks the numbers that it comes from.
+ */
+id: Sha256Digest, processes: Array<PostgresLogDeadlockProcess>, resources: Array<PostgresLogDeadlockResource>, pattern: DeadlockPattern, };

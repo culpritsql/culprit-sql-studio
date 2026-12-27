@@ -98,6 +98,7 @@ pub(super) fn queue(kind: QueueKind) -> QueueSample {
         count: Counter::new(2),
         scope: MeasurementScope::Database,
         unattributed_count: Counter::new(0),
+        unattributed_longest_wait_ms: None,
         longest_wait_ms: Some(Counter::new(1000)),
         minimum_wait_ms: 1000,
     }
@@ -108,6 +109,7 @@ pub(super) fn grants() -> StatementGrantStatistics {
     StatementGrantStatistics {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x0102".into(),
                 sql_handle: "0x0304".into(),
                 statement_start_bytes: 0,
@@ -162,6 +164,23 @@ pub(super) fn compilation() -> MssqlQueryCompilation {
     }
 }
 
+fn suspect_pages() -> crate::suspect_pages::SuspectPageSample {
+    let row = crate::suspect_pages::SuspectPageRow {
+        database: "app".into(),
+        native_database_id: 7,
+        database_writable: Some(true),
+        active_rows: Counter::new(1),
+        retained_rows: Counter::new(3),
+        last_reported_time_without_offset: None,
+        pages: Vec::new(),
+    };
+    crate::suspect_pages::sample(row, culprit_model::UtcInstant::parse("2026-10-01T12:00:01Z").unwrap()).unwrap()
+}
+
+pub(super) fn space() -> crate::resources::space::OperationalSpace {
+    saved(capture!("storage.native.json"), "/space")
+}
+
 pub(super) fn all() -> Vec<Row> {
     let (context, _) = fixture::local();
     let observed_at = fixture::point(1).to_string();
@@ -172,6 +191,7 @@ pub(super) fn all() -> Vec<Row> {
         damaged: Fact::Queue(QueueSample { longest_wait_ms: Some(Counter::new(999)), ..queue(kind) }),
     };
     vec![
+        row(crate::suspect_pages::SOURCE, MssqlFact::SuspectPages, suspect_pages(), |row| row.key.clear()),
         queue(QueueKind::MemoryGrants),
         queue(QueueKind::WorkerTasks),
         queue(QueueKind::CompilationRequests),
@@ -302,7 +322,7 @@ pub(super) fn all() -> Vec<Row> {
             };
             row(feed.source(), MssqlFact::MssqlChangeFeed, feed, |row| row.position = 2)
         },
-        row(None, MssqlFact::MssqlStatementGrants, grants(), |row| row.context.identity.plan_handle.clear()),
+        row(None, MssqlFact::MssqlStatementGrants, grants(), |row| row.context.identity.plan_handle = "".into()),
         row(None, MssqlFact::MssqlQueryCompilation, compilation(), |row| row.average_duration_us = f64::NAN),
     ]
 }

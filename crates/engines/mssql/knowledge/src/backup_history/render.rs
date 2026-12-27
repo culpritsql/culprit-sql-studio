@@ -1,5 +1,6 @@
 use super::*;
-use culprit_model::{format, t};
+use crate::facts::{MssqlFact, snapshot::SnapshotSample};
+use culprit_model::{format, message, t};
 
 /// One native backup roster with its original database, member and coverage.
 pub struct BackupHistoryRead<'a> {
@@ -22,6 +23,24 @@ impl<'a> BackupHistoryRead<'a> {
 
     pub fn into_context(self) -> NativeReadContext {
         self.context
+    }
+
+    /// Explain the rows of a capture. A row of another read refuses it.
+    pub fn explain_rows<'row, Request: 'row, Source: 'row, Point: 'row, Row>(
+        self,
+        rows: impl IntoIterator<Item = &'row Row>,
+        read_complete: bool,
+    ) -> Result<BackupHistoryReport>
+    where
+        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Point>> + 'row,
+    {
+        let points = rows.into_iter().map(|row| match row.native_fact() {
+            Some(MssqlFact::MssqlBackupHistory(point)) if row.is_valid() => {
+                Ok((row.sample_identity().key, point.as_ref()))
+            }
+            _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
+        });
+        self.explain(points, read_complete)
     }
 
     pub fn contains(&self, point: &MssqlBackupHistoryObservation) -> bool {
@@ -74,7 +93,7 @@ impl<'a> BackupHistoryRead<'a> {
             source: coverage.clone(),
             source_state,
             read_complete,
-            title: t!("view.backup_history.title"),
+            title: message!("view.backup_history.title").into(),
             summary,
             limitations,
             entries,

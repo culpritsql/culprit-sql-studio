@@ -1,5 +1,6 @@
 """Rust source and module selection shared by the architecture checks (no Cargo invocation)."""
-from functools import cached_property
+from functools import cache, cached_property
+from os import sep
 from pathlib import Path
 from typing import NamedTuple
 import re
@@ -25,6 +26,7 @@ def after_balanced(text, start, delimiters, opener):
     raise RuntimeError(f"unclosed {opener} at source offset {start - 1}")
 
 
+@cache  # Many rules ask for the same file.
 def mask_tokens(text, *, literals=False):
     pieces = []
     pos = 0
@@ -410,7 +412,9 @@ class RustSources:
             else:
                 crate = crates.joinpath(*parts[:2 if parts[0] in groups else 1])
             self.load_crate(crate)
-        return ((path, self.read(path).code) for path in sorted(self.modules) if path.is_relative_to(directory))
+        # Comparing the parts of every path took a third of the whole check.
+        inside = f"{directory}{sep}"
+        return ((path, self.read(path).code) for path in sorted(path for path in self.modules if str(path).startswith(inside)))
 
 
 def import_paths(tree, prefix=""):
@@ -511,12 +515,12 @@ class RustNames:
 
     Only literal model catalogs are read from macros. Associated items and type inference need the compiler.
     """
-    def __init__(self, modules, manifest, *, types_only=False, external_glob=None, extra_externals=(), expanded_items=False):
+    def __init__(self, modules, manifest, *, external_glob=None, extra_externals=()):
         package = tomllib.loads(manifest.read_text()) if manifest.is_file() else {}
         self.externals = {"std", "core", "alloc", *extra_externals} | {d.replace("-", "_") for d in package.get("dependencies", {})}
         self.catalogs = {}
         self.record_fields = {}
-        records, catalogs = ({}, {}) if expanded_items else model_macros(modules)
+        records, catalogs = model_macros(modules)
         self.items = {}
         self.visible = {}
         self.exports = {}
@@ -526,8 +530,6 @@ class RustNames:
             exports = self.exports.setdefault(mod.name, {})
             for decl in DECL.finditer(mod.surface):
                 public, kind, name = decl.groups()
-                if types_only and kind in {"fn", "const", "static"}:
-                    continue
                 identity = (*mod.name, name)
                 self.items[identity] = kind
                 local[name] = identity

@@ -4,7 +4,7 @@ use super::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, invalid,
     original_receipts::OriginalReceipts, require_capture_owner,
 };
-use culprit_model::{CaptureIdentity, Result};
+use culprit_model::{CaptureIdentity, Result, advice_sql::for_the_store};
 use serde::Serialize;
 use std::io::{self, Write};
 
@@ -130,11 +130,34 @@ impl<Row: RetainedRecord> CanonicalRecord<Row> {
         manifest_sha256: &str,
         row_ordinal: u32,
     ) -> Result<DiagnosticEvidenceRef> {
+        let reference = self.place(source, scope_id, manifest_sha256, row_ordinal)?;
+        reference.is_valid().then_some(reference).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+
+    /// For a row of a copy without digests. The ones that could be made here would cover the row as the copy shows it.
+    pub(crate) fn reference_without_digests(
+        self,
+        source: &Row::Source,
+        scope_id: &str,
+        row_ordinal: u32,
+    ) -> Result<DiagnosticEvidenceRef> {
+        let reference = self.place(source, scope_id, "", row_ordinal)?.without_digests();
+        reference.can_be_opened().then_some(reference).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+
+    fn place(
+        self,
+        source: &Row::Source,
+        scope_id: &str,
+        manifest_sha256: &str,
+        row_ordinal: u32,
+    ) -> Result<DiagnosticEvidenceRef> {
         if Row::declared_population(source).is_some_and(|population| row_ordinal >= population.rows) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let row = self.row;
-        let reference = DiagnosticEvidenceRef {
+        Ok(DiagnosticEvidenceRef {
+            origin: Default::default(),
             capture: row.capture,
             manifest_sha256: manifest_sha256.into(),
             source_scope_id: scope_id.into(),
@@ -142,11 +165,10 @@ impl<Row: RetainedRecord> CanonicalRecord<Row> {
             native_key: row.record.native_identity(),
             batch_id: row.batch_id,
             record_id: row.record_id.ok_or_else(|| culprit_model::locate_error!(invalid()))?,
-            payload_sha256: self.payload_sha256,
+            payload_sha256: self.payload_sha256.into(),
             representation_version: row.representation_version,
             row_ordinal,
-        };
-        reference.is_valid().then_some(reference).ok_or_else(|| culprit_model::locate_error!(invalid()))
+        })
     }
 }
 
@@ -218,8 +240,8 @@ impl<Row: Serialize + PartialEq> CanonicalRecord<Row> {
         if row.record != *supplied {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let encoded =
-            serde_json::value::to_raw_value(&row.record).map_err(|_| culprit_model::locate_error!(invalid()))?;
+        let encoded = for_the_store(|| serde_json::value::to_raw_value(&row.record))
+            .map_err(|_| culprit_model::locate_error!(invalid()))?;
         ExactBytes(encoded.get().as_bytes()).verify(supplied)?;
         // The envelope borrows the exact validated encoding. Its metadata and native row
         // move back into the receipt without cloning or re-encoding the native payload.
@@ -242,7 +264,8 @@ struct ExactBytes<'a>(&'a [u8]);
 
 impl ExactBytes<'_> {
     fn verify(mut self, value: &impl Serialize) -> Result<()> {
-        serde_json::to_writer(&mut self, value).map_err(|_| culprit_model::locate_error!(invalid()))?;
+        for_the_store(|| serde_json::to_writer(&mut self, value))
+            .map_err(|_| culprit_model::locate_error!(invalid()))?;
         if !self.0.is_empty() {
             return Err(culprit_model::locate_error!(invalid()));
         }

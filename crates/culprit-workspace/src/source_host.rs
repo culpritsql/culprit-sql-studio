@@ -148,8 +148,8 @@ impl SourceHost for Workspace {
         self.validate_target_route(connection).map(|stored| stored.auth)
     }
 
-    fn with_tokens(self, connection: &str, tokens: Arc<dyn DatabaseTokenProvider>) -> Result<Self> {
-        self.with_connection_tokens(connection, tokens)
+    fn bind_tokens(&mut self, connection: &str, tokens: Arc<dyn DatabaseTokenProvider>) -> Result<()> {
+        self.bind_connection_tokens(connection, tokens)
     }
 
     fn declared(&self, connection: &str) -> Result<Box<dyn EnrollableSource + '_>> {

@@ -1,5 +1,6 @@
 //! Authenticated native Settings inputs use the same pure and canonical Gold path without a provider feature.
 
+use culprit_mssql::catalog::settings::MssqlSettingsFormat;
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsAcquisition;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 
@@ -9,10 +10,12 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_model::plan::digest;
 use culprit_model::{
-    MeasurementScope,
+    MeasurementScope, Severity,
     check_evidence::CheckStatus,
     coverage::StateSourceCoverage,
-    derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage,
+    },
     identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     platform::Platform,
     time::SourceContinuity,
@@ -77,7 +80,10 @@ async fn canonical_server_setting_reaches_existing_config_check_and_gold_without
     assert_eq!(finding.finding.summary, culprit_model::t!("check.config.autovacuum.summary"));
     assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
     assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
-    assert!(finding.query.is_none() && finding.cause.is_none());
+    assert_eq!(finding.case.status, DerivedAttributionStatus::PartConfirmed);
+    let [part] = finding.case.participants.parts.as_slice() else { panic!("the setting") };
+    assert_eq!(part.name(), finding.finding.subject.name);
+    assert!(finding.case.participants.entries.is_empty());
     assert_eq!(finding.inputs, vec![capture.verified_original().unwrap().reference(0).unwrap()]);
     assert!(matches!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated));
     let [assessment] = output.description.finding_evaluations.assessments.as_slice() else { panic!() };
@@ -145,7 +151,7 @@ async fn installed_prepare_checks_and_rules_remain_the_single_settings_analysis_
     let pipeline = culprit_core::analysis::Pipeline::builtin()
         .with_prepare(Arc::new(SettingsWitness(entered.clone())))
         .with_check_in(
-            Arc::new(super::test_support::CaptureFinding { many: false }),
+            Arc::new(super::test_support::CaptureFinding { too_large: false }),
             culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
         );
     let policy = ChecksSynthesizer::new_in(
@@ -242,7 +248,7 @@ async fn a_settings_capture_cannot_erase_or_supply_unresolved_original_query_his
         .unwrap();
     let settings = captured(Case::Enabled).await;
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
-        Arc::new(super::test_support::CaptureFinding { many: false }),
+        Arc::new(super::test_support::CaptureFinding { too_large: false }),
         culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     );
     let policy = ChecksSynthesizer::new_in(
@@ -304,7 +310,7 @@ async fn scan_shaped_and_retained_settings_use_one_role_policy_and_preserve_the_
         )
         .unwrap();
         let snapshot = &retained.report.snapshot;
-        let read = culprit_core::facts::postgres::settings_read(snapshot).unwrap();
+        let read = culprit_postgres_knowledge::facts::scan::settings(snapshot).unwrap();
         assert_eq!(read.observations.len(), capture.records().len());
         assert_eq!(read.observations[0].value_in_use.as_deref(), Some("off"));
         let PostgresSettingsAcquisition::Completed { context } = &read.acquisition else { panic!() };
@@ -337,7 +343,7 @@ async fn scan_shaped_and_retained_settings_use_one_role_policy_and_preserve_the_
     }
 }
 
-fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
+fn mssql_settings(format: MssqlSettingsFormat, version: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let target: CollectionTarget =
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None)
             .into();
@@ -359,7 +365,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
     };
     let records = vec![
         TelemetryRecord::Setting(SettingObservation {
-            source: culprit_core::source_id::DATABASE_SETTINGS.into(),
+            source: culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into(),
             namespace: "sys.databases".into(),
             name: "compatibility_level".into(),
             scope: MeasurementScope::Database,
@@ -376,7 +382,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_source: SettingDefaultSource::Unknown,
         }),
         TelemetryRecord::Setting(SettingObservation {
-            source: culprit_core::source_id::DATABASE_SETTINGS.into(),
+            source: culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into(),
             namespace: "sys.databases".into(),
             name: "is_read_committed_snapshot_on".into(),
             scope: MeasurementScope::Database,
@@ -393,7 +399,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_source: SettingDefaultSource::Unknown,
         }),
         TelemetryRecord::Setting(SettingObservation {
-            source: culprit_core::source_id::SERVER_SETTINGS.into(),
+            source: culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id.into(),
             namespace: "sys.configurations".into(),
             name: "cost threshold for parallelism".into(),
             scope: MeasurementScope::Server,
@@ -410,12 +416,29 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_source: SettingDefaultSource::EngineSpec,
         }),
         TelemetryRecord::Setting(SettingObservation {
-            source: culprit_core::source_id::QUERY_STORE_SETTINGS.into(),
+            source: culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id.into(),
             namespace: "sys.database_query_store_options".into(),
             name: "actual_state_desc".into(),
             scope: MeasurementScope::Database,
             nature: SettingNature::Configuration,
             value: Some("OFF".into()),
+            value_in_use: None,
+            value_for_secondary: None,
+            unit: None,
+            native_context: None,
+            native_source: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_value: None,
+            default_source: SettingDefaultSource::Unknown,
+        }),
+        TelemetryRecord::Setting(SettingObservation {
+            source: culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
+            namespace: "sys.database_scoped_configurations".into(),
+            name: "MAXDOP".into(),
+            scope: MeasurementScope::Database,
+            nature: SettingNature::Configuration,
+            value: Some("0".into()),
             value_in_use: None,
             value_for_secondary: None,
             unit: None,
@@ -437,16 +460,23 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
                 dataset: SnapshotDataset::Settings,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
-                records: 4,
+                records: 5,
                 sources: vec![
-                    StateSourceCoverage::collected(culprit_core::source_id::DATABASE_SETTINGS.into(), 2),
-                    StateSourceCoverage::collected(culprit_core::source_id::SERVER_SETTINGS.into(), 1),
-                    StateSourceCoverage::collected(culprit_core::source_id::QUERY_STORE_SETTINGS.into(), 1),
+                    StateSourceCoverage::collected(
+                        culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into(),
+                        2,
+                    ),
+                    StateSourceCoverage::collected(culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id.into(), 1),
+                    StateSourceCoverage::collected(
+                        culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id.into(),
+                        1,
+                    ),
+                    StateSourceCoverage::collected(culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(), 1),
                 ],
             },
             header: Some(SnapshotCaptureHeader::Acquisition {
                 execution: Box::new(execution),
-                settings_context: Some(NativeSettingsContext { format, version: version.into() }),
+                settings_context: Some(NativeSettingsContext { format: format.into(), version: version.into() }),
             }),
             scope: None,
         },
@@ -456,7 +486,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
 
 #[tokio::test]
 async fn retained_mssql_receipts_cannot_be_claimed_by_an_unrelated_field_named_after_a_finding() {
-    let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+    let (source, mut records) = mssql_settings(MssqlSettingsFormat::Server, "16");
     let TelemetryRecord::Setting(unrelated) = &mut records[1] else { panic!() };
     unrelated.name = "query-store".into();
     let capture = read(source, records, EvidenceFamily::SettingObservations).await;
@@ -467,9 +497,37 @@ async fn retained_mssql_receipts_cannot_be_claimed_by_an_unrelated_field_named_a
     assert_eq!(finding.inputs, vec![original.reference(3).unwrap()]);
 }
 
+/// The collector reads these settings on its own. So a report says it without anybody running a scan.
+#[tokio::test]
+async fn a_query_store_that_stopped_recording_is_a_finding_of_the_collector() {
+    for (reason, severity, because) in [
+        ("65536", Some(Severity::Medium), "it reached its size limit"),
+        ("0", Some(Severity::Low), "Somebody may have set this on purpose"),
+        ("8", None, "a readable secondary shows the history of its primary"),
+        ("1", None, "the database itself is read-only"),
+    ] {
+        let (mut source, mut records) = mssql_settings(MssqlSettingsFormat::Server, "16");
+        let TelemetryRecord::Setting(state) = &mut records[3] else { panic!() };
+        state.value = Some("READ_ONLY".into());
+        let mut why = state.clone();
+        (why.name, why.value) = ("readonly_reason".into(), Some(reason.into()));
+        records.push(TelemetryRecord::Setting(why));
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.records = 6;
+        snapshot.sources[2] =
+            StateSourceCoverage::collected(culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id.into(), 2);
+        let capture = read(source, records, EvidenceFamily::SettingObservations).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        let found = output.findings.iter().find(|row| row.finding.id == "config:query-store").map(|row| &row.finding);
+        assert_eq!(found.map(|finding| finding.severity), severity, "{reason}");
+        assert!(found.is_none_or(|finding| finding.summary.contains(because)), "{reason}: {found:#?}");
+    }
+}
+
 #[tokio::test]
 async fn retained_mssql_settings_do_not_relabel_a_server_option_as_a_database_option() {
-    let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+    let (source, mut records) = mssql_settings(MssqlSettingsFormat::Server, "16");
     let TelemetryRecord::Setting(server) = &mut records[2] else { panic!() };
     server.scope = MeasurementScope::Database;
     let capture = read(source, records, EvidenceFamily::SettingObservations).await;
@@ -487,7 +545,7 @@ async fn retained_mssql_settings_do_not_relabel_a_server_option_as_a_database_op
 #[tokio::test]
 async fn retained_mssql_compatibility_levels_never_wrap_into_an_upgrade_recommendation() {
     for (level, expected) in [(140, true), (141, false), (u32::MAX, false)] {
-        let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+        let (source, mut records) = mssql_settings(MssqlSettingsFormat::Server, "16");
         let TelemetryRecord::Setting(setting) = &mut records[0] else { panic!() };
         setting.value = Some(level.to_string());
         let capture = read(source, records, EvidenceFamily::SettingObservations).await;
@@ -503,9 +561,7 @@ async fn retained_mssql_compatibility_levels_never_wrap_into_an_upgrade_recommen
 
 #[tokio::test]
 async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage_and_no_executable_sql() {
-    for (format, version) in
-        [(NativeSettingsFormat::MssqlSettings, "16"), (NativeSettingsFormat::AzureSqlManagedInstanceSettings, "12")]
-    {
+    for (format, version) in [(MssqlSettingsFormat::Server, "16"), (MssqlSettingsFormat::ManagedInstance, "12")] {
         let (source, records) = mssql_settings(format, version);
         assert!(source.partition_is_consistent());
         let capture = read(source, records, EvidenceFamily::SettingObservations).await;
@@ -535,10 +591,9 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         )
         .unwrap()
         .report;
-        let platform = (format == NativeSettingsFormat::AzureSqlManagedInstanceSettings)
-            .then_some(Platform::AzureSqlManagedInstance);
+        let platform = (format == MssqlSettingsFormat::ManagedInstance).then_some(Platform::AzureSqlManagedInstance);
         assert_eq!(report.snapshot.server.platform(), platform);
-        assert!(culprit_core::facts::postgres::settings_read(&report.snapshot).is_none());
+        assert!(culprit_postgres_knowledge::facts::scan::settings(&report.snapshot).is_none());
 
         let mut live_snapshot = report.evidence.as_ref().unwrap().input.as_ref().clone();
         let roster = crate::fixture_admission::fixture_roster();
@@ -555,6 +610,10 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         assert!(retained_finding.fix.as_ref().unwrap().sql.is_none());
         let mut live_finding = query_store(&live);
         assert!(live_finding.fix.as_mut().unwrap().sql.take().is_some());
+        assert!(
+            live_finding.facts.case.take().is_some(),
+            "what was retained gets its answer from the collector's rows"
+        );
         assert_eq!(retained_finding, live_finding);
         assert_eq!(report.provenance.origin, culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput);
         let compatibility_summary = |report: &culprit_core::Report| {
@@ -573,6 +632,53 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
     }
 }
 
+/// Azure SQL Database shows no server settings, and its capture belongs to the database and not to an instance.
+#[tokio::test]
+async fn the_saved_settings_of_an_azure_sql_database_are_judged_as_its_own() {
+    let (mut source, mut records) = mssql_settings(MssqlSettingsFormat::AzureSqlDatabase, "12");
+    records
+        .retain(|row| matches!(row, TelemetryRecord::Setting(setting) if setting.scope == MeasurementScope::Database));
+    source.partition = SourcePartition::Target;
+    let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+    database.incarnation = Some("logical-guid".into());
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
+    execution.partition = SourcePartition::Target;
+    execution.target = source.target.clone();
+    snapshot.records = records.len() as u32;
+    snapshot.sources.retain(|read| read.source != culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id);
+    let judged = async |records: Vec<TelemetryRecord>| {
+        let capture = read(source.clone(), records, EvidenceFamily::SettingObservations).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+        // The groups of the settings have names of their own, and none of them measures anything.
+        let judged = &output.description.finding_evaluations.checks;
+        let about = |check: &str| judged.iter().any(|state| state.check == check);
+        assert!(about("config") && !about("replica-lag") && !about("slow-storage"));
+        let subjects = output.findings.iter().filter(|row| row.finding.check == "config");
+        subjects.map(|row| row.finding.subject.name.clone()).collect::<Vec<_>>()
+    };
+
+    let mut found = judged(records.clone()).await;
+    found.sort();
+    assert_eq!(found, ["compatibility-level", "query-store", "read-committed-snapshot"]);
+
+    for (row, healthy) in records.iter_mut().zip(["170", "1", "READ_WRITE"]) {
+        let TelemetryRecord::Setting(setting) = row else { panic!() };
+        setting.value = Some(healthy.into());
+    }
+    assert!(judged(records).await.is_empty());
+}
+
+#[cfg(feature = "collector")]
+mod compared;
 mod global_variables;
 
 mod server_version_pins;

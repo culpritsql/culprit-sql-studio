@@ -1,42 +1,34 @@
-//! A bounded historical lookup derives its identity from one authenticated terminal record.
+//! Ask a server for its own record of the one execution that a trouble happened to. The engine of the capture says which
+//! rows name one, and what a request selects to read it.
 use super::{
     CollectionDescription, Deserialize, DiagnosticEvidenceRef, Serialize, SourcePartition, TS, TelemetryStream,
 };
-use crate::facts::ClickHouseInvestigationSelection;
-use crate::telemetry::{
-    CollectionSelection, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal,
-    DiagnosticSourceKind, ExportedRecord, FocusedRecipeKind, RecipeSelector,
+use crate::{
+    facts::EngineFact,
+    telemetry::{
+        CollectionSelection, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal,
+        DiagnosticSourceKind, ExportedRecord, FocusedRecipeKind, RecipeSelector, SnapshotDataset,
+        diagnostics::selects_execution,
+    },
 };
-use culprit_clickhouse_knowledge::evidence::ClickHouseInvestigation;
-use culprit_clickhouse_knowledge::health::original::recorded_execution_target;
+use culprit_protocol::collection_selection::SelectionTarget;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
-pub enum RecordedExecutionLookup {
-    ClickHouse { execution: ClickHouseInvestigation },
-}
+const SELECTOR: RecipeSelector = RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution);
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct RecordedExecutionFocus {
     pub parent: DiagnosticEvidenceRef,
     pub scope: DiagnosticScope,
-    pub lookup: RecordedExecutionLookup,
+    /// What the engine selects to read the record.
+    pub lookup: Box<EngineFact>,
 }
 
 impl DiagnosticOriginalCondition {
     pub fn recorded_execution_selector(&self) -> Option<RecipeSelector> {
-        match self {
-            Self::ClickHouse(condition) if condition.allows_recorded_execution() => {
-                Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
-            }
-            _ => None,
-        }
+        matches!(self, Self::Engine(condition) if condition.has_execution_record()).then_some(SELECTOR)
     }
 }
 
@@ -51,15 +43,14 @@ impl DiagnosticSignal {
 
 impl RecordedExecutionFocus {
     pub fn selector_for_scope(scope: &DiagnosticScope) -> Option<RecipeSelector> {
-        if !scope.is_valid() || scope.partition != SourcePartition::Target {
+        let DiagnosticPopulation::Source { source: DiagnosticSourceKind::Engine(family), .. } = &scope.population
+        else {
             return None;
-        }
-        let database = scope.target.database()?;
-        (matches!(
-            scope.population,
-            DiagnosticPopulation::Source { source: DiagnosticSourceKind::ClickHouseOperational, .. }
-        ) && recorded_execution_target(database, &scope.source))
-        .then_some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
+        };
+        (scope.is_valid()
+            && scope.partition == SourcePartition::Target
+            && family.names_executions(&scope.target, &scope.source))
+        .then_some(SELECTOR)
     }
 
     pub fn from_record(
@@ -67,12 +58,12 @@ impl RecordedExecutionFocus {
         row: &ExportedRecord,
         parent: &DiagnosticEvidenceRef,
     ) -> Option<Self> {
-        let DiagnosticOriginalCondition::ClickHouse(condition) =
+        let DiagnosticOriginalCondition::Engine(condition) =
             DiagnosticOriginalCondition::from_record(source, &row.record)?
         else {
             return None;
         };
-        if !condition.allows_recorded_execution() {
+        if !condition.has_execution_record() {
             return None;
         }
         let actual =
@@ -80,40 +71,39 @@ impl RecordedExecutionFocus {
         if actual != *parent {
             return None;
         }
-        let execution = condition.execution_lookup(row.record.clickhouse_observation()?, source.target.database()?)?;
         let focus = Self {
             parent: parent.clone(),
             scope: source.diagnostic_scope().ok()?,
-            lookup: RecordedExecutionLookup::ClickHouse { execution },
+            lookup: Box::new(condition.execution_lookup(source, row.record.operational()?)?),
         };
         focus.is_valid().then_some(focus)
     }
+
     pub fn selector(&self) -> RecipeSelector {
-        match self.lookup {
-            RecordedExecutionLookup::ClickHouse { .. } => RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution),
-        }
+        SELECTOR
     }
+
     pub fn selection(&self) -> CollectionSelection {
-        match &self.lookup {
-            RecordedExecutionLookup::ClickHouse { execution } => execution.selection(),
-        }
+        CollectionSelection::target_snapshot(SnapshotDataset::Operational, (*self.lookup).clone())
     }
+
     pub fn is_valid(&self) -> bool {
         self.parent.is_valid()
             && self.parent.stream == TelemetryStream::OperationalSamples
-            && Self::selector_for_scope(&self.scope) == Some(self.selector())
-            && match &self.lookup {
-                RecordedExecutionLookup::ClickHouse { execution } => {
-                    execution.is_valid() && self.scope.target.database() == Some(&execution.target)
-                }
-            }
+            && Self::selector_for_scope(&self.scope).is_some()
+            && selects_execution(&self.lookup, &self.scope.target)
+    }
+
+    /// Whether a request for this target asks for the record of an execution in this scope.
+    pub(crate) fn is_asked_in(scope: &DiagnosticScope, dataset: SnapshotDataset, target: &EngineFact) -> bool {
+        dataset == SnapshotDataset::Operational
+            && selects_execution(target, &scope.target)
+            && Self::selector_for_scope(scope).is_some()
     }
 }
 
-impl RecordedExecutionLookup {
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::ClickHouse { .. } => Some(crate::engines::admission_ids::CLICKHOUSE),
-        }
+impl EngineFact {
+    pub(crate) fn is_recorded_execution_selection(&self, dataset: SnapshotDataset) -> bool {
+        self.selection_recipe_kind(dataset) == Some(FocusedRecipeKind::RecordedExecution)
     }
 }

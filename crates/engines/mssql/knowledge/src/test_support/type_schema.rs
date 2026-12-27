@@ -79,12 +79,13 @@ pub fn schema() -> MssqlCurrentTypeSchema {
 fn payload(text: &str) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(text.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(text.as_bytes())),
+        native_sha256: Some(digest(text.as_bytes()).into()),
         payload: DefinitionPayload::Available {
             text: text.into(),
             sha256: culprit_model::Digest::sha256(text.as_bytes()),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            is_cut: false,
         },
     }
 }
@@ -96,6 +97,7 @@ pub fn retained() -> MssqlRetainedPlanDefinition {
         parameter_context_proof: None,
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x0200".into(),
                 sql_handle: "0x0300".into(),
                 statement_start_bytes: 0,

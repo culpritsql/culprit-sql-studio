@@ -27,7 +27,7 @@ pub fn blocking(report: &BlockingReport) -> String {
                     source = &report.source,
                     from = &report.context.observed_from,
                     until = &report.context.observed_until,
-                    original = &report.original.record_id
+                    original = report.original.place()
                 ),
             );
             line(

@@ -24,7 +24,7 @@ async fn exact_frozen_original_verify_reuses_completed_final_proof_without_extra
     let io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native::replies());
     let trace = io.trace.clone();
     let mut reader = with_io(io, native::native_focus().await, &CollectionBudget::default());
-    let point = reader.observe().await.unwrap();
+    let point = reader.observe().await.unwrap().point;
     assert!(point.is_valid());
     assert_eq!(reader.query_count(), 15);
     assert!(reader.verify().await.unwrap());
@@ -128,7 +128,8 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
             vec![now(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(AT))],
         ),
     ]);
-    // The frame names no source. The capture that is made of it does.
-    let source = culprit_mssql_knowledge::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
-    capture(read, focus, session, |_| vec![source.into()]).await
+    let sources = |read: &culprit_mssql_knowledge::request_work::execution_profile::ExecutionProfileRead| {
+        vec![read.coverage().source]
+    };
+    capture(read, focus, session, sources).await
 }

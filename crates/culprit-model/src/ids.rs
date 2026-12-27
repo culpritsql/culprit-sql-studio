@@ -138,6 +138,11 @@ impl FindingId {
         validate_id(subject_key)?;
         Self::parse(&format!("{check}:{subject_key}"))
     }
+
+    /// What the check calls the subject of this finding.
+    pub fn subject_key(&self) -> &str {
+        self.split_once(':').map_or("", |(_, key)| key)
+    }
 }
 
 #[cfg(test)]
@@ -158,7 +163,9 @@ mod tests {
     #[test]
     fn finding_ids_keep_subject_delimiters() {
         let check = CheckId::parse("custom-check").unwrap();
-        assert_eq!(FindingId::new(&check, "schema:table").unwrap().as_str(), "custom-check:schema:table");
+        let finding = FindingId::new(&check, "schema:table").unwrap();
+        assert_eq!(finding.as_str(), "custom-check:schema:table");
+        assert_eq!(finding.subject_key(), "schema:table");
         assert!(FindingId::new(&check, "").is_err());
     }
 

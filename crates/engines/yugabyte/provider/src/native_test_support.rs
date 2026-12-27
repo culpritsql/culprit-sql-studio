@@ -14,10 +14,21 @@ pub use culprit_yugabyte_knowledge::{
 
 use culprit_model::{Result, snapshot_options::SnapshotOptions, waits::ActivityHistory};
 use culprit_pgwire::ObservedSession;
-use culprit_pgwire_host::{BorrowedQuery, BorrowedRead};
+use culprit_pgwire_host::{BorrowedQuery, BorrowedRead, NativeRead as _, QueryRead as _};
 use culprit_yugabyte_knowledge::{probe::Probe, reads};
 use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 use std::collections::BTreeSet;
+
+/// One statement through the collector's own reader, which writes its session down first.
+pub async fn read(
+    provider: &crate::YugabyteProvider,
+    sql: &str,
+    budget: culprit_protocol::CollectionBudget,
+) -> culprit_model::Result<()> {
+    let mut reader = culprit_pgwire_host::ReadSession::new(provider.connector.clone(), budget);
+    let result = reader.query(sql, 100_000).await.map(drop);
+    culprit_protocol::confirm_shutdown(reader.close().await, result)
+}
 
 pub async fn read_nodes(session: &ObservedSession) -> Result<BTreeSet<String>> {
     reads::global::nodes_from(&mut BorrowedRead::new(session)).await

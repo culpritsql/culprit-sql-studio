@@ -1,5 +1,5 @@
-use super::{CleanupEvidence, CleanupReport, SourceOutcome, explain, native_reference, native_row};
-use culprit_checks::views::cleanup::consistent_native_source;
+use super::{CleanupReport, SourceOutcome, explain};
+use culprit_checks::views::cleanup::explain_parts;
 use culprit_model::Counter;
 use culprit_model::{
     NativeActivityIdentity,
@@ -11,6 +11,7 @@ use culprit_mssql::operations::{
     persistent_versions::MssqlPersistentVersionStore,
     transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
 };
+use culprit_postgres_knowledge::cleanup_view;
 use culprit_postgres_knowledge::retention::{
     CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionSnapshot,
     RetentionSourceCoverage,
@@ -18,7 +19,7 @@ use culprit_postgres_knowledge::retention::{
 mod pvs_investigation;
 use culprit_model::MeasurementScope;
 use culprit_model::{
-    cleanup_report::CleanupMechanism,
+    cleanup_report::{CleanupMechanism, CleanupReference},
     plan::PayloadUnavailable,
     resources::{CleanupHolder, TransactionActivity},
 };
@@ -65,7 +66,16 @@ fn pvs(row: &mut crate::Observation) -> &mut MssqlPersistentVersionStore {
 }
 
 fn native_report(rows: &[&crate::Observation], states: &[SourceOutcome]) -> CleanupReport {
-    explain(CleanupEvidence { retention: None, native: rows }, states).unwrap()
+    explain(rows, states).unwrap()
+}
+
+fn reference(row: &crate::Observation) -> CleanupReference {
+    CleanupReference { source: row.source.to_string(), observation_key: row.key.clone(), identity: None }
+}
+
+/// The report on a population that a scan read as a whole.
+fn population_report(population: &RetentionSnapshot, states: &[SourceOutcome]) -> culprit_model::Result<CleanupReport> {
+    explain_parts(cleanup_view::explain_population(population, states)?, states)
 }
 
 #[test]
@@ -89,7 +99,7 @@ fn positive_native_skip_reasons_stay_separate_and_online_rebuild_is_not_inferred
     ] {
         assert!(entry.mechanisms.contains(&mechanism));
     }
-    assert_eq!(entry.reference, native_reference(&row));
+    assert_eq!(entry.reference, reference(&row));
     assert!(entry.explanation.contains(&t!("view.cleanup.pvs.online_rebuild", pages = "3")));
     assert!(entry.metrics.iter().any(|metric| metric.text.as_deref() == Some("9007199254740993")));
     assert!(entry.metrics.iter().any(|metric| metric.text.as_deref() == Some("-9223372036854775808")));
@@ -176,8 +186,9 @@ fn empty_qualifying_horizon_accepts_both_native_semantic_and_warehouse_row_cover
     };
     native.oldest_unattributed_versioning = Some(Box::new(transaction(false)));
     assert!(row.is_valid());
-    assert!(!consistent_native_source(Some(&source(&row.source, SourceState::Empty)), &[native_row(&row)]));
-    assert!(!consistent_native_source(Some(&source(&row.source, SourceState::Unavailable)), &[native_row(&row)]));
+    for contradicted in [SourceState::Empty, SourceState::Unavailable] {
+        assert!(explain(&[&row], &[source(&row.source, contradicted)]).is_err());
+    }
     let report = native_report(&[&row], &[source(&row.source, SourceState::Partial)]);
     assert_eq!(report.entries[0].mechanisms, [CleanupMechanism::UnattributedVersioning]);
 }
@@ -258,7 +269,8 @@ fn population() -> RetentionSnapshot {
 #[test]
 fn independently_qualified_retention_boundaries_preserve_all_ties_and_unknown_ordering() {
     let mut population = population();
-    let report = explain(CleanupEvidence { retention: Some(&population), native: &[] }, &[]).unwrap();
+    let collected = [source("native retainers", SourceState::Collected)];
+    let report = population_report(&population, &collected).unwrap();
     let data = report.boundaries.iter().find(|boundary| boundary.horizon == CleanupHorizon::Data).unwrap();
     assert!(data.complete);
     assert_eq!(data.oldest_observed.len(), 2);
@@ -271,46 +283,49 @@ fn independently_qualified_retention_boundaries_preserve_all_ties_and_unknown_or
         !report.boundaries.iter().find(|boundary| boundary.horizon == CleanupHorizon::SharedCatalog).unwrap().complete
     );
     population.holders[1].horizons[0].transactions_behind = None;
-    let report = explain(CleanupEvidence { retention: Some(&population), native: &[] }, &[]).unwrap();
+    let report = population_report(&population, &collected).unwrap();
     assert!(!report.boundaries.iter().find(|boundary| boundary.horizon == CleanupHorizon::Data).unwrap().complete);
     assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.order_unknown")));
     assert!(report.entries.iter().all(|entry| entry.mechanisms == [CleanupMechanism::ReplicationSlotHorizon]));
     assert!(report.entries[0].explanation.contains(&t!("view.cleanup.retainer.unresolved_session")));
 }
 
-#[test]
-fn one_empty_native_horizon_cannot_hide_a_contradictory_positive_retention_population() {
-    let population = population();
-    let mut empty = horizon();
-    empty.source = population.sources[0].source.clone().into();
-    assert!(empty.is_valid() && population.is_valid());
-    for state in [SourceState::Empty, SourceState::Collected] {
-        let result = explain(
-            CleanupEvidence { retention: Some(&population), native: &[&empty] },
-            &[source(&empty.source, state)],
-        );
-        if state == SourceState::Empty {
-            assert!(result.is_err(), "empty cannot account for either positive holder");
-        } else {
-            assert_eq!(result.unwrap().entries.len(), 3);
-        }
-    }
-}
-
-#[test]
-fn missing_or_partial_retention_metadata_preserves_positive_holders_without_complete_boundaries() {
-    let population = population();
-    let mut rows = population
+fn retained_rows(population: &RetentionSnapshot) -> Vec<crate::Observation> {
+    population
         .holders
         .iter()
         .map(|holder| {
             crate::Observation::engine_sample(
                 holder.source.clone(),
                 holder.key().unwrap(),
-                crate::facts::PostgresFact::Retention(Box::new(holder.clone())).into(),
+                culprit_postgres_knowledge::facts::PostgresFact::Retention(Box::new(holder.clone())).into(),
             )
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+#[test]
+fn a_source_that_calls_itself_empty_cannot_hide_the_holders_it_brought() {
+    let population = population();
+    assert!(population.is_valid());
+    let report = |state| population_report(&population, &[source("native retainers", state)]);
+    assert!(report(SourceState::Empty).is_err(), "empty cannot account for either positive holder");
+    assert_eq!(report(SourceState::Collected).unwrap().entries.len(), 2);
+}
+
+#[test]
+fn the_rows_of_two_engines_never_share_a_report() {
+    let (store, holder) = (persistent(), retained_rows(&population()).remove(0));
+    for row in [&store, &holder] {
+        assert_eq!(explain(&[row], &[]).unwrap().entries.len(), 1);
+    }
+    assert!(explain(&[&store, &holder], &[]).is_err() && explain(&[&holder, &store], &[]).is_err());
+}
+
+#[test]
+fn missing_or_partial_retention_metadata_preserves_positive_holders_without_complete_boundaries() {
+    let population = population();
+    let mut rows = retained_rows(&population);
     let missing = native_report(
         &rows.iter().collect::<Vec<_>>(),
         &[source("native retainers", SourceState::Collected), source(RetentionCoverage::SOURCE, SourceState::Partial)],
@@ -321,7 +336,7 @@ fn missing_or_partial_retention_metadata_preserves_positive_holders_without_comp
     rows.push(crate::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         population.coverage.key().unwrap(),
-        crate::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
     ));
     for state in [SourceState::Partial, SourceState::Collected] {
         let report = native_report(
@@ -334,23 +349,15 @@ fn missing_or_partial_retention_metadata_preserves_positive_holders_without_comp
             state == SourceState::Collected
         );
     }
-    assert!(
-        explain(CleanupEvidence { retention: Some(&population), native: &rows.iter().collect::<Vec<_>>() }, &[])
-            .is_err(),
-        "one retained population must not appear twice"
-    );
+    rows.push(rows[0].clone());
+    assert!(explain(&rows.iter().collect::<Vec<_>>(), &[]).is_err(), "no holder may appear twice");
 }
 
 #[test]
 fn duplicates_incompatible_sources_and_unsupported_native_facts_fail_without_hiding_other_kinds() {
     let row = persistent();
-    assert!(explain(CleanupEvidence { retention: None, native: &[&row, &row] }, &[]).is_err());
-    assert!(
-        explain(CleanupEvidence { retention: None, native: &[&row] }, &[source(&row.source, SourceState::Unavailable)])
-            .is_err()
-    );
-    let empty = horizon();
-    assert!(!consistent_native_source(Some(&source("different source", SourceState::Empty)), &[native_row(&empty)]));
+    assert!(explain(&[&row, &row], &[]).is_err());
+    assert!(explain(&[&row], &[source(&row.source, SourceState::Unavailable)]).is_err());
     let counter = NativeCounterSample::gauge(
         "not-a-cleanup-mechanism",
         10,
@@ -361,7 +368,7 @@ fn duplicates_incompatible_sources_and_unsupported_native_facts_fail_without_hid
     );
     let wrong =
         crate::Observation::sample(row.source, counter.key.clone(), crate::ObservationBody::CounterSample(counter));
-    assert!(explain(CleanupEvidence { retention: None, native: &[&wrong] }, &[]).is_err());
+    assert!(explain(&[&wrong], &[]).is_err());
 }
 
 fn confirmed_transaction(snapshot: Option<bool>, log_records: Option<&str>, versioning: bool) -> crate::Observation {
@@ -436,7 +443,7 @@ fn the_same_native_transaction_distinguishes_snapshot_lifetime_from_logged_work(
         let report = native_report(&[&row], &[source(&row.source, SourceState::Collected)]);
         let [entry] = report.entries.as_slice() else { panic!("one original horizon") };
         assert_eq!(entry.mechanisms, [CleanupMechanism::ConfirmedDatabaseTransaction]);
-        assert_eq!(entry.reference, native_reference(&row));
+        assert_eq!(entry.reference, reference(&row));
         assert_eq!(entry.explanation, format!("{} {detail}", t!("view.cleanup.transaction.confirmed")));
         assert_eq!(entry.investigation, format!("{} {investigation}", t!("view.cleanup.transaction.investigate")));
         assert!(report.boundaries.is_empty());
@@ -478,7 +485,7 @@ fn unattributed_versioning_cannot_borrow_database_qualification_from_a_matching_
         &[&row, &store],
         &[source(&row.source, SourceState::Partial), source(&store.source, SourceState::Collected)],
     );
-    let entry = report.entries.iter().find(|entry| entry.reference == native_reference(&row)).unwrap();
+    let entry = report.entries.iter().find(|entry| entry.reference == reference(&row)).unwrap();
     assert_eq!(entry.mechanisms, [CleanupMechanism::UnattributedVersioning]);
     assert_eq!(entry.explanation, t!("view.cleanup.transaction.unattributed"));
     assert_eq!(entry.investigation, t!("view.cleanup.transaction.investigate"));
@@ -496,7 +503,7 @@ fn independent_pvs_causes_and_capture_order_cannot_change_a_transactions_recorde
             &rows,
             &[source(&row.source, SourceState::Collected), source(&store.source, SourceState::Collected)],
         );
-        let entry = report.entries.iter().find(|entry| entry.reference == native_reference(&row)).unwrap();
+        let entry = report.entries.iter().find(|entry| entry.reference == reference(&row)).unwrap();
         assert_eq!(serde_json::to_value(entry).unwrap(), serde_json::to_value(&baseline.entries[0]).unwrap());
     }
     let ended = horizon();
@@ -504,7 +511,7 @@ fn independent_pvs_causes_and_capture_order_cannot_change_a_transactions_recorde
         &[&ended, &store],
         &[source(&ended.source, SourceState::Empty), source(&store.source, SourceState::Collected)],
     );
-    let entry = report.entries.iter().find(|entry| entry.reference == native_reference(&ended)).unwrap();
+    let entry = report.entries.iter().find(|entry| entry.reference == reference(&ended)).unwrap();
     assert!(entry.mechanisms.is_empty());
     assert_eq!(entry.explanation, t!("view.cleanup.transaction.empty"));
 }
@@ -522,7 +529,7 @@ fn positive_native_transaction_context_survives_partial_or_unknown_coverage_with
     for sources in [vec![source(&row.source, SourceState::Partial)], vec![]] {
         let report = native_report(&[&row], &sources);
         assert!(report.entries[0].explanation.contains(&t!("view.cleanup.transaction.context.snapshot_logged")));
-        assert_eq!(report.entries[0].reference, native_reference(&row));
+        assert_eq!(report.entries[0].reference, reference(&row));
         assert!(report.boundaries.is_empty());
         assert!(report.limitations.iter().any(|text| text.as_str()
             == if sources.is_empty() {
@@ -542,7 +549,7 @@ fn positive_native_transaction_context_survives_partial_or_unknown_coverage_with
 fn unavailable_sources_and_invalid_generations_cannot_supply_a_transaction_mechanism() {
     let mut row = confirmed_transaction(Some(true), Some("0"), true);
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
-        assert!(explain(CleanupEvidence { retention: None, native: &[&row] }, &[source(&row.source, state)]).is_err());
+        assert!(explain(&[&row], &[source(&row.source, state)]).is_err());
     }
     for logs in [None, Some("0")] {
         let mut unqualified = row.clone();
@@ -556,13 +563,7 @@ fn unavailable_sources_and_invalid_generations_cannot_supply_a_transaction_mecha
         transaction.snapshot_isolation = Some(false);
         transaction.log_record_count = logs.and_then(Counter::from_native_decimal);
         assert!(!unqualified.is_valid(), "versioning membership alone cannot qualify this database");
-        assert!(
-            explain(
-                CleanupEvidence { retention: None, native: &[&unqualified] },
-                &[source(&unqualified.source, SourceState::Collected)]
-            )
-            .is_err()
-        );
+        assert!(explain(&[&unqualified], &[source(&unqualified.source, SourceState::Collected)]).is_err());
     }
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
         native,
@@ -572,43 +573,23 @@ fn unavailable_sources_and_invalid_generations_cannot_supply_a_transaction_mecha
     };
     native.oldest_confirmed.as_mut().unwrap().session.generation.clear();
     assert!(!row.is_valid());
-    assert!(
-        explain(CleanupEvidence { retention: None, native: &[&row] }, &[source(&row.source, SourceState::Collected)])
-            .is_err()
-    );
+    assert!(explain(&[&row], &[source(&row.source, SourceState::Collected)]).is_err());
 }
 
 #[test]
 fn captured_cleanup_reports_keep_owner_references_and_coverage_on_readback() {
     let population = population();
-    let version_store = persistent();
-    let mut captured = population
-        .holders
-        .iter()
-        .map(|holder| {
-            crate::Observation::engine_sample(
-                holder.source.clone(),
-                holder.key().unwrap(),
-                crate::facts::PostgresFact::Retention(Box::new(holder.clone())).into(),
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut captured = retained_rows(&population);
     captured.push(crate::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         population.coverage.key().unwrap(),
-        crate::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
     ));
-    captured.push(version_store.clone());
     let saved: Vec<crate::Observation> = serde_json::from_slice(&serde_json::to_vec(&captured).unwrap()).unwrap();
     let rows = saved.iter().collect::<Vec<_>>();
     for metadata in [SourceState::Collected, SourceState::Partial] {
-        let states = [
-            source("native retainers", SourceState::Collected),
-            source(RetentionCoverage::SOURCE, metadata),
-            source(version_store.source.as_str(), SourceState::Collected),
-        ];
-        let live =
-            explain(CleanupEvidence { retention: Some(&population), native: &[&version_store] }, &states).unwrap();
+        let states = [source("native retainers", SourceState::Collected), source(RetentionCoverage::SOURCE, metadata)];
+        let live = population_report(&population, &states).unwrap();
         let retained = native_report(&rows, &states);
         assert_eq!(serde_json::to_value(&retained).unwrap(), serde_json::to_value(&live).unwrap());
     }

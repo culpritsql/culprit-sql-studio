@@ -241,7 +241,8 @@ pub(super) fn forced_scan_words(
     });
     f.verify = vec![t!("check.tuning_advice.forced_scan.verify", query = number(&p.query_id), index = index)];
     if let Some(sql) = redo.and_then(super::verification_command) {
-        f.verify.push(t!("check.tuning_advice.forced_scan.verify_force_again", sql = sql));
+        f.verify
+            .push(culprit_model::message!("check.tuning_advice.forced_scan.verify_force_again", sql = sql).render());
     }
     f
 }
@@ -441,6 +442,17 @@ mod tests {
         }
         assert!(!newer(None, Some("2026-10-10T22:00:00Z")), "their time zones can differ by 14 hours");
         assert!(!newer(None, Some("2026-10-12T00:00:00Z")));
+    }
+
+    /// The IDs in it are Query Store's. Without them nobody can run it.
+    #[test]
+    fn a_shared_copy_keeps_the_statement_that_undoes_a_forced_plan() {
+        let undo = culprit_mssql_portable::query_store_advice::Command::Unforce("815").advice("7", None);
+        let undo = undo.and_then(verification_command).unwrap();
+        let said = culprit_model::message!("check.tuning_advice.force.verify_undo", sql = undo);
+        let shown = said.shared(PROFILE.grammar()).unwrap().render();
+        assert_eq!(shown, said.render());
+        assert!(shown.ends_with("EXEC sp_query_store_unforce_plan @query_id = 7, @plan_id = 815;"), "{shown}");
     }
 
     #[test]

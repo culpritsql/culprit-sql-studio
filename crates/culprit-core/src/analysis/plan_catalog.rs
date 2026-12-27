@@ -3,19 +3,13 @@
 use crate::analysis::indexes::diagnosis::search_index;
 use crate::{QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot, engines::PlanView};
 use culprit_checks::plan_catalog::{mark_statistics_maintenance, observations::CatalogContext, stopped_for_catalog};
+use culprit_model::own_facts::OwnTable;
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn catalog(snapshot: ResolvedSnapshot<'_>) -> CatalogContext<'_> {
     let wire = snapshot.wire();
-    let tables = wire.tables.iter().map(|table| {
-        let chunks = table
-            .hypertable()
-            .and_then(|parent| parent.chunk_details.as_ref())
-            .into_iter()
-            .flatten()
-            .map(|chunk| (chunk.schema.as_str(), chunk.name.as_str()));
-        (&table.base, chunks)
-    });
+    let tables =
+        wire.tables.iter().map(|table| (&table.base, table.native.as_ref().map(OwnTable::parts).unwrap_or_default()));
     let engine_id = snapshot.engine().id();
     CatalogContext::new(
         snapshot.engine(),

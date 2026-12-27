@@ -2,7 +2,9 @@ use super::fixture::{epoch_fields, row};
 use super::*;
 use crate::ID;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
+use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
 use crate::instance::fixture::{epoch, metadata};
+use crate::rights::{HAS_DATABASE_PERFORMANCE_STATE, HAS_DATABASE_STATE};
 use crate::row::{Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::{FakeRead, refusal};
@@ -60,14 +62,12 @@ async fn azure_context_reads_its_bounded_guarded_process_epoch_without_the_boxed
     assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.database_recovery_status")));
     assert!(reader.session().calls[1].sql.contains("sys.dm_user_db_resource_governance"));
     assert!(reader.session().calls[1].sql.contains("FROM sys.dm_os_sys_info OPTION(MAXDOP 1)"));
-    assert!(reader.session().calls[1].sql.contains("HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1"));
-    assert!(
-        reader.session().calls[1]
-            .sql
-            .contains("HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1")
-    );
+    for right in [HAS_DATABASE_STATE, HAS_DATABASE_PERFORMANCE_STATE] {
+        assert!(reader.session().calls[1].sql.contains(&format!("{right}=1")));
+    }
     assert!(reader.session().calls[1].sql.contains("IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1"));
-    assert!(reader.session().calls[1].sql.contains("ERROR_NUMBER() NOT IN(229,297,300) THROW"));
+    let guard = format!("ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW");
+    assert!(reader.session().calls[1].sql.contains(&guard));
     assert_eq!(initial.source_instance().unwrap().native.id, "91487244-730d-4b83-8e49-d482241c7288");
 }
 
@@ -109,6 +109,79 @@ async fn missing_or_masked_azure_member_process_and_role_facts_do_not_gain_autho
         assert!(!before.source_partition().unwrap().is_qualified());
         assert_eq!(owner.query_count(), 2);
     }
+}
+
+/// SQL Server documents no ReplicaID outside Hyperscale. These rows are written from its documentation.
+fn without_replica_id(tier: Val, role: &str, started: i64) -> NativeRow {
+    replace(
+        &row(5),
+        &[
+            ("replica_id", Val::Null),
+            ("database_edition", tier),
+            ("updateability", Val::Text(role.into())),
+            ("local_started_ticks", Val::Int(started)),
+        ],
+    )
+}
+
+async fn azure(row: NativeRow) -> Context {
+    initial(&mut reader(vec![Ok(vec![row])], IdentityDetail::AzureDatabase)).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_database_without_replica_ids_is_followed_through_its_copy_and_the_start_of_its_process() {
+    let general = || Val::Text("GeneralPurpose".into());
+    let first = azure(without_replica_id(general(), "READ_WRITE", 100)).await;
+    let later = azure(without_replica_id(general(), "READ_WRITE", 100)).await;
+    assert!(first.is_qualified());
+    assert!(first.same_source(&later));
+    let member = first.source_instance().unwrap();
+    assert_eq!((member.namespace.id.as_str(), member.native.id.as_str()), ("logical-guid", "READ_WRITE"));
+    assert_eq!(first.source_partition().unwrap(), later.source_partition().unwrap());
+
+    let scaled = azure(without_replica_id(Val::Text("BusinessCritical".into()), "READ_WRITE", 100)).await;
+    assert!(scaled.is_qualified());
+    assert!(!first.same_source(&scaled), "another tier runs elsewhere");
+    let readable = azure(without_replica_id(general(), "READ_ONLY", 100)).await;
+    assert_ne!(readable.source_instance(), first.source_instance());
+
+    for tier in [Val::Text("Hyperscale".into()), Val::Text("another tier".into()), Val::Null] {
+        let unknown = azure(without_replica_id(tier, "READ_WRITE", 100)).await;
+        assert!(!unknown.is_qualified());
+        assert!(unknown.source_instance().is_none());
+    }
+}
+
+#[tokio::test]
+async fn two_readable_copies_of_a_database_share_a_name_and_never_a_question() {
+    use crate::activity::reads::held::participants::matches_owner;
+    let premium = || Val::Text("Premium".into());
+    let first = azure(without_replica_id(premium(), "READ_ONLY", 100)).await;
+    let second = azure(without_replica_id(premium(), "READ_ONLY", 200)).await;
+    assert_eq!(first.source_instance(), second.source_instance());
+    assert_ne!(first.capture_context().unwrap().epoch, second.capture_context().unwrap().epoch);
+    assert!(!first.same_source(&second));
+
+    let (target, partition) =
+        (CollectionTarget::from(first.activity.database.clone()), first.source_partition().unwrap());
+    let actor = culprit_model::ActivityKey {
+        session: culprit_model::NativeActivityIdentity { id: "42".into(), generation: "start".into() },
+        request: None,
+        transaction: None,
+    };
+    let focus = culprit_protocol::request_work::RequestOrigin {
+        target: &target,
+        partition: &partition,
+        database_writable: Some(false),
+        observed_at: &first.activity.at,
+        actor: &actor,
+        statement_identity: None,
+        code: None,
+    };
+    let epoch = partition.native_epoch().unwrap();
+    matches_owner(focus, epoch, &first).unwrap();
+    let refused = matches_owner(focus, epoch, &second).unwrap_err();
+    assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged);
 }
 
 #[tokio::test]
@@ -178,7 +251,7 @@ async fn permission_gaps_stay_unqualified_but_terminal_native_failures_stop_befo
     );
     let authority = initial(&mut partial).await.unwrap();
     assert!(!authority.is_qualified());
-    assert_eq!(authority.qualification_error, Some(ErrorCode::PermissionDenied));
+    assert_eq!(authority.qualification_error.as_ref().map(|failure| failure.code()), Some(ErrorCode::PermissionDenied));
     assert!(authority.capture_context().unwrap().epoch.is_none());
     assert_eq!(partial.query_count(), 3);
     let mut terminal =

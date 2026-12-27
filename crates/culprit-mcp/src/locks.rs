@@ -7,6 +7,8 @@ use culprit_model::{deadlock::DeadlockReport, disclosure::SqlDisclosure, i18n::M
 use culprit_workspace::presentation::records;
 use serde_json::{Value, json};
 
+use crate::tools::cases::Case;
+
 const SQL_CLIP: usize = 300;
 
 fn clip(sql: &str, policy: SqlDisclosure) -> String {
@@ -16,6 +18,10 @@ fn clip(sql: &str, policy: SqlDisclosure) -> String {
 
 pub fn blocking(live: &LiveState, policy: SqlDisclosure) -> culprit_model::error::Result<Value> {
     let mut answer = records::blocking_listed(live)?;
+    // Those who wait for a lock stand in the tree of their chain. Of a shortage only the case names anybody.
+    for (shown, shortage) in answer["shortages"].as_array_mut().into_iter().flatten().zip(&live.finished.shortages) {
+        shown["case"] = json!(Case::new(&shortage.case));
+    }
     records::shorten(&mut answer, policy, SQL_CLIP);
     Ok(answer)
 }
@@ -326,6 +332,27 @@ mod tests {
             assert_eq!(incomplete["waiting"], 0);
         });
     }
+    /// The tree of a chain has the sessions. A shortage has no tree, so its case names them as that of an incident does.
+    #[test]
+    fn a_shortage_names_who_has_what_the_others_wait_for() {
+        use culprit_core::model::live_fixture::{HAS_MEMORY, waits_for_query_memory};
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let mut live = LiveState {
+            activity_census: Some(Box::new(waits_for_query_memory("SELECT name FROM people ORDER BY name"))),
+            ..live()
+        };
+        live.finish_read(engine.spec());
+        let answer = blocking(&live, SqlDisclosure::redacted(engine)).unwrap();
+        let [shortage] = &answer["shortages"].as_array().unwrap()[..] else { panic!("{answer}") };
+        assert_eq!((&shortage["waited_for"], &shortage["waiters"]), (&json!("execution-grant"), &json!(1)));
+        let case = &shortage["case"];
+        assert!(case["headline"].as_str().unwrap().contains(HAS_MEMORY), "{case}");
+        let named = case["participants"].to_string();
+        assert!(named.contains(HAS_MEMORY) && named.contains("FROM people"), "{named}");
+        assert_eq!(answer["chains"], json!([]), "the server names nobody whom it waits for");
+    }
+
     #[test]
     fn an_unresolved_wait_does_not_report_a_healthy_empty_graph() {
         let mut live = live();
@@ -377,6 +404,52 @@ mod tests {
         assert_eq!(tree["context"]["sql"], "SELECT original_owner");
         assert_eq!(tree["context"]["application"], "original-program");
         assert!(!response.to_string().contains("replacement"));
+    }
+
+    #[test]
+    fn a_blocker_shows_what_its_text_is_when_it_runs_no_statement() {
+        use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+        use culprit_protocol::{
+            SessionStatementContext,
+            activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
+        };
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let shown = |head: culprit_protocol::Session| {
+            let mut live = live();
+            live.sessions = vec![head, session("10", Some("20"))];
+            live.blocking = culprit_core::blocking::analyze_in(engine.spec(), &live.sessions, &[], &[]);
+            let listed = crate::view::live(&live, test_policy()).unwrap()["sessions"].clone();
+            let head = listed.as_array().unwrap().iter().find(|session| session["id"] == "20").unwrap().clone();
+            let blocker = blocking(&live, test_policy()).unwrap()["chains"][0]["tree"]["context"].clone();
+            for field in ["sql_context", "code/phase", "code/content/kind"].map(|field| format!("/{field}")) {
+                assert_eq!(blocker.pointer(&field), head.pointer(&field), "{field}");
+            }
+            blocker
+        };
+        let mut idle = session("20", None);
+        idle.sql = Some("UPDATE orders SET total = 1".into());
+        idle.sql_context = Some(SessionStatementContext::PreviousStatement);
+        assert_eq!(shown(idle)["sql_context"], "previous-statement");
+
+        let mut compiling = session("20", None);
+        compiling.sql = None;
+        compiling.sql_context = None;
+        let text = format!("{};{}", "SELECT 1", " SELECT customer FROM orders;".repeat(40));
+        compiling.code = Some(RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("02AB")),
+            content: CodeContent::Batch { text: DefinitionPayload::from_redacted_text(text) },
+            phase: CodePhase::Compiling,
+        });
+        let compiling = shown(compiling);
+        assert!(compiling["sql"].is_null());
+        assert_eq!(
+            (&compiling["code"]["phase"], &compiling["code"]["content"]["kind"]),
+            (&json!("compiling"), &json!("batch"))
+        );
+        let batch = compiling["code"]["content"]["text"]["text"].as_str().unwrap();
+        assert!(batch.starts_with("SELECT") && batch.chars().count() <= SQL_CLIP, "{batch}");
+        assert!(compiling["code"].get("identity").is_none(), "nobody can follow the handle");
     }
 
     #[test]

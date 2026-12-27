@@ -1,7 +1,7 @@
 //! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
 
 use culprit_check_kit::test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity};
-use culprit_model::{Counter, NativeQueryIdentity, Severity};
+use culprit_model::{Counter, CounterStart, NativeQueryIdentity, Severity};
 
 use crate::{
     retries::StatementRetryCounts,
@@ -25,7 +25,8 @@ fn a_statement_that_yugabyte_keeps_retrying_reports() {
             .into(),
     };
     let retried = |calls: f64, retries| {
-        let fixture = ScanFixture::of(&culprit_yugabyte_portable::PROFILE)
+        let fixture = ScanFixture::shipped(&culprit_yugabyte_portable::PROFILE)
+            .dating_counters(CounterStart::StatisticsReset)
             .query("42", "UPDATE app.orders SET total = $1 WHERE id = $2", |query| {
                 query.executions = calls;
                 query.native_identity = Some(identity.clone());

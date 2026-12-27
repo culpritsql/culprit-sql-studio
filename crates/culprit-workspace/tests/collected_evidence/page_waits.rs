@@ -12,11 +12,11 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_mssql::request_work::page_waits::PageTargetScope;
 use culprit_mssql::request_work::page_waits::{
     MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, PageIndexOperationRelation, PageIndexOperations,
     PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
+use culprit_mssql::request_work::page_waits::{PageTargetScope, focus};
 use culprit_mssql_portable::reports::page_waits::PageTargetIdentityBasis;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{ActivityWaitOwner, CollectionTarget, SourcePartition, TelemetryStream};
@@ -62,7 +62,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
         state: coverage.state,
         reason: None,
     });
-    culprit_core::facts::mssql::set_page_waits(
+    culprit_mssql::facts::scan::set_page_waits(
         &mut scan,
         Some(PageWaitSnapshot {
             source: coverage.source.clone(),
@@ -568,7 +568,7 @@ async fn explicit_shared_snapshots_and_focus_retain_actual_resource_authority_an
                     .iter()
                     .all(|owner| matches!(owner, ActivityWaitOwner::Unknown { .. }))
             );
-            assert!(culprit_core::telemetry::page_wait_fits_source(restored, &source));
+            assert!(focus::page_fits_source(restored, &source));
             for field in ["owner", "epoch", "bounds"] {
                 let mut wrong = source.clone();
                 match field {
@@ -604,7 +604,7 @@ async fn explicit_shared_snapshots_and_focus_retain_actual_resource_authority_an
                     }
                     _ => unreachable!(),
                 }
-                assert!(!culprit_core::telemetry::page_wait_fits_source(restored, &wrong), "{field}");
+                assert!(!focus::page_fits_source(restored, &wrong), "{field}");
             }
         }
         if let SourceObservation::Snapshot {

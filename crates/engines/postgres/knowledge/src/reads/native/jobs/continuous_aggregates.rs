@@ -1,6 +1,7 @@
 //! Read bounded aggregate configuration and qualified materialization metadata.
 use super::*;
 use crate::timescale::jobs;
+use culprit_model::{ErrorCode, SourceFailure};
 
 pub(super) struct MaterializationRead<'a> {
     pub available: bool,
@@ -40,7 +41,7 @@ pub(super) async fn read<R: QueryRead>(
         Err(error) if missing_catalog(&error) => {
             return Ok(StateSourceCoverage::unavailable(
                 TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(),
-                error.code,
+                SourceFailure::of(&error, &[TimescaleJobViewKind::ContinuousAggregates.right()]),
                 None,
             ));
         }

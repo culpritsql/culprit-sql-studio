@@ -3,7 +3,10 @@
 use super::{
     MAX_POSTGRES_DEADLOCK_EDGES, native_pid, postgres_deadlock_cycle_is_valid, postgres_log_lock_mode_is_valid,
 };
-use culprit_model::deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for};
+use culprit_model::deadlock::{
+    Deadlock, DeadlockIdentity, DeadlockParticipant, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder,
+    classify_for,
+};
 
 fn classify(deadlock: &mut Deadlock) {
     let policy = crate::PLAN_POLICY.plan;
@@ -11,7 +14,7 @@ fn classify(deadlock: &mut Deadlock) {
     classify_for(
         DeadlockPolicy {
             owner: Some(crate::ID),
-            key_lookup_uses_rcsi: policy.deadlock_key_lookup_uses_rcsi,
+            key_lookup_avoided_by_row_versions: policy.deadlock_key_lookup_avoided_by_row_versions,
             write_lock_hint_sql: syntax.deadlock_write_lock_hint,
             rcsi_sql: syntax.deadlock_rcsi,
             retry_detail: policy.deadlock_retry_detail.as_ref().map(culprit_model::TextSpec::to_message),
@@ -40,15 +43,16 @@ pub fn parse_deadlock_log(text: &str) -> Vec<Deadlock> {
             .map(|line| line.split_once("DETAIL:").map_or(*line, |(_, detail)| detail))
             .collect::<Vec<_>>()
             .join("\n");
-        let Some(mut deadlock) = detail_graph(&detail, log_time(line), "pasted log") else { continue };
+        let Some(graph) = detail_graph(&detail) else { continue };
+        let reporter = bracketed_pid(line);
+        let mut deadlock = graph.deadlock("pasted log", printed_clock(line), reporter.as_deref(), log_time(line));
         // Pasted text keeps its existing per-process statement presentation. Structured input instead supplies only
         // the reporting backend's separate native statement field: application SQL must not forge another process.
         for line in &block {
             attach_pasted_statement(&mut deadlock, line);
         }
-        let reporter = bracketed_pid(line);
         let context = block.iter().find_map(|line| line.split_once("CONTEXT:").map(|(_, context)| context));
-        qualify_deadlock(&mut deadlock, reporter.as_deref(), context);
+        attach_relation(&mut deadlock, reporter.as_deref(), context);
         classify(&mut deadlock);
         out.push(deadlock);
     }
@@ -59,14 +63,18 @@ pub struct DeadlockLogContext<'a> {
     pub reporter: Option<&'a str>,
     pub statement: Option<&'a str>,
     pub context: Option<&'a str>,
+    /// The time as the log has it, in the zone of the server.
+    pub logged_at: &'a str,
     pub at: Option<String>,
 }
 
 /// SQLSTATE establishes a structured deadlock. The English DETAIL grammar can provide a graph, but a localized or
 /// unsupported graph stays unavailable. No synthetic log header or application SQL is fed to this graph decoder.
 pub fn parse_deadlock_details(detail: &str, context: DeadlockLogContext<'_>) -> Option<Deadlock> {
-    let mut deadlock = detail_graph(detail, context.at, "postgres-structured-log")?;
-    qualify_deadlock(&mut deadlock, context.reporter, context.context);
+    let clock = printed_clock(context.logged_at);
+    let graph = detail_graph(detail)?;
+    let mut deadlock = graph.deadlock("postgres-structured-log", clock, context.reporter, context.at);
+    attach_relation(&mut deadlock, context.reporter, context.context);
     if let (Some(statement), Some(victim)) =
         (context.statement, deadlock.processes.iter_mut().find(|process| process.victim))
     {
@@ -76,9 +84,67 @@ pub fn parse_deadlock_details(detail: &str, context: DeadlockLogContext<'_>) -> 
     Some(deadlock)
 }
 
+/// The cycle that a DETAIL tells.
+struct Graph {
+    processes: Vec<DeadlockProcess>,
+    resources: Vec<DeadlockResource>,
+}
+
+impl Graph {
+    /// The process that logged the error is the one that PostgreSQL ended.
+    fn deadlock(mut self, source: &str, clock: Option<String>, reporter: Option<&str>, at: Option<String>) -> Deadlock {
+        for process in &mut self.processes {
+            process.victim = reporter == Some(process.id.as_str());
+        }
+        let id = self.identity(clock).id();
+        Deadlock::with_id(id, source, at, self.processes, self.resources)
+    }
+
+    /// Every form of the log has these, and nothing in it comes from a statement.
+    fn identity(&self, clock: Option<String>) -> DeadlockIdentity {
+        let participant = |process: &DeadlockProcess| DeadlockParticipant {
+            victim: process.victim,
+            numbers: vec![("process", process.id.clone())],
+        };
+        DeadlockIdentity {
+            at: clock,
+            participants: self.processes.iter().map(participant).collect(),
+            locks: self
+                .resources
+                .iter()
+                .map(|lock| lock.id.clone())
+                .filter(|lock| is_the_servers_number(lock))
+                .collect(),
+        }
+    }
+}
+
+/// Whether a lock is named by numbers that PostgreSQL itself gave out, as in `transaction 838` or `tuple (0,1) of relation
+/// 16385 of database 5`. The keys of an advisory lock come from the application, and any other text can be anything.
+fn is_the_servers_number(lock: &str) -> bool {
+    const WORDS: [&str; 14] = [
+        "class",
+        "database",
+        "extension",
+        "object",
+        "of",
+        "page",
+        "relation",
+        "remote",
+        "speculative",
+        "subscription",
+        "token",
+        "transaction",
+        "tuple",
+        "virtual",
+    ];
+    lock.split(|c: char| c.is_ascii_digit() || " (),/-".contains(c))
+        .all(|word| word.is_empty() || WORDS.contains(&word))
+}
+
 /// PostgreSQL emits all wait edges before the explicit per-process query section. Arbitrary unsupported lines in
 /// the graph cannot qualify a valid prefix; after the query boundary, multiline SQL is never parsed as another edge.
-fn detail_graph(detail: &str, at: Option<String>, source: &str) -> Option<Deadlock> {
+fn detail_graph(detail: &str) -> Option<Graph> {
     let mut processes: Vec<DeadlockProcess> = Vec::new();
     let mut resources = Vec::new();
     for line in detail.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -109,17 +175,14 @@ fn detail_graph(detail: &str, at: Option<String>, source: &str) -> Option<Deadlo
             });
         }
     }
-    if !postgres_deadlock_cycle_is_valid(resources.iter().flat_map(|resource| {
+    postgres_deadlock_cycle_is_valid(resources.iter().flat_map(|resource| {
         resource
             .waiters
             .iter()
             .zip(&resource.holders)
             .map(|(waiter, holder)| (waiter.process.as_str(), holder.process.as_str()))
-    })) {
-        None
-    } else {
-        Some(Deadlock::new(source, at, processes, resources))
-    }
+    }))
+    .then_some(Graph { processes, resources })
 }
 
 fn detail_query_pid(line: &str) -> Option<&str> {
@@ -155,10 +218,7 @@ fn attach_pasted_statement(deadlock: &mut Deadlock, line: &str) {
     }
 }
 
-fn qualify_deadlock(deadlock: &mut Deadlock, reporter: Option<&str>, context: Option<&str>) {
-    for process in &mut deadlock.processes {
-        process.victim = reporter == Some(process.id.as_str());
-    }
+fn attach_relation(deadlock: &mut Deadlock, reporter: Option<&str>, context: Option<&str>) {
     if let (Some(relation), Some(victim)) = (context.and_then(context_relation), reporter) {
         for resource in deadlock
             .resources
@@ -188,11 +248,17 @@ fn bracketed_pid(line: &str) -> Option<String> {
 
 /// `2026-10-11 13:48:28.887 UTC [539] ERROR: …` → `2026-10-11T13:48:28Z` (only when the log says UTC).
 fn log_time(line: &str) -> Option<String> {
+    let zone = line.split_whitespace().nth(2)?;
+    let clock = printed_clock(line).filter(|_| matches!(zone, "UTC" | "GMT"))?;
+    Some(format!("{clock}Z"))
+}
+
+/// The date and the time at the beginning of `line`, in whole seconds because not every form of the log has more.
+fn printed_clock(line: &str) -> Option<String> {
     let mut parts = line.split_whitespace();
-    let (date, time, zone) = (parts.next()?, parts.next()?, parts.next()?);
-    let looks_like_date = date.len() == 10 && date.chars().filter(|c| *c == '-').count() == 2;
-    (looks_like_date && matches!(zone, "UTC" | "GMT"))
-        .then(|| format!("{date}T{}Z", time.split('.').next().unwrap_or(time)))
+    let clock = format!("{}T{}", parts.next()?, parts.next()?.split('.').next()?);
+    culprit_model::time::parse_local_time(&clock)?;
+    Some(clock)
 }
 
 #[cfg(test)]
@@ -230,7 +296,13 @@ mod tests {
         let statement = "Process 999 waits for ShareLock on transaction 1; blocked by process 539.";
         let graph = parse_deadlock_details(
             detail,
-            DeadlockLogContext { reporter: Some("539"), statement: Some(statement), context: None, at: None },
+            DeadlockLogContext {
+                reporter: Some("539"),
+                statement: Some(statement),
+                context: None,
+                logged_at: "",
+                at: None,
+            },
         )
         .unwrap();
         assert_eq!(graph.processes.len(), 2);
@@ -240,9 +312,35 @@ mod tests {
         assert!(graph.at.is_none());
     }
 
+    /// Everybody may see the ID, so nobody can try values on it. An application makes up the keys of its advisory locks.
+    #[test]
+    fn only_the_servers_own_numbers_make_the_id_of_a_deadlock() {
+        let id = |log: &str| parse_deadlock_log(log).remove(0).id;
+        assert_eq!(id(&LOG.replace("WHERE id = 1", "WHERE id = 2")), id(LOG));
+        let advisory = |key: u32| {
+            LOG.replace("ShareLock on transaction 838", &format!("ExclusiveLock on advisory lock [5,0,{key},1]"))
+        };
+        assert_ne!(advisory(4711), LOG);
+        assert_eq!(id(&advisory(4711)), id(&advisory(4712)));
+        for (was, is) in [("transaction 838", "transaction 839"), ("13:48:28", "13:48:29"), ("545", "546")] {
+            assert_ne!(id(&LOG.replace(was, is)), id(LOG), "{was}");
+        }
+    }
+
+    #[test]
+    fn a_lock_is_taken_by_its_name_only_if_postgresql_made_the_numbers() {
+        for lock in ["transaction 838", "virtual transaction 4/42", "tuple (0,1) of relation 16385 of database 5"] {
+            assert!(is_the_servers_number(lock), "{lock}");
+        }
+        for lock in ["advisory lock [5,0,4711,1]", "user lock [5,0,4711]", "relation customers"] {
+            assert!(!is_the_servers_number(lock), "{lock}");
+        }
+    }
+
     #[test]
     fn a_partial_cycle_or_unknown_detail_line_cannot_qualify_a_valid_prefix() {
-        let context = || DeadlockLogContext { reporter: Some("539"), statement: None, context: None, at: None };
+        let context =
+            || DeadlockLogContext { reporter: Some("539"), statement: None, context: None, logged_at: "", at: None };
         let edge = "Process 539 waits for ShareLock on transaction 838; blocked by process 545.";
         assert!(parse_deadlock_details(edge, context()).is_none());
         let cycle = format!("{edge}\nProcess 545 waits for ShareLock on transaction 837; blocked by process 539.");

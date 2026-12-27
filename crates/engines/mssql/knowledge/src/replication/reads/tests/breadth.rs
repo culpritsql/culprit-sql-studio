@@ -8,7 +8,7 @@ use crate::scan::areas::replication::collect_from;
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use culprit_model::catalog::{REPLICA_SETTING, Setting};
-use culprit_model::{Counter, ErrorCode, SourceState, t};
+use culprit_model::{Counter, Coverage, ErrorCode, SourceState};
 use culprit_protocol::{CollectionStop, ObservationReadContext, SourceShutdown};
 
 #[tokio::test]
@@ -135,7 +135,7 @@ async fn hidden_group_and_replica_contexts_preserve_database_facts_without_compl
 }
 
 #[tokio::test]
-async fn malformed_native_positions_clocks_or_context_identity_stop_before_another_replication_family() {
+async fn malformed_native_positions_clocks_or_context_identity_make_only_their_own_family_unavailable() {
     for (field, value) in [
         ("recovery_lsn", Val::Text("10000000000000000000000000".into())),
         ("last_sent_lsn", Val::Text("1e20".into())),
@@ -145,15 +145,17 @@ async fn malformed_native_positions_clocks_or_context_identity_stop_before_anoth
         ("last_commit_without_offset", Val::Text("2020-01-01T01:00:00.000000001".into())),
         ("group_catalog_id", Val::Text("22222222-2222-3333-4444-555555555555".into())),
         ("replica_state_id", Val::Text("22222222-2222-3333-4444-555555555555".into())),
-        ("replica_last_connect_error_number", Val::Int(i64::MAX)),
     ] {
         let mut reader = FakeRead::new(vec![
             Ok(vec![layout(Val::Null, 1)]),
             Ok(vec![replace(&availability(), &[(field, value)])]),
             Ok(vec![geo()]),
         ]);
-        assert!(read_selected(&mut reader, 8, 100).await.is_err(), "{field}");
-        assert_eq!(reader.calls.len(), 2, "invalid native field cannot authorize Geo follow-up: {field}");
+        let (records, sources) = read_selected(&mut reader, 8, 100).await.unwrap().into_records(true, None);
+        assert_eq!(sources[0].state, SourceState::Unavailable, "{field}");
+        assert!(sources[0].refused.is_some(), "{field}");
+        assert_eq!((sources[1].state, records.len()), (SourceState::Collected, 1), "{field}");
+        assert_eq!(reader.calls.len(), 3, "the statement completed, so the session can read the geo links: {field}");
     }
 }
 
@@ -244,6 +246,12 @@ async fn confirmed_scan_preserves_a_failed_native_family_and_the_other_family_wi
     assert_eq!(reader.closed, 1);
 }
 
+/// Whether a scan says which right the login lacks for this source.
+fn closes(coverage: &Coverage, source: &culprit_model::Source) -> bool {
+    let named = |closed: &culprit_model::ClosedSources| closed.right.names().is_some();
+    coverage.closed().iter().any(|closed| named(closed) && closed.sources.iter().any(|one| one.source == source.name))
+}
+
 #[tokio::test]
 async fn unconfirmed_scan_records_registered_failures_for_both_unavailable_replication_families() {
     let mut reader = FakeRead::new(vec![Ok(vec![unavailable(229)]), Ok(vec![unavailable(229)])]);
@@ -252,14 +260,10 @@ async fn unconfirmed_scan_records_registered_failures_for_both_unavailable_repli
     let mut pressure = Some(PressureReadings::default());
     let coverage = collect_from(&mut reader, 8, "controlled permission guidance", &mut settings, &mut pressure).await;
     let outcomes = coverage.outcomes();
-    let (_, _, notes) = coverage.finish();
 
-    for id in ["availability-group-state", "geo-replication-links"] {
-        assert_eq!(outcomes.iter().find(|o| o.source == id).unwrap().state, SourceState::Unavailable);
-        assert!(
-            notes.iter().any(|note| note.collector == id
-                && note.message.text() == t!("provider.mssql.replication.native_unavailable"))
-        );
+    for source in [&crate::sources::AVAILABILITY_GROUP_STATE, &crate::sources::GEO_REPLICATION_LINKS] {
+        assert_eq!(outcomes.iter().find(|o| o.source == source.name).unwrap().state, SourceState::Unavailable);
+        assert!(closes(&coverage, source));
     }
     let unregistered: Vec<_> = outcomes
         .iter()
@@ -283,12 +287,11 @@ async fn unconfirmed_shutdown_keeps_the_existing_native_family_failure_without_p
     assert!(pressure.base.replicas.is_empty());
     assert!(settings.iter().all(|setting| setting.name != REPLICA_SETTING));
     let outcomes = coverage.outcomes();
+    assert!(closes(&coverage, &crate::sources::GEO_REPLICATION_LINKS));
     let (_, _, notes) = coverage.finish();
     for source in [Selection::GeoLinks.source(), crate::sources::REPLICATION.name] {
         assert!(outcomes.iter().any(|outcome| outcome.source == source && outcome.state == SourceState::Unavailable));
     }
-    assert!(notes.iter().any(|note| note.collector == Selection::GeoLinks.source()
-        && note.message.text() == t!("provider.mssql.replication.native_unavailable")));
     assert!(notes.iter().any(|note| note.collector == crate::sources::REPLICATION.name
         && note.message.text() == CollectionStop::CancellationUnconfirmed.error().message));
     assert_eq!(reader.calls.len(), 3);

@@ -1,10 +1,16 @@
+use super::pressure::{AskedRead, Looks};
 use super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{TelemetryCollection, collector_fleet::ActivityPolicy};
 pub(super) mod pools;
+mod silent;
 
 /// These rules must hold without knowing any engine, so an engine's own dataset is only a name here.
-type Native = &'static str;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Native {
+    WaitCounters,
+    MissingIndexes,
+}
 pub(super) type SnapshotDataset = DatasetFields<Native>;
 pub(super) type FleetInventory = super::FleetInventory<Native>;
 pub(super) type FleetTarget = collector_fleet::FleetTarget<SnapshotDataset>;
@@ -16,6 +22,10 @@ type Job = super::Job<Native>;
 fn scheduled(work: Work) -> Job {
     let Work::Scheduled(job) = work else { panic!("expected scheduled source") };
     job
+}
+/// It adds to everything.
+pub(super) fn background(target: &str) -> AskedRead<'_> {
+    AskedRead { target, uses: ReadUse::EVERYTHING, is_poll: false, has_check: true, looks: Looks::EVERYWHERE }
 }
 pub(super) fn seconds(value: u64) -> Duration {
     Duration::from_secs(value)
@@ -49,11 +59,25 @@ fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
     }
     let ended = Some(SourceWorkState::Quiescent);
     assert!(matches!(Outcome::after_stop(CollectionStop::Cancelled, None, ended), Outcome::Failed));
-    assert!(matches!(Outcome::after_stop(CollectionStop::TimedOut, None, ended), Outcome::ReadStopped));
+    assert!(matches!(Outcome::after_stop(CollectionStop::TimedOut, None, ended), Outcome::OutOfTime));
+    assert!(matches!(Outcome::after_stop(CollectionStop::NoConnection, None, ended), Outcome::NoConnection));
     let before_start = Some(SourceWorkState::NotStarted);
     assert!(matches!(Outcome::after_stop(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
     let unavailable = Outcome::after_stop(CollectionStop::SourceUnavailable, None, before_start);
     assert!(matches!(unavailable, Outcome::ReadStopped));
+    // A wrong saved connection is known before anything is sent. An answer that says the same is the server's.
+    let wrong = |work| Outcome::after_stop(CollectionStop::SourceUnavailable, Some(ErrorCode::InvalidInput), work);
+    assert!(matches!(wrong(before_start), Outcome::NotStarted));
+    assert!(matches!(wrong(ended), Outcome::ReadStopped));
+    for code in [ErrorCode::Unsupported, ErrorCode::PermissionDenied] {
+        let refused = |work| Outcome::after_stop(CollectionStop::SourceUnavailable, Some(code), work);
+        assert!(matches!(refused(before_start), Outcome::NotStarted), "nothing was asked: {code:?}");
+        assert!(matches!(refused(ended), Outcome::ReadUnavailable), "the server was asked: {code:?}");
+        assert!(matches!(refused(None), Outcome::Failed), "the read may still run: {code:?}");
+    }
+    let failed =
+        Outcome::after_stop(CollectionStop::SourceUnavailable, Some(ErrorCode::ConnectionFailed), before_start);
+    assert!(matches!(failed, Outcome::Unanswered));
 }
 
 #[test]
@@ -72,7 +96,6 @@ fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answer
         Stop::Pending,
         Stop::Cancelled,
         Stop::CancellationUnconfirmed,
-        Stop::TimedOut,
         Stop::SourceChanged,
         Stop::StorageFailed,
         Stop::SourceUnavailable,
@@ -89,21 +112,28 @@ fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answer
         let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
         assert_eq!(scheduled(scheduler.take(Duration::ZERO).unwrap().unwrap()).target, "a");
         scheduler.finish(Duration::ZERO, Outcome::after_stop(stop, code, source_work)).unwrap();
-        let is_late = stop == Stop::SourceNotReady && source_work == Some(SourceWorkState::Quiescent);
-        assert_eq!(scheduler.jobs[0].failures, if is_late { 0 } else { 1 }, "{stop:?}");
+        let is_late = stop.is_only_early() && source_work == Some(SourceWorkState::Quiescent);
+        let is_tried_again = stop == Stop::TimedOut && source_work == Some(SourceWorkState::Quiescent);
+        // The refusal of a busy server is no failure of the read.
+        let has_failed = !is_late && !is_tried_again && !busy.contains(&stop);
+        assert_eq!(scheduler.jobs[0].failures, u32::from(has_failed), "{stop:?}");
         scheduler.wait(Duration::ZERO)
     };
     let failed = Some(ErrorCode::QueryFailed);
     let settled = Some(SourceWorkState::Quiescent);
-    // Samples that the server hasn't written yet are no failure at all.
-    for stop in own.into_iter().chain([Stop::SourceNotReady]) {
+    // Samples that the server hasn't written yet are no failure at all, nor is a clock that was set back.
+    for stop in own.into_iter().chain([Stop::SourceNotReady, Stop::ClockMovedBack]) {
         assert_eq!(waits(stop, failed, settled), seconds(2), "{stop:?}");
     }
     for stop in shared {
         assert_eq!(waits(stop, failed, settled), RESOURCE_GAP, "{stop:?}");
     }
+    // Without an answer it can be only this database, so another one of the pool is asked first.
+    assert_eq!(waits(Stop::TimedOut, Some(ErrorCode::Timeout), settled), seconds(2));
+    assert_eq!(waits(Stop::SourceUnavailable, Some(ErrorCode::ConnectionFailed), settled), seconds(2));
     for source_work in [None, Some(SourceWorkState::Active), Some(SourceWorkState::Unconfirmed)] {
-        for stop in own.into_iter().chain(shared).chain(busy).chain([Stop::SourceNotReady]) {
+        let others = [Stop::TimedOut, Stop::SourceNotReady, Stop::AdmissionExpired];
+        for stop in own.into_iter().chain(shared).chain(busy).chain(others) {
             for code in [failed, Some(ErrorCode::PermissionDenied)] {
                 assert_eq!(waits(stop, code, source_work), RESOURCE_GAP, "{stop:?} {source_work:?}");
             }
@@ -123,7 +153,7 @@ fn settled_reads_pay_at_least_the_rest_reserved_for_their_budget() {
         assert_eq!(ScheduleClass::minimum_rest(&schedule.budget), minimum);
         for (elapsed, expected) in [(seconds(1), minimum), (seconds(5), measured), (seconds(90), RESOURCE_GAP)] {
             let periodic = cadence::Spacing::periodic(schedule, elapsed, ReadCost::default());
-            let focused = cadence::Spacing::focused(&schedule.budget, elapsed, ReadCost::default());
+            let focused = cadence::Spacing::focused(&schedule.budget, elapsed, ReadCost::default(), Duration::ZERO);
             assert_eq!(periodic.batch, expected);
             assert_eq!(focused.batch, expected);
             assert_eq!(focused.focus, RESOURCE_GAP);
@@ -346,40 +376,68 @@ fn an_expired_history_is_read_again_soon_and_never_counts_as_a_failure() {
     }
 }
 
-#[test]
-fn resource_pressure_holds_the_entire_group_with_bounded_backoff() {
+/// Two databases of one pool, and each has an activity poll.
+fn two_polls() -> FleetInventory {
     let mut value = inventory();
     value.targets.truncate(2);
+    for target in &mut value.targets {
+        let budget = &mut target.schedules[0].budget;
+        (budget.statement_timeout_ms, budget.total_timeout_ms, budget.max_queries) = (1_000, 15_000, 12);
+    }
+    value
+}
+
+/// The server refuses even the activity polls, first those of one database and then those of the other.
+#[test]
+fn a_full_pool_is_asked_once_a_minute_and_its_other_reads_rest_longer_each_time() {
+    let value = two_polls();
     let mut scheduler = Scheduler::new(&value, "one").unwrap();
-    for time in [0, 60, 180, 420] {
+    for (time, rest) in [(0, 60), (60, 120), (120, 240), (180, 480), (240, 900), (300, 900)] {
+        assert!(time == 0 || scheduler.take(seconds(time - 1)).unwrap().is_none(), "{time}");
         scheduler.take(seconds(time)).unwrap().map(scheduled).unwrap();
         scheduler.finish(seconds(time), Outcome::Pressure).unwrap();
+        for target in ["a", "b"] {
+            assert_eq!(scheduler.resources["shared"].pressure.rests_until(background(target)), seconds(time + rest));
+        }
     }
-    assert!(scheduler.take(seconds(899)).unwrap().is_none());
-    assert!(scheduler.take(seconds(900)).unwrap().is_some());
+}
+
+fn whole_pool() -> CollectionSubject {
+    CollectionSubject::Shared {
+        resource: SharedResourceIdentity {
+            engine: culprit_model::EngineId::from_static("mssql"),
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new("fixture-server"),
+            native: NativeIdentity::new("fixture-pool"),
+        },
+    }
 }
 
 /// A timeout doesn't show that a full pool has room again. A read whose end is unknown holds its pool anyway.
 #[test]
 fn a_timeout_does_not_shorten_the_rest_of_a_full_pool() {
-    for (source_work, rest) in [(Some(SourceWorkState::Quiescent), 240), (None, 60)] {
-        let mut value = inventory();
-        value.targets.truncate(2);
+    for source_work in [Some(SourceWorkState::Quiescent), None] {
+        let value = two_polls();
         let mut scheduler = Scheduler::new(&value, "one").unwrap();
-        for time in [0, 60, 180] {
+        for time in [0, 60, 120] {
             scheduler.take(seconds(time)).unwrap().map(scheduled).unwrap();
             scheduler.finish(seconds(time), Outcome::Pressure).unwrap();
         }
-        scheduler.take(seconds(420)).unwrap().map(scheduled).unwrap();
-        scheduler.finish(seconds(420), Outcome::after_stop(CollectionStop::TimedOut, None, source_work)).unwrap();
-        assert!(scheduler.take(seconds(419 + rest)).unwrap().is_none(), "{source_work:?}");
-        assert!(scheduler.take(seconds(420 + rest)).unwrap().is_some(), "{source_work:?}");
+        scheduler.take(seconds(180)).unwrap().map(scheduled).unwrap();
+        scheduler.finish(seconds(180), Outcome::after_stop(CollectionStop::TimedOut, None, source_work)).unwrap();
+        assert_eq!(
+            scheduler.resources["shared"].pressure.rests_until(background("a")),
+            seconds(360),
+            "{source_work:?}"
+        );
+        assert!(scheduler.take(seconds(239)).unwrap().is_none(), "{source_work:?}");
+        assert!(scheduler.take(seconds(240)).unwrap().is_some(), "{source_work:?}");
     }
 }
 
-/// A pool with two databases next to one database outside any pool, each of them full in turn.
+/// A pool with two databases next to one database outside any pool. Each of them refuses everything for 45 minutes.
 #[test]
-fn whatever_is_full_waits_alone_and_longer_each_time_until_a_read_succeeds() {
+fn whatever_is_full_waits_alone_and_is_asked_once_a_minute_until_a_read_succeeds() {
     for (full, databases) in [("shared", 2), ("separate", 1)] {
         let mut fleet = inventory();
         for target in &mut fleet.targets {
@@ -389,24 +447,29 @@ fn whatever_is_full_waits_alone_and_longer_each_time_until_a_read_succeeds() {
         let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
         let mut attempts = Vec::new();
         let mut polls = BTreeMap::<_, Vec<_>>::new();
-        for second in 0..2_900 {
+        for second in 0..3_600 {
             let Some(work) = scheduler.take(seconds(second)).unwrap() else { continue };
             let job = scheduled(work);
-            let outcome = if job.resource != full {
-                polls.entry(job.target).or_default().push(second);
-                Outcome::Complete
-            } else {
+            let outcome = if job.resource == full && second < 2_700 {
                 attempts.push(second);
-                if attempts.len() == 7 { Outcome::Complete } else { Outcome::Pressure }
+                Outcome::Pressure
+            } else {
+                polls.entry((job.resource, job.target)).or_default().push(second);
+                Outcome::Complete
             };
             scheduler.finish(seconds(second), outcome).unwrap();
         }
-        let waits: Vec<_> = attempts.windows(2).map(|pair| pair[1] - pair[0]).collect();
-        assert_eq!(waits[..6], [60, 120, 240, 480, 900, 900]);
-        assert_eq!(waits[7], 60, "a success ends the longer waits: {waits:?}");
-        assert_eq!(polls.len(), 3 - databases);
-        for times in polls.values() {
-            assert!(times.windows(2).all(|pair| pair[1] - pair[0] <= 75), "{full}: {times:?}");
+        // At the start every read is due, and this loop starts one a second.
+        assert!(attempts[0] <= 1);
+        assert_eq!(attempts, (0..45).map(|minute| attempts[0] + minute * 60).collect::<Vec<_>>());
+        assert_eq!(polls.len(), 3);
+        for ((resource, target), times) in polls {
+            // Once one read has succeeded, the next one follows after the usual two seconds.
+            assert!(
+                resource != full || times[0] <= attempts[0] + 2_700 + 2 * (databases - 1),
+                "{full}: {target} {times:?}"
+            );
+            assert!(times.windows(2).all(|pair| pair[1] - pair[0] <= 75), "{full}: {target} {times:?}");
         }
     }
 }
@@ -417,14 +480,7 @@ fn database_and_pool_jobs_share_route_admission_but_have_independent_turns_and_c
     inventory.targets.truncate(1);
     let mut pool = inventory.targets[0].clone();
     pool.id = "pool-owner".into();
-    pool.subject = CollectionSubject::Shared {
-        resource: SharedResourceIdentity {
-            engine: culprit_model::EngineId::from_static("mssql"),
-            kind: SharedResourceKind::Pool,
-            namespace: NativeIdentity::new("fixture-server"),
-            native: NativeIdentity::new("fixture-pool"),
-        },
-    };
+    pool.subject = whole_pool();
     pool.schedules[0].collection = ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 };
     inventory.targets.push(pool);
     let mut scheduler = Scheduler::new(&inventory, "one").unwrap();

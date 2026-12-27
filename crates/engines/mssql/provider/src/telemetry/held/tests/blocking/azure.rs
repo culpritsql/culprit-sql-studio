@@ -33,9 +33,9 @@ async fn capture(authority: Rec, load: Rec, after: Rec) -> (Result<BlockingRead>
         Ok(vec![authority]),
         Ok(vec![load]),
         Ok(participants()),
-        Ok(vec![details(42, "SELECT 42")]),
-        Ok(vec![culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant(0, &metadata(42))]),
+        Ok(vec![participant(position(&participants(), "42"), &metadata(42))]),
         Ok(vec![after]),
+        Ok(vec![details(0, "SELECT 42")]),
     ])
     .with_generation(1);
     let mut held = ActivityReader::new(
@@ -55,7 +55,7 @@ async fn verified_hyperscale_waiter_uses_only_database_participants_under_pressu
     let read = outcome.unwrap();
     assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
     assert_eq!(read.frame.rows.len(), 2);
-    assert_eq!(held.query_count(), 7);
+    assert_eq!(held.query_count(), 8);
     let calls = &held.session().calls;
     assert!(calls[2].sql.contains("sys.dm_db_resource_stats"));
     assert!(calls.iter().all(|c| !c.sql.contains("dm_tran_locks") && !c.sql.contains("@output_cohort")));

@@ -81,6 +81,7 @@ fn sqlite_qualifies_the_index_with_the_tables_schema() {
             include: &[],
             filter: None,
             online: Online::No,
+            parts: &[],
         });
         let expected = format!(
             "{expected}\n-- SQLite builds an index under the database's write lock: writers wait until it finishes."

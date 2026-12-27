@@ -9,20 +9,20 @@ pub(crate) mod azure;
 mod tests;
 
 use crate::{CloudConnection, MetricsCache, MetricsProvider};
-use azure::DatabaseKind;
-use culprit_portable_roster::engine_ids;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use culprit_model::changes::{epoch, short_time};
-use culprit_model::cloud::{CloudProvider, CloudSeries, CloudSignals, ThrottleEpisode, summarize};
+use culprit_model::cloud::{CloudPoint, CloudProvider, CloudSeries, CloudSignals, ThrottleEpisode, summarize};
 pub(crate) use culprit_model::format::iso_from_epoch as iso;
 use culprit_model::{
-    EngineId,
     error::{Error, ErrorCode, Result},
     format,
     i18n::LocalizedText,
-    message, t,
+    message,
+    profile::FlexibleIoMetric,
+    t,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +35,7 @@ const RESOLVE_SECONDS: f64 = 86_400.0;
 const MIN_WINDOW_SECONDS: f64 = 10.0 * 60.0;
 const MAX_WINDOW_SECONDS: f64 = 30.0 * 86_400.0;
 /// Resource metadata and measured periods belong to the same cache format.
-const ASSESSMENT_VERSION: u8 = 1;
+const ASSESSMENT_VERSION: u8 = 3;
 const CLI_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Where a connection lives in the cloud, from its host name.
@@ -54,9 +54,17 @@ pub enum Target {
         database: String,
     },
     AzureFlexible {
-        engine: EngineId,
+        service: FlexibleService,
         server: String,
     },
+}
+
+/// What Azure calls a flexible server of one engine. The engine's profile supplies it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FlexibleService {
+    pub resource_type: String,
+    pub label: String,
+    pub io: FlexibleIoMetric,
 }
 
 /// The connection's cloud resource, when its host is one Culprit can read metrics for.
@@ -78,16 +86,18 @@ pub fn target(info: &CloudConnection) -> Option<Target> {
     {
         return None;
     }
-    let engine = match DatabaseKind::from_resource_type(info.host_policy.azure_resource_type?)? {
-        DatabaseKind::Sql if host.contains(".database.") => {
-            let database = info.database.clone().filter(|d| valid_azure_database(d))?;
-            return Some(Target::AzureSql { server: first.to_string(), database });
-        }
-        DatabaseKind::Sql => return None,
-        DatabaseKind::PostgresFlexible => engine_ids::POSTGRES,
-        DatabaseKind::MysqlFlexible => engine_ids::MYSQL,
-    };
-    Some(Target::AzureFlexible { engine, server: first.to_string() })
+    let azure = info.host_policy.azure?;
+    let server = first.to_string();
+    if let Some(io) = azure.flexible_io {
+        let resource_type = azure.resource_type.to_ascii_lowercase();
+        let service = FlexibleService { resource_type, label: azure.label.to_owned(), io };
+        return Some(Target::AzureFlexible { service, server });
+    }
+    if !azure.resource_type.eq_ignore_ascii_case(azure::SQL_SERVERS) || !host.contains(".database.") {
+        return None;
+    }
+    let database = info.database.clone().filter(|d| valid_azure_database(d))?;
+    Some(Target::AzureSql { server, database })
 }
 
 fn valid_rds_id(id: &str) -> bool {
@@ -297,6 +307,64 @@ async fn timed<T>(work: impl std::future::Future<Output = Result<T>>) -> Result<
     })?
 }
 
+/// What the cloud answered, by the name its metric was asked with.
+pub(crate) type Answers = BTreeMap<String, Answer>;
+
+/// What the cloud answered for one metric.
+#[derive(Debug, Default)]
+pub(crate) struct Answer {
+    pub(crate) points: Vec<CloudPoint>,
+    /// The cloud's own word for this metric when its answer isn't complete.
+    pub(crate) status: Option<String>,
+}
+
+/// The metrics an assessment can't speak for, by the names a person reads.
+#[derive(Default)]
+pub(crate) struct Gaps {
+    /// What the provider itself has to say of metrics it never asked for.
+    unasked: Vec<String>,
+    empty: Vec<String>,
+    incomplete: BTreeMap<String, Vec<String>>,
+    unknown_limit: Vec<String>,
+}
+
+impl Gaps {
+    /// Take in the answer for one metric. `published` says whether the cloud has the metric for this resource; without
+    /// that knowledge (`None`) a missing one proves nothing, and only an answer the cloud calls incomplete counts.
+    fn check(&mut self, label: String, answer: Option<&Answer>, published: Option<bool>) {
+        if published == Some(false) {
+            return;
+        }
+        let labels = match answer {
+            Some(Answer { status: Some(status), .. }) => self.incomplete.entry(status.clone()).or_default(),
+            Some(answer) if !answer.points.is_empty() => return,
+            _ if published.is_none() => return,
+            _ => &mut self.empty,
+        };
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.unasked.is_empty() && self.empty.is_empty() && self.incomplete.is_empty() && self.unknown_limit.is_empty()
+    }
+
+    fn notes(self, source: &str) -> Vec<String> {
+        let mut notes = self.unasked;
+        if !self.empty.is_empty() {
+            notes.push(t!("engine.cloud.not_measured", source = source, metrics = format::list(&self.empty)));
+        }
+        notes.extend(self.incomplete.iter().map(|(status, metrics)| {
+            t!("engine.cloud.incomplete", source = source, status = status, metrics = format::list(metrics))
+        }));
+        if !self.unknown_limit.is_empty() {
+            notes.push(t!("engine.cloud.unknown_limit", metrics = format::list(&self.unknown_limit)));
+        }
+        notes
+    }
+}
+
 pub(crate) struct CloudAssessment<'a> {
     pub(crate) provider: CloudProvider,
     pub(crate) resource: &'a Resource,
@@ -304,6 +372,7 @@ pub(crate) struct CloudAssessment<'a> {
     pub(crate) series: Vec<CloudSeries>,
     pub(crate) episodes: Vec<ThrottleEpisode>,
     pub(crate) notes: Vec<String>,
+    pub(crate) gaps: Gaps,
     pub(crate) start: f64,
     pub(crate) end: f64,
     pub(crate) period: u32,
@@ -311,8 +380,19 @@ pub(crate) struct CloudAssessment<'a> {
 }
 
 pub(crate) fn finish(assessment: CloudAssessment<'_>) -> CloudSignals {
-    let CloudAssessment { provider, resource, tier, series, mut episodes, mut notes, start, end, period, source } =
-        assessment;
+    let CloudAssessment {
+        provider,
+        resource,
+        tier,
+        series,
+        mut episodes,
+        mut notes,
+        mut gaps,
+        start,
+        end,
+        period,
+        source,
+    } = assessment;
     for episode in &mut episodes {
         episode.ongoing = episode.ongoing && episode.covers_period_end(end, period);
     }
@@ -321,7 +401,16 @@ pub(crate) fn finish(assessment: CloudAssessment<'_>) -> CloudSignals {
     let no_data = series.iter().all(|s| s.points.is_empty());
     if no_data {
         notes.push(t!("engine.cloud.no_points", source = source));
+        gaps.empty.clear();
     }
+    let summary = if no_data {
+        t!("engine.cloud.no_measurements", span = &span)
+    } else if episodes.is_empty() && !gaps.is_empty() {
+        t!("engine.cloud.none_in_part", span = &span)
+    } else {
+        summarize(&episodes, &span)
+    };
+    notes.extend(gaps.notes(source));
     let minutes = format::duration(f64::from(period) * 1000.0);
     notes.push(t!("engine.cloud.resolution", source = source, period = minutes));
     CloudSignals {
@@ -332,7 +421,7 @@ pub(crate) fn finish(assessment: CloudAssessment<'_>) -> CloudSignals {
         start: iso(start),
         end: iso(end),
         period_seconds: period,
-        summary: if no_data { t!("engine.cloud.no_measurements", span = &span) } else { summarize(&episodes, &span) },
+        summary,
         series,
         episodes,
         notes,

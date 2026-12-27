@@ -65,6 +65,9 @@ impl<R: NativeRead> SqlServerSession for GatedRead<R> {
         self.inner.observe_session_work(observation);
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.inner.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }

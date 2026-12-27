@@ -9,18 +9,19 @@ use crate::{
 };
 use culprit_model::{Counter, Result};
 
-/// Optional local-member counter reading captured alongside replication gauges.
+/// What a capture says about a replication group besides its gauges.
 pub trait ReplicationMemberSource: ReplicationSource {
-    type LocalCounters;
+    type MemberReadings;
 
-    fn local_member_counters(&self, rows: &[DiagnosticOriginalRow<'_, Self::Record>]) -> Option<Self::LocalCounters>;
+    /// What these rows say about the member that the capture was read on, and about the others of its group.
+    fn member_readings(&self, rows: &[DiagnosticOriginalRow<'_, Self::Record>]) -> Option<Self::MemberReadings>;
 }
 
 #[derive(Clone, Debug)]
 pub struct ReplicationHistoryFrame<Source: ReplicationMemberSource> {
     source: Source,
     readings: ReplicationReadings<Source::Gauge>,
-    local_counters: Option<Source::LocalCounters>,
+    member_readings: Option<Source::MemberReadings>,
     references: Vec<DiagnosticEvidenceRef>,
     database_writable: Option<bool>,
 }
@@ -50,7 +51,7 @@ where
         let readings = ReplicationReadings::from_records(source, rows.iter().map(|row| row.record))?;
         Ok(Some(Self {
             source: source.clone(),
-            local_counters: source.local_member_counters(rows),
+            member_readings: source.member_readings(rows),
             readings,
             references: rows.iter().map(|row| row.reference.clone()).collect(),
             database_writable: context.database_writable,
@@ -59,8 +60,8 @@ where
 }
 
 impl<Source: ReplicationMemberSource> ReplicationHistoryFrame<Source> {
-    pub fn local_counters(&self) -> Option<&Source::LocalCounters> {
-        self.local_counters.as_ref()
+    pub fn member_readings(&self) -> Option<&Source::MemberReadings> {
+        self.member_readings.as_ref()
     }
 
     fn point(&self, reading: &ReplicationGaugeReading) -> ReplicationPressurePoint {
@@ -76,9 +77,10 @@ impl<Source: ReplicationMemberSource> ReplicationHistoryFrame<Source> {
         Ok(history.preceding.into_iter().map(|i| &candidates[i]).collect())
     }
 
-    pub fn precedes(&self, before: &Self) -> Result<bool> {
-        let selection = replication_history(&self.source, [(0, &before.source)])?;
-        Ok(selection.preceding == [0])
+    /// Whether these are the captures right before this one, the oldest first.
+    pub fn directly_follows(&self, before: &[&Self]) -> Result<bool> {
+        let history = replication_history(&self.source, before.iter().enumerate().map(|(i, one)| (i, &one.source)))?;
+        Ok(history.preceding.iter().copied().eq((0..before.len()).rev()))
     }
 
     pub fn confirmed_from(&self, preceding: &[&Self]) -> Result<Vec<ReplicationPressureTrigger<Source::Gauge>>> {
@@ -105,15 +107,13 @@ impl<Source: ReplicationMemberSource> ReplicationHistoryFrame<Source> {
             .collect()
     }
 
+    /// The caller has checked that both are about the same server. A restart in between changes nothing about the lag.
     fn reading(&self, trigger: &ReplicationPressureTrigger<Source::Gauge>) -> Option<&ReplicationGaugeReading>
     where
         Source::Gauge: ReplicationMeasurement + Ord,
     {
         let reading = self.readings.for_subject(trigger.gauge, &trigger.binding)?;
-        (self.database_writable == trigger.database_writable
-            && reading.subject == trigger.subject
-            && self.references[reading.row].source_scope_id == trigger.confirmation.reference.source_scope_id)
-            .then_some(reading)
+        (self.database_writable == trigger.database_writable && reading.subject == trigger.subject).then_some(reading)
     }
 
     pub fn authenticates_opening(
@@ -122,8 +122,7 @@ impl<Source: ReplicationMemberSource> ReplicationHistoryFrame<Source> {
         increase: &Self,
         trigger: &ReplicationPressureTrigger<Source::Gauge>,
     ) -> Result<bool> {
-        let history = replication_history(&self.source, [(0, &baseline.source), (1, &increase.source)])?;
-        Ok(history.preceding == [1, 0]
+        Ok(self.directly_follows(&[baseline, increase])?
             && trigger.is_valid()
             && [baseline, increase, self]
                 .into_iter()

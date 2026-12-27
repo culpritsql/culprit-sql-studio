@@ -3,6 +3,7 @@
 use crate::IndexTarget;
 
 pub mod links;
+pub mod partitions;
 pub mod write_cost;
 
 use crate::{
@@ -135,20 +136,43 @@ impl IndexMetric {
         }
     }
 
+    /// None if nobody knows the size.
+    pub fn size(bytes: Option<f64>) -> Option<Self> {
+        bytes.map(|bytes| Self::said(culprit_model::key!("common.metric.size"), bytes, Unit::Bytes))
+    }
+
     pub fn unkeyed(label: Message, value: f64, unit: Unit) -> Self {
         Self { evidence: MetricEvidence { key: None, value: MetricValue::Number { value, unit } }, label }
     }
 }
 
-/// Whether only its reads justify the index. A key, constraint or storage index stays without any, an index the
-/// optimizer can't use has none, and a partition's copy is judged at its parent.
-pub fn justified_by_reads(index: &IndexStat) -> bool {
+/// Whether an index may be called unnecessary at all, whatever the reason is. Every rule that lets one go asks this
+/// first. A key, constraint or storage index is needed for more than reads, a partition's copy is judged at its parent,
+/// and somebody may still finish an unfinished one.
+pub fn may_go(index: &IndexStat) -> bool {
     !(index.is_primary_key
-        || index.is_unique
         || index.is_exclusion
         || index.is_clustered
-        || index.is_disabled
-        || index.partition_of.is_some())
+        || index.partition_of.is_some()
+        || index.is_unfinished())
+}
+
+/// Whether only its reads justify the index. A unique one checks values as well, and one the optimizer can't use has
+/// no reads.
+pub fn justified_by_reads(index: &IndexStat) -> bool {
+    may_go(index) && !index.is_unique && !index.is_disabled
+}
+
+/// Whether an index that only reads justify had none since its counters started. A small one costs too little to matter.
+/// `None` for one without a size, because nobody can say whether it matters, unless every index does (`Profile::every_index_matters`).
+pub fn unread_so_far(index: &IndexStat, every_index_matters: bool) -> Option<bool> {
+    if !justified_by_reads(index) || index.reads != Some(0.0) {
+        return Some(false);
+    }
+    if every_index_matters {
+        return Some(true);
+    }
+    index.size_bytes.map(|size| size >= 64.0 * 1024.0)
 }
 
 /// The most days the index can have been there, as far as the scans can tell.
@@ -248,7 +272,8 @@ pub fn create_statement_index_sql_in(
     dialect.create_index_with_keys(&NewIndex { target: token, table_schema, name: &name, keys, online })
 }
 
-fn generated_name(profile: &Profile, table: &str, keys: &[String]) -> String {
+/// The name of a new index, spelled as its engine writes names.
+pub fn generated_name(profile: &Profile, table: &str, keys: &[String]) -> String {
     let name = index_name(table, keys);
     if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() }
 }
@@ -263,7 +288,23 @@ fn online_mode(server: &ServerInfo, profile: &Profile) -> Online {
     if supports_online_index_in(server, profile) { Online::Yes } else { Online::No }
 }
 
-impl IndexTarget<'_> {
+impl<'a> IndexTarget<'a> {
+    /// `row` is what a scan has of the table, and `tables` are all that it has.
+    pub fn new(
+        schema: &'a str,
+        table: &'a str,
+        row: Option<&'a TableStat>,
+        tables: impl Iterator<Item = &'a TableStat>,
+    ) -> Self {
+        let partitions = row.map(|row| partitions::partitions_of(tables, &row.schema, &row.name));
+        Self {
+            schema,
+            table,
+            kind: row.and_then(|row| row.kind.as_deref()),
+            partitions: partitions.unwrap_or_default(),
+        }
+    }
+
     /// Generate a prospective index from the admitted server's own dialect and edition.
     pub fn create(
         &self,
@@ -294,6 +335,7 @@ impl IndexTarget<'_> {
             include,
             filter,
             online: online_mode(server.wire(), profile),
+            parts: &partitions::parts(&self.partitions, name, keys, profile),
         })
     }
 }
@@ -302,7 +344,7 @@ impl IndexTarget<'_> {
 /// An engine that requires distribution metadata must keep its recorded SQL.
 pub fn recreate_index(
     server: culprit_model::ResolvedServer<'_>,
-    kind: Option<&str>,
+    target: IndexTarget<'_>,
     index: &culprit_model::catalog::IndexStat,
 ) -> Option<culprit_model::SuggestedSql> {
     if index.is_primary_key || index.is_clustered || index.columns.is_empty() {
@@ -314,20 +356,34 @@ pub fn recreate_index(
             .as_ref()
             .map(|sql| culprit_model::SuggestedSql::engine_statement(format!("{};", sql.trim_end_matches(';'))));
     }
-    let target = IndexTarget { schema: &index.schema, table: &index.table, kind };
     target
         .definition(server, &index.name, index.is_unique, &index.columns, &index.include, index.filter.as_deref())
         .map(Into::into)
 }
 
-pub fn drop_index_for_table_in(
-    table_kind: Option<&str>,
-    schema: &str,
-    table: &str,
-    index: &str,
-    profile: &Profile,
-) -> Option<culprit_model::AdviceSql> {
-    profile.table_dialect(table_kind).drop_index_advice(schema, table, index)
+/// The statement that takes an index out of use, with what it does to everybody else on the table.
+#[derive(Clone, Default)]
+pub struct IndexRemoval {
+    pub sql: Option<culprit_model::AdviceSql>,
+    warning: Option<culprit_model::i18n::CatalogKey<'static>>,
+}
+
+impl IndexRemoval {
+    /// The index stays, but no query reads it any more. Nobody has to wait for that.
+    pub fn hide(sql: culprit_model::AdviceSql) -> Self {
+        Self { sql: Some(sql), warning: None }
+    }
+
+    pub fn drop_in(table_kind: Option<&str>, schema: &str, table: &str, index: &str, profile: &Profile) -> Self {
+        let dialect = profile.table_dialect(table_kind);
+        Self { sql: dialect.drop_index_advice(schema, table, index), warning: dialect.drop_index_warning() }
+    }
+
+    /// The advice that comes with the statement. If others can't go on meanwhile, it begins with that.
+    pub fn advise(&self, advice: String) -> String {
+        let warning = self.warning.map(|key| Message::catalog(key, &[]).render());
+        warning.into_iter().chain([advice]).collect::<Vec<_>>().join(" ")
+    }
 }
 
 /// Inserts establish the row counter. Some sources report only that value.
@@ -338,24 +394,22 @@ pub fn table_row_writes(table: &TableStat) -> Option<f64> {
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least an hour).
 /// Prefer the first primary or clustered counter over the table's row totals.
 pub fn measured_table_writes<'a>(
-    table: Option<&TableStat>,
+    table: &TableStat,
     indexes: impl Iterator<Item = &'a IndexStat>,
-    uptime_hours: Option<f64>,
+    taken_at: &str,
 ) -> Option<(f64, f64)> {
-    let days = crate::settings::counter_days_for_rate(uptime_hours)?;
-    Some((table_write_total(table, indexes)?, days))
+    let days = crate::settings::table_counter_days(table, taken_at)?;
+    Some((table_write_total(Some(table), indexes)?, days))
 }
 
-fn table_write_total<'a>(table: Option<&TableStat>, mut indexes: impl Iterator<Item = &'a IndexStat>) -> Option<f64> {
+pub fn table_write_total<'a>(
+    table: Option<&TableStat>,
+    mut indexes: impl Iterator<Item = &'a IndexStat>,
+) -> Option<f64> {
     indexes
         .find(|index| index.is_clustered || index.is_primary_key)
         .and_then(|index| index.writes)
         .or_else(|| table.and_then(table_row_writes))
-}
-
-/// Inserts, updates and deletes a day on a table, over at least 20 hours of counters.
-pub fn table_writes_per_day(total: f64, days: f64) -> Option<f64> {
-    crate::settings::per_day_is_measured(days).then(|| total / days)
 }
 
 /// Preserve catalog order. A key that still checks new writes is enforced even
@@ -460,15 +514,29 @@ mod tests {
             justified_by_reads(&index)
         };
         assert!(justified(|_| {}));
-        let jobs: [fn(&mut IndexStat); 6] = [
+        let jobs: [fn(&mut IndexStat); 7] = [
             |index| index.is_primary_key = true,
             |index| index.is_unique = true,
             |index| index.is_exclusion = true,
             |index| index.is_clustered = true,
             |index| index.is_disabled = true,
             |index| index.partition_of = Some("dbo.invoice".into()),
+            |index| index.state = Some(culprit_model::IndexState::Building),
         ];
-        assert_eq!(jobs.map(justified), [false; 6]);
+        assert_eq!(jobs.map(justified), [false; 7]);
+    }
+
+    /// Whoever drops an index that a colleague is building throws hours of work away.
+    #[test]
+    fn an_index_that_somebody_may_still_finish_never_goes() {
+        use culprit_model::IndexState::{self, Active, Building, Disabled, Incomplete, Invalid, MaybeBuilding};
+        let goes = |state: IndexState| {
+            let mut index = crate::index_remedy::test_index("ix_invoice", &["day"], None);
+            index.state = Some(state);
+            may_go(&index)
+        };
+        assert_eq!([Building, MaybeBuilding, Incomplete].map(goes), [false; 3]);
+        assert_eq!([Active, Disabled, Invalid].map(goes), [true; 3], "nobody is at work on it");
     }
 
     #[test]

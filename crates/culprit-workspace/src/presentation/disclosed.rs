@@ -2,6 +2,10 @@
 
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
+use culprit_model::{
+    AdviceDisclosure, Roster,
+    advice_sql::{for_any_reader, with_roster_presentation},
+};
 use serde::Serialize;
 use std::ops::Deref;
 
@@ -20,11 +24,19 @@ pub trait ArchiveAccess {
 impl<T> Disclosed<T> {
     /// What `mask` leaves under a reader's access. Take `policy` from the last check of that access, after the read.
     pub fn under(policy: SqlDisclosure, mask: impl FnOnce(SqlDisclosure) -> Result<T>) -> Result<Self> {
-        mask(policy).map(Self)
+        // An answer is often put together as JSON, and what is written into it here is never masked again.
+        let answer = if policy.allows_original() { mask(policy) } else { for_any_reader(|| mask(policy)) };
+        answer.map(Self)
     }
 
-    /// An archive holds what its collector was allowed to send, so the right to read it covers all of it.
-    pub fn from_archive(access: &impl ArchiveAccess, value: T) -> Result<Self> {
+    /// An archive holds what its collector was allowed to send, so the right to read it covers all of it. Only the
+    /// digests of its rows are withheld, because an answer doesn't show each value that a row has.
+    pub fn from_archive(
+        access: &impl ArchiveAccess,
+        roster: &Roster,
+        answer: impl FnOnce() -> Result<T>,
+    ) -> Result<Self> {
+        let value = with_roster_presentation(roster, AdviceDisclosure::Redacted, answer)?;
         access.confirm()?;
         Ok(Self(value))
     }

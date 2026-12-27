@@ -5,6 +5,10 @@ import type { DeadlockResource } from "./DeadlockResource";
 
 export type DeadlockEvent = { 
 /**
- * Native file/buffer/event digest, established before redaction. Separate graphs have separate ordinals.
+ * The deadlock's ID, the same as in the app and in a file.
  */
-position: string, file_id: string, file_offset: string, graph_ordinal: number, at: string, processes: Array<DeadlockProcess>, resources: Array<DeadlockResource>, pattern: DeadlockPattern, };
+position: string, file_id: string, file_offset: string, 
+/**
+ * How many with the same ID came before it in this read.
+ */
+graph_ordinal: number, at: string, processes: Array<DeadlockProcess>, resources: Array<DeadlockResource>, pattern: DeadlockPattern, };

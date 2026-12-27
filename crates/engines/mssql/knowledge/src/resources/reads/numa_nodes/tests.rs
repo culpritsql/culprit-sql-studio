@@ -71,3 +71,14 @@ async fn missing_native_identity_duplicate_ids_overflow_and_malformed_values_ref
         assert_eq!(io.close().await, SourceShutdown::Quiescent);
     }
 }
+
+#[tokio::test]
+async fn nodes_are_ordered_by_their_number_here_and_not_on_the_server() {
+    for (kind, number) in [(MssqlNumaNodeKind::Cpu, "node_id"), (MssqlNumaNodeKind::Memory, "memory_node_id")] {
+        let node = |id: i64| replace(&row(kind), &[(number, Val::Int(id))]);
+        let mut io = FakeRead::new(vec![Ok(layout(kind)), Ok(vec![node(10), node(2), node(9)])]);
+        let nodes = read(&mut io, kind, 3).await.unwrap();
+        assert_eq!(nodes.iter().map(|node| node.identity.id.as_str()).collect::<Vec<_>>(), ["2", "9", "10"]);
+        assert!(!io.calls[1].sql.contains("ORDER BY"));
+    }
+}

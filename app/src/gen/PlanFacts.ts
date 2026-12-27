@@ -19,7 +19,12 @@ recorded_execution?: Period,
  * Protection confirmed by the native provider for this measured execution. An imported or retained plan cannot
  * establish how Culprit executed it, and therefore leaves this unknown.
  */
-execution_protection?: ExecutionProtection, constants_redacted?: boolean, estimated_cost_unavailable?: boolean, elapsed_ms?: number | null, cpu_ms?: number | null, planning_ms?: number | null, compile_ms?: number | null, compile_cpu_ms?: number | null, compile_memory_kb?: number | null, memory_desired_kb?: number | null, memory_requested_kb?: number | null, memory_granted_kb?: number | null, memory_max_used_kb?: number | null, memory_grant_wait_ms?: number | null, 
+execution_protection?: ExecutionProtection, constants_redacted?: boolean, estimated_cost_unavailable?: boolean, elapsed_ms?: number | null, cpu_ms?: number | null, planning_ms?: number | null, compile_ms?: number | null, compile_cpu_ms?: number | null, compile_memory_kb?: number | null, memory_desired_kb?: number | null, 
+/**
+ * The engine gives a run more memory than its plan names, so the desired amount is only a part of it. A measured
+ * grant always has the whole.
+ */
+memory_desired_is_partial?: boolean, memory_requested_kb?: number | null, memory_granted_kb?: number | null, memory_max_used_kb?: number | null, memory_grant_wait_ms?: number | null, 
 /**
  * Native feedback belongs to this selected plan; it establishes neither parameter causation nor current load.
  */
@@ -32,4 +37,9 @@ statement_hints?: PlanStatementHints, jit_time_ms?: number | null, trigger_timin
  * Native parameter metadata from this selected plan, with value availability and a pre-redaction comparison.
  * The plan's retained/execution provenance remains separate; this does not describe a workload population.
  */
-parameter_context?: PlanParameterContext, memory_grant_warning?: string | null, conversions: Array<PlanConversion>, changed_columns: Array<PlanChangedColumn>, query_hash?: string | null, query_identifier?: string | null, last_run_at?: UtcInstant, sample_limit_rows?: number, virtual_indexes?: Array<string>, sample_source?: PlanSampleSource, };
+parameter_context?: PlanParameterContext, memory_grant_warning?: string | null, conversions: Array<PlanConversion>, changed_columns: Array<PlanChangedColumn>, query_hash?: string | null, query_identifier?: string | null, 
+/**
+ * When the last completed run started. The rows can come from a newer run that hasn't completed: SQL Server
+ * sometimes keeps the plan of a run that is still going or was stopped.
+ */
+last_run_at?: UtcInstant, sample_limit_rows?: number, virtual_indexes?: Array<string>, sample_source?: PlanSampleSource, };

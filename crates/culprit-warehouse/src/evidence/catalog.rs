@@ -62,9 +62,10 @@ impl ArchiveRead {
     }
 }
 
-/// A section that one of the host's engines describes. The Warehouse can't see an engine, so it gets plain data.
+/// A report that only one engine has. The host says which ones an archive can be read as. The Warehouse can't see an
+/// engine, so it gets plain data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ArchivedSection {
+pub struct ArchivedReport {
     pub name: &'static str,
     pub family: EvidenceFamily,
 }
@@ -74,24 +75,24 @@ macro_rules! catalog {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Analysis {
             $($analysis,)+
-            Section(ArchivedSection),
+            Report(ArchivedReport),
         }
 
         impl Analysis {
-            /// All but the sections, which only the host knows.
+            /// All but the reports of one engine, which only the host knows.
             pub const OWN: &[Self] = &[$(Self::$analysis),+];
 
             pub const fn name(self) -> &'static str {
                 match self {
                     $(Self::$analysis => $name,)+
-                    Self::Section(section) => section.name,
+                    Self::Report(report) => report.name,
                 }
             }
 
             pub(super) const fn read(self) -> ArchiveRead {
                 match self {
                     $(Self::$analysis => $read,)+
-                    Self::Section(section) => Originals(section.family),
+                    Self::Report(report) => Scoped(report.family),
                 }
             }
 
@@ -114,15 +115,11 @@ catalog! {
     SourceOverhead => "source-overhead", Metadata;
     Blocking => "blocking", Scoped(EvidenceFamily::ActivityObservations);
     SessionCensus => "session-census", Originals(EvidenceFamily::ActivityObservations);
-    MemoryFailures => "memory-failures", Scoped(EvidenceFamily::OperationalSamples);
     NativeFailures => "native-failures", Scoped(EvidenceFamily::OperationalSamples);
     Jobs => "jobs", Scoped(EvidenceFamily::OperationalSamples);
-    RequestMemory => "request-memory", Scoped(EvidenceFamily::OperationalSamples);
-    SessionMemory => "session-memory", Scoped(EvidenceFamily::OperationalSamples);
     PageWaits => "page-waits", Related(WarehousePrimary::PageWaits);
     PageWaitWriters => "page-wait-writers", Originals(EvidenceFamily::OperationalSamples);
     PageTaskHolders => "page-task-holders", Originals(EvidenceFamily::OperationalSamples);
-    TaskSpace => "task-space", Scoped(EvidenceFamily::OperationalSamples);
     StatementWork => "statement-work", Scoped(EvidenceFamily::OperationalSamples);
     CompletedSpills => "completed-spills", Related(WarehousePrimary::CachedStatements);
     PageServerReads => "page-server-reads", Related(WarehousePrimary::QueryRuntime);
@@ -130,37 +127,16 @@ catalog! {
     RuntimeFragments => "runtime-fragments", Originals(EvidenceFamily::QueryRuntime);
     StatementGrants => "statement-grants", Originals(EvidenceFamily::OperationalSamples);
     CacheEntryMemory => "cache-entry-memory", Related(WarehousePrimary::CacheEntryMemory);
-    RuntimeDistributions => "runtime-distributions", Originals(EvidenceFamily::OperationalSamples);
     CachedPlans => "cached-plans", Scoped(EvidenceFamily::ObjectDefinitions);
     Compilation => "compilation", Related(WarehousePrimary::QueryCompilation);
-    CompilerAdmission => "compiler-admission", Originals(EvidenceFamily::OperationalSamples);
     Maintenance => "maintenance", Originals(EvidenceFamily::ActivityObservations);
     MaintenanceProgress => "maintenance-progress", Originals(EvidenceFamily::OperationalSamples);
     MaintenanceBlocking => "maintenance-blocking", Related(WarehousePrimary::MaintenanceProgress);
     CurrentRequestWork => "current-request-work", Originals(EvidenceFamily::OperationalSamples);
     Replication => "replication", Scoped(EvidenceFamily::ReplicationSamples);
     ConnectionOutcomes => "connection-outcomes", Originals(EvidenceFamily::OperationalSamples);
-    CounterRatios => "counter-ratios", Originals(EvidenceFamily::OperationalSamples);
-    PerformanceCounters => "performance-counters", Scoped(EvidenceFamily::OperationalSamples);
-    DatabaseProperties => "database-properties", Scoped(EvidenceFamily::OperationalSamples);
-    TableFullText => "table-full-text", Originals(EvidenceFamily::OperationalSamples);
-    TableTemporal => "table-temporal", Originals(EvidenceFamily::OperationalSamples);
-    IndexConfiguration => "index-configuration", Originals(EvidenceFamily::OperationalSamples);
-    IndexedViews => "indexed-views", Originals(EvidenceFamily::OperationalSamples);
-    InstanceResources => "instance-resources", Originals(EvidenceFamily::OperationalSamples);
-    ManagedInstanceResources => "managed-instance-resources", Originals(EvidenceFamily::ResourceSamples);
-    Storage => "storage", Originals(EvidenceFamily::OperationalSamples);
     WaitCounters => "wait-counters", Scoped(EvidenceFamily::WaitCounterSamples);
     Cleanup => "cleanup", Originals(EvidenceFamily::OperationalSamples);
-    Cdc => "cdc", Originals(EvidenceFamily::OperationalSamples);
-    ChangeFeed => "change-feed", Originals(EvidenceFamily::OperationalSamples);
-    ColumnstoreRowgroups => "columnstore-rowgroups", Originals(EvidenceFamily::OperationalSamples);
-    FullTextPopulations => "full-text-populations", Originals(EvidenceFamily::OperationalSamples);
-    TableMemory => "table-memory", Originals(EvidenceFamily::OperationalSamples);
-    GroupReplication => "group-replication", Originals(EvidenceFamily::OperationalSamples);
-    Galera => "galera", Originals(EvidenceFamily::OperationalSamples);
-    BackupHistory => "backup-history", Originals(EvidenceFamily::OperationalSamples);
-    Tuning => "tuning", Originals(EvidenceFamily::TuningObservations);
 }
 
 #[cfg(test)]
@@ -172,9 +148,9 @@ fn analysis_names_are_unique_and_point_to_their_declared_families() {
     for entry in Analysis::OWN {
         assert_eq!(entry.families().is_empty(), *entry == Analysis::SourceOverhead);
     }
-    let section = ArchivedSection { name: "settings", family: EvidenceFamily::SettingObservations };
-    assert_eq!(Analysis::Section(section).name(), "settings");
-    assert_eq!(Analysis::Section(section).families(), &[EvidenceFamily::SettingObservations]);
-    assert_eq!(Analysis::Section(section).admission(), Admission::Originals);
+    let report = ArchivedReport { name: "settings", family: EvidenceFamily::SettingObservations };
+    assert_eq!(Analysis::Report(report).name(), "settings");
+    assert_eq!(Analysis::Report(report).families(), &[EvidenceFamily::SettingObservations]);
+    assert_eq!(Analysis::Report(report).admission(), Admission::Scoped);
     assert_eq!(Analysis::RuntimeFragments.families(), &[EvidenceFamily::QueryRuntime]);
 }

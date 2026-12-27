@@ -16,6 +16,7 @@ pub fn options(edition: i64, partitioned: bool) -> NativeRow {
         ("waits", Val::Int(1)),
         ("metadata_visibility", Val::Int(1)),
         ("actual_state_desc", Val::Text("READ_WRITE".into())),
+        ("readonly_reason", Val::Int(0)),
         ("query_capture_mode_desc", Val::Text("AUTO".into())),
         ("variants", Val::Int(1)),
         ("page_server_read_availability", Val::Int(0)),
@@ -111,6 +112,7 @@ pub fn layout_row() -> NativeRow {
         ("database_id", Val::Int(5)),
         ("performance_visibility", Val::Int(1)),
         ("supported_columns", Val::Int(10)),
+        ("configured_rate_columns", Val::Int(1)),
     ])
 }
 
@@ -126,5 +128,6 @@ pub fn native_row() -> NativeRow {
         ("catchup_rate_bps", Val::Int(0)),
         ("catchup_distance_bytes", Val::Int(i64::MAX)),
         ("last_reported_time_without_offset", Val::Null),
+        ("configured_max_log_rate_bps", Val::Int(9_007_199_254_740_995)),
     ])
 }

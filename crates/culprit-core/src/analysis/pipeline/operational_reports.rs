@@ -1,21 +1,21 @@
 //! Assemble concrete sections in admitted evidence order, before checks read the snapshot.
 
 use crate::{
-    JobsReport, NativeDetail, ReportSection, ResolvedSnapshot, SectionSet, SharedDetail, SnapshotDraft as Snapshot,
+    EngineReport, JobsReport, NativeDetail, ReportSection, ResolvedSnapshot, SectionSet, SharedDetail,
+    SnapshotDraft as Snapshot,
 };
+use culprit_check_kit::own_reports::{Explained, Refused, ReportContext, ReportRun};
 use culprit_check_kit::preparation::{PreparationSlot, PreparationStep, ordered};
-use culprit_check_kit::sections::GenericDecl;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::{
-    Engine, EngineId, EngineOwners, EngineRefusal, GenericSection, JobEntryRow, JobsSection, Result, Roster,
-    SectionProvenance,
+    Engine, EngineId, EngineOwners, EngineRefusal, JobEntryRow, JobsSection, Result, Roster, SectionProvenance,
 };
 use std::sync::{Arc, LazyLock};
 
 pub(super) struct ReportPreparation<'a> {
     pub(super) snapshot: &'a mut Snapshot,
     pub(super) engine: EngineId,
-    access: EngineAccess,
+    pub(super) access: EngineAccess,
     origin: SectionProvenance,
     sections: Vec<Result<ReportSection>>,
 }
@@ -36,6 +36,16 @@ impl Contribution for NativeDetail {
     }
 }
 
+fn context(snapshot: &Snapshot, access: EngineAccess) -> ReportContext<'_> {
+    ReportContext {
+        server: &snapshot.server,
+        identity: snapshot.identity.as_ref(),
+        taken_at: &snapshot.taken_at,
+        sources: &snapshot.sources,
+        access,
+    }
+}
+
 impl ReportPreparation<'_> {
     pub(super) fn project<R: EngineOwners<EngineId>, Body: From<R>, D: Contribution>(
         &mut self,
@@ -46,6 +56,52 @@ impl ReportPreparation<'_> {
             && let Some(value) = interpret(self.snapshot, self.access)
         {
             self.sections.push(detail(value.into()).section(self.origin.clone()));
+        }
+    }
+
+    /// A report that only this engine has. The engine computes it from what the scan lends it, and the result is written
+    /// here.
+    fn own(&mut self, explain: &ReportRun<Snapshot, EngineReport>) {
+        let Explained { report, refused } = explain(&context(self.snapshot, self.access), self.snapshot);
+        for refused in refused {
+            self.snapshot.record_unavailable_evidence(&refused.source, refused.reason);
+        }
+        if let Some(report) = report {
+            self.sections.push(report.bind(self.origin.clone()));
+        }
+    }
+
+    /// What doesn't hold up is said under the source that it came from.
+    fn admit<R>(&mut self, explained: std::result::Result<R, Refused>) -> Option<R> {
+        explained.map_err(|refused| self.snapshot.record_unavailable_evidence(&refused.source, refused.reason)).ok()
+    }
+
+    /// The reports that an engine makes of the scan, in the place of a section that Core still lists itself. One that
+    /// doesn't hold up takes none of the others with it.
+    fn admitted<R: EngineOwners<EngineId>, Said: IntoIterator<Item = std::result::Result<R, Refused>>>(
+        &mut self,
+        explain: fn(&ReportContext<'_>, &Snapshot) -> Said,
+    ) -> Vec<R> {
+        if R::FIXED_OWNER.is_some_and(|owner| owner != self.engine) {
+            return Vec::new();
+        }
+        let explained = explain(&context(self.snapshot, self.access), self.snapshot);
+        explained.into_iter().filter_map(|report| self.admit(report)).collect()
+    }
+
+    /// Each report is a section of its own.
+    pub(super) fn scanned<R, Said, Body, D>(
+        &mut self,
+        explain: fn(&ReportContext<'_>, &Snapshot) -> Said,
+        detail: fn(Body) -> D,
+    ) where
+        R: EngineOwners<EngineId>,
+        Said: IntoIterator<Item = std::result::Result<R, Refused>>,
+        Body: From<R>,
+        D: Contribution,
+    {
+        for report in self.admitted(explain) {
+            self.sections.push(detail(report.into()).section(self.origin.clone()));
         }
     }
 
@@ -62,28 +118,6 @@ impl ReportPreparation<'_> {
             },
             detail,
         );
-    }
-
-    /// A section of labels and values. When its read doesn't hold up, or left only a source outcome, it says that.
-    pub(super) fn labelled(
-        &mut self,
-        declared: &GenericDecl,
-        explain: impl FnOnce(&Snapshot) -> Result<Option<GenericSection>>,
-    ) {
-        let owner = crate::engines::native_spec_for_id(&self.engine).sections();
-        if !owner.claims_generic_section(declared.id) {
-            return;
-        }
-        let explained =
-            super::admit_explanation(self.snapshot, declared.source.into(), declared.invalid(), explain(self.snapshot));
-        let section = explained.flatten().or_else(|| {
-            let outcome = self.snapshot.sources.iter().find(|outcome| outcome.source == declared.source)?;
-            Some(declared.without_read(self.origin.clone(), outcome))
-        });
-        self.sections.extend(section.map(|mut section| {
-            section.header.provenance = self.origin.clone();
-            Ok(ReportSection::Generic(Box::new(section)))
-        }));
     }
 }
 
@@ -118,30 +152,32 @@ const SHARED: &[Step] = &[
         report.project(|snapshot, _| super::connection_outcomes::explain(snapshot), SharedDetail::ConnectionOutcomes)
     }),
     PreparationSlot::new(35).bind(|report| report.project(super::statement_work::explain, SharedDetail::StatementWork)),
-    PreparationSlot::new(40).bind(|report| {
-        report.project(
-            |snapshot, access| crate::native_spec(access.resolved()).cleanup().explain_snapshot(snapshot),
-            SharedDetail::Cleanup,
-        )
-    }),
+    PreparationSlot::new(40)
+        .bind(|report| report.project(|snapshot, _| crate::engines::cleanup::explain(snapshot), SharedDetail::Cleanup)),
 ];
 
-static STEPS: LazyLock<std::result::Result<Vec<Contribute>, EngineRefusal>> = LazyLock::new(|| {
-    ordered(
-        SHARED
-            .iter()
-            .chain(super::mssql::operational_sections::STEPS)
-            .chain(super::mysql::operational_sections::STEPS)
-            .map(|step| step.map(|run| Arc::new(run) as Contribute))
-            .chain(super::mssql::operational_sections::LABELLED.iter().cloned()),
-    )
+static STEPS: LazyLock<Vec<PreparationStep<Contribute>>> = LazyLock::new(|| {
+    SHARED
+        .iter()
+        .chain(super::mssql::operational_sections::STEPS)
+        .map(|step| step.map(|run| Arc::new(run) as Contribute))
+        .collect()
 });
+
+/// The shared sections and the engine's own ones, each in the place that its owner chose.
+fn steps(engine: &EngineId) -> std::result::Result<Vec<Contribute>, EngineRefusal> {
+    let own = EngineReport::scanned(engine).into_iter().map(|step| {
+        step.map(|explain| Arc::new(move |report: &mut ReportPreparation<'_>| report.own(&explain)) as Contribute)
+    });
+    ordered(STEPS.iter().cloned().chain(own))
+}
 
 pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Result<SectionSet> {
     let engine = snapshot.server.engine.clone();
+    let steps = steps(&engine)?;
     let origin = snapshot.section_origin()?;
     let mut preparation = ReportPreparation { snapshot, engine, access, origin, sections: Vec::new() };
-    for step in STEPS.as_ref().map_err(Clone::clone)? {
+    for step in steps {
         step(&mut preparation);
     }
     SectionSet::collect(preparation.sections)
@@ -177,23 +213,24 @@ pub fn shared_sections(shared: &mut Snapshot, owner: Engine, roster: &Roster) ->
 
 #[cfg(test)]
 mod tests {
-    use super::super::mssql::{database_properties, instance_resources, performance_counters};
     use super::Snapshot;
-    use crate::analysis::labelled::explain_scan;
-    use crate::{source_id, telemetry};
+    use crate::test_support::{
+        DATABASE_PROPERTIES, instance_resources, own_report, performance_counters, scanned_labels,
+    };
+    use culprit_check_kit::own_reports::ReportBody;
     use culprit_model::EngineId;
     use culprit_model::coverage::{SourceOutcome, SourceState};
-    use culprit_mssql_portable::capture::LabelledSection;
+    use culprit_mssql::own_reports::MssqlReportKind;
 
     fn snapshot_with_placeholders(engine: EngineId) -> Snapshot {
         let mut snapshot = crate::analysis::waits::snapshot_with(engine);
         snapshot.sources.extend(
             [
                 culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
-                source_id::PERFORMANCE_COUNTERS,
-                source_id::MEMORY_CLERKS,
+                culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
                 culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-                source_id::SUSPECT_PAGES,
+                culprit_mssql::suspect_pages::SOURCE,
             ]
             .into_iter()
             .map(|source| SourceOutcome {
@@ -215,49 +252,12 @@ mod tests {
             let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
             let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
             let reports = report.sections;
-            assert!(reports.instance_resources().is_none());
-            assert!(reports.performance_counters().unwrap_or_default().is_empty());
+            assert!(instance_resources(&reports).is_none());
+            assert!(performance_counters(&reports).is_empty());
             assert!(reports.section("memory_clerks").is_none());
-            assert!(reports.database_properties().is_none());
+            assert!(own_report(&reports, DATABASE_PROPERTIES).is_none());
             assert!(reports.section(culprit_mssql::suspect_pages::SOURCE).is_none());
         }
-    }
-
-    #[test]
-    fn independent_replication_originals_require_the_same_engine_as_the_scan() {
-        use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
-        use telemetry::RecordedOperationalRead;
-
-        let attach = |snapshot: &mut Snapshot| {
-            crate::facts::mysql::GALERA.replace_for_test(
-                snapshot,
-                vec![RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.galera.invalid") }],
-            );
-            crate::facts::mysql::GROUP_REPLICATION.replace_for_test(
-                snapshot,
-                vec![RecordedOperationalRead::Unavailable {
-                    reason: culprit_model::message!("view.group_replication.invalid"),
-                }],
-            );
-        };
-        let both = culprit_portable_roster::builtin_subset(&[POSTGRES, MYSQL]).unwrap();
-        let pipeline = super::super::Pipeline::builtin();
-        let mut snapshot = crate::analysis::waits::snapshot_with(MYSQL);
-        attach(&mut snapshot);
-        let report = pipeline.run_admitted(snapshot.clone(), &both, both.require(&MYSQL).unwrap()).unwrap();
-        assert_eq!(report.sections.galera().unwrap()[0].sources[0].state, SourceState::Unavailable);
-        assert_eq!(report.sections.group_replication().unwrap()[0].sources[0].state, SourceState::Unavailable);
-
-        let narrow = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
-        assert_eq!(
-            crate::ResolvedSnapshot::resolve(&snapshot, &narrow).err(),
-            Some(narrow.resolve(&MYSQL).unwrap_err())
-        );
-
-        let mut foreign = crate::analysis::waits::snapshot_with(POSTGRES);
-        attach(&mut foreign);
-        assert!(foreign.checked_pair().is_err());
-        assert!(pipeline.run_admitted(foreign, &both, both.require(&POSTGRES).unwrap()).is_err());
     }
 
     #[test]
@@ -290,9 +290,20 @@ mod tests {
         let mut missing = wire.clone();
         missing.as_object_mut().unwrap().remove("sections");
         assert!(serde_json::from_value::<crate::Report>(missing).is_err());
-        let mut unknown = wire;
-        unknown["sections"][index]["detail"]["kind"] = serde_json::json!("unknown-native-detail");
-        assert!(serde_json::from_value::<crate::Report>(unknown).is_err());
+        for (field, unknown) in [
+            ("/detail/engine", serde_json::json!("another")),
+            ("/detail/report/kind", serde_json::json!("another_report")),
+        ] {
+            let mut altered = wire.clone();
+            *altered["sections"][index].pointer_mut(field).unwrap() = unknown;
+            assert!(serde_json::from_value::<crate::Report>(altered).is_err(), "{field}");
+        }
+        for place in ["/detail", "/detail/report"] {
+            let mut altered = wire.clone();
+            let place_of = altered["sections"][index].pointer_mut(place).unwrap();
+            place_of["another_field"] = serde_json::json!(true);
+            assert!(serde_json::from_value::<crate::Report>(altered).is_err(), "a field that nobody knows in {place}");
+        }
     }
 
     #[test]
@@ -302,14 +313,14 @@ mod tests {
         let narrow = culprit_portable_roster::builtin_subset(&[owner.id()]).unwrap();
         let engine = owner.id();
         let snapshot = snapshot_with_placeholders(engine.clone());
-        let mut raw = snapshot.clone();
-        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+        let raw = snapshot.clone();
+        let source = raw.source_outcome(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id);
         let unavailable = (
-            instance_resources::explain(&mut raw).unwrap(),
-            performance_counters::explain(&mut raw, access),
-            explain_scan(LabelledSection::MemoryClerks, &raw).unwrap().unwrap(),
-            database_properties::explain(&mut raw, access).unwrap(),
-            explain_scan(LabelledSection::SuspectPages, &raw).unwrap().unwrap(),
+            culprit_mssql::resources::instance::report::unavailable(),
+            vec![culprit_mssql::resources::performance::report::snapshot(&[], source).unwrap().unwrap()],
+            scanned_labels(MssqlReportKind::MemoryClerks, &raw).unwrap().unwrap(),
+            culprit_mssql::catalog::database_properties::missing_original(SourceState::Unavailable),
+            scanned_labels(MssqlReportKind::SuspectPages, &raw).unwrap().unwrap(),
         );
         assert_eq!(unavailable.0.source_state, SourceState::Unavailable);
         assert_eq!(unavailable.1.len(), 1);
@@ -324,10 +335,10 @@ mod tests {
             let reports = report.sections;
             let section = reports.section(culprit_mssql::suspect_pages::SOURCE).unwrap().clone();
             let actual = (
-                reports.instance_resources().unwrap(),
-                reports.performance_counters().unwrap_or_default(),
+                instance_resources(&reports).unwrap(),
+                performance_counters(&reports),
                 reports.section("memory_clerks").unwrap(),
-                reports.database_properties().unwrap(),
+                ReportBody(own_report(&reports, DATABASE_PROPERTIES).unwrap()),
                 section,
             );
             assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);

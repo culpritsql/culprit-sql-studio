@@ -5,26 +5,24 @@ use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn s7_cut_clauses_and_external_relation_functions() {
-    // SQL Server OPTION (...) and external functions.
+    // SQL Server shows the hints that it documents, with their small numbers. Any other text or number stays hidden.
     let mssql = culprit_portable_roster::engine_ids::MSSQL;
     assert_eq!(
-        assert_sql_clean(
-            &mssql,
-            "SELECT * FROM t OPTION (MAXDOP 4, FAST 4242, USE HINT('secret'))",
-            &["MAXDOP", "4242", "secret"]
-        ),
-        "SELECT * FROM t …"
+        assert_sql_clean(&mssql, "SELECT * FROM t OPTION (MAXDOP 4, FAST 4242, USE HINT('secret'))", &["secret"]),
+        "SELECT * FROM t OPTION (MAXDOP 4, FAST 4242, USE HINT('?'))"
     );
-    // Round 38 #8: OPTION(...) never keeps numbers on any engine or after *, CALL, EXEC, (1), or across `;`.
+    // Round 38 #8: OPTION(...) never keeps numbers on any engine or after *, CALL, EXEC, (1), or across `;`. On SQL
+    // Server this holds for a number that is too long for a hint.
     for engine in all_engines() {
+        let number = if engine == mssql { "98765" } else { "4242" };
         for sql in [
-            "SELECT * OPTION(FAST 4242)",
-            "CALL option(fast 4242)",
-            "EXEC option(maxdop 4242)",
-            "SELECT (1) option(fast 4242)",
-            "SELECT * FROM t OPTION (MAXDOP 1; SELECT fast 54321",
+            format!("SELECT * OPTION(FAST {number})"),
+            format!("CALL option(fast {number})"),
+            format!("EXEC option(maxdop {number})"),
+            format!("SELECT (1) option(fast {number})"),
+            "SELECT * FROM t OPTION (MAXDOP 1; SELECT fast 54321".into(),
         ] {
-            assert_sql_clean(&engine, sql, &["4242", "54321"]);
+            assert_sql_clean(&engine, &sql, &[number, "54321"]);
         }
         // Function call `format(...)` and qualified `.settings`/`.options` must NOT false-cut!
         assert_eq!(

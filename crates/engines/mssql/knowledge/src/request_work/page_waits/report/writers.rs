@@ -178,11 +178,15 @@ fn invalid() -> Error {
     Error::invalid(t!("view.page_writers.invalid"))
 }
 
+pub(super) fn no_holder_read() -> Message {
+    message!("view.page_writers.limit.ownership")
+}
+
 fn limitations(has_observation: bool, source: Option<&SourceOutcome>) -> Vec<ReportText> {
     let mut limitations = vec![
         ReportText::from(message!("view.page_writers.limit.roster")),
         ReportText::from(message!("view.page_writers.limit.access")),
-        ReportText::from(message!("view.page_writers.limit.ownership")),
+        ReportText::from(no_holder_read()),
         ReportText::from(message!("view.page_writers.limit.execution")),
         ReportText::from(message!("view.page_writers.limit.current")),
     ];

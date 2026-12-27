@@ -3,9 +3,10 @@ mod mssql;
 
 use super::{
     CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, invalid,
+    SourceObservation,
 };
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
+use crate::engines::cleanup::CleanupEngine;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::{Roster, cleanup_report::CleanupReport, locate_error};
@@ -51,9 +52,10 @@ fn from_original_impl(original: &NativeProjection<'_>, roster: Option<&Roster>) 
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let groups = CapturedState::from_original(original)?;
-    let cleanup = crate::engines::native_spec_for_id(&source.target.engine()).cleanup();
-    let mut rows = groups.iter().flat_map(|group| group.rows().iter().copied());
-    cleanup.verify_capture(source, native, &mut rows)?;
+    let cleanup =
+        CleanupEngine::of(&source.target.engine()).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+    let rows = groups.iter().flat_map(|group| group.rows().iter().copied()).collect::<Vec<_>>();
+    (cleanup.check_saved)(source, &rows)?;
     if let Some(roster) = roster {
         roster.require(&source.target.engine())?;
         culprit_evidence::original_projection::admit_records_in(
@@ -67,7 +69,7 @@ fn from_original_impl(original: &NativeProjection<'_>, roster: Option<&Roster>) 
     let mut sources = Vec::new();
     for group in groups {
         let outcome = group.outcome()?;
-        if cleanup.explains_source(source, native, &group.coverage.source) {
+        if (cleanup.reports)(&group.coverage.source) {
             sources.push(outcome);
             observations.extend(group.into_rows());
         }
@@ -75,84 +77,47 @@ fn from_original_impl(original: &NativeProjection<'_>, roster: Option<&Roster>) 
     if sources.is_empty() {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    culprit_core::analysis::cleanup::explain(
-        culprit_core::analysis::cleanup::CleanupEvidence { retention: None, native: &observations },
-        &sources,
-    )
-    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
+    culprit_core::analysis::cleanup::explain(&observations, &sources)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::CleanupEngine;
     use crate::telemetry::{CollectionDescription, SourceObservation, StateSnapshotDescription};
-    use culprit_model::{DatabaseIdentity, StateSourceCoverage, time::SourceContinuity};
+    use culprit_model::{DatabaseIdentity, EngineId, StateSourceCoverage, time::SourceContinuity};
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::{CollectionTarget, DatasetFields, SourcePartition};
 
-    #[test]
-    fn non_mssql_engines_never_claim_mssql_cleanup_families() {
-        for engine in
-            [engine_ids::POSTGRES, engine_ids::MYSQL, engine_ids::YUGABYTE, engine_ids::CLICKHOUSE, engine_ids::SQLITE]
-        {
-            let native = StateSnapshotDescription {
-                dataset: DatasetFields::Operational,
-                observed_from: "2026-10-23T21:00:00Z".into(),
-                observed_until: "2026-10-23T21:00:01Z".into(),
-                records: 0,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::OPEN_TRANSACTIONS.into(), 0)],
-            };
-            let source = CollectionDescription {
-                target: CollectionTarget::Database(DatabaseIdentity::server(
-                    engine.clone(),
-                    "app",
-                    "db.example",
-                    5432,
-                    None,
-                )),
-                partition: SourcePartition::Target,
-                source: crate::source_id::OPEN_TRANSACTIONS.into(),
-                continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::Snapshot { snapshot: native.clone(), header: None, scope: None },
-            };
-            let cleanup = crate::engines::native_spec_for_id(&engine).cleanup();
-            for mssql_cleanup_source in [
-                crate::source_id::OPEN_TRANSACTIONS,
-                crate::source_id::VERSION_STORE,
-                crate::source_id::PERSISTENT_VERSION_STORE,
-            ] {
-                assert!(
-                    !cleanup.explains_source(&source, &native, mssql_cleanup_source),
-                    "{engine:?} must never claim MSSQL cleanup family source {mssql_cleanup_source}"
-                );
-            }
-            let mut empty = std::iter::empty();
-            assert!(
-                cleanup.verify_capture(&source, &native, &mut empty).is_err(),
-                "{engine:?} operational capture must not validate through MSSQL cleanup rules"
-            );
-        }
-
-        let mssql_native = StateSnapshotDescription {
+    /// A read of all operational rows of one database that found nothing about cleanup.
+    fn operational(engine: EngineId) -> CollectionDescription {
+        let source = crate::source_id::OPEN_TRANSACTIONS;
+        let snapshot = StateSnapshotDescription {
             dataset: DatasetFields::Operational,
             observed_from: "2026-10-23T21:00:00Z".into(),
             observed_until: "2026-10-23T21:00:01Z".into(),
             records: 0,
-            sources: vec![],
+            sources: vec![StateSourceCoverage::collected(source.into(), 0)],
         };
-        let mssql_source = CollectionDescription {
-            target: CollectionTarget::Database(DatabaseIdentity::server(
-                engine_ids::MSSQL,
-                "app",
-                "sql.example",
-                1433,
-                None,
-            )),
+        CollectionDescription {
+            target: CollectionTarget::Database(DatabaseIdentity::server(engine, "app", "db.example", 1433, None)),
             partition: SourcePartition::Target,
-            source: crate::source_id::OPEN_TRANSACTIONS.into(),
+            source: source.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot { snapshot: mssql_native.clone(), header: None, scope: None },
-        };
-        let mssql_cleanup = crate::engines::native_spec_for_id(&engine_ids::MSSQL).cleanup();
-        assert!(mssql_cleanup.explains_source(&mssql_source, &mssql_native, crate::source_id::OPEN_TRANSACTIONS));
+            observation: SourceObservation::Snapshot { snapshot, header: None, scope: None },
+        }
+    }
+
+    #[test]
+    fn only_an_engine_that_explains_cleanup_can_answer_from_a_saved_capture() {
+        for engine in [engine_ids::MYSQL, engine_ids::YUGABYTE, engine_ids::CLICKHOUSE, engine_ids::SQLITE] {
+            assert!(CleanupEngine::of(&engine).is_none(), "{engine:?}");
+        }
+        let postgres = CleanupEngine::of(&engine_ids::POSTGRES).unwrap();
+        assert!((postgres.check_saved)(&operational(engine_ids::POSTGRES), &[]).is_err(), "not a read of cleanup");
+        let mssql = CleanupEngine::of(&engine_ids::MSSQL).unwrap();
+        assert!((mssql.check_saved)(&operational(engine_ids::MSSQL), &[]).is_ok());
+        assert!((mssql.reports)(crate::source_id::OPEN_TRANSACTIONS));
+        assert!(!(mssql.reports)(culprit_mssql::read_sources::resources::VERSION_STORE.id));
     }
 }

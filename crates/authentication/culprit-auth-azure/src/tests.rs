@@ -1,6 +1,6 @@
 use super::{
     Audience, AzureCredential, AzureProfile, AzureProfileProvider, FAILURE_BACKOFF, IdentityConfig, IdentityEndpoint,
-    MAX_CONFIGURATION_BYTES, PROFILE_KIND, endpoint, parse_token, test_engine,
+    MAX_CONFIGURATION_BYTES, Moment, PROFILE_KIND, endpoint, parse_token, test_engine,
 };
 use culprit_model::{ErrorCode, Result};
 use endpoint::{IdentityReply, IdentityRequest};
@@ -9,15 +9,24 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::time::Instant;
+use tokio::{sync::Semaphore, time::Instant};
 
 struct Script {
     replies: Mutex<VecDeque<Result<IdentityReply>>>,
     requests: Mutex<Vec<(String, Option<culprit_model::Secret>)>>,
+    /// Each reply needs one permit.
+    allowed: Semaphore,
 }
 impl Script {
     fn new(replies: Vec<Result<IdentityReply>>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
+        let allowed = Semaphore::new(replies.len());
+        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()), allowed })
+    }
+}
+/// A renewal that nobody waits for has had its turn.
+async fn renewed() {
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
     }
 }
 #[async_trait::async_trait]
@@ -28,6 +37,7 @@ impl IdentityEndpoint for Script {
             IdentityConfig::ManagedIdentity { .. } => None,
         };
         self.requests.lock().unwrap().push((request.audience.resource().into(), assertion));
+        self.allowed.acquire().await.unwrap().forget();
         self.replies.lock().unwrap().pop_front().expect("unexpected identity request")
     }
 }
@@ -79,10 +89,12 @@ async fn token_refresh_reopens_rotated_assertions_and_keeps_audience_caches_sepa
     std::fs::write(&replacement, "projected-assertion-two").unwrap();
     std::fs::rename(&replacement, &path).unwrap();
     tokio::time::advance(Duration::from_secs(81)).await;
-    assert!(
-        credential.token(&sql).await.unwrap().expose_secret() == "sql-token-two",
-        "credential did not match the fixture"
-    );
+    // The first one is still valid when somebody notices that it's time for the second.
+    for expected in ["sql-token-one", "sql-token-two"] {
+        let token = credential.token(&sql).await.unwrap();
+        assert!(token.expose_secret() == expected, "credential did not match the fixture");
+        renewed().await;
+    }
     let requests = endpoint.requests.lock().unwrap();
     assert_eq!(requests[0].0, sql.resource());
     assert!(
@@ -141,8 +153,90 @@ async fn a_failed_refresh_leaves_the_old_token_in_use_until_it_expires_and_no_lo
         tokio::time::sleep_until(started + Duration::from_secs(second)).await;
         let token = credential.token(&Audience::storage()).await;
         assert!(token.ok().as_ref().map(|token| token.expose_secret()) == expected, "second {second}");
+        renewed().await;
         assert_eq!(requests(), asked, "second {second}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_caller_without_a_valid_token_waits_for_the_next_one() {
+    let endpoint = Script::new(vec![reply("old-token", 100), reply("new-token", 100)]);
+    let credential =
+        AzureCredential::with_endpoint(IdentityConfig::ManagedIdentity { client_id: None }, endpoint.clone()).unwrap();
+    let audience = Audience::storage();
+    let started = Instant::now();
+    credential.token(&audience).await.unwrap();
+    endpoint.allowed.acquire().await.unwrap().forget();
+    // The identity service doesn't answer from here on.
+    for seconds in [81, 90, 99] {
+        tokio::time::sleep_until(started + Duration::from_secs(seconds)).await;
+        let (first, second) = tokio::join!(credential.token(&audience), credential.token(&audience));
+        for token in [first, second] {
+            assert!(token.unwrap().expose_secret() == "old-token", "credential did not match the fixture");
+        }
+        renewed().await;
+        assert_eq!((endpoint.requests.lock().unwrap().len(), started.elapsed().as_secs()), (2, seconds));
+    }
+    tokio::time::sleep_until(started + Duration::from_secs(100)).await;
+    let answer = async {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        endpoint.allowed.add_permits(1);
+    };
+    let (first, second, ()) = tokio::join!(credential.token(&audience), credential.token(&audience), answer);
+    for token in [first, second] {
+        assert!(token.unwrap().expose_secret() == "new-token", "credential did not match the fixture");
+    }
+    assert_eq!((endpoint.requests.lock().unwrap().len(), started.elapsed().as_secs()), (2, 110));
+}
+
+/// Nothing else notices the pause, because the other clock stood still.
+#[tokio::test(start_paused = true)]
+async fn a_machine_that_was_paused_sends_no_expired_token() {
+    let endpoint = Script::new(vec![reply("old-token", 100), reply("new-token", 100)]);
+    let mut credential =
+        AzureCredential::with_endpoint(IdentityConfig::ManagedIdentity { client_id: None }, endpoint.clone()).unwrap();
+    let (paused, start) = (Arc::new(Mutex::new(Duration::ZERO)), Moment::now());
+    let pause = paused.clone();
+    credential.clock = Arc::new(move || {
+        let now = Instant::now();
+        Moment { monotonic: now, wall: start.wall + (now - start.monotonic) + *pause.lock().unwrap() }
+    });
+    for (seconds, expected) in [(0, "old-token"), (99, "old-token"), (100, "new-token")] {
+        *paused.lock().unwrap() = Duration::from_secs(seconds);
+        let token = credential.token(&Audience::storage()).await.unwrap();
+        assert!(token.expose_secret() == expected, "after {seconds} seconds");
+    }
+    // Set back, this clock makes no token valid again.
+    *paused.lock().unwrap() = Duration::ZERO;
+    tokio::time::advance(Duration::from_secs(100)).await;
+    assert!(endpoint.replies.lock().unwrap().is_empty());
+    assert!(
+        !credential
+            .audience(&Audience::storage())
+            .unwrap()
+            .known()
+            .unwrap()
+            .token
+            .as_ref()
+            .unwrap()
+            .is_valid((credential.clock)())
+    );
+}
+
+/// Its time counts from the request, whichever way the reply states it.
+#[test]
+fn a_token_expires_when_its_reply_says_so() {
+    let started = Moment { monotonic: Instant::now(), wall: std::time::UNIX_EPOCH + Duration::from_secs(1_000) };
+    let after = |seconds| Moment {
+        monotonic: started.monotonic + Duration::from_secs(seconds),
+        wall: started.wall + Duration::from_secs(seconds),
+    };
+    let json = serde_json::json!({"access_token":"token","token_type":"Bearer","expires_in":100,"expires_on":"1050"});
+    let parse = |now| parse_token(IdentityReply::from_json(200, json.clone()), &Audience::storage(), started, now);
+    let token = parse(after(39)).unwrap();
+    assert_eq!([39, 40].map(|seconds| token.is_fresh(after(seconds))), [true, false]);
+    assert_eq!([49, 50].map(|seconds| token.is_valid(after(seconds))), [true, false]);
+    assert!(parse(after(40)).is_err());
 }
 
 #[tokio::test]
@@ -170,7 +264,8 @@ fn invalid_identity_configuration_and_incomplete_token_replies_are_not_accepted(
         serde_json::json!({"access_token":"token\r\nsecret","token_type":"Bearer","expires_in":100}),
         serde_json::json!({"access_token":"token","token_type":"Bearer","expires_in":100,"resource":"https://database.windows.net/"}),
     ] {
-        assert!(parse_token(IdentityReply::from_json(200, json), &Audience::storage(), Instant::now()).is_err());
+        let now = Moment::now();
+        assert!(parse_token(IdentityReply::from_json(200, json), &Audience::storage(), now, now).is_err());
     }
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("token");

@@ -5,19 +5,20 @@ use super::CurrentContext;
 use crate::local_source::process;
 use crate::resources::pool::{
     MAX_MSSQL_POOL_MEMBERS, MssqlPoolCurrentAuthority, MssqlPoolNativeAuthority, MssqlPoolNativeLimitation,
-    MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolScopeQualification, operational_qualification,
+    MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolScopeQualification, operational_qualification, partition_of,
 };
-use crate::row::{integer, invalid_data, text};
+use crate::row::{invalid_data, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
 use culprit_model::{NativeIdentity, Result};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, SourcePartition};
 
+/// [`members`] puts them in order: the server would take query memory for it.
 pub const MEMBERS: &str = r#"SELECT /* culprit */ TOP (@P1) g.database_id,g.database_name,g.server_name,
  CONVERT(varchar(36),g.logical_database_guid) AS logical_database_guid,
  CONVERT(varchar(36),g.physical_database_guid) AS physical_database_guid,g.primary_group_id
- FROM sys.dm_user_db_resource_governance g ORDER BY g.database_id OPTION(MAXDOP 1)"#;
+ FROM sys.dm_user_db_resource_governance g OPTION(MAXDOP 1)"#;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Context {
@@ -26,6 +27,10 @@ pub struct Context {
     process: Option<process::ProcessEpoch>,
 }
 impl Context {
+    /// When the process started that serves this pool.
+    pub fn server_started_at(&self) -> Option<culprit_model::UtcInstant> {
+        process::started_at(&self.current.point.observed_at, self.process.as_ref()?.ran_for_ms())
+    }
     pub async fn read(reader: &mut impl SqlServerSession) -> Result<Self> {
         let current = CurrentContext::read_native(reader).await?;
         Self::with_current(reader, current).await
@@ -78,7 +83,7 @@ impl Context {
             MssqlPoolNativeScope::Observed {
                 process_epoch: epoch.key()?,
                 anchor_replica_id: observation.replica_id,
-                members: rows.iter().map(member).collect::<Result<Vec<_>>>()?,
+                members: members(&rows)?,
             }
         };
         if !scope.is_valid_for(&current.point) {
@@ -95,6 +100,9 @@ impl Context {
     pub async fn recheck(&self, reader: &mut impl SqlServerSession) -> Result<Self> {
         let current = self.current.recheck_native(reader).await?;
         Self::with_current(reader, current).await
+    }
+    pub fn partition(&self) -> SourcePartition {
+        partition_of(&self.current.point.pool, self.scope.start())
     }
     pub fn confirms(&self, after: &Self, last_at: &str) -> bool {
         self.current.confirms_native(&after.current, last_at)
@@ -136,13 +144,45 @@ impl Context {
                 == canonical_time(&crate::row::text(row, "counter_observed_at")?)?)
     }
 }
+/// In one order, because two readings of the same members have to be equal.
+fn members(rows: &[crate::row::NativeRow]) -> Result<Vec<MssqlPoolNativeMember>> {
+    let mut members = rows.iter().map(member).collect::<Result<Vec<_>>>()?;
+    members.sort_by_key(|member| member.database_id);
+    Ok(members)
+}
 fn member(row: &crate::row::NativeRow) -> Result<MssqlPoolNativeMember> {
     Ok(MssqlPoolNativeMember {
-        database_id: crate::row::narrow::<u32>(integer(row, "database_id")?)?,
+        database_id: crate::row::code::<u32>(row, "database_id")?,
         database_name: text(row, "database_name")?,
         identity: NativeIdentity::new(text(row, "server_name")?)
             .qualified("logical_database_guid", text(row, "logical_database_guid")?)
             .qualified("physical_database_guid", text(row, "physical_database_guid")?),
-        workload_group_id: crate::row::narrow::<u32>(integer(row, "primary_group_id")?)?,
+        workload_group_id: crate::row::code::<u32>(row, "primary_group_id")?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::row::{NativeRow, Val, replace};
+
+    #[test]
+    fn the_same_members_are_equal_in_whatever_order_the_server_sends_them() {
+        let row = |id: i64| {
+            NativeRow::of(&[
+                ("database_id", Val::Int(id)),
+                ("database_name", Val::Text(format!("database {id}"))),
+                ("server_name", Val::Text("server".into())),
+                ("logical_database_guid", Val::Text(format!("logical {id}"))),
+                ("physical_database_guid", Val::Text(format!("physical {id}"))),
+                ("primary_group_id", Val::Int(100 + id)),
+            ])
+        };
+        let first = members(&[row(7), row(5), row(12)]).unwrap();
+        assert_eq!(first.iter().map(|member| member.database_id).collect::<Vec<_>>(), [5, 7, 12]);
+        assert_eq!(first, members(&[row(12), row(7), row(5)]).unwrap());
+        assert!(!MEMBERS.contains("ORDER BY"), "to sort, the server takes query memory for each reading");
+        let unnamed = replace(&row(5), &[("database_name", Val::Null)]);
+        assert!(members(&[row(7), unnamed]).is_err(), "a member that can't be read is never left out");
+    }
 }

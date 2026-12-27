@@ -12,6 +12,14 @@ pub struct ReplicationGaugeSample<Gauge> {
     pub value: u64,
 }
 
+impl<Gauge> ReplicationGaugeSample<Gauge> {
+    /// The same value among the gauges of all engines.
+    pub fn of_host<Host: From<Gauge>>(self) -> ReplicationGaugeSample<Host> {
+        let Self { binding, gauge, subject, value } = self;
+        ReplicationGaugeSample { binding, gauge: gauge.into(), subject, value }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ReplicationGaugeReading {
     pub row: usize,

@@ -2,26 +2,33 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense, Verdict,
-    Wording, Words,
+    Applicability, Check, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan,
+    Tense, Verdict, Wording, Words, first_few,
 };
 use culprit_model::{
-    Capability, Fix, MetricKey, Severity, Unit,
-    catalog::Setting,
+    Capability, Fix, MetricKey, SectionProvenance, Severity, Unit,
     finding::{Actionability, Category, Confidence, SubjectKind},
     format, t,
 };
 
 use super::{ConfigCase, ConfigInput, decide_config, subject};
+use crate::foreign_keys::{BrokenForeignKey, BrokenForeignKeys};
+
+/// Keys that the finding lists row by row. Its fix asks SQLite for all of them.
+const KEYS_LISTED: usize = 5;
 
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Engines(super::APPLICABLE_ENGINES),
     ..(*culprit_check_kit::settings::CONFIGURATION).clone()
 });
 
-pub struct ConfigDiagnosis;
+pub fn bind_config<'a>(origin: SectionProvenance, broken: Option<&'a BrokenForeignKeys>) -> impl Check + 'a {
+    ConfigDiagnosis(Contributed::new(origin, broken))
+}
 
-impl Diagnosis for ConfigDiagnosis {
+struct ConfigDiagnosis<'a>(Contributed<Option<&'a BrokenForeignKeys>>);
+
+impl Diagnosis for ConfigDiagnosis<'_> {
     type Case<'s> = ConfigCase<'s>;
 
     fn declaration(&self) -> &CheckDecl {
@@ -37,8 +44,6 @@ impl Diagnosis for ConfigDiagnosis {
                 .find(|setting| setting.name == name)
                 .and_then(|setting| setting.value.trim().parse::<f64>().ok())
         };
-        let keys_enabled = Setting::named(&fields.settings, "foreign_keys")
-            .map(|setting| matches!(setting.value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"));
         let input = ConfigInput {
             has_statistics: scan.server().has(Capability::Statistics),
             tables: &fields.tables,
@@ -47,14 +52,19 @@ impl Diagnosis for ConfigDiagnosis {
             free_pages: number("freelist_count"),
             page_size: number("page_size"),
             auto_vacuum: (number("auto_vacuum") == Some(2.0)).then_some(2),
-            foreign_keys: fields.foreign_keys.len(),
-            foreign_keys_enabled: keys_enabled,
+            broken_foreign_keys: scan.contribution(&self.0)?.map_or(&[], |broken| &broken.keys),
         };
         Ok(decide_config(&input).into_iter().map(|case| evidence(case, &scan.server().database)).collect())
     }
 
-    fn verdict(&self, _case: &Self::Case<'_>) -> Verdict {
-        VERDICT
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        match case {
+            // Data that is already wrong, not a setting that could be better.
+            ConfigCase::BrokenForeignKeys(_) => {
+                Verdict { severity: Severity::Medium, actionability: Actionability::NeedsAttention, ..VERDICT }
+            }
+            _ => VERDICT,
+        }
     }
 
     fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
@@ -62,7 +72,7 @@ impl Diagnosis for ConfigDiagnosis {
     }
 }
 
-culprit_check_kit::diagnose!(ConfigDiagnosis);
+culprit_check_kit::diagnose!(ConfigDiagnosis<'_>);
 
 fn numeric(key: &str, value: f64, unit: Unit) -> MetricEvidence {
     metric(key, MetricValue::Number { value, unit })
@@ -101,11 +111,13 @@ fn evidence<'s>(case: ConfigCase<'s>, database: &str) -> Decision<ConfigCase<'s>
             ],
             Vec::new(),
         ),
-        ConfigCase::ForeignKeysOff { count } => (
+        ConfigCase::BrokenForeignKeys(keys) => (
             "sqlite-foreign-keys".into(),
             subject(SubjectKind::Database, database),
-            vec![numeric("check.config.sqlite_foreign_keys.metric.foreign_keys", *count as f64, Unit::Count)],
-            Vec::new(),
+            first_few(KEYS_LISTED, keys.iter()).into_iter().flat_map(row_metrics).collect(),
+            keys.iter()
+                .map(|key| CatalogObjectRef::Table { schema: "main".into(), table: key.table.clone() })
+                .collect(),
         ),
         ConfigCase::IndexStatistics { table, missing } => {
             let mut refs = vec![CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() }];
@@ -139,6 +151,33 @@ fn evidence<'s>(case: ConfigCase<'s>, database: &str) -> Decision<ConfigCase<'s>
     decision.facts.advice.upkeep_on_connection_close = upkeep;
     decision.evidence.metrics = metrics;
     decision
+}
+
+/// How many rows a key has, and which. A shared copy keeps the number and hides the row IDs, as it does with every text
+/// that isn't a name.
+fn row_metrics(key: &BrokenForeignKey) -> Vec<MetricEvidence> {
+    let mut metrics = vec![numeric("check.config.sqlite_foreign_keys.metric.rows", f64::from(key.rows), Unit::Count)];
+    if !key.row_ids.is_empty() {
+        let more = if key.row_ids.len() < key.rows as usize { ", …" } else { "" };
+        metrics.push(text("check.config.sqlite_foreign_keys.metric.row_ids", key.row_ids.join(", ") + more));
+    }
+    metrics
+}
+
+fn row_labels(key: &BrokenForeignKey) -> Vec<String> {
+    let columns = key.columns.join(", ");
+    let rows = if key.more {
+        t!(
+            "check.config.sqlite_foreign_keys.metric.rows_at_least",
+            table = &key.table,
+            columns = &columns,
+            parent = &key.parent
+        )
+    } else {
+        t!("check.config.sqlite_foreign_keys.metric.rows", table = &key.table, columns = &columns, parent = &key.parent)
+    };
+    let row_ids = t!("check.config.sqlite_foreign_keys.metric.row_ids", table = &key.table, columns = &columns);
+    std::iter::once(rows).chain((!key.row_ids.is_empty()).then_some(row_ids)).collect()
 }
 
 pub(crate) fn words(case: &ConfigCase<'_>) -> Words {
@@ -195,13 +234,19 @@ pub(crate) fn words(case: &ConfigCase<'_>) -> Words {
                 ..Words::default()
             }
         }
-        ConfigCase::ForeignKeysOff { count } => {
-            let said = format::digits(count.to_string());
+        ConfigCase::BrokenForeignKeys(ref keys) => {
+            let count = |n: usize| format::digits(n.to_string());
+            let rows = keys.iter().map(|key| key.rows as usize).sum();
+            let impact = if keys.iter().any(|key| key.more) {
+                t!("check.config.sqlite_foreign_keys.impact_at_least", n = rows, count = count(rows))
+            } else {
+                t!("check.config.sqlite_foreign_keys.impact", n = rows, count = count(rows))
+            };
             Words {
-                title: t!("check.config.sqlite_foreign_keys.title"),
-                summary: t!("check.config.sqlite_foreign_keys.summary", n = count, count = &said),
-                impact_label: t!("check.config.sqlite_foreign_keys.impact", n = count, count = &said),
-                metric_labels: vec![t!("check.config.sqlite_foreign_keys.metric.foreign_keys")],
+                title: t!("check.config.sqlite_foreign_keys.title", n = keys.len(), count = count(keys.len())),
+                summary: t!("check.config.sqlite_foreign_keys.summary"),
+                impact_label: impact,
+                metric_labels: first_few(KEYS_LISTED, keys.iter()).into_iter().flat_map(row_labels).collect(),
                 fix: Some(Fix {
                     summary: t!("check.config.sqlite_foreign_keys.fix"),
                     sql: Some(SuggestedSql::from_fragment(frag::CHECK_FOREIGN_KEYS)),

@@ -1,7 +1,11 @@
 //! Select native catalog observations at the acquisition cutoff. Native scope
 //! qualification comes from the source owner and never follows from the clock alone.
 pub mod coverage;
+mod policy;
 
+pub use policy::{CatalogPolicy, ListedTable, SavedNumbers, SavedObject, TableNumber};
+
+use crate::derived_diagnosis::JUDGED_INPUT;
 use chrono::{DateTime, Utc};
 use culprit_model::{
     Result,
@@ -66,7 +70,7 @@ impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Datase
     pub fn with_primary(original: &'a Original, dataset: Dataset, until: &str) -> Result<Self> {
         let mut heads = Self::as_of(until)?;
         heads.primary = Some(dataset);
-        heads.offer(CatalogCandidate { original, dataset, input: 0, until: heads.as_of.at });
+        heads.offer(CatalogCandidate { original, dataset, input: JUDGED_INPUT, until: heads.as_of.at });
         Ok(heads)
     }
 
@@ -129,15 +133,41 @@ impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Datase
     }
 }
 
+/// A table or an index as every engine shows it, with what only its own engine knows about it.
+#[derive(Clone, Debug)]
+pub struct WithOwn<Row, Own> {
+    pub row: Row,
+    pub native: Own,
+}
+
+impl<Own> From<&WithOwn<TableStat, Own>> for CatalogObjectRef {
+    fn from(table: &WithOwn<TableStat, Own>) -> Self {
+        Self::from(&table.row)
+    }
+}
+
+impl<Own> From<&WithOwn<IndexStat, Own>> for CatalogObjectRef {
+    fn from(index: &WithOwn<IndexStat, Own>) -> Self {
+        Self::from(&index.row)
+    }
+}
+
 /// Engines with native table or index facts keep those facts attached to the
 /// portable row. Both forms carry the positions of their original evidence.
 pub enum ProjectedCatalogRow<Table = TableStat, Index = IndexStat> {
     Table(Box<Table>),
     Index(Box<Index>),
+    /// `?` stands for each column whose name nobody read. Only [`CatalogUse::Shown`](crate::saved_catalog::CatalogUse)
+    /// brings one, because no check can compare such an index.
+    IndexWithoutNames(Box<Index>),
     Column(ColumnInfo),
     ForeignKey(ForeignKey),
     Constraint(ConstraintIssue),
-    ConstraintName { schema: String, table: String, name: String },
+    ConstraintName {
+        schema: String,
+        table: String,
+        name: String,
+    },
     Statistics(StatisticsInfo),
     Sequence(SequenceCapacity),
 }
@@ -150,7 +180,7 @@ where
     pub fn object_reference(&self) -> CatalogObjectRef {
         match self {
             Self::Table(table) => table.as_ref().into(),
-            Self::Index(index) => index.as_ref().into(),
+            Self::Index(index) | Self::IndexWithoutNames(index) => index.as_ref().into(),
             Self::Column(column) => column.into(),
             Self::ForeignKey(key) => CatalogObjectRef::ForeignKey {
                 schema: key.schema.clone(),
@@ -209,6 +239,37 @@ impl<Table, Index> ProjectedCatalog<Table, Index> {
             }
         }
         output
+    }
+
+    pub fn indexes_without_names(&self) -> usize {
+        self.rows.iter().filter(|(_, row)| matches!(row, ProjectedCatalogRow::IndexWithoutNames(_))).count()
+    }
+
+    /// The same rows, each index with what its engine reads in the original at that position.
+    pub fn with_own_indexes<Own>(
+        self,
+        own: impl Fn(usize, &Index) -> Option<Own>,
+    ) -> ProjectedCatalog<Table, WithOwn<Index, Option<Own>>> {
+        use ProjectedCatalogRow as Row;
+        let attach = |(positions, row): (Vec<usize>, Row<Table, Index>)| {
+            let with_own = |index: Box<Index>| {
+                let native = positions.first().and_then(|position| own(*position, &index));
+                Box::new(WithOwn { row: *index, native })
+            };
+            let row = match row {
+                Row::Index(index) => Row::Index(with_own(index)),
+                Row::IndexWithoutNames(index) => Row::IndexWithoutNames(with_own(index)),
+                Row::Table(table) => Row::Table(table),
+                Row::Column(column) => Row::Column(column),
+                Row::ForeignKey(key) => Row::ForeignKey(key),
+                Row::Constraint(issue) => Row::Constraint(issue),
+                Row::ConstraintName { schema, table, name } => Row::ConstraintName { schema, table, name },
+                Row::Statistics(statistics) => Row::Statistics(statistics),
+                Row::Sequence(sequence) => Row::Sequence(sequence),
+            };
+            (positions, row)
+        };
+        ProjectedCatalog { rows: self.rows.into_iter().map(attach).collect(), complete: self.complete }
     }
 }
 

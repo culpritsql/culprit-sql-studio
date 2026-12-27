@@ -8,12 +8,12 @@ pub fn reasons(health: &CollectorHealth) -> (bool, Vec<String>) {
     let word = |line: &String| line.split_once(": ").unwrap().0.to_owned();
     (ready, lines.iter().map(word).collect())
 }
-fn is(health: &CollectorHealth, ready: bool, words: &[&str], why: &str) {
+pub(in crate::health) fn is(health: &CollectorHealth, ready: bool, words: &[&str], why: &str) {
     assert_eq!(reasons(health), (ready, words.iter().map(|word| (*word).to_owned()).collect()), "{why}");
 }
 
 /// A poll every minute in one pool, and a catalog every ten minutes in another.
-fn two_pools() -> CollectorHealth {
+pub(in crate::health) fn two_pools() -> CollectorHealth {
     let health = CollectorHealth::new(&Inventory(&[("poll", "pool"), ("catalog", "other")]), "alpha").unwrap();
     health.initialized().unwrap();
     health.outbox(&status(0)).unwrap();
@@ -25,23 +25,39 @@ fn two_pools() -> CollectorHealth {
         .unwrap();
     health
 }
-fn attempt(health: &CollectorHealth, database: &str, status: CollectionStatus, rest: Option<u32>) {
+pub(in crate::health) fn attempt(
+    health: &CollectorHealth,
+    database: &str,
+    status: CollectionStatus,
+    rest: Option<u32>,
+) {
     let next_allowed_seconds = rest;
     let (target, connection) = (database.to_owned(), database.to_owned());
     health.collection(&FleetCollectionEvent { target, connection, next_allowed_seconds, ..event(status) }).unwrap();
 }
 /// Nothing happens for a while, but the outbox can be read all the time.
-fn pass(health: &CollectorHealth, minutes: u64) {
+pub(in crate::health) fn pass(health: &CollectorHealth, minutes: u64) {
     let earlier = Duration::from_secs(60 * minutes);
     health
         .with(|state| {
             state.started -= earlier;
-            for at in [&mut state.last_attempt, &mut state.room_refused, &mut state.rests_until].into_iter().flatten() {
+            state.began_ms -= earlier.as_millis() as i64;
+            let State { initialized, last_attempt, room_refused, rests_until, .. } = state;
+            for at in [initialized, last_attempt, room_refused, rests_until].into_iter().flatten() {
                 *at -= earlier;
             }
             for schedule in state.schedules.values_mut() {
-                let Schedule { last_attempt, last_complete, failed_at, restored_due, rests_until, .. } = schedule;
-                for at in [last_attempt, last_complete, failed_at, restored_due, rests_until].into_iter().flatten() {
+                let Schedule { last_attempt, last_complete, last_answer, last_native_observation, failed_at, .. } =
+                    schedule;
+                let answers = [last_complete, last_answer, last_native_observation];
+                for at in [last_attempt, failed_at].into_iter().chain(answers).flatten() {
+                    *at -= earlier;
+                }
+                for limited in schedule.limited_sources.0.values_mut() {
+                    limited.since -= earlier;
+                }
+                let Schedule { restored_due, rests_until, pause_after_complete, .. } = schedule;
+                for at in [restored_due, rests_until, pause_after_complete].into_iter().flatten() {
                     *at -= earlier;
                 }
             }
@@ -82,6 +98,54 @@ fn a_fleet_that_stops_after_its_first_round_is_not_ready_as_soon_as_its_fastest_
     is(&health, true, &["reads-failing"], "a failed attempt is an attempt, but the last complete poll is long ago");
 }
 
+#[test]
+fn a_list_that_is_too_long_for_one_read_is_named_until_a_read_has_all_of_it() {
+    use culprit_model::coverage::{ListedTables, SourcePart};
+    let health = two_pools();
+    let read = |status, part: Option<ListedTables>| {
+        let list = StateSourceCoverage::observed("information_schema.STATISTICS".into(), 900, true);
+        let cut_lists = part.map(|part| list.with_part(Some(SourcePart::Tables(part)))).into_iter().collect();
+        let (target, connection) = ("catalog".into(), "catalog".into());
+        health.collection(&FleetCollectionEvent { target, connection, cut_lists, ..event(status) }).unwrap();
+    };
+    let first = ListedTables::First { read: 500, of: 1_200, stopped: CollectionStop::TimedOut };
+    read(CollectionStatus::Complete, Some(first));
+    is(&health, true, &["list-too-long"], "the collector does its work");
+    let (_, lines) = health.readiness().unwrap();
+    for word in ["catalog", "information_schema.STATISTICS", "500", "1.2K"] {
+        assert!(lines[0].contains(word), "{lines:?}");
+    }
+    read(CollectionStatus::Incomplete(CollectionStop::Pressure), None);
+    is(&health, true, &["list-too-long"], "the read that found no capacity says nothing about the list");
+    read(CollectionStatus::Complete, None);
+    is(&health, true, &[], "it has all of its rows again");
+}
+
+/// Its interval says six hours, but a long list is read once a day.
+#[test]
+fn a_long_list_that_waits_for_its_next_day_is_neither_late_nor_overdue() {
+    let health = CollectorHealth::new(&Inventory(&[("list", "pool")]), "alpha").unwrap();
+    health.initialized().unwrap();
+    health.outbox(&status(0)).unwrap();
+    let mut silence = 0;
+    health
+        .with(|state| silence = state.schedules.values().next().unwrap().maximum_silence.as_secs().div_ceil(60))
+        .unwrap();
+    let is_overdue = |health: &CollectorHealth| {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        metrics.lines().any(|line| line.starts_with("culprit_collector_schedule_overdue{") && line.ends_with(" 1"))
+    };
+    attempt(&health, "list", CollectionStatus::Complete, Some(24 * 60 * 60));
+    pass(&health, 24 * 60 - 1);
+    is(&health, true, &[], "its next read is due in a minute");
+    assert!(!is_overdue(&health));
+    pass(&health, 1 + silence);
+    assert!(is_overdue(&health));
+    attempt(&health, "list", CollectionStatus::Complete, None);
+    pass(&health, silence);
+    assert!(is_overdue(&health), "the list has become short, so it's read as often as before");
+}
+
 /// The password expires, or the rights are gone.
 #[test]
 fn failing_reads_are_named_and_answer_503_once_no_database_can_be_read() {
@@ -96,17 +160,18 @@ fn failing_reads_are_named_and_answer_503_once_no_database_can_be_read() {
     is(&health, true, &["reads-failing"], "the poll has had no complete read for longer than it allows");
     let (_, lines) = health.readiness().unwrap();
     assert!(lines[0].contains("1 of 2") && lines[0].contains("5 min"), "{lines:?}");
-    for minutes in [9, 9, 9] {
-        is(&health, true, &["reads-failing"], "the other database has had a complete read not long ago");
-        pass(&health, minutes);
+    for words in [&["reads-failing"][..], &["reads-failing"], &["reads-failing", "database-unread"]] {
+        is(&health, true, words, "the other database has had a complete read not long ago");
+        pass(&health, 9);
         attempt(&health, "poll", refused(), Some(900));
         attempt(&health, "catalog", refused(), Some(900));
     }
-    is(&health, false, &["every-read-failing"], "nothing can be read any more");
+    let both_unread = ["every-read-failing", "database-unread", "database-unread"];
+    is(&health, false, &both_unread, "nothing can be read any more");
     let (_, lines) = health.readiness().unwrap();
     assert!(lines[0].contains("32 min"), "since the last complete read of any database: {lines:?}");
     attempt(&health, "catalog", CollectionStatus::Complete, None);
-    is(&health, true, &["reads-failing"], "one of them can be read again");
+    is(&health, true, &["reads-failing", "database-unread"], "one of them can be read again");
     attempt(&health, "poll", CollectionStatus::Complete, None);
     is(&health, true, &[], "both can be read again");
 }
@@ -118,7 +183,8 @@ fn a_collector_that_never_had_a_complete_read_counts_from_its_start() {
     for database in ["poll", "catalog"] {
         attempt(&health, database, CollectionStatus::Incomplete(CollectionStop::TimedOut), Some(900));
     }
-    is(&health, false, &["every-read-failing"], "both have failed since the start");
+    let both_unread = ["every-read-failing", "database-unread", "database-unread"];
+    is(&health, false, &both_unread, "both have failed since the start");
     health.source_disabled().unwrap();
     is(&health, true, &[], "it only delivers now");
 }
@@ -134,7 +200,9 @@ fn a_database_can_be_read_while_one_of_its_reads_is_refused_idle_or_waits_for_ca
         for database in ["poll", "catalog"] {
             attempt(&health, database, CollectionStatus::Incomplete(stop), Some(900));
         }
-        is(&health, true, &[], "{stop:?} is no failure");
+        // The source that isn't ready has said so itself.
+        let unread = if stop == CollectionStop::SourceNotReady { 0 } else { 2 };
+        is(&health, true, &["database-unread"; 2][..unread], "{stop:?} is no failure");
     }
     let health = two_pools();
     health
@@ -164,16 +232,16 @@ fn reads_that_wait_for_room_or_behind_a_hold_do_not_fail() {
         attempt(&health, database, failed(), None);
     }
     health.outbox_refusal(Some(&OutboxProblem::CapturesFull.error())).unwrap();
-    is(&health, true, &["outbox-full"], "only the outbox is named");
+    is(&health, true, &["database-unread", "database-unread", "outbox-full"], "nothing has failed");
     let health = two_pools();
     attempt(&health, "poll", CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed), None);
     let held = wait("pool", 1, None);
     health.group_wait(&held).unwrap();
     pass(&health, 30);
     attempt(&health, "catalog", CollectionStatus::Complete, None);
-    is(&health, true, &["group-held"], "the hold says it all");
+    is(&health, true, &["group-held", "database-unread"], "a read that is held hasn't failed");
     health.group_wait(&GroupWait { next: None, ..held }).unwrap();
-    is(&health, true, &[], "after the hold it gets its next try");
+    is(&health, true, &["database-unread"], "after the hold it gets its next try");
 }
 
 #[test]
@@ -183,9 +251,10 @@ fn a_rest_that_was_announced_is_not_a_late_read() {
     attempt(&health, "poll", refused, Some(900));
     pass(&health, 16);
     let why = "the poll waits a quarter of an hour after a failure, and is due since a minute";
-    is(&health, true, &["reads-failing"], why);
+    is(&health, true, &["reads-failing", "database-unread"], why);
     pass(&health, 5);
-    is(&health, false, &["reads-stopped", "reads-failing"], "but its rest doesn't last forever");
+    let stopped = ["reads-stopped", "reads-failing", "database-unread"];
+    is(&health, false, &stopped, "but its rest doesn't last forever");
     // A pool at its limit rests as a whole, also when a follow-up met the limit.
     let health = two_pools();
     let mut followup = event(CollectionStatus::Incomplete(CollectionStop::Pressure));
@@ -193,7 +262,7 @@ fn a_rest_that_was_announced_is_not_a_late_read() {
     followup.next_allowed_seconds = Some(900);
     health.collection(&followup).unwrap();
     pass(&health, 16);
-    is(&health, true, &[], "the poll of the same pool waits too");
+    is(&health, true, &["database-unread"], "the poll of the same pool waits too");
 }
 
 #[test]
@@ -201,9 +270,9 @@ fn a_fleet_that_decided_to_wait_has_stopped_only_when_nothing_happens_after_its_
     let health = two_pools();
     health.resting(Duration::from_secs(900)).unwrap();
     pass(&health, 16);
-    is(&health, true, &["reads-late"], "nothing could start for a quarter of an hour");
+    is(&health, true, &["reads-late", "database-unread"], "nothing could start for a quarter of an hour");
     pass(&health, 5);
-    is(&health, false, &["reads-stopped"], "its wait is over, and it reads nothing");
+    is(&health, false, &["reads-stopped", "database-unread"], "its wait is over, and it reads nothing");
 }
 
 #[test]
@@ -215,6 +284,12 @@ fn a_full_outbox_is_named_and_its_reads_are_not_late() {
     is(&health, true, &["outbox-full"], "the reads wait for room");
     let (_, lines) = health.readiness().unwrap();
     assert!(lines[0].contains(&full.message), "it names the limit: {lines:?}");
+    assert!(!lines[0].contains("outbox discard"), "the archive can make room: {lines:?}");
+    let mut held = status(0);
+    held.quarantine_rules.unknown = 1;
+    health.outbox(&held).unwrap();
+    let (_, lines) = health.readiness().unwrap();
+    assert!(lines[0].contains("integrity check failed: 1.") && lines[0].contains("outbox discard"), "{lines:?}");
     health.outbox_refusal(None).unwrap();
     is(&health, true, &[], "there is room again, and the reads have their usual time to come");
     pass(&health, 5);
@@ -277,10 +352,11 @@ fn a_held_group_and_a_diagnosis_that_goes_stale_are_both_named_and_only_the_othe
     pass(&health, 5);
     is(&health, true, &["group-held", "diagnosis-stale"], "the poll belongs to the held group, so it isn't late");
     pass(&health, 40);
-    is(&health, false, &["reads-stopped", "group-held", "diagnosis-stale"], "the other pool should have been read");
+    let words = ["reads-stopped", "group-held", "database-unread", "database-unread", "diagnosis-stale"];
+    is(&health, false, &words, "the other pool should have been read");
     attempt(&health, "catalog", CollectionStatus::Complete, None);
     health.group_wait(&GroupWait { next: None, ..held }).unwrap();
-    is(&health, true, &["diagnosis-stale"], "the poll gets its usual time after the hold");
+    is(&health, true, &["database-unread", "diagnosis-stale"], "the poll gets its usual time after the hold");
 }
 
 pub(in crate::health) fn changed(connection: &str) -> DatabaseChange {
@@ -336,14 +412,35 @@ fn a_collector_that_only_delivers_has_no_late_reads_and_names_a_read_that_may_st
 fn a_collector_that_starts_says_only_that() {
     let health = CollectorHealth::new(&Inventory(&[("poll", "pool")]), "alpha").unwrap();
     is(&health, false, &["starting"], "nobody has read the outbox yet, which is no fault");
-    health.archive(Some(&outage(None))).unwrap();
+    let awaited = ArchiveOutage { awaited: Some("azure-blob:account/archive".into()), ..outage(None) };
+    health.archive(Some(&awaited)).unwrap();
     is(&health, false, &["archive-awaited"], "only the archive can confirm that nobody else owns the databases");
+    let (_, lines) = health.readiness().unwrap();
+    for part in ["No database is watched", "for the archive azure-blob:account/archive,", "has waited 2 min"] {
+        assert!(lines[0].contains(part), "{part}: {lines:?}");
+    }
     health.initialized().unwrap();
+    health.archive(Some(&outage(None))).unwrap();
     is(&health, false, &["outbox-unread", "archive-silent"], "now the outbox should be read");
     health.outbox(&status(0)).unwrap();
     is(&health, true, &["archive-silent"], "a running collector goes on without the archive");
     health.archive(None).unwrap();
     is(&health, true, &[], "it answered");
+}
+
+#[test]
+fn databases_that_wait_for_their_last_diagnosis_are_counted_and_read_all_the_same() {
+    let health = two_pools();
+    for database in ["poll", "catalog"] {
+        attempt(&health, database, CollectionStatus::Complete, None);
+    }
+    is(&health, true, &[], "nothing is missing");
+    health.returning(1_200).unwrap();
+    is(&health, true, &["diagnosis-returning"], "they are read");
+    let (_, lines) = health.readiness().unwrap();
+    assert!(lines[0].contains("from the archive: 1.2K."), "{lines:?}");
+    health.returning(0).unwrap();
+    is(&health, true, &[], "everything is back");
 }
 
 /// The archive is fine, so an operator who looks there finds nothing.
@@ -355,10 +452,12 @@ fn a_failed_sign_in_is_named_with_its_reason_and_not_as_a_silent_store() {
         let line = lines.iter().find(|line| line.starts_with(word)).unwrap_or_else(|| panic!("no {word}: {lines:?}"));
         assert!(line.contains(what) && line.ends_with("no token\n") && !line.contains("answer"), "{line}");
     };
-    health.archive(Some(&outage(Some("no token")))).unwrap();
+    let signed_out = outage(Some("no token"));
+    health.archive(Some(&ArchiveOutage { awaited: Some("archive".into()), ..signed_out.clone() })).unwrap();
     is(&health, false, &["archive-awaited"], "another collector could own the databases");
     says("archive-awaited: ", "can't sign in to the archive");
     health.initialized().unwrap();
+    health.archive(Some(&signed_out)).unwrap();
     health.outbox(&status(0)).unwrap();
     is(&health, true, &["archive-silent"], "reads go on");
     says("archive-silent: ", "can't sign in to the archive");
@@ -368,4 +467,92 @@ fn a_failed_sign_in_is_named_with_its_reason_and_not_as_a_silent_store() {
     says("warehouse-sign-in: ", "can't sign in to ADX");
     health.warehouse_sign_in("ADX", None).unwrap();
     is(&health, true, &[], "it answered");
+}
+
+#[test]
+fn a_failed_piece_is_named_and_only_a_stage_in_which_all_fail_makes_the_collector_unready() {
+    use crate::failing::{Failed, Failing, Stage};
+    let health = two_pools();
+    for database in ["poll", "catalog"] {
+        attempt(&health, database, CollectionStatus::Complete, None);
+    }
+    let now = crate::clock::now().timestamp_millis();
+    let damaged = || locate_error!(OutboxProblem::Integrity.error(), "outbox.test.damaged");
+    let (mut outbox, mut delivery) = (Failing::default(), Failing::default());
+    let show = |outbox: &Failing, delivery: &Failing| {
+        health.failing([outbox.clone(), Failing::default(), delivery.clone()], now).unwrap();
+        let (_, lines) = health.readiness().unwrap();
+        (lines, String::from_utf8(health.reply().unwrap().metrics).unwrap())
+    };
+    let (_, metrics) = show(&outbox, &delivery);
+    is(&health, true, &[], "nothing failed");
+    assert!(metrics.contains("culprit_collector_work_resting{stage=\"analysis\"} 0\n"), "a zero is a statement");
+
+    let final_one = Failed { is_final: true, ..Failed::new(Stage::Analysis, "older-sample") };
+    outbox.failed(final_one, &damaged(), now);
+    let (lines, _) = show(&outbox, &delivery);
+    assert!(lines[0].contains("older-sample") && lines[0].contains("1 given up today"), "{lines:?}");
+    outbox.failed(Failed::new(Stage::Analysis, "sample"), &damaged(), now);
+    let (lines, metrics) = show(&outbox, &delivery);
+    is(&health, true, &["work-failing"], "everything else goes on");
+    assert!(lines[0].contains("`analysis`: 1 to be tried again, 1 given up today"), "{lines:?}");
+    assert!(lines[0].contains("sample, at outbox.test.damaged") && !lines[0].contains("older"), "{lines:?}");
+    for line in
+        ["resting{stage=\"analysis\"} 1", "given_up_total{stage=\"analysis\"} 1", "broken{stage=\"analysis\"} 0"]
+    {
+        assert!(metrics.contains(&format!("culprit_collector_work_{line}\n")), "{line}");
+    }
+
+    for range in ["a", "b", "c"] {
+        delivery.failed(Failed::new(Stage::Delivery, range), &damaged(), now);
+    }
+    let (lines, metrics) = show(&outbox, &delivery);
+    is(&health, false, &["work-broken", "work-failing"], "nothing can be delivered");
+    assert!(lines[0].contains("`delivery`") && lines[0].contains("outbox.test.damaged"), "{lines:?}");
+    assert!(metrics.contains("culprit_collector_work_broken{stage=\"delivery\"} 1\n"));
+}
+
+#[test]
+fn many_starts_within_an_hour_are_named_with_the_end_of_the_last_run() {
+    use crate::{
+        ending::Ended,
+        runs::{End, EndReason},
+    };
+    let health = two_pools();
+    for database in ["poll", "catalog"] {
+        attempt(&health, database, CollectionStatus::Complete, None);
+    }
+    let now = health.began_ms().unwrap();
+    assert!(crate::clock::now().timestamp_millis().abs_diff(now) < 60_000);
+    let lost = || locate_error!(DeliveryProblem::Fenced.error(), "runs.test.lost");
+    let other = || locate_error!(OutboxProblem::Storage.error(), "runs.test.other");
+    let end = |ended| Some(End::of(&Err::<(), _>(ended)));
+    for (end, says) in [
+        (Some(End::of(&Ok::<_, Ended>(()))), "stopped from outside"),
+        (end(Ended::at_start(lost())), "another collector had taken over, at runs.test.lost"),
+        (end(Ended::unrecorded(other())), "couldn't record its work any more, at runs.test.other"),
+        (end(Ended::unconfirmed(other())), "still run on a server, at runs.test.other"),
+        (end(Ended::at_start(other())), "failed at runs.test.other, before the collector was ready"),
+        (Some(End { reason: EndReason::StartUnfinished, rule: None }), "ended before it was ready"),
+        (None, "without a reason"),
+    ] {
+        let mut runs = Runs::default();
+        for start in 0..4 {
+            health.runs(runs.clone()).unwrap();
+            is(&health, true, &[], "a few starts can be on purpose");
+            runs.starts(now - 3 + start);
+            runs.runs();
+            if let Some(end) = end.clone().filter(|_| start < 3) {
+                runs.ends(end);
+            }
+        }
+        health.runs(runs).unwrap();
+        let (ready, lines) = health.readiness().unwrap();
+        assert!(ready && lines.len() == 1 && lines[0].starts_with("restarts-often: "), "{lines:?}");
+        assert!(lines[0].contains("4 times") && lines[0].contains(says), "{lines:?}");
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(metrics.contains("culprit_collector_starts_within_an_hour 4\n"));
+        let reason = end.map_or("unknown", |end| end.reason.word());
+        assert!(metrics.contains(&format!("culprit_collector_last_end{{reason=\"{reason}\"}} 1\n")));
+    }
 }

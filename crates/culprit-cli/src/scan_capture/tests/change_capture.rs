@@ -1,7 +1,9 @@
 //! Actual CLI intake -> sealed local original -> normal scan -> source-free saved replay for both families.
 
 use super::*;
+use culprit_core::EngineReportKind;
 use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_mssql::own_reports::MssqlReportKind;
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_workspace::fixture_admission::cases::CdcCase;
 use culprit_workspace::fixture_admission::cases::ChangeFeedCase;
@@ -13,7 +15,7 @@ fn each_native_history_requires_one_explicit_original_and_an_outbox_without_enab
         assert!(args(&[flag, "original"]).is_err());
         let parsed = args(&["--evidence-outbox", "outbox", flag, "original"]).unwrap();
         assert!(!parsed.snapshot_options().collect_shared_resources);
-        let kind = parsed.captured.original().unwrap().unwrap().attachment;
+        let kind = parsed.captured.original().unwrap().attachment;
         assert_eq!(
             kind.analysis(),
             if flag == "--cdc-capture" { ScanAttachment::CHANGE_DATA_CAPTURE } else { ScanAttachment::CHANGE_FEED }
@@ -43,20 +45,17 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         .unwrap();
         let report = observed_scan(&workspace, &parsed).await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        let (originals, view) = if flag == "--cdc-capture" {
-            (
-                culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc),
-                serde_json::to_value(report.sections.cdc().unwrap()).unwrap(),
-            )
+        let (family, kind) = if flag == "--cdc-capture" {
+            (MssqlChangeCaptureFamily::Cdc, MssqlReportKind::Cdc)
         } else {
-            (
-                culprit_core::facts::mssql::change_capture_originals(
-                    &report.snapshot,
-                    MssqlChangeCaptureFamily::ChangeFeed,
-                ),
-                serde_json::to_value(report.sections.change_feed().unwrap()).unwrap(),
-            )
+            (MssqlChangeCaptureFamily::ChangeFeed, MssqlReportKind::ChangeFeed)
         };
+        let shown = |report: &culprit_core::Report| {
+            let own = report.sections.engine_reports().find(|own| own.kind() == EngineReportKind::Mssql(kind));
+            serde_json::to_value(own.unwrap()).unwrap()["report"]["body"].clone()
+        };
+        let originals = culprit_mssql::facts::scan::change_capture_originals(&report.snapshot, family);
+        let view = shown(&report);
         let culprit_core::telemetry::RecordedOperationalRead::Captured { read } = &originals[0] else { panic!() };
         assert_eq!(read.description, source);
         assert_eq!(read.origin.capture.capture, fixture.manifest.capture);
@@ -80,26 +79,8 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         )
         .unwrap();
         let saved = offline.reports().analyze_file(&path).unwrap();
-        let reopened = if flag == "--cdc-capture" {
-            serde_json::to_value(saved.sections.cdc()).unwrap()
-        } else {
-            serde_json::to_value(saved.sections.change_feed()).unwrap()
-        };
-        assert_eq!(reopened, view);
+        assert_eq!(shown(&saved), view);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        let mut compact = serde_json::json!({});
-        let policy = culprit_model::disclosure::SqlDisclosure::redacted(
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        );
-        culprit_workspace::presentation::waits::wire::write_prepared(&mut compact, &report.sections, policy);
-        let key = if flag == "--cdc-capture" { "cdc" } else { "change_feed" };
-        assert!(compact.get("cdc").is_none() && compact.get("change_feed").is_none());
-        assert_eq!(
-            compact["change_capture"][key][0]["original_read_bounds"]["from"],
-            source.observation.snapshot().unwrap().observed_from
-        );
-        assert_eq!(compact["change_capture"][key][0]["sources"].as_array().unwrap().len(), 3);
-        assert!(compact["change_capture"][key][0]["entries_presented"].as_u64().unwrap() <= 5);
     }
 }
 
@@ -131,7 +112,7 @@ async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
         .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
+        assert!(workspace.reports().history("local-evidence").unwrap().reports.is_empty());
     }
 }
 

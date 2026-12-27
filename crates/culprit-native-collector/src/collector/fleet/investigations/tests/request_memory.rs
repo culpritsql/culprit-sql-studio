@@ -1,9 +1,11 @@
 //! Real sealed-outbox/runtime ownership with synthetic native facts; these receipts do not qualify production cost.
 
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::Counter;
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::memory::ExecutionGrantState;
+use culprit_mssql::test_support::statement;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -33,7 +35,8 @@ use culprit_protocol::{
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
 
-pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
+pub(super) fn focused_frame(selected: &SnapshotSelectionFocus) -> Frame {
+    let focus = selected.participant();
     let (_, mut records) =
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
@@ -56,6 +59,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
     grant.native_null_columns.retain(|name| name != "wait_time_ms");
     grant.native_null_columns.extend(["grant_time".into(), "granted_memory_kb".into()]);
     grant.request = Some(focus.original.clone());
+    grant.native_properties.insert("plan_handle".into(), statement::plan("01").into());
     grant.statement_relationship = if focus.original.statement.is_available() {
         GrantStatementRelationship::ObservedCurrentStatement
     } else {
@@ -84,7 +88,9 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
                     membership: RequestMemoryMembership::Observed,
                     subject: Some(grant.identity.clone()),
                     resource: grant.resource.clone(),
-                    peers: vec![],
+                    peers: 0,
+                    // The server has forgotten what they ran.
+                    others: selected.others().map(|asked| focus.take_answers(asked, vec![], vec![])),
                 },
             ),
         },
@@ -92,7 +98,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
     }
 }
 
-async fn fixture() -> Harness {
+pub(super) async fn fixture() -> Harness {
     let mut fixture = Harness::new(1).await;
     let (memory_source, _) =
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, true);
@@ -188,7 +194,7 @@ async fn an_admitted_memory_question_is_captured_consumed_and_replayed_without_r
     assert_eq!(revision.episode.latest, parent);
     assert!(matches!(
         revision.episode.report,
-        Some(DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { .. }))
+        Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory { .. })))
     ));
     assert_eq!(
         runtime.fixture.outbox.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),

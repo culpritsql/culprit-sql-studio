@@ -35,8 +35,8 @@ fn workload_semantics_choose_the_coverage_source_without_reading_the_display_nam
     let workload = snapshot.workload.as_mut().unwrap();
     workload.source = "unrelated private display source".into();
     for (kind, source) in [
-        (Some(WorkloadKind::IntervalHistory), source_id::QUERY_STORE),
-        (Some(WorkloadKind::PlanCache), source_id::PLAN_CACHE),
+        (Some(WorkloadKind::IntervalHistory), culprit_mssql::read_sources::query_store::QUERY_STORE.id),
+        (Some(WorkloadKind::PlanCache), culprit_mssql::read_sources::query_store::PLAN_CACHE.id),
         (Some(WorkloadKind::QueryLog), source_id::QUERY_LOG),
         (Some(WorkloadKind::StatementStats), culprit_model::coverage::sources::WORKLOAD),
         (Some(WorkloadKind::PerformanceSchema), culprit_model::coverage::sources::WORKLOAD),
@@ -56,7 +56,8 @@ fn recorded_failure_and_incomplete_membership_withhold_absence_without_inventing
     observed(&mut snapshot);
     assert!(workload_absence_problem(&snapshot).is_some(), "explicit observed membership is not complete history");
     snapshot.sources.push(SourceOutcome {
-        source: culprit_model::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::query_store::QUERY_STORE.id)
+            .expect("a valid source identifier"),
         state: SourceState::Unavailable,
         reason: Some(culprit_model::LocalizedText::engine("original native permission refusal")),
     });
@@ -76,7 +77,8 @@ fn independent_cache_workload_does_not_borrow_an_unrelated_observed_catalog_gap(
     workload.population = None;
     workload.kind = Some(WorkloadKind::PlanCache);
     snapshot.sources = vec![SourceOutcome {
-        source: culprit_model::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::query_store::QUERY_STORE.id)
+            .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_model::LocalizedText::engine("different source membership is incomplete")),
     }];

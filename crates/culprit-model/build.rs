@@ -10,44 +10,14 @@ use serde_json::{Map, Value};
 #[path = "src/i18n/language_code.rs"]
 mod language_code;
 
-const BROWSER_CATALOG_MARKER: &str = "\u{1e}culprit-browser-catalog.v2\0";
+/// No function asks for this message. If a browser module has it, something holds every message of the catalog.
+const UNASKED: (&str, &str) = ("browser.unasked", "No function of the browser asks for this message.");
 
-fn browser_keys(manifest: &Path, translations: bool) -> Option<BTreeSet<String>> {
-    if translations
-        || std::env::var_os("CARGO_FEATURE_BROWSER_CATALOG").is_none()
-        || std::env::var_os("CARGO_FEATURE_NATIVE_PROFILE").is_some()
-        || std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32")
-    {
-        return None;
-    }
-    let path = manifest.join("browser-catalog.keys");
-    println!("cargo:rerun-if-changed={}", path.display());
-    let list = std::fs::read_to_string(path).expect("read browser catalog manifest");
-    let mut keys = BTreeSet::new();
-    for key in list.lines() {
-        assert!(
-            key.contains('.') && key.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)),
-            "invalid browser catalog key: {key}"
-        );
-        assert!(
-            keys.last().is_none_or(|last: &String| last.as_str() < key),
-            "browser catalog keys must be sorted and unique: {key}"
-        );
-        keys.insert(key.to_owned());
-    }
-    assert!(!keys.is_empty(), "browser catalog manifest is empty");
-    Some(keys)
-}
-
-fn select_messages(catalog: &mut serde_json::Value, keys: &BTreeSet<String>) {
-    let messages = catalog.as_object_mut().expect("catalog object");
-    for key in keys {
-        assert!(
-            messages.get(key).is_some_and(serde_json::Value::is_string),
-            "browser catalog key is absent from English: {key}"
-        );
-    }
-    messages.retain(|key, _| key == "_meta" || keys.contains(key));
+fn is_for_the_browser(translations: bool) -> bool {
+    !translations
+        && std::env::var_os("CARGO_FEATURE_BROWSER_CATALOG").is_some()
+        && std::env::var_os("CARGO_FEATURE_NATIVE_PROFILE").is_none()
+        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
 }
 
 fn key_constant_name(key: &str) -> String {
@@ -65,13 +35,16 @@ fn key_constant_name(key: &str) -> String {
     name
 }
 
-fn browser_policy(keys: &BTreeSet<String>) -> String {
-    let mut policy = format!("const BROWSER_CATALOG_MARKER: &str = {BROWSER_CATALOG_MARKER:?};\n");
+fn browser_policy(messages: &Map<String, Value>) -> String {
+    let mut policy = String::new();
     let mut matcher = String::from("#[doc(hidden)]\n#[macro_export]\nmacro_rules! __browser_catalog_key {\n");
     policy.push_str("#[allow(non_upper_case_globals)]\nimpl self::key::BrowserCatalogKey<'static> {\n");
-    for key in keys {
+    let messages = messages.iter().filter(|(key, _)| key.as_str() != "_meta");
+    let messages = messages.map(|(key, text)| (key.as_str(), text.as_str().expect("catalog text")));
+    for (key, text) in messages.chain([UNASKED]) {
         let name = key_constant_name(key);
-        writeln!(policy, "    #[doc(hidden)]\n    pub const {name}: Self = Self({key:?});").unwrap();
+        let message = format!("self::key::EnglishMessage {{ key: {key:?}, text: {text:?} }}");
+        writeln!(policy, "    #[doc(hidden)]\n    pub const {name}: Self = Self(&{message});").unwrap();
         writeln!(matcher, "    ({key:?}) => {{ $crate::i18n::CatalogKey::{name} }};").unwrap();
     }
     matcher.push_str(
@@ -79,8 +52,8 @@ fn browser_policy(keys: &BTreeSet<String>) -> String {
         $crate::i18n::catalog_diagnostics::compile_error!($crate::i18n::catalog_diagnostics::concat!(
             "A browser catalog key must be an ordinary quoted string literal written at the call. ",
             "Wrapper macros must capture and forward the key as tokens (`tt`). ",
-            "If the correctly spelled key is missing, add it to locales/en.json and ",
-            "crates/culprit-model/browser-catalog.keys. Received: ",
+            "If the correctly spelled key is missing, no catalog fragment that the browser reads has its message. ",
+            "Received: ",
             $crate::i18n::catalog_diagnostics::stringify!($($unmatched)*),
             "\nEdit the owner's English fragment and run python3 dev/catalog.py bundle --write to refresh the projection."
         ))
@@ -176,14 +149,22 @@ impl CatalogInputs {
     }
 }
 
-fn write_catalog(out: &mut String, code: &str, catalog: &Value, framed: bool) {
+fn write_catalog(out: &mut String, code: &str, catalog: &Value) {
     let json = serde_json::to_string(catalog).expect("serialize catalog messages");
-    if framed {
-        let payload = format!("{BROWSER_CATALOG_MARKER}{}:{json}", json.len());
-        writeln!(out, "    ({code:?}, {payload:?}),").expect("write catalog payload");
-    } else {
-        writeln!(out, "    ({code:?}, {json:?}),").expect("write catalog payload");
+    writeln!(out, "    ({code:?}, {json:?}),").expect("write catalog payload");
+}
+
+/// The browser has one language, so it gets the rule of that language alone.
+fn write_cardinals(manifest: &Path, target: &Path, only: Option<&str>) {
+    let mut cardinals = read_object(&manifest.join("../../locales/.cldr/cardinals.json"));
+    if let Some(language) = only {
+        let rule = cardinals["languages"][language].as_u64().expect("a cardinal rule for the browser's language");
+        let rule = cardinals["rules"][rule as usize].take();
+        cardinals["languages"] = serde_json::json!({ language: 0 });
+        cardinals["rules"] = serde_json::json!([rule]);
     }
+    let text = serde_json::to_string(&cardinals).expect("serialize cardinal rules");
+    std::fs::write(target.join("cardinals.json"), text).expect("write cardinals.json");
 }
 
 fn write_storage_wire(manifest: &Path, target: &Path) {
@@ -220,19 +201,17 @@ fn write_storage_wire(manifest: &Path, target: &Path) {
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
     let translations = std::env::var_os("CARGO_FEATURE_LOCALES").is_some();
-    let browser_keys = browser_keys(&manifest, translations);
-    let inputs = CatalogInputs::read(&manifest, browser_keys.is_some());
-    let (mut english, mut owners) = inputs.assemble("en");
+    let browser = is_for_the_browser(translations);
+    let inputs = CatalogInputs::read(&manifest, browser);
+    let (english, owners) = inputs.assemble("en");
     println!("cargo:rustc-check-cfg=cfg(culprit_browser_catalog)");
-    if let Some(keys) = &browser_keys {
-        select_messages(&mut english, keys);
-        owners.retain(|key, _| keys.contains(key));
-    }
 
     let mut out = String::from("pub(crate) static CATALOGS: &[(&str, &str)] = &[\n");
     for code in inputs.languages(translations) {
         if code == "en" {
-            write_catalog(&mut out, &code, &english, browser_keys.is_some());
+            // In the browser each key brings its message, and only the language's own facts are left for the table.
+            let facts = browser.then(|| serde_json::json!({ "_meta": english["_meta"] }));
+            write_catalog(&mut out, &code, facts.as_ref().unwrap_or(&english));
         } else {
             let (catalog, translated) = inputs.assemble(&code);
             for (key, owner) in translated {
@@ -242,7 +221,7 @@ fn main() {
                     "{code}: {key} has no English message in the {owner} fragment"
                 );
             }
-            write_catalog(&mut out, &code, &catalog, false);
+            write_catalog(&mut out, &code, &catalog);
         }
     }
     out.push_str("];\npub(super) const CATALOG_KEY_OWNERS: &[(&str, &str)] = &[\n");
@@ -254,8 +233,11 @@ fn main() {
     let target = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     std::fs::write(target.join("catalogs.rs"), out).expect("write catalogs.rs");
     write_storage_wire(&manifest, &target);
-    if let Some(keys) = browser_keys {
+    let plural = english["_meta"]["plural"].as_str().expect("English plural rule");
+    write_cardinals(&manifest, &target, browser.then_some(plural));
+    if browser {
         println!("cargo:rustc-cfg=culprit_browser_catalog");
-        std::fs::write(target.join("catalog_policy.rs"), browser_policy(&keys)).expect("write catalog_policy.rs");
+        std::fs::write(target.join("catalog_policy.rs"), browser_policy(english.as_object().expect("catalog object")))
+            .expect("write catalog_policy.rs");
     }
 }

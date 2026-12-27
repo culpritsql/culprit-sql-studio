@@ -1,7 +1,7 @@
 //! Explicit scan composition over the native reader also used by the collector; results remain provisional until
 //! final identity verification and confirmed shutdown. The default policy performs no native read.
 use crate::activity::reads::held::ActivityReader;
-use crate::request_work::memory::NativeRequestMemory;
+use crate::request_work::memory::{NativeRequestMemory, choice::Choice};
 use crate::session::SqlServerSession;
 use crate::sources;
 use culprit_model::{Coverage, Result};
@@ -11,7 +11,9 @@ use culprit_protocol::CollectionBudget;
 pub mod fixture;
 
 const MAX_ROWS: u32 = 200;
-pub const MAX_QUERIES: u32 = 9; // Local owner3 +columns1 +grants1 +guarded SQL1 +local recheck3; Azure needs6.
+// Local owner3 +columns1 +grants1 +guarded SQL1 +local recheck3; Azure needs6. With more than MAX_ROWS requests, the list
+// of them and the chosen ones are two more.
+pub const MAX_QUERIES: u32 = 11;
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
@@ -48,7 +50,9 @@ pub async fn collect(
         }
     }
 }
-async fn staged<R: SqlServerSession>(reader: &mut ActivityReader<R>) -> Result<(NativeRequestMemory, bool)> {
+async fn staged<R: SqlServerSession>(
+    reader: &mut ActivityReader<R>,
+) -> Result<(NativeRequestMemory, bool, Option<Choice>)> {
     let captured = reader.capture_memory().await?;
     let context = reader.verify_memory_context(&captured.owner).await?;
     let snapshot = NativeRequestMemory {
@@ -60,7 +64,7 @@ async fn staged<R: SqlServerSession>(reader: &mut ActivityReader<R>) -> Result<(
     if !snapshot.is_valid() {
         return Err(crate::row::invalid_data());
     }
-    Ok((snapshot, captured.complete_scope))
+    Ok((snapshot, captured.complete_scope, captured.choice))
 }
 pub async fn collect_from<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
@@ -69,13 +73,17 @@ pub async fn collect_from<R: SqlServerSession>(
     let result = culprit_protocol::confirm_shutdown(reader.close().await, result);
     let mut coverage = Coverage::default();
     match result {
-        Ok((snapshot, complete_scope)) => {
-            coverage.completed(&sources::CURRENT_REQUEST_MEMORY, snapshot.observations.len());
+        Ok((snapshot, complete_scope, choice)) => {
+            let read = snapshot.observations.len();
+            coverage.completed(&sources::CURRENT_REQUEST_MEMORY, read);
             if !complete_scope {
                 coverage.partial(
                     &sources::CURRENT_REQUEST_MEMORY,
                     culprit_model::message!("provider.mssql.request_memory.partial"),
                 );
+            }
+            if let Some(left_out) = choice.and_then(|choice| choice.words(read as u32)) {
+                coverage.partial(&sources::CURRENT_REQUEST_MEMORY, left_out);
             }
             (Some(snapshot), coverage)
         }

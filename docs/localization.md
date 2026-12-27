@@ -33,7 +33,7 @@ python3 dev/catalog.py prune it               # drop messages English no longer 
 python3 dev/catalog.py stale it               # translations whose reviewed English changed, even with the same arguments
 python3 dev/catalog.py stale --check           # fail if any translation needs source review
 python3 dev/catalog.py bundle --write          # refresh the assembled native and UI projections
-python3 -B dev/catalog.py ownership --check   # check fragments, projections and browser key ownership
+python3 -B dev/catalog.py ownership --check   # check fragments and projections
 python3 dev/catalog.py ownership --write      # after giving a key a new owner in the map, move its messages there
 ```
 
@@ -115,7 +115,9 @@ f.title = t!("check.heap_table.title.no_clustered_index", table = &t.name, rows 
   (`app/src/lib/message-parts.tsx`) puts each element where its `{argument}` is.
 - SQL a fix gives is never translated: it is an argument.
 - A retained observation uses `message!("key", ...)` and `i18n::Message`, with unformatted `MessageValue` arguments,
-  instead of storing the result of `t!`. Recorded event titles/details and collector notes render when read. Raw SQL,
+  instead of storing the result of `t!` or of a `format::` function. A masked copy hides a plain text unless the
+  argument's own word says that it is a name, so give what something is called as `MessageValue::name` or
+  `MessageValue::names`. Recorded event titles/details and collector notes render when read. Raw SQL,
   identifiers and user-authored marks remain text. Saved data uses the current format; older formats are not supported.
 - Workload source identity stays in `source`; backend text uses `source_name()` and the app uses `workloadSource()`.
   The rendered `source_label` is refreshed for the reader. A scoped provider label retains its arguments in
@@ -156,8 +158,8 @@ hosts select it for multilingual output. A standalone consumer can disable defau
 embed English only. Requesting an unavailable language uses English. Plans forwards the Model
 locale feature.
 
-The browser package selects Model's `browser-catalog` feature only for its WASM target. Without the explicit `locales` opt-in, Model embeds the English keys in `crates/culprit-model/browser-catalog.keys`. The build generates a named constant and a macro arm for each listed key. Use ordinary `"key"` string literals in `t!`, `key!`, `catalog_key!`, and `message!`. Use `catalog_key!` for tables and selectors that feed a lookup or a recorded message. Use `key!` for string metadata, such as a key sent to the desktop UI. A subset lookup or recorded catalog message requires an opaque key. Deserializing text cannot create one. Native callers can continue to use arbitrary strings for lookups and to load saved messages.
+The browser package selects Model's `browser-catalog` feature only for its WASM target. There, the build turns each English message in a fragment that the browser reads into a named constant with its key and its text. `browser_owners` in `crates/culprit-model/locales/inputs.json` lists those fragments. The module has no catalog to look a key up in: the linker keeps a message only if a function in the module names its key. Write `t!`, `key!`, `catalog_key!` and `message!` as everywhere else, with ordinary `"key"` string literals. Use `catalog_key!` for tables and selectors that feed a lookup or a recorded message. Use `key!` for string metadata, such as a key sent to the desktop UI. A lookup or a recorded catalog message requires an opaque key. Deserializing text cannot create one. Native callers can continue to use arbitrary strings for lookups and to load saved messages.
 
-A wrapper macro must capture and forward the key as tokens (`$key:tt`) so the generated matcher can see the spelling written at the call. If the diagnostic shows a correctly spelled key that is missing, add it to English and place it in the sorted manifest. After a successful WASM build, run `python3 -B dev/check-boundaries.py --browser-catalog-keys` to print the sorted manifest candidates from the compiler's input files. Only references in browser production code count. A catalog lookup inside a native profile or a test cannot keep a message in the browser package. The artifact check reads the same length-delimited JSON payload as the runtime, compares it with the manifest and English, and reports keys with no remaining browser reference.
+A wrapper macro must capture and forward the key as tokens (`$key:tt`) so the generated matcher can see the spelling written at the call. A key without a message in those fragments doesn't compile for the browser: add the message to the fragment of the package that says it. A static table that the module holds keeps the messages of all its keys, also of those that no function reads. After a build, `python3 -B dev/check-boundaries.py --wasm-artifacts` refuses a module that holds a catalog, or the one message that no function asks for.
 
-A key absent from English renders as the raw key in every build.
+A key absent from English renders as the raw key in every native build.

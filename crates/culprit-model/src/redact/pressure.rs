@@ -17,7 +17,7 @@ impl Pressure {
                 program.hide_secrets();
             }
         }
-        for file in &mut self.files {
+        for file in self.files.iter_mut().chain(self.unlisted_files.iter_mut().map(|others| &mut others.total)) {
             file.share(selected);
         }
         for replica in &mut self.replicas {

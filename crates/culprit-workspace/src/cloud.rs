@@ -65,15 +65,11 @@ pub(crate) fn unavailable(error: &Error) -> Message {
 }
 
 pub(crate) fn metadata(engine: Engine, name: &str, host: &str, database: Option<&str>) -> CloudConnection {
-    let profile = engine.spec();
     CloudConnection {
         name: name.into(),
         engine_tag: culprit_model::wire_name(&engine.id()),
         cache_engine_label: engine.label(),
-        host_policy: CloudHostPolicy {
-            entra_suffixes: profile.entra_allowed_host_suffixes(),
-            azure_resource_type: profile.azure_discovery().map(|azure| azure.resource_type),
-        },
+        host_policy: CloudHostPolicy::new(engine.spec()),
         host: host.into(),
         database: database.map(str::to_string),
     }

@@ -18,7 +18,7 @@ pub fn original_indexed_view_input(policy: &culprit_model::PlanProfile, primary:
                 && node.facts().relation_kind == Some(culprit_model::plan::PlanRelationKind::IndexedView)
         })
 }
-pub(super) fn is_original_indexed_view(cx: &Cx<'_>, draft: &Draft) -> bool {
+pub(super) fn is_original_indexed_view(cx: &Cx<'_>, draft: &InsightDraft) -> bool {
     if draft.area != InsightArea::Index || !cx.node_ids_unique {
         return false;
     }

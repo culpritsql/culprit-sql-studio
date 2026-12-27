@@ -17,6 +17,7 @@ fn export_engine_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     crate::evidence::ClickHouseActivityMinute::export(&config).unwrap();
     crate::evidence::ClickHouseAsyncInsert::export(&config).unwrap();
+    crate::evidence::ClickHouseCountedFailures::export(&config).unwrap();
     crate::evidence::CurrentRequestWork::export(&config).unwrap();
     crate::evidence::ClickHouseDiskSpace::export(&config).unwrap();
     crate::evidence::ClickHouseDistributedQueue::export(&config).unwrap();
@@ -32,6 +33,7 @@ fn export_engine_declarations() {
     crate::evidence::ClickHouseNodePressure::export(&config).unwrap();
     crate::evidence::ClickHouseObservation::export(&config).unwrap();
     crate::evidence::ClickHousePartEvent::export(&config).unwrap();
+    crate::evidence::ClickHousePartLimit::export(&config).unwrap();
     crate::evidence::ClickHousePartRetention::export(&config).unwrap();
     crate::evidence::ClickHouseParts::export(&config).unwrap();
     crate::evidence::ClickHousePartsMinute::export(&config).unwrap();
@@ -53,5 +55,6 @@ fn export_engine_declarations() {
     crate::evidence::ClickHouseWorkerPoolWindow::export(&config).unwrap();
     crate::evidence::ClickhouseFact::export(&config).unwrap();
     crate::health::original::ClickHouseOriginalCondition::export(&config).unwrap();
-    crate::health::original::WindowClickHouseCapture::export(&config).unwrap();
+    crate::own_conditions::ClickhouseCondition::export(&config).unwrap();
+    crate::own_conditions::ClickhouseConditionFamily::export(&config).unwrap();
 }

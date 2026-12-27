@@ -107,21 +107,28 @@ pub fn counter_ratio_evidence(case: CounterRatioCase) -> (CollectionDescription,
         vec![]
     } else {
         vec![TelemetryRecord::Operational(
-            culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, set).unwrap(),
+            culprit_core::Observation::from_counters(
+                culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+                set,
+            )
+            .unwrap(),
         )]
     };
     let coverage = match case {
         CounterRatioCase::PermissionDenied => StateSourceCoverage::unavailable(
-            culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
             culprit_model::ErrorCode::PermissionDenied,
             None,
         ),
         CounterRatioCase::PartialSource => StateSourceCoverage::observed(
-            culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
             records.len() as u32,
             false,
         ),
-        _ => StateSourceCoverage::collected(culprit_core::source_id::PERFORMANCE_COUNTERS.into(), records.len() as u32),
+        _ => StateSourceCoverage::collected(
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
+            records.len() as u32,
+        ),
     };
     let source = CollectionDescription {
         source: "native-performance-counters".into(),

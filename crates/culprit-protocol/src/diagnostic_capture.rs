@@ -6,8 +6,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeRecordIdentity,
-    SourcePartition, capture_digest, diagnostic_revision::RevisionEvidence, invalid_page,
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeReadContext,
+    SourcePartition,
+    blocking::PollWatch,
+    capture_digest, capture_id,
+    diagnostic_revision::{EndedStatement, Recorded, RevisionEvidence, are_valid},
+    invalid_page,
     replication_pressure::ReplicationPressurePoint,
 };
 
@@ -19,6 +23,33 @@ pub enum DiagnosticLifecycle {
     Active,
     Uncertain,
     Resolved,
+    /// Nobody reads its database any more. Whether the trouble is over isn't known, and nobody will find out.
+    NoLongerObserved,
+    /// Each further step of it broke one of Culprit's own rules, so nobody follows it any more. Whether the trouble is
+    /// over isn't known. If it goes on, it opens a new incident.
+    NotFollowed,
+    /// It was a single moment, such as a job that failed, so it was over before anybody read about it.
+    Happened,
+}
+impl DiagnosticLifecycle {
+    /// In the order of the type. The warehouse's views only show an incident whose state is in this list.
+    pub const ALL: [Self; 6] =
+        [Self::Active, Self::Uncertain, Self::Resolved, Self::NoLongerObserved, Self::NotFollowed, Self::Happened];
+
+    /// Nobody can say whether the trouble is over. It is only that nothing more will be known about it here.
+    pub fn ended_without_proof(self) -> bool {
+        matches!(self, Self::NoLongerObserved | Self::NotFollowed)
+    }
+
+    /// It has no length, only a time at which it happened.
+    pub fn is_moment(self) -> bool {
+        self == Self::Happened
+    }
+
+    /// Nothing that is read later belongs to this incident. Only quiet hours can turn out to be a pause.
+    pub fn has_ended(self) -> bool {
+        matches!(self, Self::Resolved | Self::Happened) || self.ended_without_proof()
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +68,12 @@ pub enum DiagnosticAnalysisStatus {
 }
 impl DiagnosticAnalysisStatus {
     pub fn needs_work(self) -> bool {
-        matches!(self, Self::Pending | Self::Deferred | Self::Collecting | Self::Partial)
+        self.has_no_answer_yet() || self == Self::Partial
+    }
+
+    /// Whether its question waits or runs. A reader isn't told which of the two, because that changes within seconds.
+    pub fn has_no_answer_yet(self) -> bool {
+        matches!(self, Self::Pending | Self::Deferred | Self::Collecting)
     }
 }
 
@@ -109,6 +145,10 @@ pub enum DiagnosticRecoveryProof {
     },
     ObservedHealthySubject {
         observation: Box<DiagnosticEvidenceRef>,
+        /// The row of the read before, if only both together show that it's over.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        compared_with: Option<Box<DiagnosticEvidenceRef>>,
         capture: DiagnosticCaptureRef,
         observed_at: culprit_model::UtcInstant,
     },
@@ -117,9 +157,36 @@ pub enum DiagnosticRecoveryProof {
         observed_at: culprit_model::UtcInstant,
         point: Box<ReplicationPressurePoint>,
     },
-    FocusedParticipantGone {
+    /// The statement needed little of several complete hours. The capture is the one of the last hour.
+    QuietHours {
         capture: DiagnosticCaptureRef,
-        parent: Box<DiagnosticEvidenceRef>,
+        /// When the first of them started.
+        since: culprit_model::UtcInstant,
+        /// When the last of them ended.
+        until: culprit_model::UtcInstant,
+    },
+    /// The database was restored or made anew, so its queries have other IDs now, and nobody can follow the statement.
+    HistoryReplaced {
+        /// Of the first hour with the new IDs that was read.
+        capture: DiagnosticCaptureRef,
+        /// When this hour ended.
+        at: culprit_model::UtcInstant,
+    },
+    /// The server was started again after the trouble was last seen, and the trouble lived in the process before. The
+    /// capture can be one of another source of the same server.
+    ServerRestarted {
+        /// The first read of the new process.
+        capture: DiagnosticCaptureRef,
+        /// When the new process started, as the server says it.
+        at: culprit_model::UtcInstant,
+    },
+    /// Another copy of the database takes its writes now, and the trouble lived in the server of the copy before. Nobody
+    /// knows when exactly it took over, and its own server can have run long before.
+    AnotherCopyTookOver {
+        /// The first read of the copy that took over. The collector began it after the trouble was last seen.
+        capture: DiagnosticCaptureRef,
+        /// When this read was made, by the clock of the copy that took over.
+        observed_at: culprit_model::UtcInstant,
     },
 }
 impl DiagnosticRecoveryProof {
@@ -128,8 +195,16 @@ impl DiagnosticRecoveryProof {
             Self::CompleteScope { capture }
             | Self::ObservedHealthySubject { capture, .. }
             | Self::ReplicationGaugeReturned { capture, .. }
-            | Self::FocusedParticipantGone { capture, .. } => capture,
+            | Self::QuietHours { capture, .. }
+            | Self::HistoryReplaced { capture, .. }
+            | Self::ServerRestarted { capture, .. }
+            | Self::AnotherCopyTookOver { capture, .. } => capture,
         }
+    }
+    /// Whether the trouble ended with the process that it lived in. The header of any read of the new process shows that,
+    /// whatever the read is about.
+    pub fn is_by_new_process(&self) -> bool {
+        matches!(self, Self::ServerRestarted { .. } | Self::AnotherCopyTookOver { .. })
     }
     pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
         match self {
@@ -138,31 +213,39 @@ impl DiagnosticRecoveryProof {
             _ => None,
         }
     }
-    /// A positive observation cannot also witness its own disappearance, even under a different manifest.
-    pub fn qualifies(&self, original: &DiagnosticEvidenceRef) -> bool {
+    pub fn compared_with(&self) -> Option<&DiagnosticEvidenceRef> {
+        if let Self::ObservedHealthySubject { compared_with, .. } = self { compared_with.as_deref() } else { None }
+    }
+    /// A positive observation cannot also witness its own disappearance, even under a different manifest. `spans` says
+    /// whether a capture with this scope ID can belong to the incident.
+    pub(crate) fn qualifies(&self, original: &DiagnosticEvidenceRef, spans: impl FnOnce(&str) -> bool) -> bool {
         let capture = self.capture();
         if !original.is_valid() || !capture.is_valid() || capture.capture == original.capture {
             return false;
         }
+        if self.is_by_new_process() {
+            return true;
+        }
+        if !spans(&capture.source_scope_id) {
+            return false;
+        }
         match self {
-            Self::CompleteScope { .. } => capture.source_scope_id == original.source_scope_id,
-            Self::ObservedHealthySubject { observation, .. } => {
-                capture.source_scope_id == original.source_scope_id
-                    && observation.is_valid()
+            Self::CompleteScope { .. }
+            | Self::HistoryReplaced { .. }
+            | Self::ServerRestarted { .. }
+            | Self::AnotherCopyTookOver { .. } => true,
+            Self::QuietHours { since, until, .. } => since < until,
+            Self::ObservedHealthySubject { observation, compared_with, .. } => {
+                observation.is_valid()
                     && observation.belongs_to(capture)
-                    && observation.native_key == original.native_key
+                    && match compared_with {
+                        None => observation.native_key == original.native_key,
+                        // Whoever compared the two rows knows whose they are. One row can have several subjects.
+                        Some(before) => before.is_valid() && before.capture != capture.capture,
+                    }
             }
             Self::ReplicationGaugeReturned { point, .. } => {
-                capture.source_scope_id == original.source_scope_id
-                    && point.reference.is_valid()
-                    && point.reference.belongs_to(capture)
-            }
-            Self::FocusedParticipantGone { parent, .. } => {
-                parent.is_valid()
-                    && parent.capture != capture.capture
-                    && parent.source_scope_id == original.source_scope_id
-                    && matches!(&parent.native_key, NativeRecordIdentity::Activity(_))
-                    && parent.native_key == original.native_key
+                point.reference.is_valid() && point.reference.belongs_to(capture)
             }
         }
     }
@@ -202,6 +285,17 @@ impl SourcePartition {
     }
 }
 
+/// The numbers of a query history name their database, but only the header of the read says which member served them.
+pub fn qualify_history_reader(
+    target: &CollectionTarget,
+    reader: Option<&NativeReadContext>,
+) -> std::result::Result<(), DiagnosticInputIneligibility> {
+    if reader.is_some_and(|reader| reader.has_qualified_local_owner() && reader.target == *target) {
+        return Ok(());
+    }
+    Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
+}
+
 /// A diagnostic owner derives a stable identity from its authenticated native scope.
 pub trait DiagnosticScopeKey: PartialEq {
     fn scope_key(&self) -> Result<String>;
@@ -219,17 +313,183 @@ pub enum DiagnosisRefusal {
     HistoryMissing,
     /// The content broke a rule of the analysis.
     Content { rule: Option<String> },
+    /// The sample was read as an answer, but it no longer fits what its question was asked about. The question ends, and
+    /// its incident keeps what was found.
+    Answer { rule: Option<String> },
+    /// The capture is damaged and stays in quarantine under this rule, so nobody can diagnose it. No incident changes.
+    Quarantined { rule: Option<String> },
+    /// One follow-up question couldn't be planned. The incidents keep their answers, and the other questions are asked.
+    Question { question: String, rule: Option<String> },
+    /// The next step of one incident couldn't be planned. It keeps what was found, and the other incidents go on.
+    Incident { incident: String, rule: Option<String> },
+    /// The sample couldn't open one incident, or couldn't bring it up to date. An open one stays as it was, and the other
+    /// incidents of the sample go on.
+    Unfollowed {
+        incident: String,
+        /// The kind of its trouble, by the name of its trigger. It never says anything about the database.
+        opened_by: String,
+        rule: Option<String>,
+    },
+    /// The saved incidents or the steps of this sample take so much that there was no room for the step of this one. An
+    /// open incident stays as it was, and a new one doesn't open. That says nothing against the incident, so the next
+    /// sample tries again for as long as it takes.
+    NoRoom {
+        incident: String,
+        /// As for one whose step broke a rule.
+        opened_by: String,
+    },
+    /// The saved incidents had no room left, and this one had to go while the server was being asked about it. Nobody
+    /// uses that answer. What was found before stays in the archive.
+    Forgotten {
+        incident: String,
+        /// As for one that didn't take the sample.
+        opened_by: String,
+    },
 }
 
 impl DiagnosisRefusal {
+    pub fn unfollowed(incident: String, opened_by: &str, error: &culprit_model::Error) -> Self {
+        Self::Unfollowed { incident, opened_by: opened_by.to_owned(), rule: Self::rule_of(error) }
+    }
+
+    /// The rule that this error is about.
+    pub fn rule_of(error: &culprit_model::Error) -> Option<String> {
+        error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(|place| place.to_string())
+    }
+
     /// A stable name for logs and metrics.
     pub fn reason(&self) -> &str {
         match self {
             Self::ClockWentBack => "clock-went-back",
             Self::HistoryMissing => "history-missing",
             Self::Content { rule } => rule.as_deref().unwrap_or("unknown"),
+            Self::Answer { .. } => "answer-does-not-fit",
+            Self::Quarantined { .. } => "capture-quarantined",
+            Self::Question { question, .. } => question,
+            Self::Incident { .. } => "incident-not-planned",
+            Self::Unfollowed { .. } => "incident-not-followed",
+            Self::NoRoom { .. } => "incident-without-room",
+            Self::Forgotten { .. } => "incident-forgotten",
         }
     }
+
+    /// The rule that the content, the answer, the capture, the question or the incident broke.
+    pub fn rule(&self) -> Option<&str> {
+        match self {
+            Self::Content { rule }
+            | Self::Answer { rule }
+            | Self::Quarantined { rule }
+            | Self::Question { rule, .. }
+            | Self::Incident { rule, .. }
+            | Self::Unfollowed { rule, .. } => rule.as_deref(),
+            Self::ClockWentBack | Self::HistoryMissing | Self::NoRoom { .. } | Self::Forgotten { .. } => None,
+        }
+    }
+
+    /// Nothing of the sample was used. Any other refusal costs only one question or one step of one incident.
+    pub fn loses_sample(&self) -> bool {
+        match self {
+            Self::ClockWentBack
+            | Self::HistoryMissing
+            | Self::Content { .. }
+            | Self::Answer { .. }
+            | Self::Quarantined { .. } => true,
+            Self::Question { .. }
+            | Self::Incident { .. }
+            | Self::Unfollowed { .. }
+            | Self::NoRoom { .. }
+            | Self::Forgotten { .. } => false,
+        }
+    }
+
+    /// The question of the sample can't be proven from what it was asked about, so the diagnosis only ends it and names
+    /// nothing of either.
+    pub fn leaves_question_unproven(&self) -> bool {
+        match self {
+            Self::HistoryMissing | Self::Answer { .. } => true,
+            Self::ClockWentBack
+            | Self::Content { .. }
+            | Self::Quarantined { .. }
+            | Self::Question { .. }
+            | Self::Incident { .. }
+            | Self::Unfollowed { .. }
+            | Self::NoRoom { .. }
+            | Self::Forgotten { .. } => false,
+        }
+    }
+
+    /// What kind of trouble the incident is about that didn't take its step or had to go.
+    pub fn opened_by(&self) -> Option<&str> {
+        match self {
+            Self::Unfollowed { opened_by, .. } | Self::NoRoom { opened_by, .. } | Self::Forgotten { opened_by, .. } => {
+                Some(opened_by)
+            }
+            Self::ClockWentBack
+            | Self::HistoryMissing
+            | Self::Content { .. }
+            | Self::Answer { .. }
+            | Self::Quarantined { .. }
+            | Self::Question { .. }
+            | Self::Incident { .. } => None,
+        }
+    }
+
+    /// Whether the sample misses the step of an incident because this would break a rule.
+    pub fn is_unfollowed(&self) -> bool {
+        matches!(self, Self::Unfollowed { .. })
+    }
+
+    /// The incident whose step the sample misses, for whatever reason.
+    pub fn missed_incident(&self) -> Option<&str> {
+        match self {
+            Self::Unfollowed { incident, .. } | Self::NoRoom { incident, .. } => Some(incident),
+            Self::ClockWentBack
+            | Self::HistoryMissing
+            | Self::Content { .. }
+            | Self::Answer { .. }
+            | Self::Quarantined { .. }
+            | Self::Question { .. }
+            | Self::Incident { .. }
+            | Self::Forgotten { .. } => None,
+        }
+    }
+
+    pub fn cause(&self) -> RefusalCause {
+        RefusalCause {
+            reason: self.reason().to_owned(),
+            rule: self.rule().map(str::to_owned),
+            opened_by: self.opened_by().map(str::to_owned),
+        }
+    }
+}
+
+/// What a collector counts refusals by for as long as it runs. There are only as many as Culprit has questions, rules
+/// and kinds of incidents. The incident itself isn't part of it, because new ones never stop coming.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RefusalCause {
+    reason: String,
+    rule: Option<String>,
+    opened_by: Option<String>,
+}
+
+impl RefusalCause {
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+const NAMED_FOR_A_CAUSE: usize = 32;
+
+/// What the header of a diagnosis says of all that it is missing. The header has a fixed size, and a storm can leave
+/// out more incidents than fit there. So it names the first ones for each cause.
+pub fn named_refusals(refusals: &BTreeSet<DiagnosisRefusal>) -> BTreeSet<DiagnosisRefusal> {
+    let mut named = BTreeMap::<_, usize>::new();
+    let is_named = |refusal: &&DiagnosisRefusal| {
+        let of_its_cause = named.entry(refusal.cause()).or_default();
+        *of_its_cause += 1;
+        *of_its_cause <= NAMED_FOR_A_CAUSE
+    };
+    refusals.iter().filter(is_named).cloned().collect()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -247,9 +507,10 @@ pub struct DiagnosticCaptureDescription<Scope> {
     /// Private recovery bindings for every native scope referenced by this update, including older epochs.
     /// Warehouse projections expose only these keys; exact native identities remain authenticated here.
     pub scope_bindings: BTreeMap<String, Scope>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub refusal: Option<DiagnosisRefusal>,
+    /// What this diagnosis is missing, as [`named_refusals`] shortens it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[ts(as = "Option<BTreeSet<DiagnosisRefusal>>", optional)]
+    pub refusals: BTreeSet<DiagnosisRefusal>,
 }
 impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
     pub fn accepts_scope(&self, scope: &Scope) -> bool {
@@ -266,30 +527,49 @@ impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
             && self.scope_bindings.iter().all(|(key, scope)| scope.scope_key().is_ok_and(|expected| &expected == key))
     }
     pub fn work_key(&self) -> Result<String> {
-        capture_digest(&(&self.parent, self.controller_version, &self.step_id))
+        capture_id(&(&self.parent, self.controller_version, &self.step_id))
     }
 }
 
 impl<S: crate::diagnostic_scope::DiagnosticSource>
     DiagnosticCaptureDescription<crate::diagnostic_scope::DiagnosticScope<S>>
 {
-    /// Analysis time belongs to the controller update, independently of the episode's
-    /// observation clocks. A revision ID alone does not bind it to that update.
     pub fn validate_revision<E: crate::diagnostic_revision::RevisionEpisode<Source = S>>(
         &self,
         target: &CollectionTarget,
         revision: &crate::diagnostic_revision::DiagnosticRevision<E, E::Intent>,
     ) -> Result<()> {
-        if revision.controller_version != self.controller_version {
+        let scope = &revision.episode.history().scope;
+        self.validate_step(target, revision.controller_version, &revision.analyzed_at, scope)
+    }
+
+    /// The public copy belongs to this update by the same marks as its original.
+    pub fn validate_published<Signal, Report, Question, Selector>(
+        &self,
+        target: &CollectionTarget,
+        revision: &crate::diagnostic_revision::PublishedRevision<S, Signal, Report, Question, Selector>,
+    ) -> Result<()> {
+        self.validate_step(target, revision.controller_version, &revision.analyzed_at, &revision.episode.scope)
+    }
+
+    /// Analysis time belongs to the controller update, independently of the episode's
+    /// observation clocks. A revision ID alone does not bind it to that update.
+    fn validate_step(
+        &self,
+        target: &CollectionTarget,
+        controller_version: u32,
+        analyzed_at: &culprit_model::UtcInstant,
+        scope: &crate::diagnostic_scope::DiagnosticScope<S>,
+    ) -> Result<()> {
+        if controller_version != self.controller_version {
             return Err(culprit_model::locate_error!(invalid_page(), "telemetry.export.revision_controller_matches"));
         }
-        if revision.analyzed_at != self.analyzed_at {
+        if *analyzed_at != self.analyzed_at {
             return Err(culprit_model::locate_error!(
                 invalid_page(),
                 "telemetry.export.revision_analysis_time_matches"
             ));
         }
-        let scope = &revision.episode.history().scope;
         if scope.target.telemetry_id()? != target.telemetry_id()? {
             return Err(culprit_model::locate_error!(invalid_page(), "telemetry.export.revision_target_matches"));
         }
@@ -314,20 +594,29 @@ fn valid_checkpoint<Episode: CheckpointEpisode>(
     input: &DiagnosticCaptureRef,
     episodes: &[Episode],
 ) -> bool {
-    if version == 0 || !input.is_valid() || episodes.len() > MAX_DIAGNOSTIC_EPISODES {
+    if version == 0 || !input.is_valid() || target.telemetry_id().is_err() || episodes.len() > MAX_DIAGNOSTIC_EPISODES {
         return false;
     }
-    let Ok(owner) = target.telemetry_id() else { return false };
     let mut ids = BTreeSet::new();
     episodes.iter().all(|episode| {
-        let Some((id, target)) = episode.checkpoint_identity() else { return false };
-        // Each retained episode can span many earlier captures. Bound the inventory to one episode
-        // while checking every role that names the checkpoint input against that exact receipt.
-        let Some(mut receipts) = RevisionEvidence::for_checkpoint(input) else { return false };
-        ids.insert(id)
-            && target.telemetry_id().is_ok_and(|candidate| candidate == owner)
-            && episode.visit_checkpoint_originals(&mut receipts).is_ok()
+        episode.checkpoint_identity().is_some_and(|(id, _)| ids.insert(id)) && fits_checkpoint(target, input, episode)
     })
+}
+
+/// Whether the checkpoint of this input can hold this episode, whatever else is in it.
+pub(crate) fn fits_checkpoint<Episode: CheckpointEpisode>(
+    target: &CollectionTarget,
+    input: &DiagnosticCaptureRef,
+    episode: &Episode,
+) -> bool {
+    // Each retained episode can span many earlier captures. Bound the inventory to one episode
+    // while checking every role that names the checkpoint input against that exact receipt.
+    let Some(mut receipts) = RevisionEvidence::for_checkpoint(input) else { return false };
+    let is_of_target = |other: &CollectionTarget| {
+        target.telemetry_id().is_ok_and(|owner| other.telemetry_id().is_ok_and(|candidate| candidate == owner))
+    };
+    episode.checkpoint_identity().is_some_and(|(_, own)| is_of_target(own))
+        && episode.visit_checkpoint_originals(&mut receipts).is_ok()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -336,10 +625,23 @@ pub struct DiagnosticCheckpoint<Episode> {
     pub controller_version: u32,
     pub target: CollectionTarget,
     pub input: DiagnosticCaptureRef,
+    /// `None` before the first activity poll.
+    pub watch: Option<PollWatch>,
+    /// The statements whose incident ended last, the newest at the end.
+    pub ended: Vec<EndedStatement>,
+    /// What the reads that no poll makes leave to the next ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<Recorded>>", optional)]
+    pub recorded: Vec<Recorded>,
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
-    /// Pin or retain exactly the evidence behind the current episodes. The checkpoint input
+    /// What the next checkpoint takes over, unless its own read says something newer.
+    pub fn remembered(&self) -> (Option<PollWatch>, Vec<EndedStatement>, Vec<Recorded>) {
+        (self.watch.clone(), self.ended.clone(), self.recorded.clone())
+    }
+
+    /// Pin or retain exactly the evidence behind the current episodes and what the polls remember. The checkpoint input
     /// and the controller output have their own lifetimes and are tracked by the caller.
     pub fn visit_episode_captures(&self, mut visit: impl FnMut(&str) -> Result<()>) -> Result<()> {
         for episode in &self.episodes {
@@ -350,6 +652,9 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
                     visit(observation_id)?;
                 }
             }
+        }
+        for capture in self.watch.iter().flat_map(PollWatch::captures) {
+            visit(&capture.capture.observation_id)?;
         }
         Ok(())
     }
@@ -379,7 +684,10 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
     }
 
     pub fn is_valid(&self) -> bool {
-        valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
+        self.watch.as_ref().is_none_or(PollWatch::is_valid)
+            && are_valid(&self.ended)
+            && Recorded::are_valid(&self.recorded)
+            && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -406,6 +714,13 @@ pub struct DiagnosticCheckpointPart<Episode> {
     pub input: DiagnosticCaptureRef,
     pub part: u32,
     pub parts: u32,
+    /// Only the first part has this, `ended` and `recorded`. So how much they take changes nothing about how large an
+    /// incident can be.
+    pub watch: Option<PollWatch>,
+    pub ended: Vec<EndedStatement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<Recorded>>", optional)]
+    pub recorded: Vec<Recorded>,
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
@@ -414,8 +729,14 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             && self.parts > 0
             && self.parts <= MAX_DIAGNOSTIC_EPISODES as u32
             && self.part < self.parts
-            && (self.parts == 1 || !self.episodes.is_empty())
+            && (self.part == 0 || !self.episodes.is_empty() && !self.remembers_something())
+            && self.watch.as_ref().is_none_or(PollWatch::is_valid)
+            && are_valid(&self.ended)
+            && Recorded::are_valid(&self.recorded)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
+    }
+    fn remembers_something(&self) -> bool {
+        self.watch.is_some() || !self.ended.is_empty() || !self.recorded.is_empty()
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -441,6 +762,9 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             controller_version: first.controller_version,
             target: first.target.clone(),
             input: first.input.clone(),
+            watch: first.watch.clone(),
+            ended: first.ended.clone(),
+            recorded: first.recorded.clone(),
             episodes: Vec::new(),
         };
         let count = parts.len() as u32;

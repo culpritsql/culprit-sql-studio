@@ -2,7 +2,7 @@
 pub mod capture;
 use crate::catalog::missing_indexes::MssqlMissingIndexSnapshot;
 use crate::row::{
-    NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_text, required_nonnegative_number, text,
+    NativeRow, RowError, count, decode_rows, invalid_data, optional_text, required_nonnegative_number, text,
 };
 use culprit_model::catalog::MissingIndex;
 use culprit_model::{Error, Result, coverage::UnreadCount};
@@ -13,10 +13,11 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::utc_local_iso;
 
+/// The server's own view of the statistics sorts them, so this statement always asks for a little query memory. `sys.tables`
+/// would look up much more of each table than its name.
 pub(crate) fn missing_indexes_sql() -> String {
     format!(
-        r#"
-SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
+        r#"{suggestions}SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
  CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
  mid.index_handle,s.name AS schema_name, t.name AS table_name,
   mid.equality_columns, mid.inequality_columns, mid.included_columns,
@@ -25,32 +26,28 @@ SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
  CONVERT(varchar(40),migs.last_user_seek,126) AS last_seek,
  CONVERT(varchar(40),migs.last_user_scan,126) AS last_scan,
   migs.group_handle
-FROM sys.dm_db_missing_index_details mid
-JOIN sys.dm_db_missing_index_groups mig ON mig.index_handle = mid.index_handle
-JOIN sys.dm_db_missing_index_group_stats migs ON migs.group_handle = mig.index_group_handle
-JOIN sys.tables t ON t.object_id = mid.object_id
+FROM sys.dm_db_missing_index_group_stats migs
+JOIN @groups mig ON mig.group_handle = migs.group_handle
+JOIN @suggested mid ON mid.index_handle = mig.index_handle
+JOIN sys.objects t ON t.object_id = mid.object_id AND t.type = 'U'
 JOIN sys.schemas s ON s.schema_id = t.schema_id
-WHERE mid.database_id = DB_ID() AND (migs.user_seeks > 0 OR migs.user_scans > 0)
-OPTION(MAXDOP 1)
+WHERE migs.user_seeks > 0 OR migs.user_scans > 0
+OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1)
 "#,
+        suggestions = database_missing_index_groups!(),
         last_used = utc_local_iso("(SELECT MAX(v) FROM (VALUES (migs.last_user_seek), (migs.last_user_scan)) AS x(v))")
     )
 }
 
-use crate::catalog::sql::{MISSING_INDEX_QUERIES_SQL, bracket_list};
+use crate::catalog::sql::{MISSING_INDEX_QUERIES_SQL, bracket_list, database_missing_index_groups};
 
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates() -> Vec<String> {
     vec![missing_indexes_sql(), MISSING_INDEX_QUERIES_SQL.to_owned()]
 }
 
 const APPLICATION_RECOMMENDATIONS: usize = 10_000;
-pub struct NativeRecommendation {
-    pub sample: MssqlMissingIndexSnapshot,
-    display_last_used: Option<String>,
-}
-fn decode(row: &NativeRow) -> Result<NativeRecommendation, RowError> {
-    let narrow = |field| crate::row::narrow(integer(row, field)?);
+fn decode(row: &NativeRow) -> Result<MssqlMissingIndexSnapshot, RowError> {
+    let narrow = |field| crate::row::code(row, field);
     let sample = MssqlMissingIndexSnapshot {
         table: MssqlObjectIdentity {
             database_id: narrow("database_id")?,
@@ -70,16 +67,17 @@ fn decode(row: &NativeRow) -> Result<NativeRecommendation, RowError> {
         estimated_impact_percent: required_nonnegative_number(row, "avg_user_impact")?,
         last_seek_without_offset: optional_text(row, "last_seek")?,
         last_scan_without_offset: optional_text(row, "last_scan")?,
+        last_used: optional_text(row, "last_used")?,
         reset: culprit_model::ResetMarker::Unknown,
         query_hashes: None,
     };
     if !sample.is_valid() {
         return Err(invalid_data().into());
     }
-    Ok(NativeRecommendation { sample, display_last_used: optional_text(row, "last_used")? })
+    Ok(sample)
 }
 pub struct NativeRecommendations {
-    pub indexes: Vec<NativeRecommendation>,
+    pub indexes: Vec<MssqlMissingIndexSnapshot>,
     pub unread_counts: Vec<UnreadCount>,
     pub query_link_failure: Option<Error>,
 }
@@ -104,14 +102,14 @@ pub async fn read_for_database(
     let mut unread_counts = Vec::new();
     let mut indexes = decode_rows(&rows, &mut unread_counts, |row| {
         let index = decode(row)?;
-        if database_id.is_some_and(|expected| index.sample.table.database_id != expected) {
+        if database_id.is_some_and(|expected| index.table.database_id != expected) {
             return Err(CollectionStop::SourceChanged.error().into());
         }
         Ok(index)
     })?;
     let mut groups = std::collections::BTreeMap::new();
     for (position, index) in indexes.iter().enumerate() {
-        if groups.insert(index.sample.group_handle, position).is_some() {
+        if groups.insert(index.group_handle, position).is_some() {
             return Err(invalid_data());
         }
     }
@@ -126,7 +124,7 @@ pub async fn read_for_database(
     };
     let mut hashes = vec![Vec::new(); indexes.len()];
     for row in links {
-        let group: u32 = crate::row::narrow(integer(&row, "group_handle")?)?;
+        let group: u32 = crate::row::code(&row, "group_handle")?;
         let hash = text(&row, "query_hash")?;
         if !hash
             .strip_prefix("0x")
@@ -141,7 +139,7 @@ pub async fn read_for_database(
     for (index, mut hashes) in indexes.iter_mut().zip(hashes) {
         hashes.sort();
         hashes.dedup();
-        index.sample.query_hashes = Some(hashes);
+        index.query_hashes = Some(hashes);
     }
     Ok(NativeRecommendations { indexes, unread_counts, query_link_failure: None })
 }
@@ -152,26 +150,7 @@ pub struct Recommendations {
 }
 pub async fn application(reader: &mut impl SqlServerSession) -> Result<Recommendations> {
     let read = read(reader, APPLICATION_RECOMMENDATIONS).await?;
-    let indexes = read
-        .indexes
-        .into_iter()
-        .map(|native| {
-            let sample = native.sample;
-            MissingIndex {
-                seeks: sample.seeks.get() as f64,
-                scans: sample.scans.get() as f64,
-                schema: sample.schema,
-                table: sample.table_name,
-                equality: sample.equality,
-                inequality: sample.inequality,
-                include: sample.include,
-                avg_query_cost: sample.average_query_cost,
-                avg_impact_pct: sample.estimated_impact_percent,
-                last_used: native.display_last_used,
-                query_hashes: sample.query_hashes.unwrap_or_default(),
-            }
-        })
-        .collect();
+    let indexes = read.indexes.into_iter().map(MissingIndex::from).collect();
     Ok(Recommendations { indexes, unread_counts: read.unread_counts, query_link_failure: read.query_link_failure })
 }
 

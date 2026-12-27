@@ -4,12 +4,11 @@ use super::{
     revision,
 };
 use crate::telemetry::{
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
-    NativeDiagnosticReport,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate, EngineDiagnosis,
 };
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_protocol::{
-    DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_EPISODES,
-    collector_diagnostics::forget_oldest_uncertain,
+    DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_EPISODES, collector_diagnostics::forget_oldest,
 };
 #[test]
 fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_peak_and_report_roles() {
@@ -24,10 +23,11 @@ fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_p
     result.native_key =
         NativeRecordIdentity::Operational { source: "page wait targets".into(), key: digest(b"original page point") };
     result.row_ordinal = 17;
-    row.episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+    row.episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
         observation: result.clone(),
         blocking_contexts: vec![],
-    }));
+        after_wait: false,
+    })));
     row.episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     row.inputs.push(result.clone());
     row.id = row.expected_id().unwrap();
@@ -70,7 +70,7 @@ fn qualified_recovery_names_its_empty_capture_without_manufacturing_a_representa
     ));
     let mut conflicting = row.clone();
     let mut repeated = row.episode.first.capture_ref();
-    repeated.manifest_sha256 = digest(b"another manifest for the original capture");
+    repeated.manifest_sha256 = digest(b"another manifest for the original capture").into();
     conflicting.episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: repeated });
     conflicting.id = conflicting.expected_id().unwrap();
     assert!(!conflicting.is_valid());
@@ -84,7 +84,10 @@ fn qualified_recovery_names_its_empty_capture_without_manufacturing_a_representa
 fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_episode() {
     use crate::telemetry::DiagnosticRevision;
     use crate::{collector_diagnostics::DiagnosticUpdate, telemetry::DiagnosticCheckpoint};
-    use culprit_protocol::{collector_diagnostics::UpdateViolation, diagnostic_revision::TransitionViolation};
+    use culprit_protocol::{
+        collector_diagnostics::{IncidentViolation, UpdateViolation},
+        diagnostic_revision::TransitionViolation,
+    };
     let prior = super::episode();
     let row =
         DiagnosticRevision::between(Some(&prior), closed_revision().episode, "2026-11-14T08:01:00Z").unwrap().unwrap();
@@ -92,6 +95,9 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
         controller_version: row.controller_version,
         target: prior.scope.target.clone(),
         input: prior.latest.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![prior],
     };
     assert!(!row.episode.retained_in_checkpoint());
@@ -102,6 +108,9 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
             controller_version: row.controller_version,
             target: row.episode.scope.target.clone(),
             input: reference("qualified-empty-original").capture_ref(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: vec![],
         },
         revisions: vec![row],
@@ -112,7 +121,56 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
     assert_eq!(transition.previous(&update.revisions[0].episode.id), previous.episodes.first());
     assert_eq!(
         update.checked_transition(None).err(),
-        Some(UpdateViolation::Transition(TransitionViolation::PreviousRevision))
+        Some(UpdateViolation::Incidents(
+            [(
+                update.revisions[0].episode.id.clone(),
+                IncidentViolation::Transition(TransitionViolation::PreviousRevision)
+            )]
+            .into()
+        ))
+    );
+}
+
+#[test]
+fn an_incident_that_is_over_gets_a_better_answer_only_as_the_successor_of_its_end() {
+    use crate::{collector_diagnostics::DiagnosticUpdate, telemetry::DiagnosticCheckpoint};
+    use culprit_protocol::{
+        collector_diagnostics::{IncidentViolation, UpdateViolation},
+        diagnostic_revision::TransitionViolation,
+    };
+    let over = closed_revision().episode;
+    let hour = reference("hour of the history").capture_ref();
+    let row = over.with_query_history(&hour, "2026-11-14T09:01:00Z").unwrap().unwrap();
+    assert!(over.adds_only_query_history(&row.episode));
+    assert!(row.referenced_evidence().unwrap().iter().any(|link| link.target.capture_ref() == hour));
+    let empty = DiagnosticCheckpoint {
+        controller_version: row.controller_version,
+        target: over.scope.target.clone(),
+        input: hour,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
+        episodes: vec![],
+    };
+    let mut update = DiagnosticUpdate {
+        step_id: digest(b"a later read"),
+        analyzed_at: row.analyzed_at.clone(),
+        checkpoint: empty.clone(),
+        revisions: vec![row],
+        historical_episodes: vec![over.clone()],
+    };
+    let transition = update.checked_transition(Some(&empty)).unwrap();
+    assert_eq!(transition.previous(&over.id), Some(&over));
+    assert!(transition.capture_ids().any(|id| id == "hour of the history"));
+
+    update.historical_episodes = vec![super::episode()];
+    assert_eq!(update.checked_transition(Some(&empty)).err(), Some(UpdateViolation::History), "that one isn't over");
+    update.historical_episodes.clear();
+    assert_eq!(
+        update.checked_transition(Some(&empty)).err(),
+        Some(UpdateViolation::Incidents(
+            [(over.id.clone(), IncidentViolation::Transition(TransitionViolation::PreviousRevision))].into()
+        ))
     );
 }
 
@@ -122,7 +180,7 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
         collector_diagnostics::DiagnosticUpdate,
         telemetry::{DiagnosticCheckpoint, DiagnosticRevision},
     };
-    use culprit_protocol::collector_diagnostics::UpdateViolation;
+    use culprit_protocol::collector_diagnostics::{IncidentViolation, UpdateViolation};
     let row = DiagnosticRevision::between(None, super::episode(), "2026-11-14T08:01:00Z").unwrap().unwrap();
     let mut update = DiagnosticUpdate {
         step_id: digest(b"first observation"),
@@ -131,6 +189,9 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
             controller_version: row.controller_version,
             target: row.episode.scope.target.clone(),
             input: row.episode.latest.capture_ref(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: vec![],
         },
         revisions: vec![row],
@@ -142,11 +203,13 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
     update.historical_episodes.push(update.revisions[0].episode.clone());
     assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::History));
     update.historical_episodes.clear();
+    let only_this =
+        UpdateViolation::Incidents([(update.revisions[0].episode.id.clone(), IncidentViolation::Revision)].into());
     update.revisions.push(update.revisions[0].clone());
-    assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::Revision));
+    assert_eq!(update.checked_transition(None).err().as_ref(), Some(&only_this));
     update.revisions.pop();
     update.analyzed_at = culprit_model::UtcInstant::parse("2026-11-14T08:01:00.000000001Z").unwrap();
-    assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::Revision));
+    assert_eq!(update.checked_transition(None).err(), Some(only_this));
 }
 
 #[test]
@@ -168,6 +231,9 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: incidents[0].scope.target.clone(),
             input: reference("baseline").capture_ref(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: kept.iter().map(|index| incidents[*index].clone()).collect(),
         },
         revisions: vec![],
@@ -186,10 +252,61 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
     }
     let mut full = previous.episodes;
     for left in [&[0, 2, 3][..], &[0, 3], &[0]] {
-        assert!(forget_oldest_uncertain(&mut full));
+        assert!(forget_oldest(&mut full));
         assert_eq!(full, update(left).checkpoint.episodes);
     }
-    assert!(!forget_oldest_uncertain(&mut full));
+    assert!(!forget_oldest(&mut full));
+}
+
+/// Its answer would reach nobody. So it stays while anybody else can go, and then the oldest goes alone and is named.
+#[test]
+fn an_incident_that_the_server_is_being_asked_about_makes_room_last() {
+    use crate::collector_diagnostics::DiagnosticUpdate;
+    use culprit_protocol::diagnostic_revision::RevisionSignal;
+    let at = |second: i64| culprit_model::UtcInstant::parse(&format!("2026-11-14T08:00:{second:02}Z")).unwrap();
+    // The first two are being asked about, the last three are still observed.
+    let incidents = (0..8)
+        .map(|index| {
+            let first = reference("baseline");
+            let signal = super::page_signal(&first, &format!("5:1:{}", index + 1));
+            let mut incident = DiagnosticEpisode::start(super::activity_scope(), signal, at(index), first).unwrap();
+            incident.lifecycle = if index < 5 { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active };
+            if index < 2 {
+                incident.analysis = DiagnosticAnalysisStatus::Collecting;
+            }
+            incident
+        })
+        .collect::<Vec<_>>();
+    let keeping = |kept: &[usize]| DiagnosticUpdate {
+        step_id: digest(b"make room"),
+        analyzed_at: at(9),
+        checkpoint: DiagnosticCheckpoint {
+            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+            target: incidents[0].scope.target.clone(),
+            input: reference("baseline").capture_ref(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
+            episodes: kept.iter().map(|index| incidents[*index].clone()).collect(),
+        },
+        revisions: vec![],
+        historical_episodes: vec![],
+    };
+    let previous = keeping(&[0, 1, 2, 3, 4, 5, 6, 7]).checkpoint;
+    let mut full = previous.episodes.clone();
+    for (left, forgotten) in
+        [(&[0, 1, 4, 5, 6, 7][..], &[][..]), (&[0, 1, 5, 6, 7], &[]), (&[1, 5, 6, 7], &[0]), (&[5, 6, 7], &[0, 1])]
+    {
+        assert!(forget_oldest(&mut full));
+        let update = keeping(left);
+        assert_eq!(full, update.checkpoint.episodes);
+        assert!(update.checked_transition(Some(&previous)).is_ok(), "{left:?}");
+        let named = forgotten.iter().map(|index: &usize| &incidents[*index]);
+        let named = named.map(|incident| (incident.id.as_str(), incident.signal.opened_by())).collect();
+        assert_eq!(update.forgotten_questions(Some(&previous)), named, "{left:?}");
+    }
+    assert!(!forget_oldest(&mut full), "none of these may leave");
+    assert!(keeping(&[1, 2, 3, 4, 5, 6, 7]).checked_transition(Some(&previous)).is_err(), "others could have gone");
 }
 
 #[test]
@@ -209,7 +326,8 @@ fn a_new_incident_finds_room_among_as_many_uncertain_ones_as_a_checkpoint_holds(
         .collect::<Vec<_>>();
     let (target, input) = (incidents[0].scope.target.clone(), reference("baseline").capture_ref());
     let publish = |incidents: &[DiagnosticEpisode]| {
-        DiagnosticFocusUpdate::publish(&target, &input, incidents.to_vec(), vec![]).map(|commit| commit.checkpoint)
+        DiagnosticFocusUpdate::publish(&target, &input, None, vec![], vec![], incidents.to_vec(), vec![])
+            .map(|commit| commit.checkpoint)
     };
     let kept = publish(&incidents).unwrap().episodes;
     assert_eq!(kept[0], incidents[0]);

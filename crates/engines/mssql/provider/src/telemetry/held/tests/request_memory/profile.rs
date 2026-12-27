@@ -25,7 +25,7 @@ fn azure_replies(native: Rec, final_context: Rec) -> Vec<Vec<Rec>> {
         vec![context()],
         columns(),
         vec![native],
-        vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")],
+        vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")],
         vec![final_context],
     ]
 }
@@ -47,7 +47,7 @@ async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_a
             vec![owner.clone()],
             columns(),
             vec![native],
-            vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")],
+            vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")],
             vec![metadata()],
             vec![epoch(100)],
             vec![owner],

@@ -12,9 +12,7 @@ fn snapshot(name: &str) -> Snapshot {
 /// The demo's counters are minutes old; an index is only called unused after a week of them.
 fn counted_for_ten_days(mut s: Snapshot) -> Snapshot {
     s.server.started_at = Some("2026-10-01T12:00:00Z".into());
-    if let Some(p) = s.pressure.as_mut() {
-        p.uptime_hours = Some(240.0);
-    }
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     // performance_schema's statements counted as long, or its counters may have been reset since.
     crate::check_analysis::counter_age::digests_counted_since_the_start(&mut s);
     s

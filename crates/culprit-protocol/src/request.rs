@@ -109,6 +109,14 @@ pub struct CollectionRequestFields<S> {
 }
 
 impl<S> CollectionRequestFields<S> {
+    /// The same request with no more than its recipe allows.
+    pub fn within(&self, limit: &CollectionBudget) -> Self
+    where
+        S: Clone,
+    {
+        Self { budget: self.budget.intersection(limit), ..self.clone() }
+    }
+
     pub(crate) fn validate_frame(&self, binding: RequestBinding) -> Result<()> {
         binding.validate(&self.subject, &self.budget)
     }
@@ -123,5 +131,23 @@ impl<T, D> CollectionRequestFields<SelectionFields<T, D>> {
     pub fn validate(&self) -> Result<()> {
         self.validate_frame(RequestBinding::Evidence)?;
         self.selection.validate()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_within_a_limit_keeps_what_it_asks_and_takes_the_stricter_of_both_times() {
+        let budget = |total_timeout_ms, statement_timeout_ms| CollectionBudget {
+            total_timeout_ms,
+            statement_timeout_ms,
+            ..CollectionBudget::default()
+        };
+        let request =
+            CollectionRequestFields { subject: CollectionSubject::Database, selection: 7, budget: budget(9_000, 500) };
+        let expected = CollectionRequestFields { budget: budget(6_000, 500), ..request.clone() };
+        assert_eq!(request.within(&budget(6_000, 1_500)), expected);
     }
 }

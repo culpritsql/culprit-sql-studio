@@ -18,7 +18,7 @@ impl<S: Session> CaptureReader<S> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let request = &focus.request;
-        self.charge_query()?;
+        self.effort.charge()?;
         let rows: Vec<reads::ExecutionRow> = self
             .client
             .rows(
@@ -44,7 +44,7 @@ impl<S: Session> CaptureReader<S> {
         let tables = point.tables.clone();
         let family = point.family.clone();
         let mut out = CapturedSamples::default();
-        out.add(&reads::RecordedExecution::READ, vec![point.into()], true)?;
+        out.add(&reads::RecordedExecution::READ, CapturedRows::new(vec![point.into()], true))?;
         let end = timestamp(request.ended_us)?;
         let earliest_context = end - TimeDelta::microseconds(CLICKHOUSE_PART_CONTEXT_US);
         let start = timestamp(request.started_us)?;
@@ -110,7 +110,7 @@ impl<S: Session> CaptureReader<S> {
             out.skipped(&declaration, stop);
             return Ok(());
         }
-        self.charge_query()?;
+        self.effort.charge()?;
         match reads::recorded_plans::comparison(
             &self.client,
             owner,
@@ -122,9 +122,9 @@ impl<S: Session> CaptureReader<S> {
         .await
         {
             Ok(Some(comparison)) => {
-                out.add(&declaration, vec![ClickHouseObservation::PlanComparison(comparison)], true)
+                out.add(&declaration, CapturedRows::new(vec![ClickHouseObservation::PlanComparison(comparison)], true))
             }
-            Ok(None) => out.add(&declaration, vec![], false),
+            Ok(None) => out.add(&declaration, CapturedRows::new(vec![], false)),
             Err(error) => out.unavailable(&self.client, &declaration, error),
         }
     }
@@ -183,12 +183,12 @@ impl<S: Session> CaptureReader<S> {
             out.skipped(&read.declaration, CollectionStop::RowLimit);
             return Ok(());
         }
-        self.charge_query()?;
+        self.effort.charge()?;
         match self.client.rows::<T>(read.declaration.statements[0], read.params).await {
             Ok(mut rows) => {
                 let complete = rows.len() <= read.rows as usize && read.full_window;
                 rows.truncate(read.rows as usize);
-                out.add(&read.declaration, rows.into_iter().map(point).collect(), complete)
+                out.add(&read.declaration, CapturedRows::new(rows.into_iter().map(point).collect(), complete))
             }
             Err(error) => out.unavailable(&self.client, &read.declaration, error),
         }

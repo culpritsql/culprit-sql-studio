@@ -1,4 +1,5 @@
 //! A native lock total is an observation, not a causal assignment to the statement's slow calls.
+use crate::compiling::CompilingWords;
 use culprit_model::{WorkloadKind, i18n::CatalogKey, waits::WaitClass, workload::QueryStat};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,8 +39,8 @@ pub struct IntervalHistoryPolicy {
     pub interval_source: fn(Option<WorkloadKind>) -> Option<CatalogKey<'static>>,
     /// Wording key for measured lock waits from the retained interval-history store (`waits`, `total`).
     pub chatty_locks_key: Option<CatalogKey<'static>>,
-    /// Caveat wording key appended for compilation-step planning findings.
-    pub planning_caveat_key: Option<CatalogKey<'static>>,
+    /// What it says about compilations. `None` if it plans its statements instead.
+    pub compiling: Option<CompilingWords>,
     /// Verification sentence key for retained interval-history workloads in run-variation findings.
     pub unstable_verify_key: Option<CatalogKey<'static>>,
     /// Rare-wait fix wording key when retained interval-history waits are already captured.
@@ -54,7 +55,7 @@ impl IntervalHistoryPolicy {
     pub const NONE: Self = Self {
         interval_source: |_| None,
         chatty_locks_key: None,
-        planning_caveat_key: None,
+        compiling: None,
         unstable_verify_key: None,
         unstable_waits_fix_key: None,
         prefers_interval_waits_fix: false,

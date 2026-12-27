@@ -133,10 +133,14 @@ fn actual_owned_control_and_buffered_source_futures_remain_bounded_without_a_nat
         assert!(bytes <= MAX_FUTURE_BYTES, "{phase}: {bytes} > {MAX_FUTURE_BYTES}");
     }
     budget().validate().unwrap();
-    let source = event_budget(&CollectionBudget { page_rows: 1, ..Default::default() });
-    assert_eq!(source.max_queries, 25);
-    assert_eq!(source.statement_timeout_ms, 2_000);
-    assert_eq!(source.total_timeout_ms, 10_000);
+    let asked = CollectionBudget { page_rows: 1, ..Default::default() };
+    let limits = event_budget(&CollectionBudget::upper_limits());
+    assert_eq!(
+        event_budget(&asked),
+        asked.intersection(&limits),
+        "it keeps what it asked for, within the read's own limits"
+    );
+    assert!(limits.max_queries < asked.max_queries && limits.total_timeout_ms < asked.total_timeout_ms);
 }
 
 fn future_bytes<F: std::future::Future>(_: F) -> usize {

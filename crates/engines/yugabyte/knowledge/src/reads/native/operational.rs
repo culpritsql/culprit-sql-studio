@@ -2,11 +2,16 @@
 use super::{metadata::Metadata, *};
 use crate::{
     docdb::database_counters_sql,
-    operational::{OperationalRead as Kind, OperationalRow, decode_ash_event_counters, decode_database_counters},
+    operational::{
+        OperationalRead as Kind, OperationalRow, decode_ash_event_counters, decode_database_counters, sampled_window,
+    },
 };
 use culprit_model::{native_counters::NativeCounterSet, snapshot_options::SnapshotOptions};
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::text_query::NoticeRead;
+
+/// How far back one capture looks. The regular schedule reads as often as that.
+pub(crate) const WINDOW_MINUTES: u32 = 5;
 
 pub async fn read(
     kind: Kind,
@@ -20,7 +25,7 @@ pub async fn read(
     // Historical buffers are read locally. Global FDW views can materialize unbounded remote buffers before
     // applying LIMIT. Node identity remains explicit; no local poll claims all cluster history.
     probe.global = false;
-    let options = SnapshotOptions { plans: 0, ..Default::default() }.with_window_minutes(5)?;
+    let options = SnapshotOptions { plans: 0, ..Default::default() }.with_window_minutes(WINDOW_MINUTES)?;
     match kind {
         Kind::Database => {
             let rows = io.query(&database_counters_sql(probe.oid), 2).await?;
@@ -47,6 +52,7 @@ pub async fn read(
             records.extend(reading.storage_waits.into_iter().map(OperationalRow::Counters));
             let history = reading.history;
             complete = !history.period.partial;
+            records.push(sampled_window(&meta.node, meta.probe.oid, &history.period, reading.window)?);
             for event in history.events {
                 records.push(decode_ash_event_counters(
                     &meta.node,

@@ -1,0 +1,90 @@
+use super::*;
+use crate::error_detail::CollectionStop;
+
+#[test]
+fn an_unapproved_release_names_the_one_found_and_the_ones_approved() {
+    let refusal = SourceRefusal::unapproved_release("SQL Server 2019", &["SQL Server 2022", "Azure SQL Database"]);
+    let error = refusal.clone().into_error();
+    assert_eq!(
+        refusal.message().render(),
+        "Culprit doesn't make this read by itself on SQL Server 2019. It is approved for SQL Server 2022 or Azure SQL \
+         Database."
+    );
+    assert_eq!(error.diagnostic().unwrap().refusal, Some(refusal));
+    // The server is the same one as before, and it is healthy.
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+    assert_eq!(error.code, ErrorCode::Unsupported);
+}
+
+#[test]
+fn a_release_from_the_server_stays_one_short_line() {
+    let refusal = SourceRefusal::unapproved_release(&format!("MySQL 9\n{}", "x".repeat(500)), &["MySQL 8.4"]);
+    let SourceRefusal::UnapprovedRelease { found, .. } = refusal else { panic!("{refusal:?}") };
+    assert_eq!(found, format!("MySQL 9{}", "x".repeat(73)));
+}
+
+#[test]
+fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_server() {
+    for (refusal, code, sentence) in [
+        (
+            SourceRefusal::missing_right(&[DeclaredRight::everywhere("PROCESS")]),
+            ErrorCode::PermissionDenied,
+            "The login doesn't have the right PROCESS, which this read needs.",
+        ),
+        (
+            SourceRefusal::switched_off("performance_schema"),
+            ErrorCode::Unsupported,
+            "This read needs performance_schema to be switched on, and that isn't so on this server.",
+        ),
+        (
+            SourceRefusal::ReadOnly,
+            ErrorCode::Unsupported,
+            "Culprit doesn't make this read by itself on a read-only server. It is approved for writable ones.",
+        ),
+    ] {
+        let error = refusal.clone().into_error();
+        assert_eq!((error.code, error.message.as_str()), (code, sentence));
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+        assert_eq!(error.diagnostic().unwrap().refusal, Some(refusal));
+    }
+}
+
+/// Whoever gets a masked report has to grant the right, so it still says which one.
+#[test]
+fn a_masked_copy_names_the_missing_right_and_the_releases() {
+    for refusal in [
+        SourceRefusal::missing_right(&[DeclaredRight::everywhere("PROCESS")]),
+        SourceRefusal::unapproved_release("MySQL 5.7", &["MySQL 8.4", "MariaDB 11.4"]),
+    ] {
+        let mut shared = refusal.message();
+        crate::redact::redact_message_with(&mut shared, &mut |_, _| "?".to_owned());
+        assert_eq!(shared.render(), refusal.message().render());
+    }
+}
+
+#[test]
+fn a_right_with_another_name_on_each_platform_is_told_with_these_platforms() {
+    let rights = [
+        DeclaredRight::on_platforms("VIEW SERVER STATE", &["SQL Server", "Azure SQL Managed Instance"]),
+        DeclaredRight::on_platforms("VIEW DATABASE STATE", &["Azure SQL Database"]),
+    ];
+    assert_eq!(
+        SourceRefusal::missing_right(&rights).message().render(),
+        "The login doesn't have the right VIEW SERVER STATE (SQL Server, Azure SQL Managed Instance) or VIEW DATABASE \
+         STATE (Azure SQL Database), which this read needs."
+    );
+}
+
+/// Only the words of an engine say more than the name. A saved refusal that asks for another text gets the plain one.
+#[test]
+fn a_text_that_no_engine_wrote_for_a_setting_is_not_shown() {
+    let plain = SourceRefusal::switched_off("lock_history");
+    assert!(plain.is_worded());
+    for words in ["collection.nobody_wrote_this", "collection.read_refused.read_only"] {
+        let switch_on = serde_json::json!({"words": words, "at_once": "SET GLOBAL x = 1;", "configuration": "x=1"});
+        let saved = serde_json::json!({"kind": "switched-off", "setting": "lock_history", "switch_on": switch_on});
+        let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
+        assert!(!refusal.is_worded(), "{words}");
+        assert_eq!(refusal.message(), plain.message(), "{words}");
+    }
+}

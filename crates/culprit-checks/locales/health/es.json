@@ -2,8 +2,6 @@
   "_meta": {
     "source_hashes": {
       "health.cleanup_holder": "a65632201411decd1c5f9bda0f959682d072c45c087d82ac49ba9b459a65714d",
-      "health.explain.buffer_pool_hit": "0ce1694907d89135b655d96f99585c24d455185790f91762c6f891d1526693e8",
-      "health.explain.cache_hit": "666a9d2a1bc63df8e29fe123ca61f7748019f18325a15a2dc1f81ea93e54bf8a",
       "health.explain.checkpoints_requested": "79dc6cf99a90ac9c7998d75a6015f8413799c7460d9b9b75d945202bea7ae1ac",
       "health.explain.compiles_per_batch": "26c4a2465d2b3cebb8d2b0da35841e73c3a767cd7b1b2ec4deb1d23afb1f8b1a",
       "health.explain.deadlocks": "a78598a9a7fa6eeb9b249e6fd234c5628df69b54b3c5ba112ac27605de12d1ff",
@@ -11,7 +9,6 @@
       "health.explain.max_used_connections": "0339f346bf794e6513cece90b859bba89bd2ebd13562ba6b176a406f1df7bc8f",
       "health.explain.new_connections": "485e04ee63bfc57b9ef5739e01ac9e0a372f44a949e2745cf6728eca991f15ba",
       "health.explain.page_life": "d8b97a23c8ba7dfc367e6da3821a60bc5b1b3d3e83a955cf2be2df89fd7a2930",
-      "health.explain.pooled_reuse": "54697649c9aae6b9f26a69e67f21637baef08c60b236a845af648078b0a54ec7",
       "health.explain.rollbacks": "1c63a8505bafec2b7044f13c9d90c267f2f7a062b95ad8443b7a6c584eb27872",
       "health.explain.row_lock_avg": "7857a41139f214f09dba4f3887dc95cc457ad3bc5e488146ed2b82f5acae3b5e",
       "health.explain.session_length": "d6104b659349c73bf88d4ae2c29c0073b2a4e347ca7c06414386094d738b4164",
@@ -39,8 +36,6 @@
     }
   },
   "health.cleanup_holder": "Se observó un retenedor de limpieza en el instante del escaneo; este escaneo no permite señalar una retención prolongada de la limpieza.",
-  "health.explain.buffer_pool_hit": "La proporción de lecturas atendidas por el grupo de búferes de InnoDB en todo el servidor. La proporción de fallos de caché por sí sola no demuestra falta de memoria en esta base de datos.",
-  "health.explain.cache_hit": "Lecturas atendidas por shared_buffers de PostgreSQL; los fallos pueden atenderse desde la caché del sistema operativo. La proporción por sí sola no demuestra almacenamiento lento ni falta de memoria.",
   "health.explain.checkpoints_requested": "Los puntos de control solicitados incluyen los provocados por WAL, CHECKPOINT manuales, copias de seguridad y CREATE DATABASE. Esta proporción histórica compartida no identifica su causa ni demuestra presión de escritura actual.",
   "health.explain.compiles_per_batch": "Compilaciones de planes nuevos respecto a los lotes en todo el servidor. Compilar es normal; la proporción por sí sola no demuestra presión en esta base de datos.",
   "health.explain.deadlocks": "Un recuento durante el periodo de estadísticas, no interbloqueos que estén ocurriendo ahora. El hallazgo de interbloqueos usa la cantidad y el periodo registrados.",
@@ -48,7 +43,6 @@
   "health.explain.max_used_connections": "El momento de mayor actividad desde el inicio de estos contadores, comparado con el límite actual. No demuestra falta de conexiones ahora.",
   "health.explain.new_connections": "La tasa histórica de conexiones nuevas. Una aplicación con mucha actividad puede usar un pool y seguir abriendo conexiones; la tasa por sí sola no demuestra que falte un pool.",
   "health.explain.page_life": "Un contador de caché del servidor en el instante del escaneo. No existe un número universal de segundos saludable; importan el tamaño de la caché, la carga de trabajo y las E/S medidas.",
-  "health.explain.pooled_reuse": "Los restablecimientos de conexiones registrados por SQL Server respecto a los nuevos inicios de sesión en todo el servidor. Algunos pools reutilizan conexiones sin restablecerlas, así que esto no demuestra si la aplicación usa un pool de conexiones.",
   "health.explain.rollbacks": "Las reversiones pueden ser un comportamiento deliberado de la aplicación. Esta proporción histórica por sí sola no demuestra solicitudes fallidas.",
   "health.explain.row_lock_avg": "Una media de las esperas de bloqueo de fila registradas en todo el servidor, no una espera actual. Los hallazgos de bloqueos también usan la cantidad de tiempo en espera.",
   "health.explain.session_length": "Duración media de las sesiones durante el periodo de estadísticas. La duración de una sesión por sí sola no mide la sobrecarga de conexión ni la latencia de las solicitudes.",

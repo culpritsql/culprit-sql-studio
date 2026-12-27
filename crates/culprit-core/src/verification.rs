@@ -36,6 +36,7 @@ pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verif
 #[cfg(test)]
 mod counter_verification_tests {
     use super::{Report, ReportPair, Scan, compare_reports, scan};
+    use culprit_model::Capability;
     use culprit_model::i18n::ReportText;
     use culprit_model::reports::verification::{VerifiedFinding, VerifyStatus, summary};
     use culprit_model::time::Comparison;
@@ -77,6 +78,26 @@ mod counter_verification_tests {
             assert!(item.before.is_none() && item.after.is_none());
             assert!(compare_reports(first, last, &[]).new_findings.is_empty());
         }
+    }
+
+    /// Two engines can call the same source by different names. A person has to find it on the server that was read.
+    #[test]
+    fn a_report_names_the_source_that_a_check_missed_as_its_own_engine_does() {
+        let needs = |saved: &str, missing| {
+            let mut report: Report = serde_json::from_str(saved).unwrap();
+            let lock = report.locked.first_mut().expect("a check that couldn't run");
+            lock.missing = vec![missing];
+            let check = lock.check.id.clone();
+            report.check_absence_problem(check.as_str()).unwrap()
+        };
+        let sql_server = include_str!("../../../fixtures/mssql-demo.report.json");
+        let postgres = include_str!("../../../fixtures/pg-demo.report.json");
+        let mysql = include_str!("../../../fixtures/mysql-demo.report.json");
+        assert_eq!(needs(sql_server, Capability::EstimatedPlans), "Needs Estimated plans (SHOWPLAN).");
+        assert_eq!(needs(postgres, Capability::EstimatedPlans), "Needs Estimated plans (EXPLAIN).");
+        assert_eq!(needs(postgres, Capability::StatementStats), "Needs pg_stat_statements.");
+        assert_eq!(needs(mysql, Capability::PerformanceSchema), "Needs performance_schema statement digests.");
+        assert_eq!(needs(postgres, Capability::IndexUsage), "Needs Index usage statistics.");
     }
 
     #[test]
@@ -180,6 +201,7 @@ mod counter_verification_tests {
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
+            limits: Vec::new(),
         });
         assert_eq!(compare_reports(&before, &after, &[]).findings[0].status, VerifyStatus::Fixed);
     }

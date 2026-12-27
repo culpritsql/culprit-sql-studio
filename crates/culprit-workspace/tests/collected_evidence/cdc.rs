@@ -2,10 +2,10 @@ use super::*;
 use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::cdc::CdcCase;
 use crate::capture_fixtures::cdc::cdc_evidence;
+use crate::capture_fixtures::own_reports;
 use culprit_model::CaptureIdentity;
-use culprit_mssql::operations::change_capture::ChangeCapturePoint;
+use culprit_mssql::operations::change_capture::{self, ChangeCapturePoint};
 use culprit_protocol::{CollectionTarget, SourcePartition};
-use culprit_workspace::collected_resources;
 #[tokio::test]
 async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_without_recovery() {
     for case in CdcCase::ALL {
@@ -15,25 +15,21 @@ async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_wi
         let capture =
             fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
         assert_operational_capture(&capture, &source, &rows);
-        let analysis = collected_resources::cdc(&capture).unwrap();
+        let analysis = own_reports::cdc::replayed(&capture);
+        let report = own_reports::cdc::only(&analysis.report);
         assert_eq!(analysis.context.source, source);
-        assert_eq!(analysis.report.context.as_ref().unwrap().target, source.target);
-        assert_eq!(analysis.report.context.as_ref().unwrap().partition, source.partition);
+        assert_eq!(report.context.as_ref().unwrap().target, source.target);
+        assert_eq!(report.context.as_ref().unwrap().partition, source.partition);
         assert_eq!(analysis.context.records.len(), rows.len());
-        let observations = rows.iter().map(|row| match row {
-            TelemetryRecord::Operational(row) => row,
-            _ => unreachable!(),
-        });
-        let canonical = culprit_core::telemetry::cdc_from_original(&source, observations, true).unwrap();
-        assert_eq!(*analysis.report, canonical);
+        assert_eq!(*report, own_reports::cdc::explained(&source, &rows));
         assert_eq!(fixture.recovery_object_reads(), opened);
         assert_eq!(analysis.context.source.target.database().unwrap().incarnation, None);
         if case == CdcCase::Disabled {
-            assert_eq!(analysis.report.enabled, Some(false));
-            assert!(analysis.report.entries.is_empty());
+            assert_eq!(report.enabled, Some(false));
+            assert!(report.entries.is_empty());
         }
         if case == CdcCase::UnknownFlag {
-            assert_eq!(analysis.report.enabled, None);
+            assert_eq!(report.enabled, None);
         }
         for row in &analysis.context.records {
             if let TelemetryRecord::Operational(row) = &row.row.record
@@ -42,7 +38,7 @@ async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_wi
                 )) = &row.body
             {
                 assert_eq!(point.reset, culprit_model::time::ResetMarker::Unknown);
-                assert!(source.accepts_change_capture_point(ChangeCapturePoint::Cdc(point)));
+                assert!(change_capture::point_fits_source(ChangeCapturePoint::Cdc(point), &source));
             }
         }
     }

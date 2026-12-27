@@ -140,7 +140,7 @@ impl Fixture {
         references: &[DiagnosticEvidenceRef],
         budget: EvidenceReadBudget,
     ) -> Result<SelectedEvidenceRecords> {
-        self.reader.read_records(&self.range, references, budget, Some(&self.recovery)).await
+        self.reader.read_records(&self.range, references, Originals::Every, budget, Some(&self.recovery)).await
     }
 }
 fn many_queries(count: u32) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -242,8 +242,8 @@ async fn changed_manifest_payload_position_and_native_identity_are_refused_befor
         let fixture = Fixture::new(source, rows).await;
         let mut reference = fixture.reference(TelemetryStream::QueryDefinitions, 1);
         match field {
-            "manifest" => reference.manifest_sha256 = digest(b"another native original"),
-            "payload" => reference.payload_sha256 = digest(b"another row body"),
+            "manifest" => reference.manifest_sha256 = digest(b"another native original").into(),
+            "payload" => reference.payload_sha256 = digest(b"another row body").into(),
             "position" => reference.row_ordinal = 1000,
             "identity" => reference.native_key = fixture.reference(TelemetryStream::QueryDefinitions, 2).native_key,
             _ => unreachable!(),
@@ -258,28 +258,58 @@ async fn changed_manifest_payload_position_and_native_identity_are_refused_befor
     }
 }
 
+/// A reader without the originals asks with a reference that lacks its digests. The archive's manifest has them, and the
+/// row is still checked against it.
 #[tokio::test]
-async fn a_missing_selected_row_is_unavailable_and_an_outside_or_tampered_row_is_not_position_healed() {
+async fn a_row_asked_for_without_its_digests_is_checked_like_every_other() {
+    let (source, rows) = many_queries(2);
+    let fixture = Fixture::new(source, rows).await;
+    let original = fixture.reference(TelemetryStream::QueryDefinitions, 2);
+    let asked = original.without_digests();
+    let budget = EvidenceReadBudget::default();
+    let found = fixture.read(std::slice::from_ref(&asked), budget).await.unwrap();
+    assert!(found.is_selection_complete());
+    assert_eq!(found.original(&asked).unwrap(), Some(&original));
+    assert_eq!(found.references().collect::<Vec<_>>(), [&original]);
+    assert!(found.selected(&asked).unwrap().is_some() && found.selected(&original).unwrap().is_some());
+
+    let refused = |asked: DiagnosticEvidenceRef| {
+        let fixture = &fixture;
+        async move {
+            let error = fixture.read(&[asked], budget).await.unwrap_err();
+            assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        }
+    };
+    refused(DiagnosticEvidenceRef { payload_sha256: original.payload_sha256.clone(), ..asked.clone() }).await;
+    refused(DiagnosticEvidenceRef { manifest_sha256: original.manifest_sha256.clone(), ..asked.clone() }).await;
+    let other = fixture.reference(TelemetryStream::QueryDefinitions, 1);
+    refused(DiagnosticEvidenceRef { record_id: other.record_id, ..asked.clone() }).await;
+    refused(DiagnosticEvidenceRef { native_key: other.native_key, ..asked.clone() }).await;
+    *fixture.store.fault.lock().unwrap() = Fault::Tampered;
+    let found = fixture.read(std::slice::from_ref(&asked), budget).await.unwrap();
+    assert!(found.selected(&asked).unwrap().is_none() && !found.is_selection_complete());
+}
+
+#[tokio::test]
+async fn a_missing_or_tampered_selected_row_is_unavailable_and_is_not_position_healed() {
     for tampered in [false, true] {
         let (source, rows) = many_queries(2);
         let fixture = Fixture::new(source, rows).await;
         let reference = fixture.reference(TelemetryStream::QueryDefinitions, 2);
         *fixture.store.fault.lock().unwrap() = if tampered { Fault::Tampered } else { Fault::Missing };
-        let result = fixture.read(std::slice::from_ref(&reference), EvidenceReadBudget::default()).await;
-        if tampered {
-            assert_eq!(result.unwrap_err().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-        } else {
-            let result = result.unwrap();
-            assert!(!result.is_selection_complete());
-            assert!(result.selected(&reference).unwrap().is_none());
-            assert_eq!(result.gaps()[0].reason, EvidenceGapReason::MissingRows);
-            assert_eq!(result.metrics().selected_rows, 1);
-        }
+        let result = fixture.read(std::slice::from_ref(&reference), EvidenceReadBudget::default()).await.unwrap();
+        assert!(!result.is_selection_complete());
+        assert!(result.selected(&reference).unwrap().is_none());
+        assert_eq!(
+            result.gaps().iter().map(|gap| gap.reason).collect::<Vec<_>>(),
+            [if tampered { EvidenceGapReason::Damaged } else { EvidenceGapReason::MissingRows }]
+        );
+        assert_eq!(result.metrics().selected_rows, 1);
     }
 }
 
 #[tokio::test]
-async fn a_late_whole_index_checksum_tamper_is_refused_even_for_one_selected_position() {
+async fn a_late_whole_index_checksum_tamper_proves_nothing_even_for_one_selected_position() {
     let (source, rows) = many_queries(1000);
     let fixture = Fixture::new(source, rows).await;
     let reference = fixture.reference(TelemetryStream::QueryDefinitions, 1);
@@ -288,10 +318,9 @@ async fn a_late_whole_index_checksum_tamper_is_refused_even_for_one_selected_pos
         let (_, bytes) = objects.iter_mut().find(|(key, _)| key.starts_with("validation/")).unwrap();
         *bytes.last_mut().unwrap() ^= 1;
     }
-    assert_eq!(
-        fixture.read(&[reference], EvidenceReadBudget::default()).await.unwrap_err().detail,
-        Some(ErrorDetail::Delivery(DeliveryProblem::Integrity))
-    );
+    let result = fixture.read(std::slice::from_ref(&reference), EvidenceReadBudget::default()).await.unwrap();
+    assert!(result.selected(&reference).unwrap().is_none());
+    assert_eq!(result.gaps().iter().map(|gap| gap.reason).collect::<Vec<_>>(), [EvidenceGapReason::Damaged]);
     assert!(fixture.store.rows.lock().unwrap().is_empty());
 }
 
@@ -327,8 +356,31 @@ async fn only_explicit_recovery_restores_a_selected_native_body_and_still_authen
         let batch = fixture.range.manifest().batches.iter().find(|batch| batch.stream == reference.stream).unwrap();
         fixture.original.objects.objects.lock().unwrap().get_mut(&batch.object).unwrap().push(b' ');
     }
-    assert!(
-        fixture.read(&[reference], budget).await.is_err(),
-        "late EOF failure cannot install an authenticated prefix"
-    );
+    // Only the last byte is wrong. Then the whole object proves nothing, so the row stays out and the answer says why.
+    let changed = fixture.read(std::slice::from_ref(&reference), budget).await.unwrap();
+    assert!(!changed.is_selection_complete());
+    assert!(changed.selected(&reference).unwrap().is_none());
+    assert_eq!(changed.gaps().iter().map(|gap| gap.reason).collect::<Vec<_>>(), [EvidenceGapReason::Damaged]);
+    assert_eq!(changed.metrics().recovery_objects, 1);
+}
+
+/// Nobody selects all deadlocks of a capture, but a finding and an incident rest on one of them. Without its row, the
+/// whole window that has such an answer ends in an error.
+#[tokio::test]
+async fn a_deadlock_is_read_by_its_reference_like_every_other_row() {
+    // As a source gives it, without values. What isn't a statement at all would be hidden whole.
+    let statement = |columns| format!("SELECT {}id FROM dbo.orders", "total_of_the_year, ".repeat(columns));
+    for (statement, is_whole) in [(statement(1), true), (statement(1_000), true), (statement(10_000), false)] {
+        let (source, row) = crate::capture_fixtures::deadlocks::deadlock(statement);
+        let fixture = Fixture::new(source, vec![row.clone()]).await;
+        let asked = [fixture.reference(TelemetryStream::DeadlockEvents, 1)];
+        let public = fixture.read(&asked, EvidenceReadBudget::default()).await.unwrap();
+        assert_eq!(public.is_selection_complete(), is_whole);
+        let recovery_payloads = Some(RecoveryPayloadBudget::default());
+        let budget = EvidenceReadBudget { recovery_payloads, ..Default::default() };
+        let read = fixture.read(&asked, budget).await.unwrap();
+        assert_eq!(read.metrics().recovery_objects, u32::from(!is_whole));
+        let found = read.selected(&asked[0]).unwrap().expect("the table and the archive have it");
+        assert_eq!(serde_json::to_value(&found.row().record).unwrap(), serde_json::to_value(&row).unwrap());
+    }
 }

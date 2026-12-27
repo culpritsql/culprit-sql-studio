@@ -1,6 +1,7 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::index_configuration::IndexConfigurationCase;
 use crate::capture_fixtures::index_configuration::index_configuration_evidence;
+use crate::capture_fixtures::own_reports;
 use crate::capture_fixtures::table_full_text::assert_table_metadata_capture;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -16,13 +17,14 @@ async fn original_index_and_heap_configuration_keeps_each_partition_and_native_a
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
         assert_table_metadata_capture(&capture, &source, &records);
-        let analysis = culprit_workspace::collected_resources::index_configuration(&capture).unwrap();
+        let analysis = own_reports::index_configuration::replayed(&capture);
+        let report = own_reports::index_configuration::only(&analysis.report);
         assert_eq!(analysis.context.source, source);
-        assert_eq!(analysis.report.context.as_ref().unwrap().target, source.target);
-        assert_eq!(analysis.report.native_rows, Some(records.len() as u32));
-        assert_eq!(analysis.report.observed_rows, records.len() as u32);
+        assert_eq!(report.context.as_ref().unwrap().target, source.target);
+        assert_eq!(report.native_rows, Some(records.len() as u32));
+        assert_eq!(report.observed_rows, records.len() as u32);
         assert_eq!(fixture.recovery_object_reads(), opened);
-        for entry in &analysis.report.entries {
+        for entry in &report.entries {
             let original = records
                 .iter()
                 .find_map(|row| match row {
@@ -48,22 +50,19 @@ async fn original_index_and_heap_configuration_keeps_each_partition_and_native_a
             }
         }
         if case == IndexConfigurationCase::Mixed {
-            assert_ne!(
-                analysis.report.entries[0].partitions[0].fields[0].text,
-                analysis.report.entries[0].partitions[1].fields[0].text
-            );
+            assert_ne!(report.entries[0].partitions[0].fields[0].text, report.entries[0].partitions[1].fields[0].text);
         }
         if case == IndexConfigurationCase::Partial {
-            assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
-            assert!(analysis.report.entries[0].partitions_limited);
-            assert!(!analysis.report.entries[0].partitions_complete);
+            assert_eq!(report.source_state, Some(SourceState::Partial));
+            assert!(report.entries[0].partitions_limited);
+            assert!(!report.entries[0].partitions_complete);
         }
         if case == IndexConfigurationCase::Denied {
-            assert_eq!(analysis.report.source_state, Some(SourceState::Unavailable));
-            assert!(analysis.report.entries.is_empty());
+            assert_eq!(report.source_state, Some(SourceState::Unavailable));
+            assert!(report.entries.is_empty());
         }
         let wrong = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        assert!(culprit_workspace::collected_resources::index_configuration(&wrong).is_err());
+        assert!(own_reports::index_configuration::explain(&wrong).is_err());
     }
 }
 #[tokio::test]
@@ -72,12 +71,13 @@ async fn missing_original_configuration_body_remains_partial_without_native_empt
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = culprit_workspace::collected_resources::index_configuration(&capture).unwrap();
+    let analysis = own_reports::index_configuration::replayed(&capture);
+    let report = own_reports::index_configuration::only(&analysis.report);
     assert_eq!(analysis.context.source, source);
-    assert_eq!(analysis.report.native_rows, Some(1));
-    assert_eq!(analysis.report.observed_rows, 0);
-    assert_eq!(analysis.report.read_complete, Some(false));
-    assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
-    assert!(analysis.report.entries.is_empty());
+    assert_eq!(report.native_rows, Some(1));
+    assert_eq!(report.observed_rows, 0);
+    assert_eq!(report.read_complete, Some(false));
+    assert_eq!(report.source_state, Some(SourceState::Partial));
+    assert!(report.entries.is_empty());
     assert_eq!(capture.metrics().recovery_objects, 0);
 }

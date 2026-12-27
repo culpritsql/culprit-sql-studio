@@ -1,6 +1,10 @@
 use crate::reads::{global, probe::Probe};
-use culprit_model::{Capability, Coverage, Result, SourceState, catalog::IndexStat};
+use culprit_model::{
+    Capability, CountedFrom, CounterStart, Coverage, Result, SourceState, UtcInstant,
+    catalog::{IndexStat, TableStat},
+};
 use culprit_protocol::text_query::NoticeRead;
+use culprit_yugabyte_portable::PARTITIONED_TABLE_KIND;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod tests;
@@ -30,12 +34,14 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe) -> Result<Vec<Coun
 
 const MAX_NODES: usize = 1000;
 
+/// Also returns the start of the counters, if all nodes count from the same reset.
 pub async fn read(
     session: &mut impl NoticeRead,
     probe: &Probe,
+    tables: &[TableStat],
     indexes: &mut [IndexStat],
     coverage: &mut Coverage,
-) -> (IndexPopulation, Option<f64>) {
+) -> (IndexPopulation, Option<CountedFrom>) {
     // A previous successful global read cannot authorize absence after a later incomplete observation.
     if !probe.global {
         coverage.recorded(
@@ -103,7 +109,14 @@ pub async fn read(
     let nodes = epochs.iter().map(|epoch| epoch.node.clone()).collect::<BTreeSet<NodeId>>();
     let observations = ReadOutcome::Complete(epochs);
     let reset = common_epoch(&nodes, &nodes, &observations, &observations).map(|at| at.as_str());
-    let partial = apply_usage(rows, &nodes, indexes, reset);
+    // Only partitions have rows. So no node counts how often it read the index of the whole table, and none lacks that count.
+    let partitioned: BTreeSet<_> = tables
+        .iter()
+        .filter(|table| table.kind.as_deref() == Some(PARTITIONED_TABLE_KIND))
+        .map(|table| (table.schema.as_str(), table.name.as_str()))
+        .collect();
+    let is_counted = |index: &IndexStat| !partitioned.contains(&(index.schema.as_str(), index.table.as_str()));
+    let partial = apply_usage(rows, &nodes, indexes, reset, is_counted);
     let population = if partial {
         coverage.partial(
             &DocdbRead::IndexUsage.source(),
@@ -125,15 +138,14 @@ pub async fn read(
             epochs.iter().all(|epoch| epoch.reset.as_ref().is_some_and(|reset| reset.as_str() == *at))
         })
     });
-    let uptime_hours = common_reset
-        .and_then(culprit_model::format::epoch_seconds)
-        .zip(culprit_model::format::epoch_seconds(&probe.now))
-        .map(|(a, b)| (b - a) / 3600.0)
-        .filter(|h| *h >= 0.0);
-    if uptime_hours.is_none() {
+    let from = common_reset
+        .and_then(|at| UtcInstant::parse(at).ok())
+        .map(|at| CountedFrom { at, proof: CounterStart::StatisticsReset })
+        .filter(|from| from.hours_until(&probe.now).is_some());
+    if from.is_none() {
         coverage.note("YSQL index history", culprit_model::message!("provider.yugabyte.coverage.index_usage_epochs"));
     }
-    (population, uptime_hours)
+    (population, from)
 }
 
 /// Only a complete set of distinct native contributors can qualify this index. A repeated aggregate
@@ -143,6 +155,7 @@ fn apply_usage(
     nodes: &BTreeSet<NodeId>,
     indexes: &mut [IndexStat],
     reset: Option<&str>,
+    is_counted: impl Fn(&IndexStat) -> bool,
 ) -> bool {
     use std::collections::btree_map::Entry;
     let mut usage = BTreeMap::new();
@@ -170,7 +183,7 @@ fn apply_usage(
         let key = (index.schema.clone(), index.table.clone(), index.name.clone());
         index.reads = usage.get(&key).copied().flatten().map(|count| count as f64);
         index.counters_since = index.reads.and(reset).map(str::to_string);
-        partial |= index.reads.is_none();
+        partial |= index.reads.is_none() && is_counted(index);
     }
     partial
 }

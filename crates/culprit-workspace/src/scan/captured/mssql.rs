@@ -1,23 +1,15 @@
 //! SQL Server decides which original each analysis accepts and how it can be retained.
 //! Most historical evidence keeps its own native scope even if the current database changed.
-use super::{CapturedScanEvidence, Operational, RegisteredRead, ScanAttachment, Snapshot};
+use super::{AttachmentOption, RegisteredRead, ScanAttachment, Snapshot};
 use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql};
 use culprit_core::{
-    LocalSnapshotReport,
-    analysis::{self, labelled},
-    facts::mssql as facts,
-    local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
-    telemetry::{
-        self, CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead,
-        CapturedPoolSettingsRead, RecordedManagedInstanceResourceRead, RecordedOperationalRead,
-        RecordedPoolSettingsRead,
-    },
+    EngineReportKind,
+    facts::mssql::{attach_options as option, own_reports::MssqlReportKind, resources::pool, scan},
+    local_capture_analysis::MssqlCaptureAnalysis as Analysis,
+    telemetry::{CachedRuntimeRead, CapturedPoolSettingsRead, RecordedPoolSettingsRead},
 };
-use culprit_model::{Engine, error::Result, error_detail::DeliveryProblem};
-use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
-use culprit_native_collector::collector::outbox::CompletedSnapshot;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::DatasetFields;
 
 fn require_valid(valid: bool) -> Result<()> {
     valid.then_some(()).ok_or_else(|| DeliveryProblem::InvalidContract.error())
@@ -41,184 +33,61 @@ fn retain_unchanged<T: PartialEq>(
     }
 }
 
-pub(in crate::scan) const PROCESS_CPU: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| {
-        require_valid(telemetry::cpu_profile_header_is_valid(&read.description))?;
-        analysis::instance_resources::explain_captured(read).map(drop)
-    },
-    append: |snapshot, read| facts::PROCESS_CPU_ORIGINALS.append(snapshot, read),
-};
-
-pub(super) const NUMA_NODES: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| {
-        require_valid(telemetry::numa_node_header_is_valid(&read.description))?;
-        analysis::instance_resources::explain_captured(read).map(drop)
-    },
-    append: |snapshot, read| facts::NUMA_NODES.append(snapshot, read),
-};
-
-pub(in crate::scan) const INDEXED_VIEWS: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| analysis::indexed_views::explain_captured(read).map(drop),
-    append: |snapshot, read| facts::INDEXED_VIEW_ORIGINALS.append(snapshot, read),
-};
-
-pub(in crate::scan) const INDEX_CONFIGURATION: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| analysis::index_configuration::explain_captured(read).map(drop),
-    append: |snapshot, read| facts::INDEX_CONFIGURATIONS.append(snapshot, read),
-};
-
-pub(super) const CDC: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| telemetry::validate_change_capture(read, MssqlChangeCaptureFamily::Cdc),
-    append: |snapshot, read| facts::append_change_capture(snapshot, MssqlChangeCaptureFamily::Cdc, read),
-};
-
-pub(super) const CHANGE_FEED: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| telemetry::validate_change_capture(read, MssqlChangeCaptureFamily::ChangeFeed),
-    append: |snapshot, read| facts::append_change_capture(snapshot, MssqlChangeCaptureFamily::ChangeFeed, read),
-};
-
-pub(in crate::scan) const TABLE_MEMORY: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| telemetry::table_memory_from_capture(read).map(drop),
-    append: |snapshot, read| facts::TABLE_MEMORY.append(snapshot, read),
-};
-
-pub(in crate::scan) const FULL_TEXT_POPULATIONS: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| telemetry::full_text_populations_from_capture(read).map(drop),
-    append: |snapshot, read| facts::FULL_TEXT_POPULATIONS.append(snapshot, read),
-};
-
-pub(in crate::scan) const DATABASE_PERFORMANCE_COUNTERS: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, owner| analysis::performance_counters::explain_database_captured(read, owner).map(drop),
-    append: |snapshot, read| {
-        require_empty(facts::database_performance_counters(snapshot))?;
-        // Never join the independent original into the current scan's shared counters or grading.
-        facts::set_database_performance_counters(snapshot, Some(RecordedOperationalRead::Captured { read }))
-    },
-};
-
 pub(in crate::scan) const CACHED_RUNTIME: RegisteredRead<CachedRuntimeRead> = RegisteredRead {
     engine: engine_ids::MSSQL,
     validate: |read, _| require_valid(read.is_captured() && read.is_valid()),
     append: |snapshot, read| {
-        require_empty(facts::cached_runtime(snapshot))?;
+        require_empty(scan::cached_runtime(snapshot))?;
         require_valid(snapshot.matches_captured_database(&read.description.target))?;
-        facts::set_cached_runtime(snapshot, Some(read))
+        scan::set_cached_runtime(snapshot, Some(read))
     },
 };
-
-pub(crate) const MANAGED_INSTANCE_RESOURCES: RegisteredRead<CapturedManagedInstanceResourceRead> = RegisteredRead {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| read.verified_rows().map(drop),
-    append: |snapshot, read| {
-        retain_unchanged(
-            snapshot,
-            RecordedManagedInstanceResourceRead::Captured { read },
-            facts::managed_instance_resources,
-            facts::set_managed_instance_resources,
-        )
-    },
-};
-
-/// A saved read, with the section it was saved for. Two sections can come from captures of the same kind.
-struct SectionRead {
-    section: LabelledSection,
-    read: Box<CapturedOperationalRead>,
-}
-
-const SECTION: RegisteredRead<SectionRead> = RegisteredRead {
-    engine: engine_ids::MSSQL,
-    validate: |saved, _| labelled::explain_captured(saved.section, &*saved.read).map(drop),
-    append: |snapshot, saved| facts::attach_section(snapshot, saved.section, saved.read),
-};
-
-fn section_evidence(captured: LocalCapturedAnalysis, owner: Engine) -> Result<CapturedScanEvidence> {
-    match captured {
-        LocalCapturedAnalysis::Mssql(Mssql::PoolSettings(pool)) => POOL_SETTINGS.admit(owner, pool.into_read()),
-        LocalCapturedAnalysis::Snapshot(snapshot) => {
-            let &LocalSnapshotReport::Mssql(MssqlSnapshotReport::Section { section, .. }) = snapshot.report() else {
-                return Err(DeliveryProblem::InvalidContract.error());
-            };
-            SECTION.admit(owner, Box::new(SectionRead { section, read: snapshot.into_read() }))
-        }
-        _ => Err(DeliveryProblem::InvalidContract.error()),
-    }
-}
-
-pub(in crate::scan) fn completed_section(
-    section: LabelledSection,
-    captured: CompletedSnapshot,
-    owner: Engine,
-) -> Result<CapturedScanEvidence> {
-    if labelled::labelled(section).dataset == DatasetFields::Settings {
-        return POOL_SETTINGS.admit(owner, Box::new(captured.into_pool_settings_read()?));
-    }
-    let read = Box::new(captured.into_operational_read()?.into_read());
-    SECTION.admit(owner, Box::new(SectionRead { section, read }))
-}
 
 pub(crate) const POOL_SETTINGS: RegisteredRead<CapturedPoolSettingsRead> = RegisteredRead {
     engine: engine_ids::MSSQL,
-    validate: |read, _| labelled::explain_captured(LabelledSection::PoolSettings, read).map(drop),
+    validate: |read, _| pool::settings::report::explain_capture(read).map(drop),
     append: |snapshot, read| {
         retain_unchanged(
             snapshot,
             RecordedPoolSettingsRead::Captured { read },
-            facts::pool_settings,
-            facts::set_pool_settings,
+            scan::pool_settings,
+            scan::set_pool_settings,
         )
     },
 };
 
-/// An option of the scan command that names a saved section, and the catalog key of its help.
-pub struct SectionOption {
-    pub name: &'static str,
-    pub help: &'static str,
-    pub attachment: ScanAttachment,
+pub(super) fn options() -> impl Iterator<Item = AttachmentOption> {
+    [
+        (option::NUMA_NODES, ScanAttachment::NUMA_NODES),
+        (option::CHANGE_DATA_CAPTURE, ScanAttachment::CHANGE_DATA_CAPTURE),
+        (option::CHANGE_FEED, ScanAttachment::CHANGE_FEED),
+        (option::MANAGED_INSTANCE_RESOURCES, ScanAttachment::MANAGED_INSTANCE_RESOURCES),
+        (option::HYPERSCALE_LOG_COMPONENTS, ScanAttachment::HYPERSCALE_LOG_COMPONENTS),
+        (option::MEMORY_CLERKS, ScanAttachment::MEMORY_CLERKS),
+        (option::TEMPDB_METADATA_MEMORY, ScanAttachment::TEMPDB_METADATA_MEMORY),
+        (option::POOL_SETTINGS, ScanAttachment::POOL_SETTINGS),
+    ]
+    .into_iter()
+    .map(|(own, attachment)| attachment.option(own.name, own.help))
 }
 
 impl ScanAttachment {
     pub const DATABASE_PERFORMANCE_COUNTERS: Self =
-        Self::new(Kind::Mssql(Analysis::PerformanceCounters), |capture, owner| {
-            DATABASE_PERFORMANCE_COUNTERS.local(capture, owner)
-        });
-    pub const TABLE_MEMORY: Self =
-        Self::new(Kind::Mssql(Analysis::TableMemory), |capture, owner| TABLE_MEMORY.local(capture, owner));
-    pub const FULL_TEXT_POPULATIONS: Self = Self::new(Kind::Mssql(Analysis::FullTextPopulations), |capture, owner| {
-        FULL_TEXT_POPULATIONS.local(capture, owner)
-    });
-    pub const NUMA_NODES: Self =
-        Self::new(Kind::Mssql(Analysis::InstanceResources), |capture, owner| NUMA_NODES.local(capture, owner));
-    pub const CHANGE_DATA_CAPTURE: Self =
-        Self::new(Kind::Mssql(Analysis::Cdc), |capture, owner| CDC.local(capture, owner));
-    pub const CHANGE_FEED: Self =
-        Self::new(Kind::Mssql(Analysis::ChangeFeed), |capture, owner| CHANGE_FEED.local(capture, owner));
-    /// A saved read of labels and values. Which ones a scan takes, and when, is in the engine's table.
-    pub const fn section(section: LabelledSection) -> Self {
-        Self::new(Kind::Mssql(Analysis::Section(section)), section_evidence)
-    }
-
-    pub fn section_options() -> impl Iterator<Item = SectionOption> {
-        LabelledSection::ALL.iter().filter_map(|&section| match labelled::labelled(section).attach {
-            labelled::Attach::Refused => None,
-            labelled::Attach::Allowed { option, help, .. } => {
-                Some(SectionOption { name: option, help, attachment: Self::section(section) })
-            }
-        })
-    }
+        Self::own(EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters));
+    pub const TABLE_MEMORY: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::TableMemory));
+    pub const FULL_TEXT_POPULATIONS: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::FullTextPopulations));
+    pub const NUMA_NODES: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::NumaNodes));
+    pub const CHANGE_DATA_CAPTURE: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::Cdc));
+    pub const CHANGE_FEED: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::ChangeFeed));
     pub const MANAGED_INSTANCE_RESOURCES: Self =
-        Self::new(Kind::Mssql(Analysis::ManagedInstanceResources), |capture, owner| {
-            let LocalCapturedAnalysis::Mssql(Mssql::ManagedInstanceResources(resources)) = capture else {
-                return Err(DeliveryProblem::InvalidContract.error());
-            };
-            MANAGED_INSTANCE_RESOURCES.admit(owner, resources.into_read())
-        });
+        Self::own(EngineReportKind::Mssql(MssqlReportKind::ManagedInstanceResources));
+    pub const HYPERSCALE_LOG_COMPONENTS: Self =
+        Self::own(EngineReportKind::Mssql(MssqlReportKind::HyperscaleLogComponents));
+    pub const MEMORY_CLERKS: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::MemoryClerks));
+    pub const TEMPDB_METADATA_MEMORY: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::TempdbMetadataMemory));
+    /// Unlike an own report, a scan takes the same settings twice.
+    pub const POOL_SETTINGS: Self = Self::new(Kind::Mssql(Analysis::PoolSettings), |captured, owner| match captured {
+        LocalCapturedAnalysis::Mssql(Mssql::PoolSettings(pool)) => POOL_SETTINGS.admit(owner, pool.into_read()),
+        _ => Err(DeliveryProblem::InvalidContract.error()),
+    });
 }

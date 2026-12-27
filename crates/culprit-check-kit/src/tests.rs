@@ -1,14 +1,15 @@
 use std::sync::Mutex;
 
 use culprit_model::{
-    Coverage, DatabaseIdentity, EngineId, EngineRefusal, JobEntryRow, LocalizedText, Metric, SectionBody, SectionCell,
-    SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable, SectionValue, Source, SourceId,
-    SourceState, Unit, UtcInstant, catalog_key,
-    finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole},
+    Coverage, DatabaseIdentity, EngineId, EngineRefusal, JobEntryRow, LocalizedText, Metric, NativeIdentity,
+    SectionBody, SectionCell, SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable,
+    SectionValue, SharedResourceIdentity, SharedResourceKind, Source, SourceId, SourceState, Unit, UtcInstant,
+    catalog_key,
+    finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole, SubjectKind},
 };
 
 use crate::{
-    Check, CheckDecl, ConfigCase, Contributed, Contributions, Scan,
+    Check, CheckDecl, Contributed, Contributions, DashboardSignal, Judges, Scan,
     engine_policy::AnalysisPolicies,
     evidence::{self, RateBasis, requirements::Requirement},
     sections::{SectionDecl, generic, jobs},
@@ -16,8 +17,12 @@ use crate::{
     test_support::{ScanFixture, profile},
 };
 
-const SOURCE: Source =
-    Source { name: "fixture statistics", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };
+const SOURCE: Source = Source {
+    name: "fixture statistics",
+    reads: catalog_key!("engine.query_log.source.reads"),
+    delivers: &[],
+    needs: &[],
+};
 const SIDE_SOURCE: Source = Source { name: "fixture supplement", ..SOURCE };
 
 /// Every section of these tests describes the same scan.
@@ -41,25 +46,24 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
     let engine = profile::engine();
     let empty = Contributions::default();
     let scan = Scan::open(base, engine, &empty, &AnalysisPolicies::default()).unwrap();
-    assert!(scan.config_cases().is_none());
+    assert!(scan.pinning_note().is_none());
     assert!(scan.dashboard_signals().is_none());
     assert!(scan.jobs().is_none());
     assert!(scan.sections().is_empty());
 
     let mut origin = provenance();
     origin.taken_at = UtcInstant::parse("2026-10-11T13:00:00+01:00").unwrap();
-    let slot = Some(Contributed::new(origin.clone(), vec![ConfigCase::WorkloadCaptureOff]));
-    let slots = Contributions { config_cases: slot, ..Default::default() };
-    let scan = Scan::open(base, engine, &slots, &AnalysisPolicies::default()).unwrap();
-    assert_eq!(scan.config_cases(), Some([ConfigCase::WorkloadCaptureOff].as_slice()));
-
-    let malformed = Contributions {
-        config_cases: Some(Contributed::new(
-            origin.clone(),
-            vec![ConfigCase::WorkloadCaptureNearlyFull { used_mib: f64::NAN, maximum_mib: 1.0 }],
-        )),
-        ..Default::default()
+    let signals = |value: f64| {
+        let metrics = vec![Metric::said(catalog_key!("common.metric.extra_time"), value, Unit::Ms)];
+        vec![DashboardSignal { slot: DashboardSignalSlot::OperationalHealth, metrics }]
     };
+    let slot = Some(Contributed::new(origin.clone(), signals(1.0)));
+    let slots = Contributions { dashboard: slot, ..Default::default() };
+    let scan = Scan::open(base, engine, &slots, &AnalysisPolicies::default()).unwrap();
+    assert_eq!(scan.dashboard_signals(), Some(signals(1.0).as_slice()));
+
+    let unmeasured = Some(Contributed::new(origin.clone(), signals(f64::NAN)));
+    let malformed = Contributions { dashboard: unmeasured, ..Default::default() };
     assert!(Scan::open(base, engine, &malformed, &AnalysisPolicies::default()).is_err());
 
     for wrong in [
@@ -71,7 +75,7 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
         SectionProvenance { taken_at: UtcInstant::parse("2026-10-11T12:01:00Z").unwrap(), ..origin.clone() },
         SectionProvenance { engine: EngineId::from_static("other-owner"), ..origin },
     ] {
-        let slots = Contributions { config_cases: Some(Contributed::new(wrong, Vec::new())), ..Default::default() };
+        let slots = Contributions { dashboard: Some(Contributed::new(wrong, Vec::new())), ..Default::default() };
         assert!(Scan::open(base, engine, &slots, &AnalysisPolicies::default()).is_err());
     }
 }
@@ -90,31 +94,12 @@ fn a_scan_that_names_its_database_refuses_evidence_that_names_none() {
 }
 
 #[test]
-fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from_unknown() {
+fn a_contribution_needs_the_provenance_of_the_scan() {
     let fixture = ScanFixture::healthy().admit();
-    let base = fixture.base();
-    let owner = profile::engine();
-    let empty = Contributions::default();
-    let scan = Scan::open(base, owner, &empty, &AnalysisPolicies::default()).unwrap();
-    assert_eq!(scan.automatic_plan_correction(), None);
+    let scan = fixture.scan();
     assert!(!*scan.contribution(&Contributed::new(provenance(), false)).unwrap());
     let stale = SectionProvenance { scan_id: Some("previous".into()), ..provenance() };
-    assert!(scan.contribution(&Contributed::new(stale.clone(), false)).is_err());
-
-    for enabled in [false, true] {
-        let contributions = Contributions {
-            automatic_plan_correction: Some(Contributed::new(provenance(), enabled)),
-            ..Default::default()
-        };
-        assert_eq!(
-            Scan::open(base, owner, &contributions, &AnalysisPolicies::default()).unwrap().automatic_plan_correction(),
-            Some(enabled)
-        );
-    }
-    let contributions =
-        Contributions { automatic_plan_correction: Some(Contributed::new(stale, false)), ..Default::default() };
-    assert!(Scan::check_origins(base, &contributions).is_err());
-    assert!(Scan::open(base, owner, &contributions, &AnalysisPolicies::default()).is_err());
+    assert!(scan.contribution(&Contributed::new(stale, false)).is_err());
 }
 
 #[test]
@@ -229,25 +214,97 @@ crate::check_list! {
     }
 }
 
-/// A list has room for the worst cases only. The others keep their IDs, so nobody takes them for fixed.
+/// A list has room for the worst cases only. The others keep their IDs, so nobody takes them for fixed, and each listed
+/// finding says how many there are, so nobody takes the list for all of them.
 #[test]
-fn the_cases_that_a_list_has_no_room_for_keep_their_ids() {
+fn a_cut_list_keeps_the_ids_of_the_others_and_says_how_many_there_are() {
     let fixture = ScanFixture::healthy().admit();
     let slots = Contributions::default();
     let scan = Scan::open(fixture.base(), profile::engine(), &slots, &AnalysisPolicies::default()).unwrap();
     let run = |cases| {
-        let declaration = CheckDecl::new(ExternalCheck::Example, Category::Queries, &[], || crate::CheckText {
-            title: "External example".into(),
-            description: "External diagnosis used by the embedding application.".into(),
-        });
+        let declaration =
+            CheckDecl::new(ExternalCheck::Example, Category::Queries, crate::who::MEASURED_STATEMENT, &[], || {
+                crate::CheckText {
+                    title: "External example".into(),
+                    description: "External diagnosis used by the embedding application.".into(),
+                }
+            });
         let found =
             external_consumer::Detector { declaration, cases, visits: Mutex::new(Vec::new()) }.run(&scan).unwrap();
+        let said: Vec<_> = found.listed.iter().map(|finding| finding.caveats.clone()).collect();
+        let recipes = found.listed.iter().map(|finding| finding.facts.messages.other.len()).collect::<Vec<_>>();
         let listed: Vec<_> = found.listed.into_iter().map(|finding| finding.id.to_string()).collect();
-        (listed, found.unlisted.into_iter().map(|id| id.to_string()).collect::<Vec<_>>())
+        (listed, found.unlisted.into_iter().map(|id| id.to_string()).collect::<Vec<_>>(), said, recipes)
     };
     let ids = |names: &[&str]| names.iter().map(|name| format!("alternate-example:{name}")).collect::<Vec<_>>();
-    assert_eq!(run(2), (ids(&["orders", "orders1"]), ids(&[])));
-    assert_eq!(run(4), (ids(&["orders", "orders1"]), ids(&["orders2", "orders3"])));
+    let (listed, unlisted, said, recipes) = run(2);
+    assert_eq!((listed, unlisted), (ids(&["orders", "orders1"]), ids(&[])));
+    assert_eq!(said, [Vec::<String>::new(), Vec::new()], "the list had room for all of them");
+    let (listed, unlisted, said, of_a_cut_list) = run(4);
+    assert_eq!((listed, unlisted), (ids(&["orders", "orders1"]), ids(&["orders2", "orders3"])));
+    let sentence = "This is one of the 2 worst of 4 that this check found. The others aren't listed.";
+    assert_eq!(said, [[sentence], [sentence]]);
+    let with_the_sentence: Vec<_> = recipes.iter().map(|others| others + 1).collect();
+    assert_eq!(of_a_cut_list, with_the_sentence, "without its recipe the sentence gets lost when a report is shared");
+}
+
+#[test]
+fn only_a_check_that_says_so_judges_a_whole_server_and_its_finding_names_it() {
+    let fixture = ScanFixture::healthy().admit();
+    let server = |kind| SharedResourceIdentity {
+        engine: profile::engine().id(),
+        kind,
+        namespace: NativeIdentity::new("fixture-network"),
+        native: NativeIdentity::new("db-host-1"),
+    };
+    let run = |judges, whole_server| {
+        let responsible = crate::who::MEASURED_STATEMENT;
+        let mut declaration =
+            CheckDecl::new(ExternalCheck::Example, Category::Queries, responsible, &[], || crate::CheckText {
+                title: "External example".into(),
+                description: "External diagnosis used by the embedding application.".into(),
+            });
+        declaration.judges = judges;
+        let about = Contributions { whole_server, ..Default::default() };
+        let scan = Scan::open(fixture.base(), profile::engine(), &about, &AnalysisPolicies::default()).unwrap();
+        let assesses = declaration.can_assess_absence(&scan);
+        let visits = Mutex::new(Vec::new());
+        let mut found = external_consumer::Detector { declaration, cases: 1, visits }.run(&scan).unwrap().listed;
+        assert!(found.len() <= 1);
+        found.pop().map(|finding| (finding.subject.kind, finding.summary)).ok_or(assesses)
+    };
+
+    let (kind, about_one) = run(Judges::OneDatabase, None).unwrap();
+    assert_eq!(kind, SubjectKind::Database);
+    assert_eq!(run(Judges::WholeServerToo, None).unwrap(), (kind, about_one.clone()));
+
+    // A check that says nothing about servers finds nothing there, and doesn't claim that all is well either.
+    assert_eq!(
+        CheckDecl::new(
+            ExternalCheck::Example,
+            Category::Queries,
+            crate::who::MEASURED_STATEMENT,
+            &[],
+            || unreachable!()
+        )
+        .judges,
+        Judges::OneDatabase
+    );
+    assert_eq!(run(Judges::OneDatabase, Some(server(SharedResourceKind::Instance))), Err(false));
+
+    for (native, place) in [
+        (SharedResourceKind::Instance, "on the server"),
+        (SharedResourceKind::Pool, "in the pool"),
+        (SharedResourceKind::Cluster, "in the cluster"),
+        (SharedResourceKind::Node, "on the node"),
+    ] {
+        let (kind, summary) = run(Judges::WholeServerToo, Some(server(native))).unwrap();
+        assert_eq!(kind, SubjectKind::Server);
+        assert_eq!(summary, format!("{about_one} This concerns every database {place} db-host-1."));
+    }
+    // What a server recorded about one of its databases doesn't concern the others.
+    let recorded = run(Judges::RecordsOfAServerToo, Some(server(SharedResourceKind::Instance))).unwrap();
+    assert_eq!(recorded, (SubjectKind::Server, about_one));
 }
 
 #[test]
@@ -256,13 +313,16 @@ fn external_check_preserves_decision_verdict_and_wording_order() {
     let base = fixture.base();
     let slots = Contributions::default();
     let scan = Scan::open(base, profile::engine(), &slots, &AnalysisPolicies::default()).unwrap();
-    let mut declaration =
-        CheckDecl::new(ExternalCheck::Example, Category::Queries, &[Requirement::Source(SOURCE.name)], || {
-            crate::CheckText {
-                title: "External example".into(),
-                description: "External diagnosis used by the embedding application.".into(),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        ExternalCheck::Example,
+        Category::Queries,
+        crate::who::MEASURED_STATEMENT,
+        &[Requirement::Source(SOURCE.name)],
+        || crate::CheckText {
+            title: "External example".into(),
+            description: "External diagnosis used by the embedding application.".into(),
+        },
+    );
     declaration.refine_role = Some(FindingRole::HeavyQuery);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

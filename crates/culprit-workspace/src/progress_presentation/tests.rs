@@ -135,10 +135,10 @@ fn independent_native_session_cannot_be_presented_as_a_different_session() {
 fn native_current_work_cannot_supply_another_displayed_sessions_report_or_cache() {
     let (source, records) =
         crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0);
-    let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
+    let (snapshot, result) = source.observation.current_request_work_result().unwrap();
     let [TelemetryRecord::Operational(obs)] = records.as_slice() else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+        culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
     )) = &obs.body
     else {
         panic!()
@@ -150,7 +150,6 @@ fn native_current_work_cannot_supply_another_displayed_sessions_report_or_cache(
     let mut input = QueryProgress::unobserved(&session, engine_ids::MYSQL, snapshot.observed_until.clone());
     input.running = Some(true);
     input.current_work = Some(Box::new(CurrentRequestWorkSnapshot {
-        profile,
         source: source.source.clone(),
         context: result.read_context(&source, snapshot),
         coverage: snapshot.sources[0].clone(),

@@ -36,20 +36,22 @@ async fn native_typed_redirect_is_observed_without_persisting_the_routed_host() 
     assert!(!serde_json::to_string(&work).unwrap().contains("private-worker"));
 }
 #[tokio::test]
-async fn dropping_an_inflight_original_future_records_unconfirmed_instead_of_a_completed_login() {
+async fn dropping_an_inflight_original_future_records_no_completed_login_and_no_answered_setup() {
     use futures_util::FutureExt;
-    let recorder = ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    let acquire = attempt.phase(ReadConnectionStage::Acquire, None);
-    let mut future =
-        Box::pin(native_phase::<()>(Some(&attempt), ReadConnectionStage::HandshakeAndLogin, std::future::pending()));
-    assert!(future.as_mut().now_or_never().is_none());
-    drop(future);
-    drop(acquire);
-    let work = recorder.snapshot().unwrap();
-    assert!(work.is_valid());
-    assert_eq!(work.unconfirmed_phases, 2);
-    assert!(work.has_unconfirmed_work());
+    for (stage, unconfirmed) in [(ReadConnectionStage::HandshakeAndLogin, 0), (ReadConnectionStage::SessionSetup, 2)] {
+        let recorder = ReadConnectionRecorder::default();
+        let attempt = recorder.begin();
+        let acquire = attempt.phase(ReadConnectionStage::Acquire, None);
+        let mut future = Box::pin(native_phase::<()>(Some(&attempt), stage, std::future::pending()));
+        assert!(future.as_mut().now_or_never().is_none());
+        drop(future);
+        drop(acquire);
+        let work = recorder.snapshot().unwrap();
+        assert!(work.is_valid());
+        assert_eq!(work.unconfirmed_phases, unconfirmed, "{stage:?}");
+        assert_eq!(work.has_unconfirmed_work(), unconfirmed > 0);
+        assert!(work.attempts[0].phases.iter().all(|phase| phase.outcome != ReadConnectionOutcome::Completed));
+    }
 }
 #[test]
 fn settled_query_stop_preserves_owner_reason_while_missing_acknowledgement_stays_unconfirmed() {

@@ -16,6 +16,7 @@ const HEADER: &str = "CREATE PROC dbo.consume @rows dbo.RowsType READONLY AS SEL
 fn context() -> CachedStatementContext {
     CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x0200".into(),
             sql_handle: "0x0300".into(),
             statement_start_bytes: 0,
@@ -185,7 +186,7 @@ async fn duplicate_unexpected_missing_and_overflowed_native_bindings_are_rejecte
     let mut capped = Bindings::default();
     for value in 1..=MAX_BINDINGS {
         let mut context = context.clone();
-        context.identity.plan_handle = format!("0x{value:04x}");
+        context.identity.plan_handle = format!("0x{value:04x}").into();
         assert!(capped.admit(&context).unwrap());
     }
     let mut extra = context.clone();

@@ -1,4 +1,6 @@
 //! A bounded observer of existing connection/read owners; guards add no scheduling or native work.
+use crate::ConnectionStep;
+use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{
     MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
     ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
@@ -28,6 +30,7 @@ pub struct ReadConnectionAttemptRecorder {
 pub struct ReadConnectionPhaseGuard {
     attempt: ReadConnectionAttemptRecorder,
     index: Option<usize>,
+    stage: ReadConnectionStage,
     started: Instant,
     finished: bool,
 }
@@ -112,12 +115,25 @@ impl ReadConnectionAttemptRecorder {
             work.omitted_phases = work.omitted_phases.saturating_add(1);
             None
         });
-        ReadConnectionPhaseGuard { attempt: self.clone(), index, started: Instant::now(), finished: false }
+        ReadConnectionPhaseGuard { attempt: self.clone(), index, stage, started: Instant::now(), finished: false }
     }
 }
 impl ReadConnectionPhaseGuard {
     pub fn finish(mut self, outcome: ReadConnectionOutcome) {
         self.settle(outcome);
+    }
+    /// Whether something that was sent during this phase can still run. An acquisition contains the stages after it.
+    fn may_run(&self) -> bool {
+        let runs = |stage| ConnectionStep::from(stage).may_run();
+        let Ok(mut state) = self.attempt.recorder.state.lock() else { return true };
+        runs(self.stage)
+            || state.attempt_mut(self.attempt.index).is_none_or(|attempt| {
+                attempt.phases.iter().any(|phase| {
+                    let open =
+                        matches!(phase.outcome, ReadConnectionOutcome::Pending | ReadConnectionOutcome::Unconfirmed);
+                    open && runs(phase.stage)
+                })
+            })
     }
     fn settle(&mut self, outcome: ReadConnectionOutcome) {
         if self.finished {
@@ -143,7 +159,13 @@ impl ReadConnectionPhaseGuard {
     }
 }
 impl Drop for ReadConnectionPhaseGuard {
+    /// Whoever waited for this phase has left.
     fn drop(&mut self) {
-        self.settle(ReadConnectionOutcome::Unconfirmed);
+        if self.finished {
+            return;
+        }
+        let left = ReadConnectionOutcome::Stopped { reason: CollectionStop::Cancelled };
+        let outcome = if self.may_run() { ReadConnectionOutcome::Unconfirmed } else { left };
+        self.settle(outcome);
     }
 }

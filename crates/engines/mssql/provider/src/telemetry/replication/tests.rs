@@ -6,6 +6,7 @@ use crate::resources::test_support::refusal;
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::{Rec, Val};
 use culprit_model::Counter;
+use culprit_model::error::{ExpectedValue, FoundValue, ReadStep, RefusedAnswer};
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
 use culprit_mssql_knowledge::replication::reads::fixture::{availability, geo, layout, primary, unavailable};
@@ -488,4 +489,179 @@ async fn failed_replication_retry_cannot_verify_the_previous_frames_owner() {
     assert!(reader.verify().await.is_err());
     assert_eq!(reader.query_count(), count);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// An Azure SQL database outside Hyperscale: it has its geo links and its own state, and no topology to ask for.
+fn local_state_replies(state: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
+    use culprit_mssql_knowledge::replication::reads::authority::fixture::metadata;
+    let layout = |at| replace(&metadata(at, true), &[("database_edition", Val::Text("General Purpose".into()))]);
+    let mut replies = authority(5, BEFORE);
+    replies.push(Ok(vec![pressure()]));
+    replies.push(Ok(vec![geo()]));
+    replies.push(Ok(vec![layout("2020-01-01T06:01:59Z")]));
+    replies.push(Ok(state));
+    replies.extend(recheck(5, AFTER));
+    replies.extend(recheck(5, FINAL));
+    replies.push(Ok(vec![layout("2020-01-01T06:02:03Z")]));
+    replies
+}
+
+fn local_state() -> Rec {
+    culprit_mssql_knowledge::replication::reads::azure_state::fixture::row()
+}
+
+/// The same answers from another replica, as after a switch.
+fn from_replica(replies: Vec<ReadResult<Vec<Rec>>>, id: &str) -> Vec<ReadResult<Vec<Rec>>> {
+    let own = |row: Rec| {
+        let known = row.str("replica_id").is_some();
+        let row = replace(&row, &[("observer_replica_id", Val::Text(id.into()))]);
+        if known { replace(&row, &[("replica_id", Val::Text(id.into()))]) } else { row }
+    };
+    replies.into_iter().map(|reply| reply.map(|rows| rows.into_iter().map(own).collect())).collect()
+}
+
+const OTHER_REPLICA: &str = "55555555-5555-5555-5555-555555555555";
+
+#[tokio::test]
+async fn one_negative_optional_number_costs_only_itself_in_the_local_state() {
+    let state = replace(&local_state(), &[("low_water_mark_for_ghosts", Val::Int(-1))]);
+    let mut reader = native_reader(FakeRead::new(local_state_replies(vec![state])), &reader_budget());
+    let frame = reader.observe().await.unwrap_or_else(|error| {
+        panic!("{:?} after {} statements", CollectionStop::from_error(&error), reader.query_count())
+    });
+    assert_eq!(frame.rows.len(), 2);
+    let OwnedSample::AzureLocal(point) = &frame.rows[1].fact else { panic!() };
+    assert_eq!(point.progress.low_water_mark_for_ghosts, None);
+    let unread = &frame.sources[2].unread_counts;
+    assert_eq!((unread[0].column.as_str(), unread[0].rows, unread.len()), ("low_water_mark_for_ghosts", 1, 1));
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 9);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// Only the owner before the reads and after them decides whether a frame may be published. A replica that was never
+/// seen before, or that hasn't filled in its progress yet, is an ordinary owner.
+#[tokio::test]
+async fn a_new_observer_right_after_a_switch_is_read_like_any_other() {
+    let nulls = local_state();
+    let kept = ["database_id", "replica_id", "is_local", "state_present"];
+    let frame = ["selected_database_id", "observer_replica_id", "updateability", "observed_at"];
+    let null =
+        |name: &str, value: &Val| if kept.contains(&name) || frame.contains(&name) { value.clone() } else { Val::Null };
+    let nulls = Rec::new(nulls.columns().map(|(name, value)| (name, null(name, value))));
+    for state in [local_state(), nulls] {
+        let replies = from_replica(local_state_replies(vec![state]), OTHER_REPLICA);
+        let mut reader = native_reader(FakeRead::new(replies), &reader_budget());
+        let frame = reader.observe().await.unwrap();
+        assert_eq!(frame.scope.as_ref().unwrap().replica_id, OTHER_REPLICA);
+        assert_eq!((frame.rows.len(), frame.sources[2].records), (2, 1));
+        assert_eq!(frame.sources[2].state, SourceState::Partial, "one replica never proves that there is no other");
+        assert!(frame.sources[2].refused.is_none());
+        assert!(reader.verify().await.unwrap());
+        assert_eq!(reader.query_count(), 9);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// The view has no row about the replica that answers. That isn't an empty answer, and nothing in it was malformed.
+#[tokio::test]
+async fn a_missing_local_row_is_unavailable_and_leaves_the_geo_links() {
+    let state = local_state();
+    let frame = ["selected_database_id", "observer_replica_id", "updateability", "observed_at"];
+    let missing = Rec::new(state.columns().map(|(name, value)| match name {
+        "state_present" => (name, Val::Int(0)),
+        _ if frame.contains(&name) => (name, value.clone()),
+        _ => (name, Val::Null),
+    }));
+    let mut replies = from_replica(local_state_replies(vec![missing]), OTHER_REPLICA);
+    replies.pop();
+    let mut reader = native_reader(FakeRead::new(replies), &reader_budget());
+    let frame = reader.observe().await.unwrap();
+    assert!(matches!(frame.rows.as_slice(), [row] if matches!(row.fact, OwnedSample::Geo(_))));
+    let local = &frame.sources[2];
+    assert_eq!((local.state, local.error_code), (SourceState::Unavailable, Some(ErrorCode::NotFound)));
+    assert_eq!((&local.refused, local.stopped), (&None, None));
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 8);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn an_unusable_local_state_leaves_the_geo_links_and_the_final_check_of_their_owner() {
+    let missing = replace(&local_state(), &[("is_local", Val::Null)]);
+    let mistyped = replace(&local_state(), &[("database_id", Val::Text("canary".into()))]);
+    let column = RefusedAnswer::column;
+    for (state, answer) in [
+        (vec![local_state(), local_state()], RefusedAnswer::Rows { expected: 1, found: 2 }),
+        (vec![missing], column("is_local", ExpectedValue::Flag, FoundValue::Null)),
+        (vec![mistyped], column("database_id", ExpectedValue::WholeNumber, FoundValue::OtherType)),
+    ] {
+        let mut replies = local_state_replies(state);
+        // Nothing depends on the layout anymore, so nobody asks for it again.
+        replies.pop();
+        let mut reader = native_reader(FakeRead::new(replies), &reader_budget());
+        let frame = reader.observe().await.unwrap();
+        assert!(matches!(frame.rows.as_slice(), [row] if matches!(row.fact, OwnedSample::Geo(_))));
+        assert_eq!(frame.sources[0].state, SourceState::Collected);
+        assert_eq!(frame.sources[1].state, SourceState::NotApplicable);
+        assert_eq!(frame.sources[2].state, SourceState::Unavailable);
+        assert_eq!(frame.sources[2].refused, Some(answer));
+        assert!(!serde_json::to_string(&frame.sources).unwrap().contains("canary"));
+        assert!(reader.verify().await.unwrap());
+        assert_eq!(reader.query_count(), 8);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// A switch while the read runs. Neither owner's state may be published, and the reason is the switch even if the
+/// local row is unusable as well.
+#[tokio::test]
+async fn a_switch_between_the_first_and_the_last_check_publishes_nothing_and_the_next_read_recovers() {
+    let unusable = vec![local_state(), local_state()];
+    for state in [vec![local_state()], unusable] {
+        let mut replies = local_state_replies(state);
+        let after = from_replica(vec![replies.remove(6)], OTHER_REPLICA);
+        replies.truncate(6);
+        replies.extend(after);
+        let mut reader = native_reader(FakeRead::new(replies), &reader_budget());
+        let error = reader.observe().await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert!(error.refused_answer().is_none());
+        let read = reader.stopped_read().unwrap();
+        assert_eq!((read.step, read.statement), (Some(ReadStep::Recheck), None));
+        assert_eq!(reader.query_count(), 7);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+    let changed_at_the_end = {
+        let mut replies = local_state_replies(vec![local_state()]);
+        let end = from_replica(replies.split_off(7), OTHER_REPLICA);
+        replies.extend(end);
+        replies
+    };
+    let mut reader = native_reader(FakeRead::new(changed_at_the_end), &reader_budget());
+    reader.observe().await.unwrap();
+    assert!(!reader.verify().await.unwrap(), "the frame of the first owner can't be confirmed anymore");
+    let next = from_replica(local_state_replies(vec![local_state()]), OTHER_REPLICA);
+    let mut reader = native_reader(FakeRead::new(next), &reader_budget());
+    assert_eq!(reader.observe().await.unwrap().rows.len(), 2);
+    assert!(reader.verify().await.unwrap());
+}
+
+/// An unusable answer about the owner itself still ends the read, and then its account names the statement.
+#[tokio::test]
+async fn a_read_that_ends_at_an_unusable_answer_says_in_which_part_and_statement() {
+    for (reply, step, column) in
+        [(1, ReadStep::Describe, "selected_database_id"), (6, ReadStep::Recheck, "selected_database_id")]
+    {
+        let mut replies = local_state_replies(vec![local_state()]);
+        let Ok(rows) = &mut replies[reply] else { panic!() };
+        rows[0] = replace(&rows[0], &[(column, Val::Text("canary".into()))]);
+        let mut reader = native_reader(FakeRead::new(replies), &reader_budget());
+        let error = reader.observe().await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+        let expected = RefusedAnswer::column(column, ExpectedValue::WholeNumber, FoundValue::OtherType);
+        assert_eq!(error.refused_answer(), Some(&expected));
+        assert_eq!(reader.stopped_read().unwrap().step, Some(step));
+        assert_eq!(reader.query_count() as usize, reply + 1);
+    }
 }

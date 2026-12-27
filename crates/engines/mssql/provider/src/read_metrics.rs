@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn normal_completion_and_unknown_unconfirmed_trigger_have_no_fabricated_cause() {
-        let completed = recorded(ReadOutcome::Completed(vec![]), false);
+        let completed = recorded(ReadOutcome::Completed(Default::default()), false);
         assert!(completed.is_valid());
         assert!(completed.templates[0].stop_causes.is_empty());
         assert_eq!(completed.templates[0].failures, 0);

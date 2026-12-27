@@ -95,6 +95,7 @@ async fn every_one_of_eight_statements_is_redacted_and_has_an_exact_indexed_payl
             text,
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            is_cut: false,
         };
     }
     let recovery =

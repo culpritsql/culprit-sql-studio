@@ -54,7 +54,7 @@ pub(crate) fn catalog_counted_on(
     let facts = CatalogFacts {
         catalog_available: true,
         layouts: vec![KeyLayout::Ordered; fixture.base().fields().indexes.len()],
-        usage: Usage { scope: Some(scope), watched_days: Some(watched_days) },
+        usage: Usage { scope: Some(scope), watched_days: Some(watched_days), every_index_matters: false },
     };
     AdmittedCatalog::admit(&fixture.scan(), &fixture.contributed(facts)).unwrap()
 }
@@ -95,9 +95,8 @@ pub(crate) fn over_a_day_of_scans(scan: ScanFixture, runs: f64, mean_ms: f64, ot
 
 #[test]
 fn every_check_has_a_scan_that_makes_it_report() {
-    // The engine that has the evidence decides these two, so its package needs the scan.
-    let elsewhere = [SharedCheck::Config, SharedCheck::TableBloat];
-    let own: Vec<_> = SharedCheck::ALL.iter().copied().filter(|check| !elsewhere.contains(check)).collect();
+    // The engine that has the evidence judges its settings, so its package needs the scan.
+    let own: Vec<_> = SharedCheck::ALL.iter().copied().filter(|check| *check != SharedCheck::Config).collect();
     let silent = checks_without_a_scan(env!("CARGO_MANIFEST_DIR"), &own, &[]);
     assert_eq!(silent, [""; 0], "a check without `assert_reports`");
 }

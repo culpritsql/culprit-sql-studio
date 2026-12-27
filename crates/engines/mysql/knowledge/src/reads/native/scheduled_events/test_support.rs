@@ -4,8 +4,9 @@ use crate::reads::testing::Read;
 pub fn target() -> Target<'static> {
     Target { host: "127.0.0.1", port: 1, database: Some("shop") }
 }
-pub fn context(at: &str) -> Vec<Result<Vec<Rec>>> {
-    vec![
+/// Which server the read is on. Its first question asks for the rights of the login, too.
+pub fn context(at: &str, rights: Option<&str>) -> Vec<Result<Vec<Rec>>> {
+    let mut rows = vec![
         Ok(vec![Rec::from_values(vec![
             ("database_name", Value::from("shop")),
             ("server_id", Value::UInt(1)),
@@ -15,23 +16,26 @@ pub fn context(at: &str) -> Vec<Result<Vec<Rec>>> {
             ("login", Value::from("observer@localhost")),
             ("performance_schema", Value::UInt(1)),
             ("read_only", Value::UInt(0)),
+            ("innodb_read_only", Value::UInt(0)),
             ("observed_at", Value::from(at)),
         ])]),
         Ok(vec![Rec::from_values(vec![
             ("server_uuid", Value::from("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")),
             ("event_scheduler", Value::from("OFF")),
             ("session_time_zone", Value::from("+00:00")),
-            ("event_visibility", Value::UInt(1)),
             ("observed_at", Value::from(at)),
         ])]),
         Ok(vec![Rec::from_values(vec![("observed_second", Value::UInt(1000)), ("uptime", Value::UInt(100))])]),
-    ]
+    ];
+    rows.extend(rights.map(|rights| Ok(crate::grants::test_support::answer(rights))));
+    rows
 }
 pub fn event(name: &str) -> Rec {
     Rec::from_values(vec![
         ("source_connection_id", Value::UInt(55)),
         ("source_member", Value::from("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")),
         ("source_read_only", Value::UInt(0)),
+        ("source_innodb_read_only", Value::UInt(0)),
         ("source_time_zone", Value::from("+00:00")),
         ("source_scheduler", Value::from("OFF")),
         ("event_schema", Value::from("shop")),
@@ -51,7 +55,10 @@ pub fn event(name: &str) -> Rec {
     ])
 }
 pub fn replies(events: Vec<Rec>) -> Vec<Result<Vec<Rec>>> {
-    let mut rows = context("2026-11-20T12:00:00Z");
+    replies_to("SELECT, EVENT", events)
+}
+pub fn replies_to(rights: &str, events: Vec<Rec>) -> Vec<Result<Vec<Rec>>> {
+    let mut rows = context("2026-11-20T12:00:00Z", Some(rights));
     rows.push(Ok(jobs::COLUMNS
         .iter()
         .map(|(name, date)| {
@@ -63,7 +70,7 @@ pub fn replies(events: Vec<Rec>) -> Vec<Result<Vec<Rec>>> {
         .collect()));
     let events = if events.is_empty() { vec![empty()] } else { events };
     rows.push(Ok(events));
-    rows.extend(context("2026-11-20T12:00:02Z"));
+    rows.extend(context("2026-11-20T12:00:02Z", None));
     rows
 }
 pub fn reader(events: Vec<Rec>) -> Read {

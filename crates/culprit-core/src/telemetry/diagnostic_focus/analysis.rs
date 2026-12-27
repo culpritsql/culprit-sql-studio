@@ -1,17 +1,16 @@
 //! A focused capture selects its interpreter and admission policy together. The collector supplies immutable rows.
 use super::{
     DiagnosticCheckpoint, DiagnosticFocusUpdate, analyze_diagnostic_blocking, analyze_diagnostic_current_request_work,
-    invalid,
+    analyze_diagnostic_own_answer, invalid,
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticInvestigationIntent,
-    DiagnosticOriginalRow, SourceObservation,
+    DiagnosticOriginalRow, observe_diagnostic_later_read,
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::collector_diagnostics::RetainedRoute;
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, own_focus::BuildsOn};
 
 pub struct ReferencedObservation<'a, T> {
     pub reference: &'a DiagnosticEvidenceRef,
@@ -19,6 +18,7 @@ pub struct ReferencedObservation<'a, T> {
 }
 
 pub struct FocusedAnalysisInput<'a> {
+    /// The poll that the read goes back to, if the read names it.
     pub original_activity: Option<&'a crate::telemetry::ActivityFrameEvidence<'a>>,
     pub source: &'a CollectionDescription,
     pub capture: &'a DiagnosticCaptureRef,
@@ -29,36 +29,16 @@ pub struct FocusedAnalysisInput<'a> {
 
 type Interpret = fn(&FocusedAnalysisInput<'_>, &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate>;
 
-pub struct FocusedAnalysis<'a> {
-    retained: Option<RetainedRoute<'a>>,
+pub struct FocusedAnalysis {
     interpret: Interpret,
-    prior: PriorEpisode,
     admits_shared_owner: bool,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum PriorEpisode {
-    Required,
-    Optional,
-}
-
-impl<'a> FocusedAnalysis<'a> {
-    pub(super) fn with_retained(mut self, route: RetainedRoute<'a>) -> Self {
-        self.retained = Some(route);
-        self
+impl FocusedAnalysis {
+    fn database(interpret: Interpret) -> Self {
+        Self { interpret, admits_shared_owner: false }
     }
 
-    pub(crate) fn retained_route(&self) -> Option<RetainedRoute<'a>> {
-        self.retained
-    }
-
-    pub(super) fn database(interpret: Interpret, prior: PriorEpisode) -> Self {
-        Self { interpret, prior, retained: None, admits_shared_owner: false }
-    }
-    pub(super) fn with_shared_owner(mut self) -> Self {
-        self.admits_shared_owner = true;
-        self
-    }
     pub fn admits(&self, target: &CollectionTarget, intent: Option<&DiagnosticInvestigationIntent>) -> bool {
         match target {
             CollectionTarget::Database(_) => true,
@@ -67,20 +47,24 @@ impl<'a> FocusedAnalysis<'a> {
         }
     }
 
+    /// Without a saved incident, a read can still open one. One that answers a question then changes nothing, and its
+    /// caller has said that the history of whoever asked is lost.
     pub fn interpret(
         &self,
         input: &FocusedAnalysisInput<'_>,
         previous: Option<&DiagnosticCheckpoint>,
     ) -> Result<DiagnosticFocusUpdate> {
         let empty;
-        let checkpoint = match (previous, self.prior) {
-            (Some(checkpoint), _) => checkpoint,
-            (None, PriorEpisode::Required) => return Err(DeliveryProblem::Conflict.error()),
-            (None, PriorEpisode::Optional) => {
+        let checkpoint = match previous {
+            Some(checkpoint) => checkpoint,
+            None => {
                 empty = DiagnosticCheckpoint {
                     controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                     target: input.source.target.clone(),
                     input: input.capture.clone(),
+                    watch: None,
+                    ended: vec![],
+                    recorded: vec![],
                     episodes: Vec::new(),
                 };
                 &empty
@@ -105,25 +89,24 @@ impl CollectionDescription {
         Ok(Some(ReferencedObservation { reference: row.reference, observation }))
     }
 
-    pub fn retained_diagnostic_route(&self) -> Option<RetainedRoute<'_>> {
-        self.focused_analysis()?.retained_route()
-    }
-
-    pub(in crate::telemetry) fn focused_analysis(&self) -> Option<FocusedAnalysis<'_>> {
+    pub(in crate::telemetry) fn focused_analysis(&self) -> Option<FocusedAnalysis> {
         if self.observation.focused_blocking_result().is_some() {
-            return Some(FocusedAnalysis::database(blocking, PriorEpisode::Optional));
+            return Some(FocusedAnalysis::database(blocking));
         }
-        if let Some((_, _, result)) = self.observation.current_request_work_result() {
+        if let Some((_, result)) = self.observation.current_request_work_result() {
             return result
                 .focus
                 .as_deref()
                 .is_some_and(ActivityRequestFocus::is_current_request_work_focus)
-                .then(|| FocusedAnalysis::database(current_work, PriorEpisode::Required));
+                .then(|| FocusedAnalysis::database(current_work));
         }
-        match &self.observation {
-            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => scope.focused_analysis(),
-            _ => None,
+        let scope = self.own_scope()?;
+        if let Some(question) = self.diagnostic_focus() {
+            let admits_shared_owner = question.selector().permits_shared_execution();
+            return Some(FocusedAnalysis { admits_shared_owner, ..FocusedAnalysis::database(own_answer) });
         }
+        // It answers no single incident. What it found can open one for each of its rows.
+        scope.built_from().map(|_| FocusedAnalysis::database(later_read))
     }
 }
 
@@ -141,4 +124,31 @@ fn current_work(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpo
 fn blocking(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
     let rows = crate::telemetry::DiagnosticActivityRow::from_originals(input.rows)?;
     analyze_diagnostic_blocking(input.source, input.capture, &rows, checkpoint, input.analyzed_at, input.intent)
+}
+
+fn own_answer(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
+    analyze_diagnostic_own_answer(
+        input.source,
+        input.capture,
+        input.rows,
+        checkpoint,
+        input.analyzed_at,
+        input.intent,
+        input.original_activity,
+    )
+}
+
+fn later_read(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
+    let poll =
+        input.original_activity.ok_or_else(|| culprit_model::locate_error!(DeliveryProblem::Integrity.error()))?;
+    let update = observe_diagnostic_later_read(
+        input.source,
+        input.capture,
+        input.rows,
+        poll,
+        Some(checkpoint),
+        input.analyzed_at,
+        input.intent,
+    )?;
+    Ok(update.into_commit())
 }

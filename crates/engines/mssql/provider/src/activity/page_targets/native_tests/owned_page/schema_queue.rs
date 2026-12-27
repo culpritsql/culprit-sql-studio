@@ -3,9 +3,12 @@ use super::{
     super::fixture::{self, Fixture, actors},
     CompletedWorker, PageFixture,
 };
-use crate::{conn::MsClient, read::integer, test_support::owned_case};
-use culprit_model::{Error, Result};
-use culprit_protocol::CollectionStop;
+use crate::{
+    conn::MsClient,
+    read::integer,
+    test_support::owned_case::{self, unexpected},
+};
+use culprit_model::Result;
 use tokio_util::sync::CancellationToken;
 
 pub const GATE_APP: &str = "schema-queue-pending-main";
@@ -37,9 +40,9 @@ async fn setup(fixture: &Fixture, cancellation: &CancellationToken) -> Result<(i
         owned_case::require_active(cancellation)?;fixture::execute(&mut setup,SETUP).await?;
         owned_case::require_active(cancellation)?;
         let rows=crate::conn::query(&mut setup,"SELECT /* culprit fixture */ OBJECT_ID(N'dbo.page_fixture_select') AS object_id,OBJECT_ID(N'queue_other.page_fixture_select') AS other_object_id").await.map_err(crate::conn::map_error)?;
-        let [row]=rows.as_slice() else{return Err(invalid());};
+        let [row]=rows.as_slice() else{return Err(unexpected());};
         let object=integer(row,"object_id")?;let other=integer(row,"other_object_id")?;
-        if object<=0 || other<=0 || object==other{return Err(invalid());}Ok((object,other))
+        if object<=0 || other<=0 || object==other{return Err(unexpected());}Ok((object,other))
     }.await;
     let retired = owned_case::retire(setup).await;
     let result = result?;
@@ -73,7 +76,7 @@ async fn start_actors(fixture: &mut Fixture, cancellation: &CancellationToken) -
     }
     let prepared = async {
         owned_case::require_active(cancellation)?;
-        let (victim, _, _) = clients.get_mut(1).ok_or_else(invalid)?;
+        let (victim, _, _) = clients.get_mut(1).ok_or(unexpected())?;
         // Compile/drain the identical bounded victim batch on the same actor before any fixture lock exists.
         // Actual native locator/resource/transaction witnesses remain mandatory after it starts again.
         fixture::execute(victim, VICTIM).await?;
@@ -93,9 +96,4 @@ async fn start_actors(fixture: &mut Fixture, cancellation: &CancellationToken) -
     })
     .await?;
     Ok(())
-}
-#[track_caller]
-fn invalid() -> Error {
-    eprintln!("owned schema queue fixture premise failed at {}", std::panic::Location::caller());
-    CollectionStop::SourceUnavailable.error()
 }

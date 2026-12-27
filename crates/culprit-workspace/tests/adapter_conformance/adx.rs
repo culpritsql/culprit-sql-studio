@@ -4,5 +4,6 @@ mod encoding;
 mod evidence;
 mod queued;
 mod receipts;
+mod refusals;
 mod schema;
 mod test_support;

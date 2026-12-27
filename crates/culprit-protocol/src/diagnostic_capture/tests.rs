@@ -1,5 +1,6 @@
 use super::*;
-use culprit_model::{CaptureIdentity, CaptureRevision, DatabaseIdentity, EngineId, plan::digest};
+use crate::blocking::{RecordedCrowd, WaitCrowd};
+use culprit_model::{CaptureIdentity, CaptureRevision, DatabaseIdentity, EngineId, UtcInstant, plan::digest};
 
 fn parent() -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
@@ -11,9 +12,17 @@ fn parent() -> DiagnosticCaptureRef {
                 sequence: "2".into(),
             }),
         },
-        manifest_sha256: digest(b"manifest"),
+        manifest_sha256: digest(b"manifest").into(),
         source_scope_id: digest(b"source"),
     }
+}
+
+/// The warehouse's views only show incidents in a state of this list.
+#[test]
+fn every_state_of_an_incident_is_in_the_list_that_the_views_know() {
+    let every = <DiagnosticLifecycle as TS>::inline(&ts_rs::Config::default());
+    let listed: Vec<_> = DiagnosticLifecycle::ALL.map(|state| serde_json::to_string(&state).unwrap()).into();
+    assert_eq!(every.split(" | ").collect::<Vec<_>>(), listed);
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
@@ -29,7 +38,7 @@ fn scope_keys_survive_round_trip_but_cannot_be_substituted() {
     let scope = Scope("original".into());
     let key = scope.scope_key().unwrap();
     let original = DiagnosticCaptureDescription {
-        refusal: None,
+        refusals: Default::default(),
         controller_version: 1,
         parent: parent(),
         step_id: digest(b"step"),
@@ -107,6 +116,30 @@ fn shared_incidents_keep_the_exact_owner_and_its_native_epoch() {
     );
 }
 
+#[test]
+fn a_query_history_needs_to_know_who_served_it() {
+    let target = database("orders");
+    let member = SharedResourceIdentity {
+        engine: target.engine(),
+        kind: SharedResourceKind::Instance,
+        namespace: culprit_model::NativeIdentity::new("deployment"),
+        native: culprit_model::NativeIdentity::new("first"),
+    };
+    let reader = NativeReadContext {
+        target: target.clone(),
+        partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("start".into()) },
+        observed_from: "2026-01-01T10:00:00Z".into(),
+        observed_until: "2026-01-01T10:00:01Z".into(),
+        database_writable: Some(true),
+    };
+    let unknown = Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable);
+    assert_eq!(qualify_history_reader(&target, Some(&reader)), Ok(()));
+    assert_eq!(qualify_history_reader(&target, None), unknown);
+    assert_eq!(qualify_history_reader(&database("other"), Some(&reader)), unknown);
+    let unnamed = NativeReadContext { partition: SourcePartition::Target, ..reader };
+    assert_eq!(qualify_history_reader(&target, Some(&unnamed)), unknown);
+}
+
 fn part(index: u32) -> DiagnosticCheckpointPart<Episode> {
     let target = database("orders");
     let mut part = DiagnosticCheckpointPart {
@@ -116,6 +149,9 @@ fn part(index: u32) -> DiagnosticCheckpointPart<Episode> {
         input: parent(),
         part: index,
         parts: 2,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![Episode { id: index.to_string(), target, retained: true }],
     };
     part.id = part.expected_id().unwrap();
@@ -124,13 +160,20 @@ fn part(index: u32) -> DiagnosticCheckpointPart<Episode> {
 
 #[test]
 fn checkpoint_assembly_requires_each_part_and_rechecks_episode_ownership_and_uniqueness() {
-    let first = part(0);
+    let recorded = Recorded::Crowd(RecordedCrowd {
+        scope: digest(b"scope"),
+        source: "statement-history".into(),
+        crowd: WaitCrowd { trouble: "page-7".into(), at: UtcInstant::parse("2026-12-26T14:00:00Z").unwrap() },
+    });
+    let mut first = part(0);
+    first.recorded = vec![recorded.clone()];
     let second = part(1);
     let wire = serde_json::to_vec(&[&second, &first]).unwrap();
     let decoded: Vec<DiagnosticCheckpointPart<Episode>> = serde_json::from_slice(&wire).unwrap();
     let checkpoint = DiagnosticCheckpointPart::assemble(decoded).unwrap();
     assert_eq!(checkpoint.episodes[0].id, "0");
     assert_eq!(checkpoint.episodes[1].id, "1");
+    assert_eq!(checkpoint.recorded, std::slice::from_ref(&recorded));
     assert!(checkpoint.key().is_ok());
     assert!(DiagnosticCheckpointPart::assemble(vec![first.clone()]).is_err());
     let mut other = second.clone();
@@ -140,7 +183,48 @@ fn checkpoint_assembly_requires_each_part_and_rechecks_episode_ownership_and_uni
     let mut other = second.clone();
     other.episodes[0].target = database("another");
     assert!(DiagnosticCheckpointPart::assemble(vec![first.clone(), other]).is_err());
+    let mut other = second.clone();
+    other.recorded = vec![recorded];
+    assert!(DiagnosticCheckpointPart::assemble(vec![first.clone(), other]).is_err(), "only the first part has it");
+    let mut other = first.clone();
+    other.episodes.clear();
+    assert!(other.is_valid(), "it can take a whole part");
     let mut other = second;
     other.episodes[0].retained = false;
     assert!(DiagnosticCheckpointPart::assemble(vec![first, other]).is_err());
+}
+
+#[test]
+fn a_refusal_says_whether_it_loses_the_whole_sample_and_whether_its_question_can_still_be_proven() {
+    let (rule, name) = (None, String::from("one"));
+    for (refusal, loses_sample, leaves_question_unproven) in [
+        (DiagnosisRefusal::ClockWentBack, true, false),
+        (DiagnosisRefusal::HistoryMissing, true, true),
+        (DiagnosisRefusal::Content { rule: rule.clone() }, true, false),
+        (DiagnosisRefusal::Answer { rule: rule.clone() }, true, true),
+        (DiagnosisRefusal::Quarantined { rule: rule.clone() }, true, false),
+        (DiagnosisRefusal::Question { question: name.clone(), rule: rule.clone() }, false, false),
+        (DiagnosisRefusal::Incident { incident: name.clone(), rule: rule.clone() }, false, false),
+        (DiagnosisRefusal::Unfollowed { incident: name.clone(), opened_by: "LockWait".into(), rule }, false, false),
+        (DiagnosisRefusal::NoRoom { incident: name.clone(), opened_by: "PageWait".into() }, false, false),
+        (DiagnosisRefusal::Forgotten { incident: name, opened_by: "PageWait".into() }, false, false),
+    ] {
+        assert_eq!(refusal.loses_sample(), loses_sample, "{refusal:?}");
+        assert_eq!(refusal.leaves_question_unproven(), leaves_question_unproven, "{refusal:?}");
+    }
+}
+
+#[test]
+fn a_header_names_only_some_incidents_for_each_cause() {
+    let no_room = |incident: usize, kind: &str| DiagnosisRefusal::NoRoom {
+        incident: format!("{incident:064}"),
+        opened_by: kind.to_owned(),
+    };
+    let others = [no_room(9_999, "PageWait"), DiagnosisRefusal::HistoryMissing];
+    let mut refusals =
+        (0..MAX_DIAGNOSTIC_EPISODES).map(|incident| no_room(incident, "LockWait")).collect::<BTreeSet<_>>();
+    refusals.extend(others.clone());
+    let named = named_refusals(&refusals);
+    assert_eq!(named.len(), NAMED_FOR_A_CAUSE + others.len());
+    assert!(named.is_subset(&refusals) && others.iter().all(|other| named.contains(other)));
 }

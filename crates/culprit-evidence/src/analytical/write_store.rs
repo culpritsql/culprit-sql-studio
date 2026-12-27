@@ -110,7 +110,9 @@ fn pairs(columns: &BTreeMap<String, String>) -> impl Iterator<Item = (&str, &str
 pub fn declared_columns(catalog: &dyn ProjectionCatalog) -> TableColumns {
     let tables = catalog.streams().into_iter().map(|(_, table)| table).chain([catalog.publication()]);
     let columns = |table: &dyn super::RowProjection| {
-        table.columns().iter().map(|column| (column.name.clone(), table.column_type(column))).collect()
+        let sent = table.columns().iter().map(|column| (column.name.clone(), table.column_type(column)));
+        let filled = table.filled_by_the_warehouse().iter().map(|(name, kind)| ((*name).into(), (*kind).into()));
+        sent.chain(filled).collect()
     };
     tables.map(|table| (table.table().into(), columns(table))).collect()
 }

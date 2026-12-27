@@ -1,5 +1,4 @@
-//! SQL Server reports declare the source and population behind each saved section that has a screen of its own. The
-//! others are only labels and values, and `labelled` describes those.
+//! SQL Server reports declare the source and population behind each saved section that has a screen of its own.
 use culprit_check_kit::sections::DetailSection;
 use culprit_model::{Result, SectionHeader};
 
@@ -16,8 +15,8 @@ pub fn counter_ratios(
     })
 }
 
-pub fn index_configuration<D>(
-    items: &[crate::catalog::indexes::configuration_report::IndexConfigurationReport<D>],
+pub fn index_configuration(
+    items: &[crate::catalog::indexes::configuration_report::IndexConfigurationReport],
     section: DetailSection<'_>,
 ) -> Result<SectionHeader> {
     section.group(
@@ -314,4 +313,29 @@ pub fn change_feed(
         |item| &item.title,
         |sources, item| item.sources.iter().try_for_each(|source| sources.record(&source.source, source.state, None)),
     )
+}
+
+pub fn columnstore_rowgroups(
+    item: &crate::columnstore_rowgroups::ColumnstoreRowgroupReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    section.report(crate::columnstore_rowgroups::REPORT_TITLE, &item.title, |sources| sources.outcome(&item.source))
+}
+
+pub fn backup_history(
+    item: &crate::backup_history::BackupHistoryReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    section.report(crate::backup_history::REPORT_TITLE, &item.title, |sources| {
+        sources.outcome(&crate::backup_history::source_outcome(item)?)
+    })
+}
+
+pub fn tuning(
+    item: &culprit_mssql_portable::reports::tuning::TuningReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    section.report(crate::workload_advice::tuning::report::REPORT_TITLE, &item.title, |sources| {
+        item.sources.iter().try_for_each(|source| sources.outcome(source))
+    })
 }

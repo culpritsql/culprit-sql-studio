@@ -31,6 +31,11 @@ impl Holds {
         Ok(SourceNotice::Changed(change))
     }
 
+    /// Its reads wait for somebody to accept that it leads to another database now. Nobody reads the one from before.
+    pub fn leads_elsewhere(&self, target: &str) -> bool {
+        self.changed.contains_key(target)
+    }
+
     pub async fn start_accepted(
         &mut self,
         journal: &FleetJournal,

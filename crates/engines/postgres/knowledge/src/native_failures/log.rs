@@ -3,9 +3,10 @@ use std::collections::BTreeSet;
 
 use culprit_model::redact::public;
 use culprit_model::{
-    EngineOwners, Result,
+    Digest, EngineOwners, Result,
     plan::{
-        ActivityClient, DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::DeadlockPattern,
+        ActivityClient, DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS,
+        deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder},
         failure_position_key,
     },
     sql::{redact_identifier_chain_for_grammar, redact_sql_for_grammar},
@@ -117,6 +118,39 @@ impl PostgresLogFailureObservation {
             && self.deadlock.as_ref().is_none_or(|graph| self.valid_deadlock(graph))
     }
 
+    /// The deadlock that this error ended, in the form that every engine has. The log knows the client and the statement
+    /// of the session that failed, and only the process IDs of the others.
+    pub fn deadlock_graph(&self) -> Option<Deadlock> {
+        let graph = self.deadlock.as_ref()?;
+        let process = |known: &PostgresLogDeadlockProcess| {
+            let own = known.victim.then_some(&self.client);
+            DeadlockProcess {
+                id: known.process_id.clone(),
+                session: Some(known.process_id.clone()),
+                victim: known.victim,
+                statement: known.statement.clone(),
+                login: own.and_then(|client| client.user.clone()),
+                host: own.and_then(|client| client.host.clone()),
+                application: own.and_then(|client| client.application.clone()),
+                database: self.database.clone().filter(|_| known.victim),
+                wait_mode: known.wait_mode.clone(),
+                ..DeadlockProcess::default()
+            }
+        };
+        let resource = |lock: &PostgresLogDeadlockResource| DeadlockResource {
+            id: lock.native_id.clone(),
+            kind: lock.kind.clone(),
+            object: lock.relation.clone(),
+            index: None,
+            holders: vec![LockHolder { process: lock.holder.clone(), mode: None }],
+            waiters: vec![LockHolder { process: lock.waiter.clone(), mode: Some(lock.wait_mode.clone()) }],
+        };
+        let processes = graph.processes.iter().map(process).collect();
+        let resources = graph.resources.iter().map(resource).collect();
+        let at = self.timestamp_utc.clone();
+        Some(Deadlock::with_id(graph.id.clone(), "postgres-structured-log", at, processes, resources))
+    }
+
     fn valid_deadlock(&self, graph: &PostgresLogDeadlock) -> bool {
         self.kind() == PostgresFailureKind::Deadlock
             && graph.is_valid()
@@ -170,8 +204,8 @@ impl PostgresLogFailureObservation {
         public((leader_process_id, backend_type));
         redact_statement(statement);
         client.hide_secrets();
-        if let Some(PostgresLogDeadlock { processes, resources, pattern }) = deadlock {
-            public((resources, pattern));
+        if let Some(PostgresLogDeadlock { id, processes, resources, pattern }) = deadlock {
+            public((id, resources, pattern));
             for PostgresLogDeadlockProcess { process_id, victim, wait_mode, statement } in processes {
                 public((process_id, victim, wait_mode));
                 *statement = statement.as_deref().map(|sql| redact_sql_for_grammar(sql, PROFILE.grammar()));
@@ -180,12 +214,14 @@ impl PostgresLogFailureObservation {
     }
 }
 
-/// Only native graph inputs are retained. IDs, translated explanations and fixes are derived on read.
+/// Only native graph inputs are retained. Translated explanations and fixes are derived on read.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct PostgresLogDeadlock {
+    /// Made when the log was read, because a shared copy lacks the numbers that it comes from.
+    pub id: Digest,
     pub processes: Vec<PostgresLogDeadlockProcess>,
     pub resources: Vec<PostgresLogDeadlockResource>,
     pub pattern: DeadlockPattern,
@@ -369,6 +405,58 @@ mod tests {
         }
     }
 
+    /// `None`: it opens nothing. `Some(true)`: one is enough. `Some(false)`: only again and again.
+    #[test]
+    fn an_error_of_the_application_opens_nothing_and_damage_a_crash_or_a_deadlock_counts_once() {
+        use culprit_check_kit::incident_limit::FailureWeight;
+        for (sql_state, expected) in [
+            ("23505", None),
+            ("42601", None),
+            ("57014", None),
+            ("55P03", None),
+            ("40001", None),
+            ("57P01", None),
+            ("53300", Some(false)),
+            ("53200", Some(true)),
+            ("53100", Some(true)),
+            ("40P01", Some(true)),
+            ("2200H", Some(true)),
+            ("57P02", Some(true)),
+            ("XX001", Some(true)),
+            ("XX002", Some(true)),
+        ] {
+            let row = PostgresLogFailureObservation { sql_state: sql_state.into(), ..observation() };
+            let weight = crate::native_failures::incident_weight(&row);
+            let once = weight.map(|weight| matches!(weight, FailureWeight::Once(_)));
+            assert_eq!(once, expected, "{sql_state}");
+        }
+        let again = |sql_state: &str| {
+            [1, 2].map(|second| {
+                let timestamp_utc = Some(format!("2026-11-13T12:00:0{second}.000000000Z"));
+                let row = PostgresLogFailureObservation { sql_state: sql_state.into(), timestamp_utc, ..observation() };
+                crate::native_failures::incident_weight(&row)
+            })
+        };
+        let ([full, full_again], [deadlock, next_deadlock]) = (again("53100"), again("40P01"));
+        assert_eq!(full, full_again, "the disk is full again");
+        assert_ne!(deadlock, next_deadlock, "others take part in the next one");
+    }
+
+    #[test]
+    fn a_failure_says_whether_the_statement_did_not_get_a_lock_and_where_it_ran() {
+        use culprit_check_kit::sections::failures::LockFailure;
+        let lock = |sql_state: &str| {
+            let row = PostgresLogFailureObservation { sql_state: sql_state.into(), ..observation() };
+            crate::native_failures::recorded_failure(&row).lock
+        };
+        assert_eq!(["55P03", "40P01"].map(lock), [Some(LockFailure::NotInTime), Some(LockFailure::Deadlock)]);
+        assert_eq!(["40001", "57014", "53200"].map(lock), [None; 3]);
+        let row = observation();
+        let failed = crate::native_failures::recorded_failure(&row);
+        let expected = (Some("2026-11-13T12:00:01.123000000Z"), Some("app"), Some("539"));
+        assert_eq!((failed.at, failed.database, failed.session), expected);
+    }
+
     fn deadlock() -> PostgresLogFailureObservation {
         let mut observation = observation();
         observation.sql_state = "40P01".into();
@@ -377,6 +465,7 @@ mod tests {
             _ => unreachable!("test statement"),
         };
         observation.deadlock = Some(PostgresLogDeadlock {
+            id: Digest::sha256(b"deadlock"),
             processes: vec![
                 PostgresLogDeadlockProcess {
                     process_id: "539".into(),
@@ -522,6 +611,19 @@ mod tests {
     }
 
     #[test]
+    fn a_deadlock_names_the_client_of_the_failed_session_and_the_process_of_the_other() {
+        let graph = deadlock().deadlock_graph().unwrap();
+        let [failed, other] = graph.processes.as_slice() else { panic!("two processes") };
+        assert_eq!((failed.session.as_deref(), failed.login.as_deref()), (Some("539"), Some("reader")));
+        assert!(failed.victim && failed.statement.is_some() && failed.database.is_some());
+        assert_eq!((other.session.as_deref(), other.victim), (Some("545"), false));
+        assert!(other.login.is_none() && other.statement.is_none() && other.database.is_none());
+        let waits = graph.resources.iter().map(|lock| (&*lock.waiters[0].process, &*lock.holders[0].process));
+        assert_eq!(waits.collect::<Vec<_>>(), [("539", "545"), ("545", "539")]);
+        assert!(observation().deadlock_graph().is_none());
+    }
+
+    #[test]
     fn deadlock_graphs_keep_only_reported_participants_and_separately_attributed_statement() {
         assert!(deadlock().is_valid());
         let mut row = deadlock();
@@ -589,6 +691,7 @@ mod tests {
             sha256: culprit_model::Digest::sha256(raw.as_bytes()),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            is_cut: false,
         };
         row.deadlock.as_mut().unwrap().processes[0].statement = Some(raw.into());
         assert!(row.is_valid());

@@ -39,7 +39,7 @@ pub fn transaction_metadata_xmin_result(
     let (mut source, mut records) = transaction_metadata_result(focus, execution, base);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+        culprit_postgres_knowledge::facts::PostgresFact::PostgresTransactionMetadata(point),
     )) = &mut row.body
     else {
         panic!()
@@ -120,7 +120,7 @@ pub fn transaction_metadata_xmin_result(
         snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 1, false);
     }
     row.key = point.key().unwrap();
-    assert!(culprit_core::telemetry::transaction_metadata_fits_source(point, &source));
+    assert!(point.answers(&source));
     assert!(records.iter().all(TelemetryRecord::is_valid));
     (source, records)
 }

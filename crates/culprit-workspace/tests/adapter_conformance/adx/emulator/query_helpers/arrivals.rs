@@ -1,0 +1,388 @@
+//! The KQL half of the shared cases about what arrived, and of those about late sources. The copies have a recovery store
+//! of their own, so nothing else in the emulator's tables belongs to them.
+use super::*;
+use crate::adapter_conformance::{
+    arrivals::{
+        Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_new_deadlocks,
+        assert_told, databases, deadlocks_arriving, held_back,
+    },
+    open_incidents::{self, Counts},
+    several_analyses,
+    source_rhythm::{
+        COMPLETE, CUT_SHORT, NO_COUNTS, assert_alarms, assert_states, assert_statuses, published, written_counts,
+    },
+};
+use culprit_evidence::analytical::query_helpers::{
+    QueryHelperAssets,
+    operators::{HELD_BACK_INCIDENT, NAMED_INCIDENT, OTHER_INCIDENTS},
+};
+use culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription;
+
+const TABLES: [&str; 3] = ["CulpritPublishedRangesV1", "CulpritIncidentsV1", "CulpritFindingsV1"];
+
+fn text(value: &str) -> String {
+    serde_json::to_string(value).unwrap()
+}
+
+/// The views of the cases, which begin with one published analysis of the range `template`.
+pub(super) struct Copies<'a> {
+    emulator: &'a Emulator,
+    template: String,
+    name: &'static str,
+    store: String,
+    assets: QueryHelperAssets,
+}
+impl<'a> Copies<'a> {
+    pub(super) fn new(
+        emulator: &'a Emulator,
+        name: &'static str,
+        template: &CommittedRange,
+        description: &DerivedDiagnosisDescription,
+    ) -> Self {
+        let mut own = binding(template, description.analyzer.clone(), description.rules_version.clone());
+        own.policy.name = name.into();
+        own.recovery_store_id = culprit_model::plan::digest(name.as_bytes()).to_string();
+        let store = own.recovery_store_id.clone();
+        let assets = culprit_store_adx::query_assets::configured(own).unwrap();
+        for command in &assets.commands {
+            emulator.management(true, command);
+        }
+        Self { emulator, template: template.manifest().range_id.clone(), name, store, assets }
+    }
+
+    /// Appends a copy of the template's row in `table` for each of `rows`, with other values in some columns.
+    pub(super) fn append(&self, table: &str, names: &str, rows: &str, replaced: &str) {
+        self.append_from(&self.template, table, names, rows, replaced);
+    }
+
+    fn append_from(&self, template: &str, table: &str, names: &str, rows: &str, replaced: &str) {
+        // Kusto appends by the order of the columns, and `extend` moves a column that it replaces to the end.
+        let catalog = SchemaCatalog::new().unwrap();
+        let schema = catalog.tables().find(|schema| schema.table() == table).unwrap();
+        let columns = schema.columns().iter().map(|column| column.name.as_str()).collect::<Vec<_>>().join(",");
+        self.emulator.management(
+            true,
+            &format!(
+                ".append {table} <|\nlet Rows=datatable({names})[{rows}];\n{table} | where RangeId == {} | take 1 | extend CulpritJoin=1\n| join kind=inner (Rows | extend CulpritJoin=1) on CulpritJoin\n| extend RecoveryStoreId={},{replaced}\n| project {columns}",
+                text(template),
+                text(&self.store)
+            ),
+        );
+    }
+
+    pub(super) async fn strings(&self, query: String, names: &[&str]) -> Vec<Vec<String>> {
+        let columns = names.iter().map(|name| Column { column_name: (*name).into(), column_type: "string".into() });
+        let rows = self.emulator.values(query, BTreeMap::new(), columns.collect()).await;
+        let texts = |row: Vec<Value>| row.iter().map(|cell| cell.as_str().unwrap().to_owned()).collect();
+        rows.into_iter().map(texts).collect()
+    }
+
+    fn alarm(&self, number: usize) -> &str {
+        let rule = &self.assets.operator.alerts["groups"][number]["rules"][0];
+        rule["data"][0]["model"]["query"].as_str().unwrap()
+    }
+
+    async fn now(&self) -> String {
+        self.strings("print Now=tostring(now())".into(), &["Now"]).await.remove(0).remove(0)
+    }
+
+    /// Lets the copies arrive now. `began` is the time at which the cases begin.
+    fn deliver(&self, began: &str, rows: &[Row]) {
+        let names = "NRange:string,NResource:string,NAlias:string,NSource:string,NEnded:long,NCase:string,NRevision:long,NLifecycle:string,NScore:real,NRules:string,NTables:string,NSeverity:string,NWhole:bool,NPlace:long,NCases:long,NAnalysis:string,NRecorded:long,NCheck:string,NJudged:string,NFirst:long,NLast:long";
+        let written = |row: &Row| {
+            let (rules, tables) = match row.rules {
+                Rules::Current => ("", ""),
+                Rules::Others => ("rules of another version", ""),
+                Rules::BeforeTheUpdate => ("rules of another version", "0000"),
+            };
+            format!(
+                "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\",\"{}\",{},{},{},\"{}\",{},\"{}\",{},{},{}",
+                row.range_id,
+                row.resource_id,
+                row.alias,
+                row.judged_source_id,
+                row.read_ended,
+                row.case_id,
+                row.revision,
+                row.lifecycle,
+                row.score,
+                row.severity,
+                row.is_whole,
+                row.place,
+                row.cases,
+                row.analysis_id,
+                row.recorded,
+                row.check,
+                text(&json!(row.conclusive_checks).to_string()),
+                row.seen[0],
+                row.seen[1]
+            )
+        };
+        let ended = format!("datetime({began})-NEnded*1m");
+        let shared = format!(
+            "RangeId=NRange,AnalysisId=NAnalysis,RecordedAt=datetime({began})-NRecorded*1m,RulesVersion=iff(isempty(NRules),RulesVersion,NRules),ResourceId=NResource,ConnectionAlias=NAlias,JudgedReadUntil={ended},CollectedFrom={ended},CollectedUntil={ended},SchemaDigest=iff(isempty(NTables),SchemaDigest,NTables),ContractId=iff(isempty(NTables),ContractId,NTables)"
+        );
+        let analysis = format!(
+            "CaseId=NCase,Score=NScore,OriginalObservedUntil={ended},InputReadComplete=NWhole,RowOrdinal=NPlace"
+        );
+        let at = |time: &str| format!("format_datetime({time},\"yyyy-MM-ddTHH:mm:ssZ\")");
+        let own = [
+            r#"PublicationId=NRange,HasJudgedSourceId=true,JudgedSourceId=NSource,ConclusiveChecks=NJudged,Batches=replace_string(Batches,'"rows":1,',strcat('"rows":',tostring(NCases),','))"#.to_owned(),
+            format!(
+                "{analysis},OriginalObservedFrom={ended},EpisodeId=NCase,Revision=todecimal(NRevision),RevisionId=strcat(NCase,tostring(NRevision)),Lifecycle=NLifecycle,OriginalRecordedAt={ended},NativeFirstSeenAt={},NativeLastSeenAt={}",
+                at(&format!("datetime({began})-NFirst*1m")),
+                at(&format!("datetime({began})-NLast*1m"))
+            ),
+            format!(
+                "{analysis},OriginalObservedFrom={ended}-1h,FindingId=strcat(NRange,NCase),CheckId=NCheck,Severity=NSeverity,Actionability=\"needs-attention\",Inactive=false"
+            ),
+        ];
+        // The publication arrives last, as it does when the collector delivers.
+        let holds: [fn(&Row) -> bool; 3] = [|row| row.place == 1, |row| row.has_incident, |row| row.has_finding];
+        for ((table, own), holds) in TABLES.iter().zip(own).zip(holds).rev() {
+            let rows = rows.iter().filter(|row| holds(row)).map(written).collect::<Vec<_>>().join(",\n");
+            if rows.is_empty() {
+                continue;
+            }
+            self.append(table, names, &rows, &format!("{shared},{own}"));
+        }
+    }
+
+    /// Lets the copies of the published deadlock `template` arrive now.
+    fn deliver_deadlocks(&self, template: &str, began: &str, rows: &[DeadlockRow]) {
+        let names = "NRange:string,NResource:string,NSource:string,NPosition:string,NHappened:long,NTexts:bool";
+        let rows = rows.iter().map(|row| {
+            format!(
+                "\"{}\",\"{}\",\"{}\",\"{}\",{},{}",
+                row.range_id, row.resource_id, row.source_id, row.position, row.happened, row.has_texts
+            )
+        });
+        let rows = rows.collect::<Vec<_>>().join(",\n");
+        let shared = format!(
+            "RangeId=NRange,ResourceId=NResource,SourceId=NSource,ReferencesComplete=NTexts,CollectedFrom=datetime({began}),CollectedUntil=datetime({began})"
+        );
+        let event = format!(
+            "HasRecordId=true,RecordId=NPosition,EventPosition=NPosition,EventAt=datetime({began})-NHappened*1m"
+        );
+        for (table, own) in
+            [("CulpritDeadlocksV1", event.as_str()), ("CulpritPublishedRangesV1", "PublicationId=NRange")]
+        {
+            self.append_from(template, table, names, &rows, &format!("{shared},{own}"));
+        }
+    }
+
+    /// Which incidents the alarm about missing data names, as their database and their episode.
+    async fn named_as_held_back(&self) -> Vec<(String, String)> {
+        let named = format!(
+            "{}\n| where Kind == {} and Value > 0 and isnotempty(Incident) | project ConnectionAlias,EpisodeId",
+            self.alarm(1),
+            text(HELD_BACK_INCIDENT)
+        );
+        let named = self.strings(named, &["ConnectionAlias", "EpisodeId"]).await;
+        named.into_iter().map(|row| <[String; 2]>::try_from(row).unwrap().into()).collect()
+    }
+}
+
+/// The deadlock that the cases copy.
+async fn published_deadlock(emulator: &Arc<Emulator>) -> String {
+    let (source, row) = crate::capture_fixtures::deadlocks::deadlock("UPDATE dbo.Orders SET Qty = 1".into());
+    let catalog = SchemaCatalog::new().unwrap();
+    let recovery = Recovery::capture("adx:test", catalog.digest(), source, vec![row], 6_109);
+    let scenario = Scenario::new(recovery, emulator.clone()).await;
+    scenario.dispatch(emulator).await;
+    scenario.publish(emulator).await;
+    scenario.range.manifest().range_id.clone()
+}
+
+/// What each alert tells, by the order in which the analyses arrived.
+pub(super) async fn assert_arrivals(
+    emulator: &Arc<Emulator>,
+    template: &CommittedRange,
+    description: &DerivedDiagnosisDescription,
+) {
+    let copies = Copies::new(emulator, "Arrivals", template, description);
+    let deadlock = published_deadlock(emulator).await;
+    let name = copies.name;
+    let began = copies.now().await;
+    let mut steps = vec![began.clone()];
+    for step in 0..STEPS {
+        copies.deliver(&began, &arriving(step));
+        copies.deliver_deadlocks(&deadlock, &began, &deadlocks_arriving(step));
+        steps.push(copies.now().await);
+        let (database, episode) = held_back();
+        let expected = if step == 0 { vec![(database.to_owned(), episode)] } else { vec![] };
+        assert_eq!(copies.named_as_held_back().await, expected, "until its first record arrives");
+    }
+    for (step, times) in steps.windows(2).enumerate() {
+        let [from, until] = [&times[0], &times[1]];
+        let new =
+            format!("{name}NewDeadlocks(datetime({from}),datetime({until}),datetime({until})) | project EventPosition");
+        let new = copies.strings(new, &["EventPosition"]).await;
+        assert_new_deadlocks(step, new.into_iter().flatten().collect());
+    }
+    let named = format!(
+        "{}\n| where Kind == {} | project ConnectionAlias,BothTimes=tostring(isnotempty(SeenFrom) and isnotempty(ArrivedAt))",
+        copies.alarm(0),
+        text(NAMED_INCIDENT)
+    );
+    let named = copies.strings(named, &["ConnectionAlias", "BothTimes"]).await;
+    let named = named.into_iter().map(|row| (row[0].clone(), row[1].eq_ignore_ascii_case("true")));
+    assert_both_times(&named.collect::<Vec<_>>());
+
+    let sums = format!(
+        "{}\n| summarize Alarms=tostring(count()),Incidents=tostring(tolong(sum(Value))) by Kind | order by Kind asc | project Kind,Alarms,Incidents",
+        copies.alarm(0)
+    );
+    let (named, others) = alarms(0);
+    let expected = [
+        [NAMED_INCIDENT.to_owned(), named.to_string(), named.to_string()],
+        [OTHER_INCIDENTS.to_owned(), "1".to_owned(), others.to_string()],
+    ];
+    assert_eq!(copies.strings(sums, &["Kind", "Alarms", "Incidents"]).await, expected);
+
+    let (database, first_seen, last_seen) = OVER;
+    let over = format!(
+        "{name}RecordedIncidentAlertsDuring({},datetime({began}),now()) | project Open=tostring(IsOpen),First=tostring(datetime_diff(\"minute\",datetime({began}),SeenFrom)),Last=tostring(datetime_diff(\"minute\",datetime({began}),SeenUntil))",
+        text(database)
+    );
+    let over = copies.strings(over, &["Open", "First", "Last"]).await;
+    assert_eq!(over, [["false".to_owned(), first_seen.to_string(), last_seen.to_string()]], "it says that it's over");
+
+    for database in databases() {
+        for (step, times) in steps.windows(2).enumerate() {
+            for (alert, function) in [(Alert::Incidents, "NewIncidents"), (Alert::Findings, "NewHighFindings")] {
+                let told = format!(
+                    "{name}{function}({},datetime({}),datetime({}),datetime({})) | order by Rank asc | project CaseId,Cases=tostring(Cases)",
+                    text(database),
+                    times[0],
+                    times[1],
+                    times[1]
+                );
+                let told = copies.strings(told, &["CaseId", "Cases"]).await;
+                let told = told.into_iter().map(|row| (row[0].clone(), row[1].parse().unwrap()));
+                assert_told(database, step, alert, &told.collect::<Vec<_>>());
+            }
+        }
+    }
+    // Without the policy nobody knows when something arrived. Then no alert is raised, and the availability says why.
+    let dated = format!("{name}UndatedArrivals(now())");
+    assert_eq!(count(emulator, &dated).await, 0);
+    emulator.management(true, ".alter table CulpritPublishedRangesV1 policy ingestiontime false");
+    let undated = Row { range_id: "0".repeat(64), read_ended: 0, ..arriving(0).remove(0) };
+    copies.deliver(&copies.now().await, &[undated]);
+    emulator.management(true, ".alter table CulpritPublishedRangesV1 policy ingestiontime true");
+    assert_eq!(count(emulator, &dated).await, 1);
+}
+
+/// Which findings each list has if several analyses tell of the same read or of the same cause.
+pub(super) async fn assert_counting(
+    emulator: &Emulator,
+    template: &CommittedRange,
+    description: &DerivedDiagnosisDescription,
+) {
+    let copies = Copies::new(emulator, "SeveralAnalyses", template, description);
+    let (name, began) = (copies.name, copies.now().await);
+    copies.deliver(&began, &several_analyses::published());
+    for database in several_analyses::databases() {
+        let day = format!("{},now()-1d,now(),now()", text(database));
+        let answers = format!(
+            "{name}AnswersAt({day}) | order by Rank asc | project CaseId,AnalysisId,Readings=tostring(Readings)"
+        );
+        let answers = copies.strings(answers, &["CaseId", "AnalysisId", "Readings"]).await;
+        let answers = answers.into_iter().map(|row| {
+            let [case, analysis, readings] = <[String; 3]>::try_from(row).unwrap();
+            (case, analysis, readings.parse().unwrap())
+        });
+        several_analyses::assert_counting(database, &answers.collect::<Vec<_>>());
+        for list in ["Findings", "NewHighFindings"] {
+            let listed = copies.strings(format!("{name}{list}({day}) | project CaseId"), &["CaseId"]).await;
+            several_analyses::assert_listed(database, list, listed.into_iter().flatten().collect());
+        }
+    }
+}
+
+/// Which incidents the status and the fleet count as open, and how the newest state of each one is shown.
+pub(super) async fn assert_open_incidents(
+    emulator: &Emulator,
+    template: &CommittedRange,
+    description: &DerivedDiagnosisDescription,
+) {
+    let copies = Copies::new(emulator, "OpenIncidents", template, description);
+    let (name, began) = (copies.name, copies.now().await);
+    copies.deliver(&began, &open_incidents::published());
+    // The fleet doesn't say why an incident isn't shown. The status does.
+    for (call, not_shown, first) in [
+        ("StatusRows(now(),30m)", "UnselectedIncidentHeads", "UnavailableFirstObservations"),
+        ("FleetSummary(now()-1d,now(),now(),30m)", "0", "0"),
+    ] {
+        let counted = format!(
+            "{name}{call} | project Alias,Active=tostring(ActiveIncidents),Uncertain=tostring(UncertainIncidents),NotShown=tostring({not_shown}),First=tostring({first}),WithoutNews=tostring(IncidentsWithoutNews),Oldest=tostring(datetime_diff(\"minute\",datetime({began}),OldestNewsAt))"
+        );
+        let columns = ["Alias", "Active", "Uncertain", "NotShown", "First", "WithoutNews", "Oldest"];
+        let counted = copies.strings(counted, &columns).await;
+        let counted = counted.into_iter().map(|row| {
+            let [active, uncertain, not_shown, without_first_record, without_news] =
+                [1, 2, 3, 4, 5].map(|cell| row[cell].parse().unwrap());
+            let oldest_news = row[6].parse().ok();
+            let counts = Counts { active, uncertain, not_shown, without_first_record, without_news, oldest_news };
+            (row[0].clone(), counts)
+        });
+        open_incidents::assert_counted(call, &counted.collect::<Vec<_>>());
+    }
+    let heads = format!("{name}Heads({EVERY_EPISODE},now()) | project EpisodeId,Lifecycle");
+    let heads = copies.strings(heads, &["EpisodeId", "Lifecycle"]).await;
+    let heads = heads.into_iter().map(|row| <[String; 2]>::try_from(row).unwrap().into());
+    open_incidents::assert_stand(&heads.collect::<Vec<_>>());
+}
+
+/// The shared cases about late sources, the state of a database and the alarm.
+pub(super) async fn assert_rhythms(
+    emulator: &Emulator,
+    template: &CommittedRange,
+    description: &DerivedDiagnosisDescription,
+) {
+    let copies = Copies::new(emulator, "Rhythms", template, description);
+    let (name, counts) = (copies.name, written_counts(description));
+    let columns = "NRange:string,NResource:string,NScope:string,NLogical:string,NName:string,NAgo:long,NJudged:string,NWhole:bool";
+    for reads in published().chunks(200) {
+        let rows = reads.iter().map(|read| {
+            let (judged, whole) = read.judges.as_ref().map_or(("", true), |(judged, whole)| (judged.as_str(), *whole));
+            format!(
+                "\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",{},\"{judged}\",{whole}",
+                read.range_id,
+                read.resource_id,
+                read.source_id,
+                read.logical_source_id,
+                read.source_name,
+                read.seconds_ago
+            )
+        });
+        let rows = rows.collect::<Vec<_>>().join(",\n");
+        let header = format!("replace_string(SourceDescription,{},{})", text(&counts), text(NO_COUNTS));
+        let cut = format!("replace_string({header},{},{})", text(COMPLETE), text(CUT_SHORT));
+        let at = "now()-NAgo*1s";
+        copies.append(
+            "CulpritPublishedRangesV1",
+            columns,
+            &rows,
+            &format!(
+                "RangeId=NRange,PublicationId=NRange,ResourceId=NResource,SourceId=NScope,LogicalSourceId=NLogical,SourceName=NName,CollectedFrom={at},CollectedUntil={at},SourceDescription=iff(NWhole,{header},{cut}),HasJudgedSourceId=isnotempty(NJudged),JudgedSourceId=NJudged,JudgedReadUntil=iff(isempty(NJudged),datetime(null),{at})"
+            ),
+        );
+    }
+    let three =
+        |rows: Vec<Vec<String>>| rows.into_iter().map(|row| <[String; 3]>::try_from(row).unwrap()).collect::<Vec<_>>();
+    let states = format!("{name}SourceStates(now(),30m) | project ResourceId,LogicalSourceId,State");
+    assert_states(&three(copies.strings(states, &["ResourceId", "LogicalSourceId", "State"]).await));
+
+    let statuses = format!(
+        "{name}StatusRows(now(),30m) | project ResourceId,State,Late=strcat_array(LateSources,\",\"),Unjudged=strcat_array(UnjudgedSources,\",\")"
+    );
+    let names = |names: &str| names.split(',').filter(|name| !name.is_empty()).map(Into::into).collect::<Vec<_>>();
+    let statuses = copies.strings(statuses, &["ResourceId", "State", "Late", "Unjudged"]).await;
+    let statuses = statuses.iter().map(|row| (row[0].clone(), row[1].clone(), names(&row[2]), names(&row[3])));
+    assert_statuses(&statuses.collect::<Vec<_>>());
+
+    let raised = format!("{}\n| where Value > 0 | project ResourceId,LogicalSourceId,Kind", copies.alarm(1));
+    assert_alarms(&three(copies.strings(raised, &["ResourceId", "LogicalSourceId", "Kind"]).await));
+}

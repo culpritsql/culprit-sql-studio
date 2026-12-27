@@ -2,4 +2,4 @@
 import type { IncidentEvidenceMessages } from "./IncidentEvidenceMessages";
 import type { Message } from "./Message";
 
-export type DerivedIncidentMessages = { victim_summary: Message, mechanism?: Message, developer_action: Message, verification: Message, scope_label: Message, title: Message, phase: Message, next_step: Message, reasons: Array<Message>, evidence: Array<IncidentEvidenceMessages>, };
+export type DerivedIncidentMessages = { victim_summary: Message, developer_action: Message, verification: Message, scope_label: Message, title: Message, phase: Message, next_step: Message, reasons: Array<Message>, evidence: Array<IncidentEvidenceMessages>, };

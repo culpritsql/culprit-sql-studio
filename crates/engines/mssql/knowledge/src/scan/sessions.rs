@@ -23,9 +23,7 @@ pub trait ScanSessions: Sync {
     fn resource_history(&self) -> Self::Session;
     fn resource_counters(&self) -> Self::Session;
 
-    #[cfg(feature = "plan-codecs")]
     fn operations(&self) -> Self::Session;
 
-    #[cfg(feature = "plan-codecs")]
     fn query_store(&self) -> crate::query_store::reads::reader::Reader<Self::Session>;
 }

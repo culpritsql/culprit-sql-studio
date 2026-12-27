@@ -1,6 +1,6 @@
 use crate::{
     AlertCategory, AlertSeverity, AlertTransition, SanitizedAlertEvent, deterministic_dedup_key,
-    event::AlertFacts,
+    event::{AlertFacts, AlertedStatement, CaseStatement},
     store::{DeduplicationState, IncidentIdentity, valid_history_key},
 };
 use chrono::{DateTime, Duration, Utc};
@@ -87,7 +87,8 @@ pub struct IncidentAlertInput {
     pub environment: Option<String>,
     pub title: String,
     pub victim_summary: String,
-    pub culprit_query: Option<String>,
+    /// `None` if the case names no statement whose text is known.
+    pub statement: Option<CaseStatement>,
     pub developer_action: String,
     pub verification: String,
 }
@@ -125,7 +126,7 @@ pub struct FindingAlertInput {
     pub environment: Option<String>,
     pub title: String,
     pub summary: String,
-    pub query_sql: Option<String>,
+    pub statement: Option<CaseStatement>,
     pub developer_action: Option<String>,
     pub verification: Option<String>,
 }
@@ -354,7 +355,7 @@ impl AlertEvaluator {
                 resource: &regression.connection_alias,
                 database: regression.database_name.as_deref(),
                 environment: regression.environment.as_deref(),
-                culprit_query: regression.query_sql.as_deref(),
+                statement: regression.query_sql.clone().map(|sql| AlertedStatement::Comparison { sql }),
                 observed_at,
                 availability: None,
             }));
@@ -396,7 +397,7 @@ fn availability_event(
         resource: &item.connection_alias,
         database: item.database_name.as_deref(),
         environment: item.environment.as_deref(),
-        culprit_query: None,
+        statement: None,
         observed_at,
         // Evidence that is current but has a gap is what the status query calls partial.
         availability: degraded.then_some(if item.state == "observed" { "partial" } else { item.state.as_str() }),

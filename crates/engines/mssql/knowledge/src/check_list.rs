@@ -1,9 +1,10 @@
 culprit_check_kit::check_list! {
-    /// The checks that only SQL Server needs. Core's table has a row for each.
+    /// The checks that only SQL Server needs. `own_checks` binds them.
     pub enum MssqlCheck {
         CompilationPolicy = "compilation-policy",
         CompilePressure = "compile-pressure",
         CompileQueue = "compile-queue",
+        DamagedPages = "damaged-pages",
         HeapTable = "heap-table",
         HotRows = "hot-rows",
         LastActualPlans = "last-actual-plans",
@@ -14,6 +15,7 @@ culprit_check_kit::check_list! {
         MemoryQueue = "memory-queue",
         MissingIndex = "missing-index",
         PlanRegression = "plan-regression",
+        QuerySpills = "query-spills",
         StorageCapacity = "storage-capacity",
         SyncStatsRefresh = "sync-stats-refresh",
         TierLimit = "tier-limit",

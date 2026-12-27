@@ -7,7 +7,11 @@ export type MssqlMissingIndexSnapshot = { table: MssqlObjectIdentity, schema: st
 /**
  * Optimizer cost units, not measured CPU time or duration.
  */
-average_query_cost: number, estimated_impact_percent: number, last_seek_without_offset: string | null, last_scan_without_offset: string | null, reset: ResetMarker, 
+average_query_cost: number, estimated_impact_percent: number, last_seek_without_offset: string | null, last_scan_without_offset: string | null, 
+/**
+ * The later of the two, in UTC as the server worked it out.
+ */
+last_used: string | null, reset: ResetMarker, 
 /**
  * None means associations were unavailable. An empty list is a completed native association read.
  */

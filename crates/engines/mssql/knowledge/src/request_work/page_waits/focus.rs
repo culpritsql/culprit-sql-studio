@@ -1,19 +1,29 @@
 //! One authenticated page and original request can support two distinct investigations.
 //! Writers retain the coordinator wait. Holders retain the exact parallel task.
 use super::*;
+use crate::{
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, OwnSource, RequestIn},
+    },
+    request_work::asked_texts,
+};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
-use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, request_work::RequestOrigin};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, request_work::RequestOrigin,
+};
 use culprit_protocol::{
     StateSnapshotDescription,
     activity::{
-        ActivityFocusSource, ActivityFrameEvidence, ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession,
+        ActivityFocusSource, ActivityFrameEvidence, ActivityLock, ActivityWaitFocus, AskedChain, ChainAnswers,
+        ChainRead, RequestPoint, RequestSession,
     },
 };
 
 mod followup;
-pub use followup::PageFollowup;
+pub use followup::{PageFollowup, recorded_followup};
 pub mod holders;
-mod plan;
+pub(crate) mod plan;
 pub mod writers;
 
 /// The host binds the page row and original Activity receipt to its authenticated native capture.
@@ -21,6 +31,27 @@ pub trait PageCapture<Row>: ActivityFocusSource {
     fn contains_page(&self, row: &PageWaitObservation<Row>, reference: &DiagnosticEvidenceRef) -> bool;
     fn activity_receipt(&self) -> Option<&culprit_protocol::DiagnosticCaptureRef>;
     fn observed_role(&self) -> Result<Option<bool>>;
+}
+
+impl<Source: OwnSource + ActivityFocusSource> PageCapture<RequestIn<Source::Row>> for Source {
+    fn contains_page(
+        &self,
+        page: &PageWaitObservation<RequestIn<Source::Row>>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> bool {
+        page_fits_source(page, self)
+            && self.captured_range().is_ok_and(|range| range.scope_id == reference.source_scope_id)
+    }
+
+    fn activity_receipt(&self) -> Option<&DiagnosticCaptureRef> {
+        let scope: Option<&FactIn<Source::Row>> = self.lend();
+        let Some(MssqlFact::PageWaitTargetsScope { original_activity, .. }) = scope else { return None };
+        original_activity.as_ref()
+    }
+
+    fn observed_role(&self) -> Result<Option<bool>> {
+        self.operational_context().map(|context| context.database_writable)
+    }
 }
 
 struct MappedWait<'a> {
@@ -69,7 +100,7 @@ impl<'a> MappedWait<'a> {
 
     fn matches_original<Request: PageWaitRequest>(&self, row: &PageWaitObservation<Request>) -> bool {
         row.request.key() == self.origin.actor
-            && row.matches_statement(self.origin.statement_identity)
+            && row.continues(self.origin.work())
             && &row.resource == self.resource
             && row.observed_address == Some(self.address)
             && row.target.as_deref() == Some(self.target)
@@ -100,7 +131,7 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
     pub fn matches_waiter(&self, waiter: &culprit_protocol::activity::ActivityRequestFocus<Request>) -> bool {
         ObservationBounds::new(&waiter.original_observed_at, &self.observed_from).is_some()
             && self.request.key() == waiter.original.key()
-            && self.request.statement_identity() == waiter.statement_identity.as_ref()
+            && waiter.original.work().goes_on_as(self.request.work())
             && (self.task_wait.is_some()
                 || waiter.original.observed_wait_resources().contains(&self.resource)
                     && waiter.original.native_wait_type() == self.request.native_wait_type())
@@ -159,16 +190,21 @@ pub struct ActivityWaitFocusResult<Row> {
     pub source: FocusSourceState,
     pub request: PageWaitRequestState,
     pub wait: PageWaitRelation,
+    /// What the server said about those who waited in the poll, also if nobody waits any more. `None` if nobody asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiters: Option<ChainAnswers>,
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
-    pub fn confirms_disappearance(&self, parent: &DiagnosticEvidenceRef, last_positive_at: &str) -> bool {
-        &self.focus.participant().parent == parent
-            && self.request.confirms_disappearance(
-                self.wait,
-                last_positive_at,
-                (self.source == FocusSourceState::Matched).then_some(self.observed_until.as_str()),
-            )
+    /// Whether it says something about exactly those whom the question named.
+    pub fn answers(&self, waiters: Option<&AskedChain>) -> bool {
+        asked_texts::is_answer_about(self.focus.participant(), waiters, self.waiters.as_ref())
+    }
+
+    /// What it brought back of the statements, as a follow-up about a lock does.
+    pub fn read<'f>(&'f self, capture: &'f DiagnosticCaptureRef) -> Option<ChainRead<'f, RequestPoint<N, L>>> {
+        asked_texts::read(self.waiters.as_ref(), self.focus.participant(), &self.observed_until, capture)
     }
 
     /// A later frame keeps its own counters and SQL availability. Only exact native binding links it to the parent.
@@ -197,6 +233,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N,
             && (self.source == FocusSourceState::Matched
                 || self.request == PageWaitRequestState::Unverified && self.wait == PageWaitRelation::Unqualified)
             && self.request.admits_wait_relation(self.wait)
+            && self.waiters.as_ref().is_none_or(ChainAnswers::is_valid)
     }
 
     /// Eligibility for bounded header work at this observation, not proof of continuous waiting or a latch owner.
@@ -212,4 +249,12 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N,
                 &self.observed_until,
             )
     }
+}
+
+/// Whether a capture asked for this page wait.
+pub fn page_fits_source<Source: OwnSource>(
+    page: &PageWaitObservation<RequestIn<Source::Row>>,
+    source: &Source,
+) -> bool {
+    source.operational_header().is_some_and(|snapshot| page.fits_snapshot(source, snapshot))
 }

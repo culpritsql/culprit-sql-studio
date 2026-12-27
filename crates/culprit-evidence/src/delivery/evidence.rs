@@ -1,11 +1,11 @@
 //! The delivery manifest carries exact row membership, independently from physical submission attempts.
 use super::contract::*;
 use crate::original_projection::{CaptureDomain, ExportCapture, RecordBinding, authenticate_row};
+use culprit_model::CaptureIdentity;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
-use culprit_model::{CaptureIdentity, valid_digest};
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::{
     EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION, RetainedRecord, batch_id,
@@ -51,7 +51,7 @@ impl RowReceipt {
             || !row.record.is_valid()
             || row.batch_id != batch_id(&row.capture.observation_id, row.record.stream())?
             || row_ordinal == 0
-            || row.record_id.as_deref().is_some_and(|id| !valid_digest(id))
+            || row.record_id.as_ref().is_some_and(|id| !id.is_valid())
             || row.record.measurement_references_resolved().unwrap_or(true) != row.record_id.is_some()
         {
             return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.row_receipt.shape"));
@@ -70,7 +70,7 @@ impl RowReceipt {
                 sequence: positive(&revision.sequence)?,
                 representation_version: row.representation_version,
             },
-            record_id: row.record_id.clone(),
+            record_id: row.record_id.as_ref().map(|id| id.as_str().to_owned()),
             native_key: row.record.native_identity(),
             payload_digest: row.payload_sha256().map_err(|_| {
                 locate_error!(DeliveryProblem::Integrity.error(), "evidence.row_receipt.payload_digest")
@@ -126,3 +126,21 @@ impl BatchManifest {
     }
 }
 pub use culprit_protocol::StreamAdvance;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analytical::{
+        catalog::PhysicalCatalog,
+        test_support::{FixtureRecovery, JsonProjection},
+    };
+
+    #[test]
+    fn an_invalid_record_identifier_cannot_acquire_a_row_receipt() {
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        let mut row = FixtureRecovery::new("file:warehouse", &catalog).unwrap().row;
+        RowReceipt::from_export(&row, 1).unwrap();
+        row.record_id = Some("damaged".into());
+        assert!(RowReceipt::from_export(&row, 1).is_err());
+    }
+}

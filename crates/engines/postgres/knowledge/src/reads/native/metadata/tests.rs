@@ -73,7 +73,7 @@ async fn changed_pause_access_retires_only_the_standby_replication_read_not_an_u
 
 #[tokio::test]
 async fn statement_entry_bound_and_extension_version_are_native_facts_in_the_existing_metadata_dispatch() {
-    let columns = serde_json::to_string(super::super::statements::GUARDED_COLUMNS).unwrap();
+    let columns = serde_json::to_string(&super::super::statements::guarded_columns("1.12").unwrap()).unwrap();
     let base = row();
     let names = [
         "build",

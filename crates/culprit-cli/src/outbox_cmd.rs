@@ -1,9 +1,14 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
-use culprit_model::error::Result;
-use culprit_native_collector::collector::delivery::recovery::ONLY_COPY;
-use culprit_native_collector::collector::{fleet::settle_outbox, outbox::Outbox};
-use culprit_protocol::{DiscardedQuarantine, OutboxCaptureState, OutboxLimits, OutboxRecovery, QuarantineCounts};
+use culprit_model::error::{NamedRule, Result};
+use culprit_native_collector::collector::{
+    fleet::settle_outbox,
+    outbox::{Outbox, failed_work_sentence, is_only_copy, pool_rest_sentences, unread_sentences},
+};
+use culprit_protocol::{
+    DiscardedQuarantine, OutboxCaptureState, OutboxEntry, OutboxLimits, OutboxRecovery, OutboxStatus, QuarantineCounts,
+    QuarantinedCapture, SourceWorkState,
+};
 use culprit_workspace::Workspace;
 use std::path::PathBuf;
 #[cfg(test)]
@@ -82,13 +87,7 @@ pub(crate) async fn run(
                 quarantined = format::count(f64::from(status.held().quarantined)),
                 debts = format::count(status.source_debts as f64)
             );
-            let lines = status
-                .entries
-                .iter()
-                .filter(|entry| entry.state == OutboxCaptureState::Quarantined)
-                .map(|entry| capture_quarantine_line(&entry.capture.observation_id, entry.quarantine_rule.as_ref()))
-                .chain(quarantine_counts_lines(&status.quarantine_rules));
-            (encode(&status)?, join_lines(message, lines))
+            (encode(&status)?, join_lines(message, status_lines(&status, chrono::Utc::now().timestamp_millis())))
         }
         OutboxCommand::Recover { directory } => {
             let mut outbox = Outbox::open(roster.clone(), &directory)?;
@@ -144,12 +143,44 @@ pub(crate) fn omitted_quarantine_line(count: u32) -> Option<String> {
     })
 }
 
-pub(crate) fn rule_text(rule: Option<&culprit_model::error::NamedRule>) -> String {
-    rule.map_or_else(|| culprit_model::t!("collector.quarantine.unknown"), |rule| rule.as_str().to_owned())
+pub(crate) fn rule_text(rule: Option<&NamedRule>) -> String {
+    rule.map_or_else(|| culprit_model::t!("collector.quarantine.unknown"), NamedRule::to_string)
 }
 
-pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> String {
-    culprit_model::t!("collector.quarantine.capture", observation = observation, rule = rule_text(rule))
+pub(crate) fn capture_quarantine_line(capture: &QuarantinedCapture) -> String {
+    culprit_model::t!(
+        "collector.quarantine.capture",
+        observation = &capture.observation_id,
+        connection = &capture.connection,
+        rule = rule_text(capture.rule.as_ref())
+    )
+}
+
+/// What waits for somebody, one line for each.
+fn status_lines<Request>(status: &OutboxStatus<Request>, now_ms: i64) -> impl Iterator<Item = String> {
+    let entries = status.entries.iter().flat_map(held_lines);
+    let failed = status.failed_work.iter().filter_map(failed_work_sentence);
+    entries
+        .chain(quarantine_counts_lines(&status.quarantine_rules))
+        .chain(failed)
+        .chain(unread_sentences(&status.unread, now_ms))
+        .chain(pool_rest_sentences(&status.resting_pools))
+}
+
+/// Why this capture waits for an operator.
+fn held_lines<Request>(entry: &OutboxEntry<Request>) -> impl Iterator<Item = String> {
+    let observation = &entry.capture.observation_id;
+    let quarantined = (entry.state == OutboxCaptureState::Quarantined).then(|| {
+        capture_quarantine_line(&QuarantinedCapture {
+            observation_id: observation.clone(),
+            connection: entry.connection.clone(),
+            rule: entry.quarantine_rule.clone(),
+        })
+    });
+    let unconfirmed = (entry.source_work == SourceWorkState::Unconfirmed).then(|| {
+        culprit_model::t!("outbox.cli.unconfirmed_capture", observation = observation, connection = &entry.connection)
+    });
+    [quarantined, unconfirmed].into_iter().flatten()
 }
 
 /// Nothing is deleted before somebody has read this.
@@ -161,7 +192,7 @@ pub(crate) fn discard_refusal(quarantined: &DiscardedQuarantine) -> String {
         since = quarantined.quarantined_at.as_deref().unwrap_or_default(),
         rule = rule_text(quarantined.quarantine_rule.as_ref())
     );
-    if quarantined.quarantine_rule.as_ref().is_some_and(|rule| rule.as_str() == ONLY_COPY) {
+    if is_only_copy(quarantined.quarantine_rule.as_ref()) {
         text.push(' ');
         text.push_str(&culprit_model::t!("outbox.cli.discard_only_copy", observation = observation));
     }
@@ -181,7 +212,7 @@ pub(crate) fn quarantine_counts_lines(counts: &QuarantineCounts) -> impl Iterato
     counts
         .by_rule
         .iter()
-        .map(|(rule, count)| (rule.as_str().to_owned(), *count))
+        .map(|(rule, count)| (rule.to_string(), *count))
         .chain([
             (rule_text(None), counts.unknown),
             (culprit_model::t!("collector.quarantine.overflow"), counts.overflow),
@@ -208,7 +239,7 @@ pub(crate) fn recovery_text(report: &OutboxRecovery) -> String {
     let lines = report
         .quarantine_details
         .iter()
-        .map(|entry| capture_quarantine_line(&entry.observation_id, entry.rule.as_ref()))
+        .map(capture_quarantine_line)
         .chain(quarantine_counts_lines(&report.quarantine_rules))
         .chain(omitted_quarantine_line(report.omitted_quarantine_details));
     join_lines(message, lines)

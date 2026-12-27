@@ -1,60 +1,19 @@
 //! Incident wording from the owner's authenticated native rows.
-use crate::{
-    evidence::{
-        ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, OperationalSource,
-    },
-    health::check::DECLARATION,
+use crate::evidence::{
+    ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, OperationalSource,
 };
-use culprit_model::i18n::ReportText;
+use culprit_check_kit::{incident_limit::RecordedTrouble, own_conditions::RecordedMeaning};
 use culprit_model::{
-    CheckId, DatabaseIdentity, DatabaseLocation, EngineId, FindingId, MeasurementScope, NativeQueryIdentity,
-    SharedResourceKind, StateSourceCoverage,
-    finding::QueryRef,
-    i18n::{Message, MessageValue},
+    DatabaseIdentity, DatabaseLocation, MeasurementScope, SharedResourceKind,
+    i18n::{Message, MessageValue, ReportText},
     ids::valid_evidence_key,
-    plan::DefinitionPayload,
     valid_digest,
 };
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, recipes::Trigger};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 const MAX_CONTEXT_REFERENCES: usize = 6;
-
-pub struct OriginalMeaning {
-    pub words: IncidentWords,
-    pub context: Vec<Context>,
-}
-
-/// One verified original with its own clock and coverage. Family totals can overlap another original.
-#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = culprit_clickhouse_portable::ID)]
-pub struct WindowClickHouseCapture {
-    pub original: DiagnosticCaptureRef,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub read_complete: bool,
-    pub sources: Vec<StateSourceCoverage>,
-    pub observations: Vec<ClickHouseObservation>,
-}
-
-pub struct Context {
-    pub position: usize,
-    pub label: ReportText,
-}
-
-pub struct Representative<'a> {
-    pub position: usize,
-    pub identity: NativeQueryIdentity,
-    pub sql: &'a DefinitionPayload,
-}
-
-pub struct IncidentWords {
-    pub title: Message,
-    pub mechanism: Message,
-    pub action: Message,
-    pub verify: Message,
-}
 
 /// One positive condition qualified from a sealed native operational record.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -80,6 +39,14 @@ impl ClickHouseOriginalCondition {
         self.subject.as_ref().map(|_| "diagnostic-clickhouse-subject-v1")
     }
 
+    pub fn declared(&self) -> RecordedTrouble {
+        RecordedTrouble {
+            limit: self.incident.incident_limit(),
+            responsible: self.incident.responsible(),
+            trigger: Trigger::Own(self.incident.own_trigger()),
+        }
+    }
+
     pub fn investigation_label(&self) -> Message {
         self.incident.followup()
     }
@@ -88,15 +55,8 @@ impl ClickHouseOriginalCondition {
         self.subject.is_some() && self.incident.has_execution_lookup()
     }
 
-    pub fn fits_scope(
-        &self,
-        target: &CollectionTarget,
-        partition: &SourcePartition,
-        source: &str,
-        scope: MeasurementScope,
-    ) -> bool {
-        diagnostic_measurement(target, partition, source) == Some(scope)
-            && scope == if self.incident.is_shared_node() { MeasurementScope::Node } else { MeasurementScope::Database }
+    pub fn fits_measurement(&self, measured: MeasurementScope) -> bool {
+        measured == if self.incident.is_shared_node() { MeasurementScope::Node } else { MeasurementScope::Database }
     }
 
     pub fn execution_lookup(
@@ -109,17 +69,6 @@ impl ClickHouseOriginalCondition {
         }
         point.execution_lookup(target)
     }
-}
-
-impl crate::reads::QualifiedOperationalPoint<'_> {
-    pub fn incident(&self) -> Option<ClickHouseOriginalCondition> {
-        ClickHouseOriginalCondition::from_observation(self.point())
-    }
-}
-
-/// Check the declared owner of a baseline original without resolving an engine from a saved ID.
-pub fn owns_operational_source(owner: &EngineId, source: &str) -> bool {
-    *owner == culprit_clickhouse_portable::ID && OperationalSource::from_name(source).is_some()
 }
 
 /// A follow-up can re-use a database-scoped request only when its original identifies the database lifetime.
@@ -151,16 +100,6 @@ fn shared_message(message: Message) -> Message {
     message.shared(grammar).unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into())
 }
 
-/// Render one incident for the original's archived explanation.
-fn words(point: &ClickHouseObservation, incident: ClickHouseIncident) -> IncidentWords {
-    IncidentWords {
-        title: incident.title(),
-        mechanism: shared_message(point.summary_message()),
-        action: incident.followup(),
-        verify: shared_message(verification(point)),
-    }
-}
-
 /// Admission and replay both require the database's native node, or the exact shared member and epoch.
 pub fn diagnostic_measurement(
     target: &CollectionTarget,
@@ -186,42 +125,20 @@ pub fn diagnostic_measurement(
     }
 }
 
-/// Interpret the selected original and the qualified rows from that same capture.
-/// Positions are carried back to the host so it can issue references to the original receipts.
-pub fn explain_original<'a>(
+/// What this row says about its trouble, and which other rows of the same capture belong to it. `None` for a row that
+/// shows none.
+pub fn recorded_meaning<'a>(
     point: &ClickHouseObservation,
-    context: impl IntoIterator<Item = (usize, &'a ClickHouseObservation)>,
-) -> Option<OriginalMeaning> {
-    let words = words(point, point.incident()?);
-    let context = context
-        .into_iter()
-        .filter_map(|(position, sibling)| Some(Context { position, label: context_label(point, sibling)? }))
-        .take(MAX_CONTEXT_REFERENCES)
-        .collect();
-    Some(OriginalMeaning { words, context })
-}
-
-pub fn supports_finding(point: &ClickHouseObservation, check: &CheckId, id: &FindingId) -> bool {
-    check == &DECLARATION.id
-        && point
-            .incident_subject()
-            .and_then(|subject| FindingId::new(check, &subject).ok())
-            .is_some_and(|expected| id == &expected)
-}
-
-/// Open the one recorded family that represents the finding within its own qualified capture.
-pub fn representative<'a>(
-    queries: &[QueryRef],
-    rows: impl IntoIterator<Item = (usize, &'a ClickHouseObservation)>,
-) -> Option<Representative<'a>> {
-    let [query] = queries else { return None };
-    rows.into_iter().find_map(|(position, point)| {
-        let ClickHouseObservation::QueryFamily(family) = point else { return None };
-        (family.family == query.id).then(|| Representative {
-            position,
-            identity: NativeQueryIdentity { query_id: family.family.clone(), qualifiers: point.identity().qualifiers },
-            sql: &family.sample,
-        })
+    others: impl IntoIterator<Item = (usize, &'a ClickHouseObservation)>,
+) -> Option<RecordedMeaning> {
+    let incident = point.incident()?;
+    let beside = others.into_iter().filter_map(|(place, other)| Some((place, context_label(point, other)?)));
+    Some(RecordedMeaning {
+        title: incident.title(),
+        mechanism: shared_message(point.summary_message()),
+        action: incident.followup(),
+        verify: shared_message(verification(point)),
+        beside: beside.take(MAX_CONTEXT_REFERENCES).collect(),
     })
 }
 
@@ -238,7 +155,7 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
             culprit_model::message!(
                 "provider.clickhouse.context_family",
                 family = family.family.as_str(),
-                runs = MessageValue::Count(family.executions as f64),
+                runs = family.executions,
                 from = MessageValue::Timestamp(family.from.clone()),
                 until = MessageValue::Timestamp(family.until.clone())
             )
@@ -293,7 +210,7 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
         ClickHouseObservation::Parts(row) => culprit_model::message!(
             "provider.clickhouse.context_parts",
             partition = MessageValue::private_engine_text(&row.partition_id),
-            parts = MessageValue::Count(row.active_parts as f64)
+            parts = row.active_parts
         ),
         ClickHouseObservation::Merge(row) => culprit_model::message!(
             "provider.clickhouse.context_merge",
@@ -302,12 +219,12 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
         ClickHouseObservation::Replica(row) => culprit_model::message!(
             "provider.clickhouse.context_replica",
             replica = row.replica_name.as_str(),
-            tasks = MessageValue::Count(row.queue_size as f64)
+            tasks = row.queue_size
         ),
         ClickHouseObservation::Mutation(row) => culprit_model::message!(
             "provider.clickhouse.context_mutation",
             mutation = row.mutation_id.as_str(),
-            parts = MessageValue::Count(row.parts_to_do as f64)
+            parts = row.parts_to_do
         ),
         _ => return None,
     };
@@ -318,48 +235,14 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
     ))
 }
 
-/// The two retained operational source keys are reserved for this owner's own records.
-pub fn owns_operational_meaning(key: &culprit_protocol::MeaningKey) -> culprit_model::Result<bool> {
-    if OperationalSource::from_name(key.source.as_str()).is_none()
-        || key.stream != culprit_protocol::TelemetryStream::OperationalSamples
-        || key.dataset != "operational"
-    {
-        return Ok(false);
-    }
-    if !owns_operational_source(&key.owner, key.source.as_str()) {
-        return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
-    }
-    Ok(true)
-}
-
 #[cfg(test)]
-mod meaning_key_tests {
-    use super::{
-        ClickHouseIncident, ClickHouseOriginalCondition, MeasurementScope, diagnostic_measurement,
-        owns_operational_meaning,
-    };
+mod tests {
+    use super::{ClickHouseIncident, ClickHouseOriginalCondition, MeasurementScope, diagnostic_measurement};
     use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
-    use culprit_model::{DatabaseIdentity, EngineId, ErrorDetail, SourceId, error_detail::DeliveryProblem};
-    use culprit_protocol::{CollectionTarget, MeaningKey, SourcePartition, TelemetryStream};
-
-    #[test]
-    fn archived_operational_meaning_reserves_both_exact_source_keys_for_their_owner() {
-        for source in [CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_NODE_SOURCE] {
-            let mut key = MeaningKey {
-                owner: culprit_clickhouse_portable::ID,
-                stream: TelemetryStream::OperationalSamples,
-                dataset: "operational".into(),
-                source: SourceId::parse(source).unwrap(),
-            };
-            assert!(owns_operational_meaning(&key).unwrap());
-            key.owner = EngineId::from_static("foreign-owner");
-            let error = owns_operational_meaning(&key).unwrap_err();
-            assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-            key.owner = culprit_clickhouse_portable::ID;
-            key.dataset = "current-request-work".into();
-            assert!(!owns_operational_meaning(&key).unwrap());
-        }
-    }
+    use crate::own_conditions::ClickhouseConditionFamily;
+    use culprit_check_kit::own_conditions::ConditionFamily;
+    use culprit_model::DatabaseIdentity;
+    use culprit_protocol::{CollectionTarget, SourcePartition};
 
     #[test]
     fn a_database_original_needs_its_named_family_even_with_an_exact_target() {
@@ -391,8 +274,12 @@ mod meaning_key_tests {
             let source = CLICKHOUSE_OPERATIONAL_SOURCE;
             let partition = SourcePartition::Target;
             assert_eq!(diagnostic_measurement(&target, &partition, source).is_some(), expected);
-            assert_eq!(condition.fits_scope(&target, &partition, source, MeasurementScope::Database), expected);
-            assert!(!condition.fits_scope(&target, &partition, source, MeasurementScope::Node));
+            let kept = |measured| {
+                ClickhouseConditionFamily::Operational.qualify(&target, &partition, source) == Ok(measured)
+                    && condition.fits_measurement(measured)
+            };
+            assert_eq!(kept(MeasurementScope::Database), expected);
+            assert!(!kept(MeasurementScope::Node));
         }
     }
 }

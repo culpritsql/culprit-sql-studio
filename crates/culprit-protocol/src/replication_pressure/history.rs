@@ -28,3 +28,22 @@ pub fn replication_history<'a, Source: ReplicationSource + 'a>(
     }
     CounterHistory::before(&owner.observed_from, windows, REPLICATION_PRESSURE_CAPTURE_COUNT - 1)
 }
+
+/// The captures before `anchor` in the same series, for a read that asks only whether a copy was in trouble before.
+/// Such a read subtracts no measures, so a changed role or a source that couldn't be read doesn't end the series.
+pub fn replication_series<'a, Source: ReplicationSource + 'a>(
+    anchor: &Source,
+    candidates: impl IntoIterator<Item = (usize, &'a Source)>,
+) -> Result<CounterHistory> {
+    let Some(series) = anchor.replication_header() else { return Ok(CounterHistory::default()) };
+    let end = parse_utc_instant(&series.snapshot.observed_until)?;
+    let mut windows = Vec::new();
+    for (index, source) in candidates {
+        let Some(header) = source.replication_header().filter(|header| series.same_series(header)) else { continue };
+        let window = HistoryWindow::snapshot(index, header.snapshot, None)?;
+        if !window.begins_after(end) {
+            windows.push(window);
+        }
+    }
+    CounterHistory::before(&series.snapshot.observed_from, windows, REPLICATION_PRESSURE_CAPTURE_COUNT - 1)
+}

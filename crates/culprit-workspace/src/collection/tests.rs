@@ -75,6 +75,9 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         None
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         SourceShutdown::Quiescent
     }
@@ -107,7 +110,7 @@ async fn retained_parent_for_route(
     observation.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some(culprit_model::Counter::new(1)),
+        elapsed_ms: Some(culprit_model::Counter::new(1_000)),
         identified_resources: vec![resource.clone()],
         owners: vec![],
         resources: None,
@@ -215,7 +218,7 @@ async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before
         match changed {
             "original" => forged.participant_mut().original.elapsed_ms = Some(culprit_model::Counter::new(123)),
             "native-clock" => forged.participant_mut().original_observed_at = "2020-01-01T12:00:00.000100001Z".into(),
-            "receipt" => forged.participant_mut().parent.payload_sha256 = digest(b"a different native payload"),
+            "receipt" => forged.participant_mut().parent.payload_sha256 = digest(b"a different native payload").into(),
             _ => unreachable!(),
         }
         assert!(forged.is_valid(), "{changed} is structurally valid but not the retained original");

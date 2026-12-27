@@ -1,158 +1,36 @@
 //! Point observations retain native facts and per-source coverage, independently of displayed wording.
 
-use culprit_postgres_knowledge::source_question::DatasetRules as PostgresDatasetRules;
-
-use super::{CollectionDescription, Deserialize, Result, Serialize, SourceObservation, TS};
+use super::{Deserialize, Serialize, TS};
 #[cfg(test)]
 use culprit_model::{coverage::SourceState, error::ErrorCode};
-pub(super) use culprit_mssql::dataset::LocalResourceRead;
-use culprit_mssql::dataset::{DatasetRules, UnscopedRead};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
-use culprit_postgres_portable::capture::PostgresDataset;
-use culprit_protocol::TelemetryStream;
 #[cfg(test)]
 use {
-    super::{CollectionRequest, CollectionSelection, SourceCompletion},
+    super::{CollectionDescription, CollectionRequest, CollectionSelection, SourceCompletion, SourceObservation},
     culprit_model::{
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
         plan::digest,
         time::SourceContinuity,
     },
-    culprit_protocol::{CollectionBudget, NativeReadContext, SourcePartition},
+    culprit_protocol::{CollectionBudget, NativeReadContext, SourcePartition, TelemetryStream},
 };
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
-pub enum NativeDataset {
-    Mssql(MssqlDataset),
-    Mysql(MysqlDataset),
-    Postgres(PostgresDataset),
+culprit_knowledge_roster::engine_datasets! {
+    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+    #[serde(rename_all = "kebab-case")]
+    #[ts(export)]
+    #[derive(culprit_model::EngineOwners)]
+    #[engine_owners(owner = Self::owner)]
+    pub enum NativeDataset
 }
 
-use culprit_protocol::RetainedPointFamily;
 pub type SnapshotDataset = culprit_protocol::DatasetFields<NativeDataset>;
-
-pub(super) fn local_resource_read(snapshot: &StateSnapshotDescription) -> Option<LocalResourceRead> {
-    if !snapshot.is_valid() {
-        return None;
-    }
-    LocalResourceRead::for_dataset(snapshot.dataset.try_map_native(NativeDataset::mssql)?)
-}
-
-pub(crate) fn mssql_local_resource_accepts_partition(
-    snapshot: &StateSnapshotDescription,
-    target: &culprit_protocol::CollectionTarget,
-    partition: &culprit_protocol::SourcePartition,
-) -> bool {
-    local_resource_read(snapshot).is_some_and(|read| read.accepts_partition(target, partition))
-}
-
-impl From<MysqlDataset> for NativeDataset {
-    fn from(dataset: MysqlDataset) -> Self {
-        Self::Mysql(dataset)
-    }
-}
-
-impl From<MssqlDataset> for NativeDataset {
-    fn from(dataset: MssqlDataset) -> Self {
-        Self::Mssql(dataset)
-    }
-}
 
 impl NativeDataset {
     pub fn mssql(self) -> Option<MssqlDataset> {
         match self {
             Self::Mssql(dataset) => Some(dataset),
             _ => None,
-        }
-    }
-
-    pub(super) fn partition_verdict(self, source: &CollectionDescription) -> Option<bool> {
-        match self {
-            Self::Mssql(dataset) => {
-                let plain = matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. });
-                match dataset.unscoped_read(&source.target, plain) {
-                    UnscopedRead::Refused => Some(false),
-                    UnscopedRead::Processor(read) => Some(source.matches_processor_read(read)),
-                    UnscopedRead::ChangeCapture(_)
-                    | UnscopedRead::RequestMeasurement
-                    | UnscopedRead::NativeMeasurement
-                    | UnscopedRead::PlanCacheSummary
-                    | UnscopedRead::Standard => None,
-                }
-            }
-            Self::Mysql(dataset) => dataset.partition_verdict(),
-            Self::Postgres(_) => None,
-        }
-    }
-
-    pub(super) fn unscoped_row_verdict(self, row: &crate::Observation, source: &CollectionDescription) -> Option<bool> {
-        use culprit_mssql::{facts::snapshot::SnapshotSample, operations::change_capture::ChangeCaptureSample};
-
-        let Self::Mssql(dataset) = self else { return None };
-        let accepted = match dataset.unscoped_read(&source.target, true) {
-            UnscopedRead::Refused => false,
-            UnscopedRead::Processor(read) => source.accepts_processor_row(read, row),
-            UnscopedRead::ChangeCapture(family) => row
-                .change_capture_point()
-                .is_some_and(|point| point.family() == family && source.accepts_change_capture_point(point)),
-            UnscopedRead::RequestMeasurement => row.native_fact().is_some_and(|point| {
-                source.source_read_context().is_ok_and(|context| point.matches_request_measurement(dataset, &context))
-            }),
-            UnscopedRead::NativeMeasurement => row
-                .native_fact()
-                .is_some_and(|point| point.matches_native_measurement(dataset, &source.target, &row.sample_identity())),
-            UnscopedRead::PlanCacheSummary => {
-                source.target.database().is_some()
-                    && culprit_mssql::plan_cache::summary::PlanCacheSummary::accepts_row(row)
-            }
-            UnscopedRead::Standard => return None,
-        };
-        Some(accepted)
-    }
-
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        Some(match self {
-            Self::Mssql(_) => crate::engines::admission_ids::MSSQL,
-            Self::Mysql(_) => crate::engines::admission_ids::MYSQL,
-            Self::Postgres(_) => crate::engines::admission_ids::POSTGRES,
-        })
-    }
-}
-
-impl culprit_protocol::NativeDatasetRules for NativeDataset {
-    fn validate_plain_subject(self, subject: &culprit_protocol::CollectionSubject) -> Result<()> {
-        match self {
-            Self::Mssql(dataset) => dataset.validate_plain_subject(subject),
-            Self::Mysql(dataset) => dataset.validate_plain_subject(subject),
-            Self::Postgres(_) => Ok(()),
-        }
-    }
-
-    fn retained_point_family(self) -> Option<RetainedPointFamily> {
-        match self {
-            Self::Mssql(dataset) => dataset.is_commit_point().then_some(RetainedPointFamily::Commit),
-            Self::Mysql(dataset) => dataset.retained_point_family(),
-            Self::Postgres(dataset) => Some(dataset.retained_point_family()),
-        }
-    }
-
-    fn permits_plain_capture(self) -> bool {
-        match self {
-            Self::Mssql(dataset) => dataset.permits_plain_capture(),
-            Self::Mysql(_) | Self::Postgres(_) => true,
-        }
-    }
-
-    fn streams(self) -> &'static [TelemetryStream] {
-        match self {
-            Self::Mssql(dataset) => dataset.streams(),
-            Self::Mysql(dataset) => dataset.streams(),
-            Self::Postgres(dataset) => dataset.streams(),
         }
     }
 }
@@ -163,11 +41,12 @@ pub type StateSnapshotDescription = culprit_protocol::StateSnapshotDescription<S
 #[cfg(test)]
 mod dataset_tests {
     use super::{MssqlDataset, NativeDataset, SnapshotDataset};
+    use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset;
 
     #[test]
     fn narrowing_a_dataset_keeps_shared_and_own_native_selections_only() {
         let own = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters));
-        let other = SnapshotDataset::Native(NativeDataset::Mysql(super::MysqlDataset::RuntimeDistributions));
+        let other = SnapshotDataset::Native(NativeDataset::Mysql(MysqlCaptureDataset::RuntimeDistributions));
         assert_eq!(
             own.try_map_native(NativeDataset::mssql),
             Some(culprit_protocol::DatasetFields::Native(MssqlDataset::WaitCounters))
@@ -341,18 +220,32 @@ mod paging_tests {
         }
     }
     #[test]
-    fn only_a_completed_matching_snapshot_can_bind_a_declared_read() {
+    fn only_a_completed_snapshot_of_one_server_can_be_described_to_its_engine() {
+        let describe = |source: &CollectionDescription| {
+            culprit_protocol::own_rows::describe::<crate::Observation, _>(source, |target, name| {
+                assert_eq!((target, name), (&source.target, "native-paged-state"));
+                Ok(())
+            })
+        };
         let before = source();
-        let bind = |_: Option<&crate::facts::EngineFact>| Ok((culprit_model::SourceId::from_static("read-source"), ()));
-        assert!(before.declared_snapshot(SnapshotDataset::Operational, bind).is_err());
+        assert!(describe(&before).is_err());
         let completed = before.completed(SourceCompletion::plain_snapshot(completion())).unwrap().unwrap();
-        assert!(completed.declared_snapshot(SnapshotDataset::Tables, bind).is_err());
-        let read = completed.declared_snapshot(SnapshotDataset::Operational, bind).unwrap();
+        let read = describe(&completed).unwrap();
         assert_eq!(read.target, before.target);
         assert_eq!(read.partition, before.partition);
-        assert_eq!(read.source.as_str(), "read-source");
+        assert_eq!(read.source.as_str(), "native-paged-state");
         assert_eq!(read.observation, completion().observation_frame().unwrap());
         assert_eq!(read.continuity, before.continuity);
+        let mut unnamed = completed.clone();
+        unnamed.target = culprit_protocol::CollectionTarget::ConfiguredConnection(
+            culprit_model::identity::ConfiguredConnectionIdentity {
+                id: culprit_model::Digest::sha256(b"connection"),
+                route_revision: culprit_model::Digest::sha256(b"revision"),
+                name: "primary".into(),
+                engine: before.target.engine(),
+            },
+        );
+        assert!(describe(&unnamed).is_err());
     }
 
     #[test]

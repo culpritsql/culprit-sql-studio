@@ -149,22 +149,22 @@ fn optional_runtime_costs_preserve_nulls_and_reject_invalid_values() {
     let peak = record.metric(&RuntimeMetricKey::PeakMemory).unwrap();
     assert_eq!(peak.average, Some(19.5));
     assert_eq!(peak.unit, RuntimeMetricUnit::Pages { bytes_per_page: 8192 });
-    assert!(
-        crate::query_store::reads::fixture::record(
-            &replace(&runtime_row(1000), &[("avg_tempdb_space_used", Val::Float(-1.0))]),
+    for (column, key, value) in [
+        ("avg_tempdb_space_used", RuntimeMetricKey::TemporaryStorage, -1.0),
+        ("avg_dop", RuntimeMetricKey::Parallelism, f64::INFINITY),
+    ] {
+        let row = replace(&runtime_row(1000), &[(column, Val::Float(value))]);
+        let QueryStoreFragment::QueryRuntime(record) = crate::query_store::reads::fixture::record(
+            &row,
             TelemetryStream::QueryRuntime,
-            StatementReferences::default()
+            StatementReferences::default(),
         )
-        .is_err()
-    );
-    assert!(
-        crate::query_store::reads::fixture::record(
-            &replace(&runtime_row(1000), &[("avg_dop", Val::Float(f64::INFINITY))]),
-            TelemetryStream::QueryRuntime,
-            StatementReferences::default()
-        )
-        .is_err()
-    );
+        .unwrap() else {
+            panic!("runtime")
+        };
+        assert_eq!(record.metric(&key).unwrap().average, None);
+        assert_eq!(record.metric(&RuntimeMetricKey::Duration).unwrap().average, Some(1000.0));
+    }
 }
 
 #[test]

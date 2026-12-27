@@ -1,17 +1,39 @@
 //! Numeric gates and coverage rules shared by portable findings.
 
 use culprit_model::{
-    Severity, SourceState,
-    coverage::source_outcome,
-    time::RATE_MIN_HOURS,
-    workload::{PER_DAY_MIN_HOURS, QueryStat},
+    Severity, SourceState, coverage::source_outcome, time::RATE_MIN_HOURS, workload::PER_DAY_MIN_HOURS,
 };
 
 use crate::Scan;
 
-const HOURS_PER_DAY: f64 = 24.0;
+pub(crate) const HOURS_PER_DAY: f64 = 24.0;
 const SECONDS_PER_HOUR: f64 = 3600.0;
 const MIN_ABSENCE_DAYS: f64 = 7.0;
+
+/// From this share of its limit a resource is tight: work still fits, and little more does.
+const LIMIT_TIGHT_PERCENT: f64 = 80.0;
+/// From this share of its limit a resource is used up. A sample is an average, so work already waited inside it.
+pub const LIMIT_REACHED_PERCENT: f64 = 95.0;
+/// From this much in one run, work written to disk for lack of memory matters. A sort writes less at no cost.
+pub const SPILL_MATTERS_BYTES: u64 = 64 * 1024 * 1024;
+/// A shorter time doesn't say how often a limit is reached.
+pub const LIMIT_MEASURED_SECONDS: f64 = 1_800.0;
+const LIMIT_MEASURED_SHARE: f64 = 0.8;
+
+pub fn limit_is_tight(percent: f64) -> bool {
+    percent >= LIMIT_TIGHT_PERCENT
+}
+
+pub fn limit_is_reached(percent: f64) -> bool {
+    percent >= LIMIT_REACHED_PERCENT
+}
+
+/// Whether this many measured seconds, spread over a longer span, say how often a limit is reached.
+pub fn limit_is_measured(measured_seconds: f64, span_seconds: f64) -> bool {
+    measured_seconds >= LIMIT_MEASURED_SECONDS
+        && span_seconds >= LIMIT_MEASURED_SECONDS
+        && measured_seconds / span_seconds >= LIMIT_MEASURED_SHARE
+}
 
 mod history;
 pub mod requirements;
@@ -48,27 +70,6 @@ impl RateBasis {
 /// Workload window semantics remain with the model's admitted workload.
 pub fn rate_per_day(scan: &Scan<'_>, total: Option<f64>) -> Option<f64> {
     scan.base().fields().workload.as_ref()?.rate_per_day(measured_total(total)?)
-}
-
-pub fn rate_per_day_of(scan: &Scan<'_>, queries: &[&QueryStat], total: Option<f64>) -> Option<f64> {
-    let total = measured_total(total)?;
-    let workload = scan.base().fields().workload.as_ref()?;
-    if queries.is_empty() {
-        return workload.rate_per_day(total);
-    }
-    let (time, runs) =
-        queries.iter().fold((0., 0.), |(time, runs), query| (time + query.total_time_ms, runs + query.executions));
-    queries
-        .iter()
-        .map(|query| {
-            let part = match (time > 0.0, runs > 0.0) {
-                (true, _) => query.total_time_ms / time,
-                (false, true) => query.executions / runs,
-                _ => 1.0 / queries.len() as f64,
-            };
-            workload.rate_per_day_of(query, total * part)
-        })
-        .sum()
 }
 
 fn measured_total(total: Option<f64>) -> Option<f64> {
