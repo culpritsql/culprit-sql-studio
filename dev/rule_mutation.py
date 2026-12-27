@@ -1,21 +1,13 @@
 #!/usr/bin/env python3
-"""Does the owner notice when one of its rules changes?
+"""Flip one rule at a time in a copy and run its owner's tests.
 
-Flips one comparison or constant at a time and runs only that package's own tests. Your files are copied first and never
-edited.
+    python3 -B dev/rule_mutation.py --since origin/main       # changed rules since a commit
+    python3 -B dev/rule_mutation.py --state changed-rules.json # resume unfinished rules
+    python3 -B dev/rule_mutation.py --package culprit-checks   # report a random sample
+    python3 -B dev/rule_mutation.py --answers                  # Core must notice every silenced engine answer
 
-    python3 -B dev/rule_mutation.py --since origin/main               # rules on lines changed since a commit
-    python3 -B dev/rule_mutation.py --state changed-rules.json        # the same, and it goes on where it stopped before
-    python3 -B dev/rule_mutation.py --package culprit-checks          # a random sample of one package's rules
-    python3 -B dev/rule_mutation.py --answers                         # every engine's answers in Core
-
-The first two fail when no test notices a change, unless `rule_mutation.toml` lists it with a reason. Rules that changed
-before that file was added aren't asked for. What there was no time for is named. `--state` keeps it in the file, so the
-next run tries it, and only a run that has nothing left moves the starting point. With `--since` as well, the starting
-point stays, and the file only keeps what is done. The random sample only reports.
-
-`--answers` fails when a test is missing. An engine that stops answering one of Core's questions looks the same as an
-engine that never could, so nothing breaks. This silences each answer in turn, and one of Core's tests has to notice.
+Changed rules need a failing test or a reason in rule_mutation.toml, starting when that file was added.
+--state advances the starting commit only once the queue is empty. An explicit --since keeps it fixed.
 """
 import argparse
 from collections import Counter
