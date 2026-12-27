@@ -271,7 +271,11 @@ impl Session {
                 let product = if self.host.flavor() == Flavor::Mysql { "MySQL" } else { "MariaDB" };
                 actor::status(product, &[actor::waits_in_the_text(1, 2), actor::has_rows_in_the_text(2)])
             }
-            _ if edges(SelectedLockFamily::Metadata { waiters: 1 }) && self.host.left_out => vec![],
+            _ if edges(SelectedLockFamily::Metadata { waiters: 1 })
+                && (self.host.left_out || self.host.prepared_owner) =>
+            {
+                vec![]
+            }
             _ if edges(SelectedLockFamily::Data) && self.host.left_out => vec![without_the_list(only_numbers())],
             _ if edges(SelectedLockFamily::Metadata { waiters: 1 }) && self.host.in_get_lock => {
                 let asks_for_the_request = parameters == [Value::UInt(101)];
@@ -291,7 +295,7 @@ impl Session {
             }
             _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
             _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => {
-                let waits_for_a_row = without_list || self.host.left_out;
+                let waits_for_a_row = without_list || self.host.left_out || self.host.prepared_owner;
                 vec![if waits_for_a_row { updating() } else { waiter() }]
             }
             _ if sql.contains("PROCESSLIST_ID IN (") => sessions()
