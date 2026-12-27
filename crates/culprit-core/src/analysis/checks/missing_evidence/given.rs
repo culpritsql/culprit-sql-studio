@@ -25,8 +25,16 @@ pub(super) type Place = (String, String);
 const SHARED: [&str; 6] =
     ["culprit-model", "culprit-protocol", "culprit-read", "culprit-check-kit", "culprit-pgwire", "culprit-pgwire-host"];
 
-/// What is added to a scan of any engine: what its cloud says, what earlier scans saw, and what the analysis prepares.
-const FOR_ALL: [&str; 3] = ["culprit-cloud", "culprit-checks/src/history", "culprit-core/src/analysis/pipeline.rs"];
+/// What is added to a scan of any engine: what its cloud says, what earlier scans saw, how the recorded statements
+/// rank, and what the analysis prepares.
+const FOR_ALL: [&str; 6] = [
+    "culprit-cloud",
+    "culprit-checks/src/history",
+    "culprit-checks/src/query_family/recorded.rs",
+    "culprit-checks/src/query_ranking",
+    "culprit-checks/src/query_ranking.rs",
+    "culprit-core/src/analysis/pipeline.rs",
+];
 
 /// Where an engine that keeps no statements gets them: from the log of the application.
 const QUERY_LOG: [&str; 2] = ["culprit-querylog", "culprit-workspace/src/query_log.rs"];

@@ -1,9 +1,12 @@
+use culprit_check_kit::test_support::{ScanFixture, counted_for};
 use culprit_model::{
-    FileKind,
+    CounterStart, FileKind, MeasurementScope, SignalScope,
+    catalog::Setting,
     coverage::sources,
     posture::{POSTURE_SOURCE, PostureSnapshot},
-    resources::{FileScope, SpaceUsage},
-    workload::{PlanVariant, QueryFamily, family::RecordedWork},
+    resources::{FileScope, Signal, SignalUnit, SpaceUsage, signal_id},
+    waits::{WaitClass, WaitStat},
+    workload::{PlanVariant, QueryFamily, RecordedTotals, RecordedWaits, family::RecordedWork},
 };
 use culprit_mssql::{
     plan_cache::PlanCacheUse,
@@ -14,7 +17,7 @@ use culprit_mssql::{
 };
 use serde_json::json;
 
-use super::{draft, fixture, sequence};
+use super::{draft, fixture, forgotten_transaction, of_the_server, sequence};
 use crate::{
     SnapshotDraft,
     analysis::views::mssql::{completed_spills, suspect_pages},
@@ -97,6 +100,17 @@ pub(super) fn recorded_statements() -> SnapshotDraft {
     };
     let one_literal = |id: u32| format!("SELECT id FROM app.orders WHERE reference = 'A{id}'");
     let fixture = fixture(&culprit_mssql_portable::PROFILE)
+        .query("60", "SELECT id, body FROM app.documents", |query| {
+            query.total_time_ms = 40_000.0;
+            query.mean_time_ms = query.total_time_ms / query.executions;
+            query.waits = vec![WaitStat {
+                mechanism: None,
+                category: Some(WaitClass::Network),
+                wait_type: Some("Network IO".into()),
+                wait_ms: Some(30_000.0),
+                tasks: None,
+            }];
+        })
         .query("42", ONE_CUSTOMER, |query| {
             query.plans = vec![plan("815", 980.0, 2.0), plan("685", 20.0, 3_400.0)];
             query.total_time_ms = query.plans.iter().map(|plan| plan.total_time_ms).sum();
@@ -145,4 +159,68 @@ pub(super) fn recorded_statements() -> SnapshotDraft {
     spills.description.target = scan.database_identity().into();
     culprit_mssql::facts::scan::set_cached_runtime(&mut scan, Some(Box::new(spills))).unwrap();
     scan
+}
+
+/// Statements queue for memory, for their compilation, for fresh statistics and for each other's locks, the server
+/// compiles far too often, and a session forgot to end its transaction.
+pub(super) fn pressed() -> SnapshotDraft {
+    const WAIT_MS: f64 = 14_400_000.0;
+    let counted = |key: &str, value: f64, unit: SignalUnit| Signal {
+        scope: SignalScope::Cumulative,
+        counted_from: counted_for(ScanFixture::WINDOW_HOURS, ScanFixture::TAKEN_AT, CounterStart::ServerStart),
+        ..of_the_server(key, value, unit)
+    };
+    let queue = |key: &str, waiting: f64| Signal {
+        measurement_scope: Some(MeasurementScope::Database),
+        ..Signal::new(key, key, waiting, SignalUnit::Count, SignalScope::Now)
+    };
+    let signals = vec![
+        counted(signal_id::THREADPOOL_WAIT_MS, 0.0, SignalUnit::Milliseconds),
+        counted(signal_id::COMPILES_PER_BATCH, 40.0, SignalUnit::Percent),
+        counted(signal_id::BATCH_REQUESTS, 50.0, SignalUnit::PerSecond),
+        queue(signal_id::MEMORY_GRANTS_PENDING, 5.0),
+        queue(signal_id::COMPILATION_WAITING, 2.0),
+    ];
+    let work = |calls: f64, elapsed_ms: f64, lock_ms: f64| {
+        let waits = RecordedWaits { known_ms: [(WaitClass::Lock, lock_ms)].into(), unassigned_ms: 0.0 };
+        let totals = RecordedTotals { waits: Some(waits), ..RecordedTotals::nothing() };
+        RecordedWork { calls, elapsed_ms: Some(elapsed_ms), cpu_ms: None, totals, ..RecordedWork::nothing() }
+    };
+    let fixture = fixture(&culprit_mssql_portable::PROFILE)
+        .dating_counters(CounterStart::ServerStart)
+        .table("orders", |table| {
+            table.dead_rows = None;
+            (table.is_heap, table.rows, table.forwarded_fetches) = (Some(true), Some(1_000_000.0), Some(1_000_000.0));
+        })
+        .query("77", "UPDATE app.orders SET state = 1 WHERE id = @P1", |_| {})
+        .recorded_statement("0A", &[("77", work(1_014.0, 6_000.0, 4_849.0))])
+        .recorded_elsewhere(&work(50_000.0, 1_240_205.0, 106.0))
+        .with(|fields| {
+            fields.query_families.push(QueryFamily {
+                key: "0x0123456789ABCDEF".into(),
+                sample: "SELECT total FROM app.orders WHERE id = 7".into(),
+                variants: 500.0,
+                executions: 500.0,
+                total_time_ms: 500.0,
+                cached_bytes: None,
+                query_ids: Vec::new(),
+            });
+            fields.waits.push(WaitStat {
+                mechanism: None,
+                category: None,
+                wait_type: Some("WAIT_ON_SYNC_STATISTICS_REFRESH".into()),
+                wait_ms: Some(WAIT_MS),
+                tasks: None,
+            });
+            fields.settings.push(Setting {
+                name: "is_auto_update_stats_async_on".into(),
+                value: "0".into(),
+                default_value: None,
+                scope: "database".into(),
+            });
+            let pressure = fields.pressure.get_or_insert_default();
+            pressure.signals = signals;
+            pressure.oldest_transaction = Some(forgotten_transaction());
+        });
+    draft(fixture, &[sources::WAITS, sources::RESOURCES, sources::OPEN_TRANSACTIONS])
 }

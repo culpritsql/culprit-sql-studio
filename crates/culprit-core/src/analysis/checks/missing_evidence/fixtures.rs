@@ -6,7 +6,7 @@ use culprit_check_kit::test_support::ScanFixture;
 use culprit_model::{
     Environment, MeasurementScope, Profile, SignalScope, SourceState,
     coverage::SourceOutcome,
-    resources::{SequenceCapacity, Signal, SignalUnit},
+    resources::{CleanupHolder, OpenTransaction, SequenceCapacity, Signal, SignalUnit, TransactionActivity},
 };
 
 use crate::{Snapshot, SnapshotDraft, SnapshotNative};
@@ -24,16 +24,22 @@ pub(super) fn all() -> Vec<(&'static str, SnapshotDraft)> {
         ("mssql-unattended", mssql::unattended()),
         ("mssql-query-store", mssql::recorded_statements()),
         ("mssql-one-statement", mssql::one_statement()),
+        ("mssql-pressed", mssql::pressed()),
         ("postgres-managed", postgres::managed()),
         ("postgres-aging", postgres::aging()),
+        ("postgres-tables", postgres::with_costly_tables()),
+        ("postgres-statements", postgres::with_costly_statements()),
+        ("postgres-held-up", postgres::held_up()),
         ("postgres-busy", postgres::busy(true)),
         ("postgres-quiet", postgres::busy(false)),
         ("mysql-waiting", mysql::waiting(true)),
         ("mysql-quiet", mysql::waiting(false)),
+        ("mysql-guessing-replica", mysql::replica_that_guesses()),
         ("mariadb-node-out-of-cluster", mysql::galera_node(false, 0.0)),
         ("mariadb-flow-control", mysql::galera_node(true, 0.5)),
         ("yugabyte-retries", yugabyte::retrying()),
         ("sqlite-full-disk", sqlite::on_a_full_disk()),
+        ("sqlite-request-log", sqlite::with_repeated_requests()),
         ("clickhouse-full-disk", clickhouse::on_a_full_disk()),
         ("clickhouse-crowded-partition", clickhouse::with_a_crowded_partition()),
     ]
@@ -66,6 +72,19 @@ fn connections(percent: f64) -> Signal {
     let key = culprit_model::resources::signal_id::CONNECTIONS;
     let now = Signal::new(key, key, percent, SignalUnit::Percent, SignalScope::Now);
     Signal { measurement_scope: Some(MeasurementScope::Server), ..now }
+}
+
+/// An application changed rows an hour ago, and its session does nothing since then.
+fn forgotten_transaction() -> OpenTransaction {
+    OpenTransaction {
+        session: "71".into(),
+        seconds: 3_600.0,
+        program: Some("order-api".into()),
+        activity: TransactionActivity::IdleInTransaction,
+        holder: CleanupHolder::Session,
+        wrote: Some(true),
+        ..Default::default()
+    }
 }
 
 /// An `integer` sequence that has given out `current`.
