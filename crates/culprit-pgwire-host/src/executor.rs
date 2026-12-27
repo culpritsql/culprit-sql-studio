@@ -93,56 +93,68 @@ impl SqlExecutor {
         decoder: DecodePlan<F>,
     ) -> Result<(PlanWire<F>, Option<AdmittedSession>)> {
         let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
-        let policy = &self.connector.policy().plan;
+        // Both are large. The chosen one stays on the heap, because whoever asks has only the stack of a thread.
         match mode {
-            ExplainMode::Estimated => {
-                let session = self.connector.connect_settled(INTERACTIVE).await?;
-                let outcome = session
-                    .work(async {
-                        let client = session.client();
-                        let parameterized = has_parameters(client, statement).await?;
-                        let elevated = trust::on_catalog(&mut crate::BorrowedQuery(client), policy.elevated).await?;
-                        self.estimated(client, statement, parameterized, elevated, decoder).await
-                    })
-                    .await;
-                match outcome.value() {
-                    Ok(plan) => Ok((plan, Some(session))),
-                    Err(failed) => Err(session.finish(failed).await.unwrap_err()),
-                }
-            }
-            ExplainMode::Analyze => {
-                let session = self.connector.connect_settled(EXECUTION).await?;
-                let outcome = session
-                    .work(async {
-                        let client = session.client();
-                        let begin =
-                            if self.environment.is_production() { "BEGIN READ ONLY" } else { "BEGIN READ WRITE" };
-                        client.batch_execute(&tagged(begin)).await.map_err(map_error)?;
-                        let result = async {
-                            if has_parameters(client, statement).await? {
-                                return Err(Error::invalid(t!("provider.pgwire.error.analyze_parameters")));
-                            }
-                            explain_text(
-                                client,
-                                &self.connector,
-                                decoder,
-                                &(policy.actual)(statement),
-                                PlanKind::Actual,
-                                statement,
-                            )
-                            .await
-                        }
-                        .await;
-                        let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
-                        let mut plan = result?;
-                        rollback.map_err(map_error)?;
-                        plan.facts_mut().execution_protection = Some(ExecutionProtection::RolledBackTransaction);
-                        Ok((plan, None))
-                    })
-                    .await;
-                session.finish(outcome).await
-            }
+            ExplainMode::Estimated => Box::pin(self.plan(statement, decoder)).await,
+            ExplainMode::Analyze => Box::pin(self.measure(statement, decoder)).await,
         }
+    }
+
+    async fn plan<F: NativePlanFacts>(
+        &self,
+        statement: &str,
+        decoder: DecodePlan<F>,
+    ) -> Result<(PlanWire<F>, Option<AdmittedSession>)> {
+        let session = self.connector.connect_settled(INTERACTIVE).await?;
+        let outcome = session
+            .work(async {
+                let client = session.client();
+                let parameterized = has_parameters(client, statement).await?;
+                let elevated =
+                    trust::on_catalog(&mut crate::BorrowedQuery(client), self.connector.policy().plan.elevated).await?;
+                self.estimated(client, statement, parameterized, elevated, decoder).await
+            })
+            .await;
+        match outcome.value() {
+            Ok(plan) => Ok((plan, Some(session))),
+            Err(failed) => Err(session.finish(failed).await.unwrap_err()),
+        }
+    }
+
+    async fn measure<F: NativePlanFacts>(
+        &self,
+        statement: &str,
+        decoder: DecodePlan<F>,
+    ) -> Result<(PlanWire<F>, Option<AdmittedSession>)> {
+        let session = self.connector.connect_settled(EXECUTION).await?;
+        let outcome = session
+            .work(async {
+                let client = session.client();
+                let begin = if self.environment.is_production() { "BEGIN READ ONLY" } else { "BEGIN READ WRITE" };
+                client.batch_execute(&tagged(begin)).await.map_err(map_error)?;
+                let result = async {
+                    if has_parameters(client, statement).await? {
+                        return Err(Error::invalid(t!("provider.pgwire.error.analyze_parameters")));
+                    }
+                    explain_text(
+                        client,
+                        &self.connector,
+                        decoder,
+                        &(self.connector.policy().plan.actual)(statement),
+                        PlanKind::Actual,
+                        statement,
+                    )
+                    .await
+                }
+                .await;
+                let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
+                let mut plan = result?;
+                rollback.map_err(map_error)?;
+                plan.facts_mut().execution_protection = Some(ExecutionProtection::RolledBackTransaction);
+                Ok((plan, None))
+            })
+            .await;
+        session.finish(outcome).await
     }
 
     async fn estimated<F: NativePlanFacts>(
