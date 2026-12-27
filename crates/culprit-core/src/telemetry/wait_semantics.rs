@@ -1,8 +1,9 @@
-use super::{CollectionDescription, ScopeProof, StateSnapshotDescription};
+use super::{CollectionDescription, StateSnapshotDescription};
 use crate::{engines::wait_counters::WaitCounterEngine, facts::EngineFact};
 use culprit_model::{EngineId, Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::{
     ObservationReadContext,
+    source_observation::ScopeProof,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 

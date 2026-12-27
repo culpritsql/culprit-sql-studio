@@ -508,7 +508,7 @@ mod owner_output_tests;
 #[cfg(test)]
 mod tests {
     use super::{Arc, Pipeline, Prepare, PrepareContext, Snapshot, preparation, t};
-    use crate::WaitStat;
+    use crate::{Report, WaitStat};
     use culprit_model::Capability;
     use culprit_model::Counter;
 
