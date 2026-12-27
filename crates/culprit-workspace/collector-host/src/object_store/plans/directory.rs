@@ -2,7 +2,7 @@
 //! Full buckets send new bodies to a child using one more digit of each digest. Only damaged references change.
 mod writers;
 use super::*;
-use culprit_evidence::delivery::object_store::read_json;
+use culprit_evidence::delivery::object_store::read_object;
 pub(in crate::object_store) use writers::ScopeWriters;
 
 const BODIES_PER_BUCKET: usize = 4096;
@@ -19,15 +19,23 @@ struct Bucket {
 
 impl Bucket {
     async fn load(transport: &dyn ObjectReadTransport, path: &str, prefix: &str) -> Result<Self> {
-        let Some((entries, etag)) = read_json::<Locations>(transport, path, MAX_BUCKET_BYTES).await? else {
+        let Some((bytes, etag)) = read_object(transport, path, MAX_BUCKET_BYTES).await? else {
             return Ok(Self::default());
         };
-        if entries.len() > BODIES_PER_BUCKET
-            || entries.iter().any(|(hash, body)| !valid_digest(hash) || !hash.starts_with(prefix) || !body.valid())
-        {
-            return Err(locate_error!(integrity(), "delivery.plan_directory.contents"));
+        Ok(Self { etag: Some(etag), entries: Self::usable_entries(&bytes, prefix) })
+    }
+
+    /// The directory is a cache. Only a complete, bounded read with a valid ETag permits a repair.
+    /// No committed interval depends on these hints. Immutable pages still have to verify on every read.
+    fn usable_entries(bytes: &[u8], prefix: &str) -> Locations {
+        let Ok(mut entries) = serde_json::from_slice::<Locations>(bytes) else {
+            return Locations::new();
+        };
+        if entries.len() > BODIES_PER_BUCKET {
+            return Locations::new();
         }
-        Ok(Self { etag: Some(etag), entries })
+        entries.retain(|hash, body| valid_digest(hash) && hash.starts_with(prefix) && body.valid());
+        entries
     }
 
     async fn save(self, transport: &dyn ObjectTransport, path: &str) -> Result<()> {

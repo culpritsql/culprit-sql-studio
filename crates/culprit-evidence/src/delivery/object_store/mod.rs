@@ -277,7 +277,8 @@ pub async fn read_json<T: DeserializeOwned>(
 fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     serde_json::from_slice(bytes).map_err(|_| locate_error!(integrity(), "evidence.recovery_object.json"))
 }
-async fn read_object(
+/// Read a bounded object and its validated version for a conditional update. The caller owns decoding.
+pub async fn read_object(
     transport: &dyn ObjectReadTransport,
     key: &str,
     limit: usize,

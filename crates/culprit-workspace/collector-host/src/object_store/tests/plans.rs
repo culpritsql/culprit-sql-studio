@@ -151,7 +151,7 @@ async fn malformed_bodies_never_enter_a_dictionary_or_publish_a_batch() {
 
 enum Interrupt {
     AfterPut(&'static str),
-    ReadingPack,
+    Reading(&'static str),
 }
 
 struct Interrupted {
@@ -163,8 +163,7 @@ struct Interrupted {
 #[async_trait]
 impl ObjectReadTransport for Interrupted {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
-        if matches!(self.when, Interrupt::ReadingPack)
-            && key.starts_with("plan-bodies/")
+        if matches!(self.when, Interrupt::Reading(prefix) if key.starts_with(prefix))
             && self.once.swap(false, Ordering::SeqCst)
         {
             return Err(transport_error());
@@ -193,8 +192,11 @@ impl ObjectTransport for Interrupted {
 #[tokio::test]
 async fn an_unreachable_pack_waits_for_a_retry_without_publishing_a_replacement() {
     let archive = Archive::new();
-    let interrupted =
-        Interrupted { files: archive.files.clone(), when: Interrupt::ReadingPack, once: AtomicBool::new(true) };
+    let interrupted = Interrupted {
+        files: archive.files.clone(),
+        when: Interrupt::Reading("plan-bodies/"),
+        once: AtomicBool::new(true),
+    };
     let store = Store::create(Arc::new(interrupted), archive.contract.clone()).await.unwrap();
     let shared = available("<same/>");
     let first = archive.stage(&store, "database", &row(1, 1, shared.clone())).await.unwrap();
@@ -205,6 +207,57 @@ async fn an_unreachable_pack_waits_for_a_retry_without_publishing_a_replacement(
     let repeated = archive.stage(&store, "database", &next).await.unwrap();
     assert_eq!(reopen_bytes(&store, &repeated).await, next);
     assert_eq!(archive.packs(&repeated), original);
+}
+
+#[tokio::test]
+async fn an_unreachable_directory_never_authorizes_a_rebuild() {
+    let archive = Archive::new();
+    let first = archive.stage(&archive.create().await, "database", &row(1, 1, available("<saved/>"))).await.unwrap();
+    let path = archive.folder("plan-directory", &first).join("bucket.json");
+    let before = fs::read(&path).unwrap();
+    let interrupted = Interrupted {
+        files: archive.files.clone(),
+        when: Interrupt::Reading("plan-directory/"),
+        once: AtomicBool::new(true),
+    };
+    let store = Store::open(Arc::new(interrupted), archive.contract.clone()).await.unwrap();
+    let next = row(2, 1, available("<new/>"));
+    assert_eq!(problem(archive.stage(&store, "database", &next).await), DeliveryProblem::Transport);
+    assert_eq!(fs::read(path).unwrap(), before);
+    assert_eq!(archive.packs(&first).len(), 1);
+    let second = archive.stage(&store, "database", &next).await.unwrap();
+    assert_eq!(reopen_bytes(&store, &second).await, next);
+}
+
+#[tokio::test]
+async fn a_damaged_directory_is_rebuilt_from_fresh_plans_without_touching_committed_intervals() {
+    for invalid_json in [true, false] {
+        let archive = Archive::new();
+        let original = row(1, 1, available("<earlier/>"));
+        let first = archive.stage(&archive.create().await, "database", &original).await.unwrap();
+        let path = archive.folder("plan-directory", &first).join("bucket.json");
+        if invalid_json {
+            fs::write(&path, b"{").unwrap();
+        } else {
+            let mut hints: BTreeMap<String, serde_json::Value> =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            hints.values_mut().next().unwrap()["length"] = 0.into();
+            fs::write(&path, serde_json::to_vec(&hints).unwrap()).unwrap();
+        }
+        let store = archive.restart().await;
+        let new = row(2, 1, available("<new/>"));
+        let next = archive.stage(&store, "database", &new).await.unwrap();
+        let rebuilt: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(rebuilt.len(), 1);
+        assert!(rebuilt.values().next().unwrap()["length"].as_u64().unwrap() > 0);
+        let reopened = archive.restart().await;
+        let later = row(3, 1, available("<new/>"));
+        let last = archive.stage(&reopened, "database", &later).await.unwrap();
+        assert_eq!(archive.packs(&first).len(), 2);
+        for (batch, bytes) in [(&first, original), (&next, new), (&last, later)] {
+            assert_eq!(reopen_bytes(&reopened, batch).await, bytes);
+        }
+    }
 }
 
 #[tokio::test]

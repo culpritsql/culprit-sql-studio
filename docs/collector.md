@@ -432,7 +432,9 @@ The reader follows the addresses and verifies the reconstructed bytes against th
 It needs no access to the source database or to the writer's lookup directory. A missing or corrupt object
 prevents verification of the affected intervals. Before reusing plan text the writer checks the stored bytes
 against the fresh capture. If the stored object is missing or damaged, the new interval gets a separate
-verified copy. Older references remain unchanged. An archive that cannot be reached is retried.
+verified copy. Older references remain unchanged. After a successful bounded read, the writer can rebuild
+a malformed lookup directory from new captures. It replaces the directory only if its version still matches.
+An archive that cannot be reached is retried.
 Never expire individual plan objects by age. A newer interval may still reference them.
 
 
