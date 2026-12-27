@@ -401,12 +401,32 @@ fn a_quiet_parent_makes_the_finding_less_certain() {
     assert_eq!(quiet(None, Some(0.0), true), None);
     assert_eq!(quiet(Some(0.0), Some(0.0), false), None);
 
-    let confidence = |deletes: f64| {
-        let scan = orders(&PROFILE, 10_000.0).with(|fields| fields.tables[0].deletes = Some(deletes));
+    let confidence = |deletes: Option<f64>| {
+        let scan = orders(&PROFILE, 10_000.0).with(|fields| fields.tables[0].deletes = deletes);
         (found(scan.clone())[0].confidence, judged(scan).1)
     };
-    assert_eq!(confidence(0.0), (Confidence::Low, true));
-    assert_eq!(confidence(1.0), (Confidence::High, false));
+    assert_eq!(confidence(Some(0.0)), (Confidence::Low, true));
+    assert_eq!(confidence(Some(1.0)), (Confidence::High, false));
+    assert_eq!(confidence(None), (Confidence::Low, false), "nobody counted its deletes");
+}
+
+/// A statement that reads the whole table for one key misses the index, whatever the parent does.
+#[test]
+fn a_plan_that_shows_the_missing_index_makes_the_finding_certain() {
+    let confidence = |deletes: Option<f64>, change: fn(&mut PlanNode)| {
+        let plan = read(NodeKind::Scan, change).map(|node| plan_of(ID, node, "app", "orders"));
+        let scan = orders(&PROFILE, 10_000.0).with(|fields| fields.tables[0].deletes = deletes);
+        found(scan.query("q", BY_CUSTOMER, |query| query.plan = plan))[0].confidence
+    };
+    for deletes in [None, Some(0.0)] {
+        assert_eq!(confidence(deletes, |_| {}), Confidence::High);
+        assert_eq!(confidence(deletes, |node| node.table_rows = None), Confidence::Low, "it may keep most rows");
+        let unstated = |node: &mut PlanNode| {
+            node.table_rows = None;
+            node.facts_mut().estimated_rows_unavailable = true;
+        };
+        assert_eq!(confidence(deletes, unstated), Confidence::High, "this engine's plans never say");
+    }
 }
 
 /// With so few parents, one key's rows are too large a part of the child for an index to help reading them.

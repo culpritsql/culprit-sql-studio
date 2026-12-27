@@ -20,6 +20,8 @@ use culprit_check_kit::engine_policy::{AnalysisPolicies, ForeignKeyWords};
 pub struct KeyRead<'a, Query> {
     pub query: &'a Query,
     pub plan_reads_child: bool,
+    /// Its plan also shows that an index on the key would spare it most of what it reads.
+    pub misses_index: bool,
 }
 
 /// Missing measurements cannot prove rates. Contradictory catalog rows
@@ -674,6 +676,7 @@ fn unindexed_key<'s>(
     // their database time is its weight too, graded by the same amount rule. Only those whose plan shows it: naming the
     // key in the text isn't enough, since another index can serve the statement or the column can be another table's.
     let slowed: Vec<_> = touching.iter().filter(|read| read.plan_reads_child).map(|read| read.query).collect();
+    let is_missed = touching.iter().any(|read| read.misses_index);
     let impact = catalog.impact(&slowed).filter(|i| i.share >= 0.01);
     if let Some(impact) = &impact {
         score = (impact.share.clamp(0.0, 1.0).sqrt() * 100.0).max(score);
@@ -700,7 +703,9 @@ fn unindexed_key<'s>(
         slowed,
         impact,
         listed,
-        confidence: if quiet_parent.is_some() { Confidence::Low } else { Confidence::High },
+        // Something has to show that the index is missed. A parent whose deletes nobody counted shows no more than one
+        // that deleted nothing.
+        confidence: if parent_deletes.is_some() || is_missed { Confidence::High } else { Confidence::Low },
         quiet_parent,
         lookup_parent_rows: lookup_parent_rows(parent),
         filtered_index: missing.filtered_index(base),
@@ -1268,13 +1273,14 @@ impl CatalogReview<'_> {
                 if !culprit_check_kit::index_findings::uses_foreign_key_in(grammar, text, key) {
                     return None;
                 }
-                let relevant = match plan {
+                let misses_index = match plan {
                     Some(input) => reads_whole(&target, text, input, &key.columns, |name| {
                         by_name.get(&name.to_ascii_lowercase()) == Some(&true)
-                    }),
-                    None => target.mentioned_in(text, grammar),
+                    })?,
+                    None if target.mentioned_in(text, grammar) => false,
+                    None => return None,
                 };
-                relevant.then_some(KeyRead { query, plan_reads_child: plan.is_some() })
+                Some(KeyRead { query, plan_reads_child: plan.is_some(), misses_index })
             })
             .collect()
     }
@@ -1282,13 +1288,14 @@ impl CatalogReview<'_> {
 
 /// A plan must show a selective full read, a seek past this key on a nonunique
 /// index when local filters are omitted, or an automatic index on this key.
+/// `false` for a read that may not need one: another index serves it, or nobody knows how much of the table it kept.
 fn reads_whole(
     target: &culprit_check_kit::statement_handle::TableTarget,
     query_text: &str,
     input: culprit_plans::insights::PlanInput<'_>,
     columns: &[String],
     is_non_unique_index: impl Fn(&str) -> bool,
-) -> bool {
+) -> Option<bool> {
     let plan = input.wire();
     let names = |text: &str, valued: bool| {
         let text = text.to_ascii_lowercase();
@@ -1311,13 +1318,17 @@ fn reads_whole(
         })
     };
     let omits_filter_predicates = input.policy().plan_omits_filter_predicates();
-    let by_key = |n: &culprit_model::plan::PlanNode| {
+    let scans_by_key = |n: &culprit_model::plan::PlanNode| {
         let names_key = if omits_filter_predicates {
             names(query_text, true)
         } else {
             [n.predicate.as_deref(), n.seek_predicate.as_deref()].into_iter().flatten().any(|f| names(f, false))
         };
-        names_key && n.kept_share().is_none_or(|k| k <= culprit_model::plan::INDEX_KEEPS_AT_MOST)
+        let kept = n.kept_share();
+        let is_worth_it = kept.is_none_or(|kept| kept <= culprit_model::plan::INDEX_KEEPS_AT_MOST);
+        // SQLite's plans never say how many rows a read keeps. That it reads the whole table by the key is all they show.
+        let is_shown = kept.is_some() || n.facts().estimated_rows_unavailable;
+        (n.kind == culprit_model::plan::NodeKind::Scan && names_key && is_worth_it).then_some(is_shown)
     };
     let searches_past_key = |n: &culprit_model::plan::PlanNode| {
         omits_filter_predicates
@@ -1327,17 +1338,19 @@ fn reads_whole(
             && names(query_text, true)
     };
     let grammar = input.policy().grammar();
-    plan.nodes().into_iter().any(|n| {
+    let reads = plan.nodes().into_iter().filter_map(|n| {
         if !n.names.relation.as_ref().is_some_and(|name| target.matches_relation_for_grammar(name, grammar)) {
-            return false;
+            return None;
         }
         if n.facts().automatic_index.is_some() {
-            return n.automatic_index_target().is_some_and(|(_, keys)| {
-                keys.len() >= columns.len() && keys.iter().zip(columns).all(|(k, c)| k.eq_ignore_ascii_case(c))
-            });
+            let (_, keys) = n.automatic_index_target()?;
+            let is_on_key =
+                keys.len() >= columns.len() && keys.iter().zip(columns).all(|(k, c)| k.eq_ignore_ascii_case(c));
+            return is_on_key.then_some(true);
         }
-        (n.kind == culprit_model::plan::NodeKind::Scan && by_key(n)) || searches_past_key(n)
-    })
+        scans_by_key(n).or_else(|| searches_past_key(n).then_some(false))
+    });
+    reads.max()
 }
 
 #[cfg(test)]
