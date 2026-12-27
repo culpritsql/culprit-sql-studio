@@ -153,7 +153,7 @@ impl NewBodies {
             bytes.extend_from_slice(&text);
         }
         let compressed = compress(&bytes)?;
-        let pack = PlanPack { digest: digest(&compressed), generation: self.generation };
+        let pack = PlanPack { digest: digest(&compressed).into(), generation: self.generation };
         store.immutable(&pack.key(scope), compressed).await?;
         Ok(positions
             .into_iter()

@@ -12,7 +12,7 @@ pub(in crate::delivery::object_store) async fn open(
     let (index, _) = read_json::<PlanBatch>(&*transport, &batch.object, MAX_DIRECTORY_BYTES)
         .await?
         .ok_or_else(|| locate_error!(integrity(), "evidence.plan_batch.missing"))?;
-    if index.pages.is_empty() || index.pages.len() > MAX_PAGES || index.pages.iter().any(|key| !valid_digest(key)) {
+    if index.pages.is_empty() || index.pages.len() > MAX_PAGES || index.pages.iter().any(|key| !key.is_valid()) {
         return Err(locate_error!(integrity(), "evidence.plan_batch.pages"));
     }
     let reader = Reader {
@@ -34,7 +34,7 @@ pub(in crate::delivery::object_store) async fn open(
 struct Reader {
     transport: Arc<dyn ObjectReadTransport>,
     scope: String,
-    pages: std::vec::IntoIter<String>,
+    pages: std::vec::IntoIter<OriginalDigest>,
     rows: std::vec::IntoIter<PlanLine>,
     packs: VecDeque<(PlanPack, Vec<u8>)>,
     remaining: u64,

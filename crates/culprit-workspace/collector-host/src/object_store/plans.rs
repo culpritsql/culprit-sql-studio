@@ -28,13 +28,17 @@ impl Page {
         Ok(())
     }
 
-    async fn publish<P: RecoveryPolicy>(self, store: &ObjectRecoveryStore<P>, scope: &str) -> Result<String> {
+    async fn publish<P: RecoveryPolicy>(
+        self,
+        store: &ObjectRecoveryStore<P>,
+        scope: &str,
+    ) -> Result<culprit_model::OriginalDigest> {
         let locations = directory::store(store, scope, self.bodies).await?;
         let rows = self.lines.into_iter().map(|line| line.locate(&locations)).collect::<Result<Vec<_>>>()?;
         let bytes = encode(&rows, MAX_PAGE_BYTES)?;
         let hash = digest(&bytes);
         store.immutable(&page_key(scope, &hash), bytes).await?;
-        Ok(hash)
+        Ok(hash.into())
     }
 }
 

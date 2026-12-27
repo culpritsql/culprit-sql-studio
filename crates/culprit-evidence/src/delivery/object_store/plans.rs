@@ -3,8 +3,8 @@
 mod reader;
 pub(super) use reader::open;
 
-use super::{MAX_RANGE_BYTES, MAX_RANGE_RECORDS, MAX_RECORD_BYTES, integrity, valid_digest};
-use culprit_model::{Result, locate_error};
+use super::{MAX_RANGE_BYTES, MAX_RANGE_RECORDS, MAX_RECORD_BYTES, integrity};
+use culprit_model::{OriginalDigest, Result, locate_error};
 use flate2::{Compression, Decompress, FlushDecompress, Status, write::ZlibEncoder};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -22,7 +22,7 @@ pub const MAX_PACK_BYTES: usize = MAX_RECORD_BYTES + 64 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanBatch {
-    pub pages: Vec<String>,
+    pub pages: Vec<OriginalDigest>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -37,17 +37,17 @@ pub struct PlanLine {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 pub struct PlanPack {
-    pub digest: String,
+    pub digest: OriginalDigest,
     pub generation: u32,
 }
 
 impl PlanPack {
     pub fn key(&self, scope: &str) -> String {
-        format!("plan-bodies/{scope}/{}-{}.zlib", self.digest, self.generation)
+        format!("plan-bodies/{scope}/{}-{}.zlib", self.digest.as_str(), self.generation)
     }
 
     pub async fn read(&self, transport: &dyn super::ObjectReadTransport, scope: &str) -> Result<Vec<u8>> {
-        if !valid_digest(&self.digest) {
+        if !self.digest.is_valid() {
             return Err(locate_error!(integrity(), "evidence.plan_body.address"));
         }
         let bytes = reader::load(transport, self.key(scope), &self.digest, MAX_PACK_BYTES).await?;
@@ -65,7 +65,7 @@ pub struct BodyLocation {
 
 impl BodyLocation {
     pub fn valid(&self) -> bool {
-        valid_digest(&self.pack.digest)
+        self.pack.digest.is_valid()
             && self.length > 0
             && u64::from(self.start) + u64::from(self.length) <= MAX_RECORD_BYTES as u64
     }

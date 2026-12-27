@@ -27,7 +27,7 @@ fn the_batch_address_binds_the_original_digest_to_its_stream_and_scope() {
     assert_eq!(plain, format!("payloads/{hash}.ndjson"));
     let mut batch = PayloadObject { object: plan.clone(), sha256: hash.clone(), bytes: 4 };
     let scope = batch.plan_scope().unwrap().to_owned();
-    assert!(valid_digest(&scope));
+    assert!(culprit_model::valid_digest(&scope));
     validate_payload(&batch).unwrap();
     for invalid in [
         plan.replace(&scope, ".."),
@@ -46,7 +46,8 @@ fn the_batch_address_binds_the_original_digest_to_its_stream_and_scope() {
 
 #[test]
 fn a_location_never_borrows_a_prefix_or_overflows_its_pack() {
-    let mut body = BodyLocation { pack: PlanPack { digest: digest(b"pack"), generation: 0 }, start: 2, length: 3 };
+    let mut body =
+        BodyLocation { pack: PlanPack { digest: digest(b"pack").into(), generation: 0 }, start: 2, length: 3 };
     assert_eq!(body.text(b"__abc!").unwrap(), b"abc");
     assert!(body.text(b"__ab").is_err());
     body.start = MAX_RECORD_BYTES as u32 - 3;
@@ -112,14 +113,17 @@ impl Objects {
 
     fn store(&mut self, body: &[u8]) -> BodyLocation {
         let data = compress(body).unwrap();
-        let pack = PlanPack { digest: digest(&data), generation: 0 };
+        let pack = PlanPack { digest: digest(&data).into(), generation: 0 };
         self.contents.insert(pack.key("db"), data);
         BodyLocation { pack, start: 0, length: body.len() as u32 }
     }
 
     fn index(mut self, pages: Vec<String>, bytes: u64) -> (Arc<Self>, PayloadObject) {
         let batch = PayloadObject { object: "index".into(), sha256: digest(b"row"), bytes };
-        self.contents.insert(batch.object.clone(), serde_json::to_vec(&PlanBatch { pages }).unwrap());
+        self.contents.insert(
+            batch.object.clone(),
+            serde_json::to_vec(&PlanBatch { pages: pages.into_iter().map(Into::into).collect() }).unwrap(),
+        );
         (Arc::new(self), batch)
     }
 

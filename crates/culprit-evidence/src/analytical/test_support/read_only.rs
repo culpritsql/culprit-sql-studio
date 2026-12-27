@@ -68,7 +68,7 @@ fn store_original(objects: &Blobs, batch: PayloadObject, bytes: Vec<u8>) {
             let bytes = serde_json::to_vec(page).unwrap();
             let hash = culprit_model::plan::digest(&bytes);
             stored.insert(page_key(scope, &hash), bytes);
-            hash
+            hash.into()
         })
         .collect();
     stored.insert(batch.object, serde_json::to_vec(&PlanBatch { pages }).unwrap());
