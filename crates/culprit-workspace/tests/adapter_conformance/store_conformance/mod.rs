@@ -79,8 +79,11 @@ pub async fn assert_the_read_begins_with_the_worst(
     let next = reader.window_analyses(contract, &asked, budget).await.unwrap();
     assert!(next.listed.is_empty() && !next.has_more, "nothing follows the last one");
 
-    let alias = &output.description.display.connection_alias;
-    for (name, found) in [(None, 1), (Some(alias.clone()), 1), (Some(format!("{alias}?")), 0)] {
+    let display = &output.description.display;
+    let alias = &display.connection_alias;
+    let mut names = vec![(None, 1), (Some(alias.clone()), 1), (Some(format!("{alias}?")), 0)];
+    names.extend(display.database_name.clone().map(|database| (Some(database), 1)));
+    for (name, found) in names {
         let asked = FleetResourceQuery {
             selection: WarehouseFleetRequest { as_of: as_of.clone(), ..Default::default() },
             recovery_store_id: range.store_id().into(),
@@ -90,6 +93,20 @@ pub async fn assert_the_read_begins_with_the_worst(
         let page = reader.fleet_candidates(contract, &asked, budget).await.unwrap();
         assert_eq!(page.candidates.len(), found, "{name:?}");
     }
+}
+
+/// An answer that is made of a table's own columns can't have a second meaning for one of their names. The store would
+/// answer with that one, and then every answer is refused, because the column has another type.
+pub fn assert_no_alias_hides_a_column<'a>(text: &str, aliases: Vec<&str>, answered: impl Iterator<Item = &'a str>) {
+    let hidden = answered.filter(|column| aliases.contains(column)).collect::<Vec<_>>();
+    assert!(hidden.is_empty(), "{hidden:?} mean something else in: {text}");
+}
+/// The name that a text begins or ends with.
+pub fn name_at_the_start(text: &str) -> &str {
+    text.split(|letter: char| !letter.is_alphanumeric() && letter != '_').next().unwrap_or_default()
+}
+pub fn name_at_the_end(text: &str) -> &str {
+    text.rsplit(|letter: char| !letter.is_alphanumeric() && letter != '_').next().unwrap_or_default()
 }
 
 pub trait StoreMockReplies: Send + Sync {

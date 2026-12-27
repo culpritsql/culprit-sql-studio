@@ -372,7 +372,7 @@ async fn a_database_is_looked_up_by_the_name_in_its_newest_analysis() {
     let [sent] = requests.as_slice() else { panic!("one query, however many publications there are") };
     assert_eq!(sent.parameters["name"], name);
     assert!(!sent.text.contains(&name));
-    for label in ["connection_alias", "database_name", "derived-diagnosis"] {
-        assert!(sent.text.contains(label), "{label}");
+    for column in ["ConnectionAlias={name:String}", "DatabaseName={name:String}", "SourceName={analyses:String}"] {
+        assert!(sent.text.contains(column), "{column}");
     }
 }

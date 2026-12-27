@@ -4,6 +4,7 @@ use crate::{client::QueryRequest, schema::quote};
 use culprit_evidence::analytical::{evidence::FleetResourceQuery, read_store::AnalyticalReadPage};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::Result;
+use culprit_protocol::derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE;
 use std::collections::BTreeMap;
 
 pub(super) async fn read(
@@ -33,8 +34,8 @@ pub(super) async fn read(
         ""
     };
     let named = if let Some(name) = &request.name {
-        parameters.insert("name".into(), name.clone());
-        " AND IsAnalysis AND (ConnectionAlias={name:String} OR DatabaseName={name:String})"
+        parameters.extend([("name".into(), name.clone()), ("analyses".into(), DERIVED_DIAGNOSIS_SOURCE.into())]);
+        " AND SourceName={analyses:String} AND (ConnectionAlias={name:String} OR DatabaseName={name:String})"
     } else {
         ""
     };
@@ -43,9 +44,9 @@ pub(super) async fn read(
         "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){window}{after}",
         quote(schema.table())
     );
-    // The newest one is chosen by small columns, and only its own source is parsed for the name.
+    // Only the newest one says how a database is called.
     let text = format!(
-        "SELECT {} FROM (SELECT DISTINCT {columns},JSONExtractString(SourceDescription,'observation','kind')='derived-diagnosis' AS IsAnalysis,JSONExtractString(SourceDescription,'observation','data','display','database_name') AS DatabaseName,JSONExtractString(SourceDescription,'observation','data','display','connection_alias') AS ConnectionAlias FROM {published} AND RangeId IN (SELECT argMax(RangeId,(position(SourceDescription,'\"kind\":\"derived-diagnosis\"')>0,CollectedUntil,SourceId,RangeId)) FROM {published} GROUP BY ResourceId)) WHERE 1{named} ORDER BY ResourceId ASC LIMIT {}",
+        "SELECT {} FROM (SELECT DISTINCT {columns} FROM {published} AND RangeId IN (SELECT argMax(RangeId,(position(SourceDescription,'\"kind\":\"derived-diagnosis\"')>0,CollectedUntil,SourceId,RangeId)) FROM {published} GROUP BY ResourceId)) WHERE 1{named} ORDER BY ResourceId ASC LIMIT {}",
         schema.verification_projection(),
         request.selection.page_rows + 1,
     );

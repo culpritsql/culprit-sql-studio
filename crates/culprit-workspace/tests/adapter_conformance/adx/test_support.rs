@@ -1,3 +1,4 @@
+use crate::adapter_conformance::store_conformance::{assert_no_alias_hides_a_column, name_at_the_end};
 use async_trait::async_trait;
 use culprit_core::evidence::NativeRange;
 use culprit_evidence::analytical::test_support::Blobs;
@@ -74,11 +75,20 @@ impl QueryTransport for Queries {
     }
     async fn query(&self, request: QueryRequest) -> Result<QueryTable> {
         let columns = request.columns.clone();
+        let aliases = aliases(&request.text);
+        assert_no_alias_hides_a_column(&request.text, aliases, columns.iter().map(|column| column.name.as_str()));
         let rows = self.response(&request);
         self.requests.lock().unwrap().push(request);
         let rows = rows?;
         Ok(QueryTable { columns, response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
+}
+
+/// The names that a statement gives itself before it says which columns it answers with.
+fn aliases(text: &str) -> Vec<&str> {
+    let added = text.split('|').filter_map(|step| step.trim_start().strip_prefix("extend "));
+    let given = added.flat_map(|step| step.match_indices('=').map(move |(at, _)| (&step[..at], &step[at + 1..])));
+    given.filter(|(_, value)| !value.starts_with('=')).map(|(name, _)| name_at_the_end(name.trim_end())).collect()
 }
 
 pub(crate) fn returned(schema: &culprit_store_adx::schema::Schema, row: &Value) -> Vec<Value> {

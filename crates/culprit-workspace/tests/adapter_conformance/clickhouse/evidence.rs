@@ -24,11 +24,12 @@ pub(super) mod suspect_pages;
 use async_trait::async_trait;
 
 use crate::adapter_conformance::store_conformance::{
-    StoreMockReplies,
+    StoreMockReplies, assert_no_alias_hides_a_column,
     damaged::{
         Archive, Written, assert_broken_originals_give_nothing, assert_changes_cost_only_themselves,
         assert_one_good_copy_is_enough, damaged_capture,
     },
+    name_at_the_end, name_at_the_start,
 };
 use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
@@ -66,9 +67,17 @@ impl QueryTransport for Queries {
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
         assert!(response_bytes <= request.byte_limit);
         let columns = request.columns.clone();
+        let aliases = aliases(&request.text);
+        assert_no_alias_hides_a_column(&request.text, aliases, columns.iter().map(|column| column.name.as_str()));
         self.requests.lock().unwrap().push(request);
         Ok(QueryTable { columns, rows, response_bytes })
     }
+}
+
+/// The names that a statement gives itself. `Rows.RangeId AS RangeId` gives none, it's still that column.
+fn aliases(text: &str) -> Vec<&str> {
+    let given = text.match_indices(" AS ").map(|(at, word)| (&text[..at], name_at_the_start(&text[at + word.len()..])));
+    given.filter(|(before, alias)| name_at_the_end(before) != *alias).map(|(_, alias)| alias).collect()
 }
 
 fn returned(schema: &Schema, encoded: &Value) -> Vec<Value> {
