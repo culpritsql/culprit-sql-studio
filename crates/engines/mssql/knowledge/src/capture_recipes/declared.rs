@@ -1218,7 +1218,15 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[blocking::statements::SOURCE],
         rights: rights::STATE,
         limit: CaptureLimit::Source(crate::activity::reads::held::telemetry::blocking_statements::budget),
-        uses: Uses::UNMEASURED,
+        uses: Uses {
+            workers: AtMost(1),
+            // Eight warm pages. The separate authority and load checks can take 558 cold, so I/O pressure stops this.
+            data_reads: AtMost(8),
+            log_writes: AtMost(0),
+            // No grant on SQL 2022. Retain the full question's reservation for the other supported editions.
+            memory_grants: AtMost(1_456),
+            at_high_cpu: None,
+        },
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
