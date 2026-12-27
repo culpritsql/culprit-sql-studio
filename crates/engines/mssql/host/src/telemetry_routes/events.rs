@@ -229,8 +229,8 @@ async fn bounded_event_pages_recheck_native_membership_and_never_claim_complete_
     for name in ["private-host", "private-user"] {
         assert!(encoded.contains(name), "{name} names a session in the deadlock: {encoded}");
     }
-    let row = export_roundtrip(&description, "observation", records[0].clone());
-    assert!(row.record_id.is_some());
+    let first = export_roundtrip(&description, "observation", records[0].clone());
+    assert!(first.record_id.is_some());
     assert!(next_cursor.is_some());
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::DeadlockEvents, next_cursor.as_deref()).await.unwrap()
@@ -239,6 +239,8 @@ async fn bounded_event_pages_recheck_native_membership_and_never_claim_complete_
     };
     assert_eq!(records.len(), 1);
     assert!(next_cursor.is_none());
+    let copy = export_roundtrip(&description, "observation", records[0].clone());
+    assert_ne!(copy.record_id, first.record_id, "a second copy in one read is a row of its own");
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -251,9 +253,15 @@ async fn late_or_changed_events_prevent_complete_observation_commit() {
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
 }
 
+/// The database by its own ID and by that of the copy that answers, which a failover changes.
+type Incarnations = [&'static str; 2];
+const ORIGINAL: Incarnations = ["logical", "physical"];
+
 /// Under approval, the server's clock is read once more.
-pub(super) fn approved_database_replies(physical: &str, created: &str, event: String) -> Replies {
-    let identity = replace(&db_identity(), &[("physical_incarnation", Val::Text(physical.into()))]);
+fn approved_database_replies([logical, physical]: Incarnations, created: &str, event: String) -> Replies {
+    let incarnations =
+        [("incarnation", Val::Text(logical.into())), ("physical_incarnation", Val::Text(physical.into()))];
+    let identity = replace(&db_identity(), &incarnations);
     let target = db_target(&[event]);
     vec![
         Ok(vec![db_server()]),
@@ -273,16 +281,16 @@ pub(super) fn quiet_replies(shared: bool) -> Replies {
     if shared {
         shared_replies(vec![no_file_row()], vec![shared_configuration()], instance_metadata())
     } else {
-        approved_database_replies("physical", "2020-01-01T05:00:00.6133333", db_event(1))
+        approved_database_replies(ORIGINAL, "2020-01-01T05:00:00.6133333", db_event(1))
     }
 }
 
-async fn profiled_database_record(physical: &str, created: &str, event: String) -> String {
+async fn profiled_database_record(database: Incarnations, created: &str, event: String) -> String {
     let mut request = db_request();
     request.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.deadlock-history", &request.budget);
     let profile = builtin_admission(&request, || true);
     let (mut source, trace) =
-        safety_source(approved_database_replies(physical, created, event), &request, &profile, Some(1));
+        safety_source(approved_database_replies(database, created, event), &request, &profile, Some(1));
     let description = source.describe().await.unwrap();
     let history = description.observation.events().unwrap();
     assert!(!history.history_complete && history.retained_from.is_none() && history.unavailable_error.is_none());
@@ -300,15 +308,30 @@ async fn profiled_database_record(physical: &str, created: &str, event: String) 
 }
 
 #[tokio::test]
-async fn active_database_deadlocks_have_stable_export_ids_scoped_to_native_occurrences() {
+async fn a_deadlock_keeps_its_id_in_every_read_and_no_other_one_gets_it() {
     let created = "2020-01-01T05:00:00.6133333";
-    let same_session = "2020-01-01T05:00:00.6200000";
-    let first = profiled_database_record("physical", created, db_event(1)).await;
-    assert_eq!(first, profiled_database_record("physical", same_session, db_event(1)).await);
-    assert_ne!(first, profiled_database_record("new-physical", created, db_event(1)).await);
-    assert_ne!(first, profiled_database_record("physical", created, db_event(2)).await);
-    let later = db_event(1).replace("06:00:30.1533333Z", "06:00:30.1533334Z");
-    assert_ne!(first, profiled_database_record("physical", "2020-01-01T05:30:00", later).await);
+    let first = profiled_database_record(ORIGINAL, created, db_event(1)).await;
+    for (case, database, created, event) in [
+        ("the event session was created anew", ORIGINAL, "2020-01-01T05:30:00", db_event(1)),
+        ("another copy of the database answers", ["logical", "new-physical"], created, db_event(1)),
+        ("the event has another number", ORIGINAL, created, db_event(2)),
+    ] {
+        assert_eq!(profiled_database_record(database, created, event).await, first, "{case}");
+    }
+    let other = |was: &str, is: &str| {
+        let event = db_event(1);
+        assert!(event.contains(was), "{was}");
+        event.replace(was, is)
+    };
+    for (case, database, event) in [
+        ("another database", ["other", "other-physical"], db_event(1)),
+        ("a moment later", ORIGINAL, other("06:00:30.1533333Z", "06:00:30.1533334Z")),
+        ("another session", ORIGINAL, other(r#"spid="21""#, r#"spid="22""#)),
+        ("another victim", ORIGINAL, other(r#"<victimProcess id="p1"/>"#, r#"<victimProcess id="p2"/>"#)),
+        ("another lock", ORIGINAL, other(r#"keylock id="r1""#, r#"keylock id="r2""#)),
+    ] {
+        assert_ne!(profiled_database_record(database, created, event).await, first, "{case}");
+    }
 }
 
 #[tokio::test]
