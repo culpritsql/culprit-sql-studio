@@ -292,7 +292,8 @@ async fn plan_change(roster: Roster, first: Plan, second: Option<Plan>) -> Resul
     let dir = tempfile::tempdir().unwrap();
     let input = "mssql://reader@sample.invalid/culprit_demo";
     let workspace = workspace(dir.path(), roster, PlanSource { first, second }, input);
-    let connection = workspace.connections().select("sample").unwrap();
+    let connections = workspace.connections();
+    let connection = connections.select("sample").unwrap();
     let request = ChangeRequest { cloud: Some(false), ..Default::default() };
     Box::pin(workspace.timeline().changes(&connection, &request)).await
 }
