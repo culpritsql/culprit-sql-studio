@@ -51,6 +51,7 @@ culprit-shared = { path = "../../../culprit-shared" }
         manifest.write_text("""
 plan_rules = ["demo"]
 [answer_groups]
+session_work = "What the demo engine counted for the reader."
 [union_docs]
 Engine = ""
 DatabaseProduct = ""
@@ -70,8 +71,10 @@ event_batch = "DemoEvents"
 [engines.knowledge]
 package = "culprit-demo-knowledge"
 fact = "DemoFact"
+remote_reads = "RemoteReads"
+session_work = "SessionWork"
 over = []
-answers = []
+answers = ["session_work"]
 """)
 
     def package(self, directory, name, declarations=""):
