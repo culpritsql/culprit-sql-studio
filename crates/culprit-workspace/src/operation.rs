@@ -70,36 +70,49 @@ async fn run_blocking<T: Send + 'static>(
     .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("engine.operation.stopped")))?
 }
 
+// Each of the next four takes a whole read. If it stayed in their futures, every function that waits for one of them would
+// carry copies of all its state on the stack. So the read moves to the heap when they are called, not when they run.
+
 /// A statement whose provider stops it at `limit`. The provider is dropped only when its proof of that is overdue.
-pub(crate) async fn statement<T>(limit: Duration, future: impl Future<Output = Result<T>>) -> Result<T> {
-    within(limit + SETTLEMENT_ALLOWANCE, future).await
+pub(crate) fn statement<T>(
+    limit: Duration,
+    future: impl Future<Output = Result<T>>,
+) -> impl Future<Output = Result<T>> {
+    within(limit + SETTLEMENT_ALLOWANCE, future)
 }
 
-pub(crate) async fn within<T>(timeout: Duration, future: impl Future<Output = Result<T>>) -> Result<T> {
-    while_wanted(async { tokio::time::timeout(timeout, future).await.map_err(|_| timeout_error())? }).await
+pub(crate) fn within<T>(timeout: Duration, future: impl Future<Output = Result<T>>) -> impl Future<Output = Result<T>> {
+    let future = Box::pin(future);
+    while_wanted(async move { tokio::time::timeout(timeout, future).await.map_err(|_| timeout_error())? })
 }
 
 /// A caller who asks for a stop gets the provider's own answer, for as long as a server may take to confirm it.
-pub(crate) async fn while_wanted<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
-    let unanswered = Unanswered::begin();
-    let without_answer = async {
-        unanswered.stop_asked().await;
-        tokio::time::sleep(SETTLEMENT_ALLOWANCE).await;
-    };
-    tokio::select! {
-        biased;
-        result = future => result,
-        () = without_answer => Err(CollectionStop::Cancelled.error()),
+pub(crate) fn while_wanted<T>(future: impl Future<Output = Result<T>>) -> impl Future<Output = Result<T>> {
+    let future = Box::pin(future);
+    async move {
+        let unanswered = Unanswered::begin();
+        let without_answer = async {
+            unanswered.stop_asked().await;
+            tokio::time::sleep(SETTLEMENT_ALLOWANCE).await;
+        };
+        tokio::select! {
+            biased;
+            result = future => result,
+            () = without_answer => Err(CollectionStop::Cancelled.error()),
+        }
     }
 }
 
 /// Work of an admitted read before anything is sent to its database. Whoever asks for a stop doesn't wait for it.
-pub(crate) async fn unless_stopped<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
-    let unanswered = Unanswered::begin();
-    tokio::select! {
-        biased;
-        result = work => result,
-        () = unanswered.stop_asked() => Err(CollectionStop::Cancelled.error()),
+pub(crate) fn unless_stopped<T>(work: impl Future<Output = Result<T>>) -> impl Future<Output = Result<T>> {
+    let work = Box::pin(work);
+    async move {
+        let unanswered = Unanswered::begin();
+        tokio::select! {
+            biased;
+            result = work => result,
+            () = unanswered.stop_asked() => Err(CollectionStop::Cancelled.error()),
+        }
     }
 }
 
@@ -136,6 +149,25 @@ mod tests {
                 .await
                 .unwrap_err();
         assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
+    }
+
+    #[test]
+    fn a_large_read_leaves_the_stack_of_its_caller_free() {
+        const MOST: usize = 1024;
+        let read = || async {
+            let state = [0_u8; 64 * 1024];
+            tokio::task::yield_now().await;
+            Ok(state.len())
+        };
+        assert!(size_of_val(&read()) > 64 * 1024, "the read of this test isn't large");
+        for (name, bytes) in [
+            ("statement", size_of_val(&statement(QUERY_TIMEOUT, read()))),
+            ("within", size_of_val(&within(QUERY_TIMEOUT, read()))),
+            ("while_wanted", size_of_val(&while_wanted(read()))),
+            ("unless_stopped", size_of_val(&unless_stopped(read()))),
+        ] {
+            assert!(bytes <= MOST, "{name} holds {bytes} bytes of its read; the read belongs on the heap");
+        }
     }
 
     /// How a read ends that nobody wants any more, right from its beginning.
