@@ -47,7 +47,8 @@ mod tests {
             (Flavor::Mysql, "8.0.46", false),
             (Flavor::Mysql, "5.7.44", true),
             (Flavor::Mariadb, "11.8.9-MariaDB", true),
-            (Flavor::Mysql, "", true),
+            // Without a version, the newest list is asked for. So it depends on the list, and not on the server's age.
+            (Flavor::Mysql, "", false),
         ] {
             assert_eq!(RowLockList::of(flavor, version).is_a_copy(), is_a_copy, "{version}");
         }
