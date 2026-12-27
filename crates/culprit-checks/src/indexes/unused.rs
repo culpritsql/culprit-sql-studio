@@ -270,6 +270,9 @@ pub(super) fn cases<'a>(
                 .filter(|(age, _)| catalog.usage.watched_days.is_none_or(|days| *age < days))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let days = added_up.or(youngest.map(|(age, _)| age)).or(catalog.usage.watched_days);
+            // One that nobody can date may be younger than the counters.
+            let is_dated =
+                indexes.iter().all(|row| row.unread_days.is_some() || super::catalog::age_days(row, since).is_some());
             let writes_a_day =
                 writes.zip(reading.of_table(row, since).days).map(|(count, rate_days)| count / rate_days);
             let everywhere = catalog.usage.counts_every_reader();
@@ -303,7 +306,7 @@ pub(super) fn cases<'a>(
                 // A week of counting is what makes them unread; a month also covers a monthly job.
                 confidence: match days {
                     _ if !everywhere => Confidence::Low,
-                    Some(days) if days >= 30.0 => Confidence::High,
+                    Some(days) if days >= 30.0 && is_dated => Confidence::High,
                     _ => Confidence::Medium,
                 },
             };

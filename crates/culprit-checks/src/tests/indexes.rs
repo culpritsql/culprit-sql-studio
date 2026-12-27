@@ -321,7 +321,8 @@ fn an_unread_index_is_judged_by_how_long_it_was_watched() {
         found.first().map(|finding| finding.confidence)
     };
     assert_eq!(confidence(29.9, None), Some(Confidence::Medium));
-    assert_eq!(confidence(30.0, None), Some(Confidence::High));
+    assert_eq!(confidence(30.0, None), Some(Confidence::Medium), "nobody knows how old it is");
+    assert_eq!(confidence(30.0, Some(30.0)), Some(Confidence::High));
     assert_eq!(confidence(60.0, Some(6.9)), None);
     assert_eq!(confidence(60.0, Some(7.0)), Some(Confidence::Medium));
     assert_eq!(confidence(60.0, Some(30.0)), Some(Confidence::High));

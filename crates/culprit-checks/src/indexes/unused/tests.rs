@@ -83,7 +83,10 @@ fn an_unread_index_is_worse_when_it_is_large_or_often_written() {
 #[test]
 fn an_index_unread_on_some_servers_is_one_to_look_into() {
     let on = |scope, second: bool| {
-        let huge = |index: &mut IndexStat| (index.size_bytes, index.writes) = (Some(10.0 * GB), Some(1.0e9));
+        let huge = |index: &mut IndexStat| {
+            (index.size_bytes, index.writes) = (Some(10.0 * GB), Some(1.0e9));
+            index.created_at_latest = Some(ago(40.0));
+        };
         let scan = one(&WRITES_INDEXES, huge);
         let scan = if second { unread(scan, "ix_b", |_| {}) } else { scan }.admit();
         let mut found = findings_prepared(&scan, |fixture| {
