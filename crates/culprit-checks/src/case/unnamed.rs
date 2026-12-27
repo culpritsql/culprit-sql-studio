@@ -42,12 +42,6 @@ impl Case {
             let mut seen = entry.clone();
             seen.roles.retain(|at| at.when == *when);
             if let Some(named) = self.participants.entries.iter_mut().find(|entry| entry.id() == name) {
-                if let (Some(DerivedUnseen::Prepared(known)), Some(DerivedUnseen::Prepared(other))) =
-                    (&mut named.unseen, &seen.unseen)
-                    && *known < *other
-                {
-                    known.clone_from(other);
-                }
                 absorb(named, seen)?;
             }
         }

@@ -617,9 +617,13 @@ pub enum DerivedUnseen {
 }
 
 impl DerivedUnseen {
-    /// Two readings of the same session: the one that knows why comes before the one that only didn't find it.
+    /// The caller has established that both readings refer to the same owner. Keep what each learned.
     pub fn or_better(self, other: Self) -> Self {
-        if matches!(self, Self::NotVisible | Self::SessionNotKnown) { other } else { self }
+        match (self, other) {
+            (Self::NotVisible | Self::SessionNotKnown, other) => other,
+            (Self::Prepared(known), Self::Prepared(answer)) => Self::Prepared(known.combine(answer)),
+            (known, _) => known,
+        }
     }
 
     /// Whether the login of the reading lacks a right, or may lack it.
@@ -661,6 +665,16 @@ pub enum PreparedTransaction {
 }
 
 impl PreparedTransaction {
+    /// A focused answer can identify a transaction that a poll saw only by number. If the readings
+    /// give competing names or commands, repeating either answer cannot make it safe to act on.
+    fn combine(self, other: Self) -> Self {
+        match (&self, &other) {
+            (Self::Named { .. }, Self::Named { .. }) if self != other => Self::OneOfSeveral,
+            (Self::OneOfSeveral, _) | (_, Self::OneOfSeveral) => Self::OneOfSeveral,
+            _ => self.max(other),
+        }
+    }
+
     /// `name` as the server's commands take it.
     pub fn named(name: String, [commit, roll_back]: [&str; 2]) -> Self {
         let with_name = |command: &str| format!("{command} {name}");

@@ -169,3 +169,31 @@ fn without_a_name_the_case_has_one_blocker_with_the_better_reason_and_says_what_
         assert!(!reasons.iter().any(|reason| reason.contains("No reading shows who had the lock")), "{reasons:?}");
     }
 }
+
+#[test]
+fn the_question_names_the_transaction_that_the_poll_identified_by_number() {
+    let owner = |at, answer| look(at, &[("75", 100_000, &[("xid 1943", answer)])]);
+    let poll = owner(FIRST, PreparedTransaction::NotAsked);
+    let known = owner(LATER, named());
+    let expected = DerivedUnseen::Prepared(named());
+    for joined in [both(&poll, &known), both(&known, &poll)] {
+        assert_eq!(heads(&joined), [("xid 1943", Some(&expected), 2)]);
+        assert_eq!(joined.verdict.status, Status::ActorOnly);
+    }
+    let different = look(LATER, &[("75", 100_000, &[("xid 2000", named())])]);
+    let unknown = DerivedUnseen::Prepared(PreparedTransaction::NotAsked);
+    assert_eq!(heads(&both(&poll, &different)), [("xid 1943", Some(&unknown), 1), ("xid 2000", Some(&expected), 1)]);
+}
+
+#[test]
+fn conflicting_names_for_one_transaction_never_give_an_operator_a_command_to_end_it() {
+    let first = look(FIRST, &[("75", 40_000, &[("xid 1943", named())])]);
+    let other = PreparedTransaction::named("'order-8'".into(), ["END WELL", "END BADLY"]);
+    let second = look(LATER, &[("75", 100_000, &[("xid 1943", other)])]);
+    let uncertain = DerivedUnseen::Prepared(PreparedTransaction::OneOfSeveral);
+    for joined in [both(&first, &second), both(&second, &first)] {
+        assert_eq!(heads(&joined), [("xid 1943", Some(&uncertain), 2)]);
+        let repeated = both(&joined.participants, &first);
+        assert_eq!(heads(&repeated), [("xid 1943", Some(&uncertain), 2)]);
+    }
+}
