@@ -1,11 +1,17 @@
 //! SQL Server's part of the report on commits: its log files, their limits, and who holds the log.
 
 use crate::{
-    commit_evidence::{is_log_catalog_file, is_log_io, is_log_space},
-    facts::MssqlFact,
+    commit_evidence::{increases, is_log_catalog_file, is_log_io, is_log_space},
+    dataset::MssqlDataset,
+    facts::{MssqlFact, snapshot::FactIn},
 };
-use culprit_check_kit::own_commits::{CommitRow, CommitWords, OwnCommits};
-use culprit_model::message;
+use culprit_check_kit::own_commits::{CommitRow, CommitWords, LogSizeRead, LogSizes, OwnCommits, OwnLogGrowth};
+use culprit_model::{Result, message};
+use culprit_protocol::{
+    activity::{ActivityFrameEvidence, ActivityLock, ActivityPoint, ActivitySession},
+    own_rows::HostRow,
+    reports::commit_pipeline::CommitPipelineIncrease,
+};
 use std::borrow::Cow;
 
 impl<Request: Clone, Source: Clone, Row: Clone> OwnCommits for MssqlFact<Request, Source, Row> {
@@ -40,6 +46,17 @@ impl<Request: Clone, Source: Clone, Row: Clone> OwnCommits for MssqlFact<Request
         let limitation = matches!(self, Self::ConfiguredLogRateLimits(_))
             .then(|| message!("view.commit_pipeline.context.configuration_limit").into());
         Some(CommitWords { summary: summary.into(), limitation })
+    }
+}
+
+impl<Row: HostRow + 'static> OwnLogGrowth for FactIn<Row> {
+    const LOG_SIZES: &'static [LogSizes<MssqlDataset>] = increases::SIZES;
+
+    fn log_growth<Session: ActivitySession, Lock: ActivityLock, Source>(
+        frame: &ActivityFrameEvidence<'_, ActivityPoint<Session, Lock>, Source>,
+        sizes: &[LogSizeRead<'_, Self>],
+    ) -> Result<Vec<CommitPipelineIncrease>> {
+        increases::growth(frame, sizes)
     }
 }
 

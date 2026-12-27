@@ -6,6 +6,8 @@ pub mod counter_ratios;
 pub mod cpu_pools;
 #[cfg(test)]
 pub mod database_followup;
+#[cfg(test)]
+pub mod host;
 pub mod indexed_views;
 pub mod log_rates;
 pub mod long_request;

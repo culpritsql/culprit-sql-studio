@@ -613,7 +613,7 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
 # The groups whose engines the host lists, instead of only asking a fact that it already has.
 LISTED = ("request_work", "failures", "questions", "cleanup", "failure_files", "gaps", "settings_reads", "retries", "waits",
           "machines", "maintenance", "request_signals", "wait_counters", "investigations", "session_work",
-          "settings_sources")
+          "settings_sources", "log_growth")
 
 
 def variant_of(union: str, variant: str, borrowed: str = "&") -> str:

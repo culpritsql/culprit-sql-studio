@@ -3,18 +3,25 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
+use culprit_check_kit::own_commits::{LogSizeRead, LogSizes};
 use culprit_model::{
-    Counter, SourceState, StateSourceCoverage,
+    Counter, Result, SourceState,
     time::{ObservationBounds, parse_utc_instant},
 };
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext};
 use culprit_protocol::{
+    DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
     activity::{ActivityFrameEvidence, ActivityLock, ActivityPoint, ActivitySession},
+    own_rows::{HostRow, Lends},
     reports::commit_pipeline::CommitPipelineIncrease,
 };
 
-use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
-use crate::storage_file_census;
+use crate::{
+    dataset::MssqlDataset,
+    facts::{MssqlFact, snapshot::FactIn},
+    operations::{reads::cleanup::CleanupFamily, transactions::MssqlCleanupTransaction},
+    pressure_checks::allocation::{CAPACITY_SOURCES, FILE_CAPACITY_SOURCE},
+    resources::space::read::StorageRead,
+};
 
 mod producers;
 use producers::LogIncreases;
@@ -36,7 +43,25 @@ struct Allocation {
     database_id: String,
 }
 
-pub struct LogSamples<'a> {
+/// Open transactions say how much log they wrote, and the catalog of the files how big the log is. An embedder can name the
+/// source of the transactions as it likes.
+pub(crate) const SIZES: &[LogSizes<MssqlDataset>] = &[
+    LogSizes { dataset: DatasetFields::Cleanup, only: None },
+    LogSizes { dataset: DatasetFields::Operational, only: Some(&CAPACITY_SOURCES) },
+];
+
+pub(crate) fn growth<Row: HostRow + 'static, Session: ActivitySession, Lock: ActivityLock, Source>(
+    frame: &ActivityFrameEvidence<'_, ActivityPoint<Session, Lock>, Source>,
+    sizes: &[LogSizeRead<'_, FactIn<Row>>],
+) -> Result<Vec<CommitPipelineIncrease>> {
+    let Some(mut samples) = LogSamples::new(frame.context(), &frame.native().at) else { return Ok(Vec::new()) };
+    for size in sizes {
+        samples.observe(size)?;
+    }
+    Ok(samples.increases(frame)?.collect())
+}
+
+struct LogSamples<'a> {
     primary: NativeReadContext,
     at: DateTime<Utc>,
     transactions: Vec<Point<'a, Transaction<'a>>>,
@@ -44,7 +69,7 @@ pub struct LogSamples<'a> {
 }
 
 impl<'a> LogSamples<'a> {
-    pub fn new(primary: &NativeReadContext, observed_at: &str) -> Option<Self> {
+    fn new(primary: &NativeReadContext, observed_at: &str) -> Option<Self> {
         if primary.target.engine() != crate::ID || !primary.has_qualified_local_owner() {
             return None;
         }
@@ -56,24 +81,61 @@ impl<'a> LogSamples<'a> {
         })
     }
 
-    /// The caller still owns canonical row validation and native custody.
-    pub fn capture<'s>(
-        &'s mut self,
-        original: &'a DiagnosticCaptureRef,
-        context: &'s NativeReadContext,
-        read_complete: bool,
-    ) -> Option<LogCapture<'s, 'a>> {
-        if !read_complete || !context.same_local_database_owner(&self.primary) {
-            return None;
+    /// A part of a capture, or one of another database, says nothing about this log.
+    fn observe<Row: HostRow>(&mut self, size: &'a LogSizeRead<'_, FactIn<Row>>) -> Result<()> {
+        let LogSizeRead { read, context, .. } = size;
+        if read.records == 0
+            || !read.is_complete()
+            || !context.same_local_database_owner(&self.primary)
+            || ObservationBounds::new(&context.observed_from, &context.observed_until).is_none()
+        {
+            return Ok(());
         }
-        ObservationBounds::new(&context.observed_from, &context.observed_until)?;
-        Some(LogCapture { samples: self, original, context })
+        for row in &read.rows {
+            if let Some(MssqlFact::MssqlCleanupHorizon(horizon)) = row.lend()
+                && let Some(transaction) = horizon.oldest_confirmed.as_deref()
+                && CleanupFamily::Horizon.accepts_source(row.sample.source.as_str())
+            {
+                let measured = read.sources.iter().any(|source| {
+                    source.source == row.sample.source.as_str() && source.state == SourceState::Collected
+                });
+                if measured {
+                    self.transaction(size, size.receipt(row)?, transaction);
+                }
+            }
+        }
+        if read.sources.iter().any(|source| source.source == FILE_CAPACITY_SOURCE) {
+            self.files(size, &StorageRead::from_source(read, &read.rows, true)?);
+        }
+        Ok(())
     }
 
-    pub fn increases<S: ActivitySession, L: ActivityLock, Source>(
+    fn transaction<Row: HostRow>(
+        &mut self,
+        size: &'a LogSizeRead<'_, FactIn<Row>>,
+        reference: &'a DiagnosticEvidenceRef,
+        transaction: &'a MssqlCleanupTransaction,
+    ) {
+        let writable = size.context.database_writable;
+        let Some(bytes) = transaction.log_bytes_used else { return };
+        if writable.is_some() && writable == self.primary.database_writable {
+            let value = Transaction { reference, transaction };
+            self.transactions.push(Point { capture: size.read.capture, context: size.context.clone(), bytes, value });
+        }
+    }
+
+    fn files<Row: HostRow>(&mut self, size: &'a LogSizeRead<'_, FactIn<Row>>, storage: &StorageRead) {
+        let census = storage.file_census().filter(|census| *census.target == size.context.target);
+        let Some(totals) = census.and_then(|census| census.totals()) else { return };
+        let Some(bytes) = totals.log_catalog_allocated_bytes else { return };
+        let value = Allocation { observed_at: totals.observed_at, database_id: totals.database_id.into() };
+        self.allocations.push(Point { capture: size.read.capture, context: size.context.clone(), bytes, value });
+    }
+
+    fn increases<S: ActivitySession, L: ActivityLock, Source>(
         &self,
         frame: &ActivityFrameEvidence<'_, ActivityPoint<S, L>, Source>,
-    ) -> culprit_model::Result<impl Iterator<Item = CommitPipelineIncrease>> {
+    ) -> Result<impl Iterator<Item = CommitPipelineIncrease>> {
         let mut pending = LogIncreases::new(&self.primary);
         let mut transactions = BTreeMap::<_, Vec<_>>::new();
         for (position, row) in self.transactions.iter().enumerate() {
@@ -95,56 +157,6 @@ impl<'a> LogSamples<'a> {
         }
         pending.observe(frame)?;
         Ok(pending.finish())
-    }
-}
-
-pub struct LogCapture<'s, 'a> {
-    samples: &'s mut LogSamples<'a>,
-    original: &'a DiagnosticCaptureRef,
-    context: &'s NativeReadContext,
-}
-
-impl<'a> LogCapture<'_, 'a> {
-    pub fn has_file_census(&self, sources: &[StateSourceCoverage]) -> bool {
-        sources.iter().any(|source| source.source == crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE)
-    }
-
-    pub fn file_census(&mut self, read: &storage_file_census::Read<'_>) {
-        if &self.context.target != read.target {
-            return;
-        }
-        let Some(totals) = read.totals() else { return };
-        let Some(bytes) = totals.log_catalog_allocated_bytes else {
-            return;
-        };
-        self.samples.allocations.push(Point {
-            capture: self.original,
-            context: self.context.clone(),
-            bytes,
-            value: Allocation { observed_at: totals.observed_at, database_id: totals.database_id.into() },
-        });
-    }
-
-    pub fn cleanup(
-        &mut self,
-        reference: &'a DiagnosticEvidenceRef,
-        coverage: &StateSourceCoverage,
-        horizon: &'a MssqlCleanupHorizon,
-    ) {
-        if self.context.database_writable.is_none()
-            || self.context.database_writable != self.samples.primary.database_writable
-            || coverage.state != SourceState::Collected
-        {
-            return;
-        }
-        let Some(transaction) = horizon.oldest_confirmed.as_deref() else { return };
-        let Some(bytes) = transaction.log_bytes_used else { return };
-        self.samples.transactions.push(Point {
-            capture: self.original,
-            context: self.context.clone(),
-            bytes,
-            value: Transaction { reference, transaction },
-        });
     }
 }
 

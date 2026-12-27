@@ -1,6 +1,7 @@
 //! Open native operational and replication unions against validated original receipts.
 use super::{
     ActivityFrameEvidence, CommitPipelineFact, CommitPipelineReport, Inputs, NativeProjection, ReplicationObservation,
+    growth::{self, Compared},
     invalid,
 };
 use culprit_checks::views::commit_pipeline::{
@@ -42,7 +43,7 @@ pub(super) fn observe(
     report: &mut CommitPipelineReport,
     policy: &super::CommitPolicy,
 ) -> Result<()> {
-    let mut samples = policy.samples.log_increases(&report.context, &report.observed_at);
+    let mut compared = Vec::new();
     let mut frames = CounterFrames::default();
     let primary = inputs.primary();
     examine(report, &primary.source().target, primary.records().len())?;
@@ -80,21 +81,13 @@ pub(super) fn observe(
                     |source, set, sample| policy.waits.commit_counter(source, set, sample),
                     report,
                 )?;
-                if let (Some(samples), Some(context)) = (&mut samples, context) {
-                    samples.observe_capture(
-                        original.original(),
-                        context,
-                        original.is_read_complete(),
-                        original,
-                        points,
-                    )?;
+                if let Some(context) = context {
+                    compared.push(Compared { original, context: context.clone(), rows: points });
                 }
             }
         }
     }
-    if let Some(samples) = samples {
-        record_increases(report, samples.finish(activity)?);
-    }
+    record_increases(report, growth::measure(&policy.engine.id(), activity, &compared)?);
     frames.finish(report)
 }
 

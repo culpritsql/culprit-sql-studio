@@ -468,6 +468,13 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // How much the engine's log grew around a wait, and whose transaction wrote it.
+    (log_growth, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
 }
 
 /// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.
@@ -563,6 +570,11 @@ macro_rules! each_engine {
         ]
     };
     (settings_sources, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
+    (log_growth, [$($union:tt)+], $each:ident) => {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),
         ]

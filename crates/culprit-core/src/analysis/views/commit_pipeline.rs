@@ -13,20 +13,18 @@ use culprit_model::{
 };
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 mod facts;
+mod growth;
 
 type Inputs<'a> = CommitEvidence<'a, TelemetryRecord, crate::Observation, ReplicationObservation>;
 
 struct CommitPolicy {
     engine: EngineAccess,
     waits: &'static culprit_protocol::wait_semantics::WaitRules,
-    samples: &'static dyn crate::NativeCommitPipeline,
 }
 
 impl CommitPolicy {
     fn new(engine: EngineAccess) -> Self {
-        let owner = engine.resolved();
-        let waits = crate::own_policies(&owner.id()).wait_rules;
-        Self { engine, waits, samples: crate::native_spec(owner).commit_pipeline() }
+        Self { engine, waits: crate::own_policies(&engine.resolved().id()).wait_rules }
     }
 }
 

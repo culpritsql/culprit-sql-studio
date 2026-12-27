@@ -101,6 +101,7 @@ machines = "What the machines below the server had left, for an engine that meas
 request_signals = "Troubles that only this engine sees in a request which a poll showed."
 members = "Members of a replication group, each in a capture that was read on one of them."
 session_work = "What the server counted for the session that a read ran in."
+log_growth = "How much the engine's log grew around a wait, and whose transaction wrote it."
 
 [union_docs]
 Engine = ""
@@ -131,7 +132,7 @@ cached_statement = "plan_cache::runtime::CachedStatementIdentity"
 remote_reads = "query_store::page_server_reads::PageServers"
 session_work = "resources::session_read::qualification::accounting::RecordedSessionWork"
 over = ["Activity", "Source", "Row"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals", "wait_counters", "session_work", "settings_sources"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals", "wait_counters", "session_work", "settings_sources", "log_growth"]
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 interval = "resources::managed_instance::MssqlManagedInstanceResourceSample"

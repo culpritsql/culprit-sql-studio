@@ -4,7 +4,6 @@ use culprit_model::Engine;
 /// [`OwnPolicies`](culprit_check_kit::own_policies::OwnPolicies). None has a default here, so a new policy doesn't
 /// compile until every engine provides or declines it.
 pub trait NativeEngineSpec: Send + Sync {
-    fn commit_pipeline(&self) -> &dyn NativeCommitPipeline;
     fn diagnostic_inputs(&self) -> &dyn NativeDiagnosticInputs;
     fn incidents(&self) -> &dyn NativeIncidentReports;
     fn pressure(&self) -> &dyn NativePressure;
@@ -17,7 +16,6 @@ pub trait NativeEngineSpec: Send + Sync {
     fn source_scope(&self) -> &dyn NativeSourceScope;
 }
 
-mod commit_pipeline;
 mod diagnostic_inputs;
 mod incidents;
 mod pressure;
@@ -26,7 +24,6 @@ pub(super) mod registry;
 mod requests;
 mod scan;
 mod source_scope;
-pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
 pub use diagnostic_inputs::NativeDiagnosticInputs;
 pub use incidents::NativeIncidentReports;
 pub use pressure::NativePressure;
@@ -54,7 +51,6 @@ pub(super) struct Portable;
 
 impl NativeEngineSpec for Portable {
     super::provide_policies! {
-        commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         incidents: NativeIncidentReports,
         pressure: NativePressure,

@@ -9,7 +9,6 @@ pub mod cache_entry_memory;
 mod columnstore_rowgroups {
     mod tests;
 }
-pub(crate) mod commit_increases;
 pub mod compilation;
 #[cfg(test)]
 mod compiler_admission {

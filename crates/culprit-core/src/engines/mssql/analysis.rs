@@ -1,7 +1,7 @@
 //! Scan inputs, checks and evidence for the native analysis pipeline.
 
 use super::Mssql;
-use crate::engines::{NativeCommitPipeline, NativePressure, NativeScan};
+use crate::engines::{NativePressure, NativeScan};
 use culprit_mssql::{facts::scan, own_reports::labels, read_sources::resources::MEMORY_CLERKS};
 use culprit_mssql_portable::capture::LabelledSection;
 
@@ -12,16 +12,6 @@ impl NativeScan for Mssql {
         scan::instance_resources(snapshot).is_some_and(|read| answers(&read.source.source) && read.is_valid())
             || answers(MEMORY_CLERKS.id)
                 && matches!(labels::explain_carried(snapshot, LabelledSection::MemoryClerks), Ok(Some(_)))
-    }
-}
-
-impl NativeCommitPipeline for Mssql {
-    fn log_increases<'a>(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-        observed_at: &str,
-    ) -> Option<Box<dyn crate::CommitLogIncreases<'a> + 'a>> {
-        crate::analysis::views::mssql::commit_increases::new_collector(context, observed_at)
     }
 }
 
