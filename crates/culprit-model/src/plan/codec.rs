@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
-    EngineId, EngineOwners, EngineRefusal, Error, ErrorCode, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result, format,
+    EngineId, EngineOwners, EngineRefusal, Error, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result, format,
     i18n::CatalogKey, message, t,
 };
 
@@ -278,15 +278,7 @@ impl PlanReadError {
     pub fn into_error(self) -> Error {
         match self {
             Self::Invalid(error) => error,
-            Self::Refused(EngineRefusal::InvalidSource | EngineRefusal::DepthLimit) => {
-                Error::invalid(t!("collection.invalid_source"))
-            }
-            Self::Refused(EngineRefusal::UnknownEngine { tag }) => {
-                Error::invalid(message!("engine.connection.unknown_engine")).with_hint(tag.into_string())
-            }
-            Self::Refused(EngineRefusal::ParserNotInstalled { id } | EngineRefusal::DriverNotInstalled { id }) => {
-                Error::new(ErrorCode::Unsupported, message!("engine.plans.unrecognized.json")).with_hint(id.to_string())
-            }
+            Self::Refused(refusal) => refusal.into(),
         }
     }
 }
