@@ -700,7 +700,8 @@ mod mysql_progress_peer {
                 ("statement_event", Some("statement/sql/select")),
                 ("observed_at", Some("2020-01-01T06:00:00.000000Z")),
             ]
-        } else if sql.contains("data_lock_waits")
+        } else if sql.contains("trx_state='LOCK WAIT'")
+            || sql.contains("data_lock_waits")
             || sql.contains("metadata_locks")
             || sql.contains("setup_instruments")
             || sql.contains("events_statements_history")
