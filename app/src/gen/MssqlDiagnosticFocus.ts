@@ -11,7 +11,7 @@ export type MssqlDiagnosticFocus<Row> = { "kind": "page-wait", focus: ActivityWa
 /**
  * The others who waited for this page. `None` if the texts of all of them are known.
  */
-waiters?: AskedChain, } | { "kind": "page-wait-writers", focus: PageWaitWriterFocus<Row>, } | { "kind": "page-task-holders", focus: PageTaskHolderFocus<Row>, } | { "kind": "request-memory", focus: ActivityRequestFocus<Row>, 
+waiters?: AskedChain, } | { "kind": "page-wait-writers", focus: PageWaitWriterFocus<Row>, } | { "kind": "page-task-holders", focus: PageTaskHolderFocus<Row>, } | { "kind": "blocking-statements", focus: ActivityRequestFocus<Row>, chain: AskedChain, } | { "kind": "request-memory", focus: ActivityRequestFocus<Row>, 
 /**
  * The others who have or await query memory. `None` if the texts of all of them are known.
  */
