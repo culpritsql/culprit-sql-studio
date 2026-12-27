@@ -294,6 +294,29 @@ impl<'a, D: RetainedRecord> Comparison<'a, D> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_the_judged_read_can_finish_after_the_start_of_the_analysis() {
+        use crate::original_projection::tests::{captured, fixture};
+        let saved = fixture(1);
+        let original = captured(&saved, 0);
+        let header = StateSnapshotDescription {
+            dataset: (),
+            observed_from: original.collected_from().into(),
+            observed_until: original.collected_until().into(),
+            records: 0,
+            sources: Vec::new(),
+        };
+        let collect = |input| {
+            let scope = CatalogScope { name: "settings", partition: &SourcePartition::Target, owner: None };
+            let mut candidates = Candidates::new(original.collected_from()).unwrap();
+            candidates.consider(input, &original, &header, Some(scope)).unwrap();
+            (candidates.records.len(), candidates.finish().unwrap().issues)
+        };
+        let judged = usize::from(JUDGED_INPUT);
+        assert_eq!(collect(judged), (1, vec![]));
+        assert_eq!(collect(judged + 1), (0, vec![Issue::CatalogNotRetainedAsOf]));
+    }
+
     fn setting(name: &str) -> Setting {
         Setting { name: name.into(), value: "on".into(), default_value: None, scope: "server".into() }
     }

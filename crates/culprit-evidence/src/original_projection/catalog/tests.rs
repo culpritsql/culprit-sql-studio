@@ -96,7 +96,8 @@ fn settings_can_cross_a_restart_only_on_the_same_member_in_the_same_known_role()
     let before = context(1, 2);
     let settings = Read::of(Dataset::Settings, &before);
     let mut later = restarted();
-    let matches = |owner: &NativeReadContext| qualify(&DATABASE, &Read::of(Dataset::Settings, owner), &settings).is_some();
+    let matches =
+        |owner: &NativeReadContext| qualify(&DATABASE, &Read::of(Dataset::Settings, owner), &settings).is_some();
     assert!(matches(&later));
     assert!(qualify(&DATABASE, &Read::of(Dataset::Tables, &later), &settings).is_none());
     assert!(qualify(&DATABASE, &settings, &Read::of(Dataset::Tables, &later)).is_none());
@@ -181,3 +182,5 @@ fn a_database_incarnation_allows_local_context_from_the_actual_history_reader() 
         Read { acquired: Some(&wrong_target), ..Read::of(Dataset::StatementCounters, &owner).database_wide() };
     assert_eq!(places(&unknown), [SourcePartition::Target]);
 }
+
+mod settings;

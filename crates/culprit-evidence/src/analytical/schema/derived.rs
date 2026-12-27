@@ -332,15 +332,14 @@ mod tests {
         IncidentDatabaseSelector, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
         collector_fleet::DiagnosticAnalysisIssue,
         derived_diagnosis::{
-            CaseVerdict, DerivedConfidence, DerivedImpact, DerivedIncident, messages::DerivedIncidentMessages,
+            CaseVerdict, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedIncident,
+            messages::DerivedIncidentMessages,
         },
         reports::incident_history_report::IncidentHistoryEntry,
     };
     use serde_json::Value;
 
-    #[test]
-    fn complete_incident_and_digest_match_the_retained_dto() {
-        let mut description = crate::analytical::test_support::diagnosis();
+    fn incident(description: &DerivedDiagnosisDescription) -> DerivedIncident {
         let display = description.display.clone();
         let capture = description.inputs[0].capture.clone();
         let db = DatabaseIdentity::server(EngineId::from_static("mssql"), "app", "fixture.invalid", 1433, None);
@@ -407,7 +406,7 @@ mod tests {
         };
         let messages =
             DerivedIncidentMessages::for_entry(&entry, None, None, culprit_model::message!("view.synthesis.verify"));
-        let row = DerivedIncident {
+        DerivedIncident {
             analysis_id: description.analysis_id.clone(),
             engine: EngineId::from_static("fixture-first"),
             database: Some(IncidentDatabaseSelector::from_route(&db).unwrap()),
@@ -430,7 +429,25 @@ mod tests {
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),
             messages,
-        };
+        }
+    }
+
+    #[test]
+    fn the_same_archived_incident_can_be_republished_under_a_new_alias() {
+        use crate::reader_contract::archive::ArchivedIncident;
+        let original = incident(&crate::analytical::test_support::diagnosis());
+        let mut republished = original.clone();
+        republished.analysis_id = digest(b"next analysis");
+        republished.display.connection_alias = "renamed".into();
+        assert!(original.same_result(&republished));
+        republished.entry.last_seen_at = UtcInstant::parse("2026-11-21T10:01:30Z").unwrap();
+        assert!(!original.same_result(&republished));
+    }
+
+    #[test]
+    fn complete_incident_and_digest_match_the_retained_dto() {
+        let mut description = crate::analytical::test_support::diagnosis();
+        let row = incident(&description);
         let details = serde_json::to_value(&row).unwrap();
         let sha256 = digest(&serde_json::to_vec(&details).unwrap());
         // The analysis also tells about an incident that was there for longer.
