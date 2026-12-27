@@ -71,7 +71,7 @@ fn column() -> TelemetryRecord {
     TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(kind.source().into(), fact).unwrap())
 }
 
-/// The server told its filter only as a digest.
+/// The server told its filter only as a digest, and PostgreSQL makes an MD5 of it.
 fn partial_index() -> TelemetryRecord {
     let identity = NativeIdentity::new("60000").qualified("table_oid", USERS).qualified("database_oid", DATABASE);
     let size = NativeCounterSample::gauge(
@@ -106,7 +106,7 @@ fn partial_index() -> TelemetryRecord {
             ]),
             definition: None,
             predicate: None,
-            digests: BTreeMap::from([("predicate".into(), culprit_model::plan::digest(b"active").into())]),
+            digests: BTreeMap::from([("predicate".into(), "c76a5e84e4bdee527e274ea30c680d79".into())]),
         },
         counters: NativeCounterSet {
             ratios: vec![],
