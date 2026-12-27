@@ -182,16 +182,22 @@ impl ArchiveApi {
                 json_ok(&report)
             }
             ("POST", "/api/archive/incident") => {
-                let (resource, around) = request.incident()?;
+                let (resource, clock) = request.incident()?;
                 resource.validate().map_err(ApiFailure::BadRequest)?;
-                culprit_model::parse_utc_instant(&around)
-                    .map_err(|_| ApiFailure::BadRequest(culprit_protocol::invalid_request_field("around")))?;
-                self.incident_view(&resource, IncidentTime::Around(&around), cancellation).await?
-            }
-            ("POST", "/api/archive/incident-window") => {
-                let query: WarehouseWindowQuery = request.archive()?;
-                let time = IncidentTime::for_window(&query).map_err(ApiFailure::BadRequest)?;
-                self.incident_view(&query.resource, time, cancellation).await?
+                let time = clock.selection(&resource).map_err(ApiFailure::BadRequest)?;
+                let mut report = self.incidents.incident(&resource, time, cancellation).await?;
+                if let IncidentTime::Window { window, as_of } = time
+                    && (report.from != window.from || report.until != window.until || report.recorded_before != as_of)
+                {
+                    return Err(culprit_model::error_detail::DeliveryProblem::DestinationChanged.error().into());
+                }
+                disclosure::incident_report(&mut report, &resource.database, &self.roster, &[])?;
+                let view = WarehouseIncidentView::new(report);
+                json_ok(&culprit_model::present_json_for_owners(
+                    &view,
+                    &self.roster,
+                    culprit_model::AdviceDisclosure::Redacted,
+                )?)
             }
             ("POST", "/api/archive/window") => {
                 let query: WarehouseWindowQuery = request.archive()?;
@@ -244,27 +250,6 @@ impl ArchiveApi {
             _ => json_error(404, &Error::not_found(t!("archive_web.http.read_only"))),
         };
         Ok(response)
-    }
-
-    async fn incident_view(
-        &self,
-        resource: &PublishedResourceSelector,
-        time: IncidentTime<'_>,
-        cancellation: &CancellationToken,
-    ) -> Result<HttpResponse> {
-        let mut report = self.incidents.incident(resource, time, cancellation).await?;
-        if let IncidentTime::Window { window, as_of } = time
-            && (report.from != window.from || report.until != window.until || report.recorded_before != as_of)
-        {
-            return Err(culprit_model::error_detail::DeliveryProblem::DestinationChanged.error());
-        }
-        disclosure::incident_report(&mut report, &resource.database, &self.roster, &[])?;
-        let view = WarehouseIncidentView::new(report);
-        Ok(json_ok(&culprit_model::present_json_for_owners(
-            &view,
-            &self.roster,
-            culprit_model::AdviceDisclosure::Redacted,
-        )?))
     }
 
     /// Only the final HTTP encoding sees rendered SQL. Each projected plan selects
@@ -410,14 +395,6 @@ fn mime_for(path: &Path) -> &'static str {
 struct ConnectionEnvelope<T> {
     connection: WarehouseConnectionRef,
     request: T,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct IncidentEnvelope {
-    connection: WarehouseConnectionRef,
-    resource: PublishedResourceSelector,
-    around: String,
 }
 
 #[derive(Deserialize)]
