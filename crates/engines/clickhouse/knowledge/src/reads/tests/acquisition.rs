@@ -263,7 +263,7 @@ fn a_scan_names_the_right_that_shows_every_table_and_the_one_that_shows_every_co
         let environment = culprit_model::Environment::Local;
         let read = complete(super::scan::acquire(&session, "localhost", 8123, environment, "shop", &options)).unwrap();
         let fields = read.base().fields();
-        let tables = fields.sources.iter().find(|source| source.source.as_str() == "system.tables").unwrap();
+        let tables = fields.sources.iter().find(|source| source.source.as_str() == Tables::READ.source.name).unwrap();
         (tables.state, fields.closed.iter().map(|closed| closed.right.clone()).collect::<Vec<_>>())
     };
     assert_eq!(closed(Some(1)), (SourceState::Empty, vec![]));
