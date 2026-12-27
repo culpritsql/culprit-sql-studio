@@ -86,6 +86,15 @@ impl TransactionMetadataAnswer {
             && (self.observation.is_some() || self.overflowed_backends.is_empty())
             && self.overflowed_backends.iter().all(|actor| actor.is_valid() && sessions.insert(actor))
     }
+    /// A missing singleton must have been observed. An empty read replays as an actual answer with no point.
+    pub(super) fn verify_reopened(&self, replayed: Option<Self>) -> Result<()> {
+        let matches = match replayed {
+            None => self.observation.is_some(),
+            Some(answer) => answer == *self,
+        };
+        matches.then_some(()).ok_or_else(|| locate_error!(super::invalid()))
+    }
+
     /// Only a valid observation distinguishes zero overflows from lost visibility.
     fn observed_overflow_count(&self) -> Option<u32> {
         (self.is_valid() && self.observation.is_some()).then_some(self.overflowed_backends.len() as u32)

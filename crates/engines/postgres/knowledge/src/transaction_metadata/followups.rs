@@ -1,13 +1,13 @@
 //! When PostgreSQL's question about transaction metadata is due, what justifies it and what its answer says.
 use super::{
     PostgresAnswer, PostgresTransactionMetadata, TransactionActor, TransactionMetadataAnswer,
-    continuation::TransactionMetadataContinuation, invalid, prerequisite::PostgresPrerequisite,
+    continuation::TransactionMetadataContinuation, prerequisite::PostgresPrerequisite,
 };
 use crate::{
     diagnostic_signal::PostgresDiagnosticSignal, facts::PostgresFact, family::activity_point::BackendSample,
     source_question::PostgresQuestion,
 };
-use culprit_model::{Result, locate_error};
+use culprit_model::Result;
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
@@ -30,11 +30,12 @@ where
     if incident.is_unanswered() { incident.own_signal() } else { None }
 }
 
-fn initial_answer<'a, Row>(
+/// Only an observed first point can support a continuation or start its cooldown.
+fn initial_observation<'a, Row>(
     earlier: &[(&'a PostgresPrerequisite<Row>, &'a PostgresAnswer)],
 ) -> Option<(&'a PostgresPrerequisite<Row>, &'a TransactionMetadataAnswer)> {
     let (proof, PostgresAnswer::TransactionMetadata(answer)) = earlier.first()?;
-    Some((proof, answer))
+    answer.observation.is_some().then_some((*proof, answer.as_ref()))
 }
 
 impl<Row, Focus, Actor: TransactionActor, Original, Conflicts, Replay>
@@ -222,12 +223,9 @@ where
         read: VerifiedRead<'_, Host>,
         _: bool,
     ) -> Result<()> {
-        let matches = if read.rows.missing_singleton() {
-            answer.observation.is_some()
-        } else {
-            Self::answer_about_transaction(read, proof)? == **answer
-        };
-        matches.then_some(()).ok_or_else(|| locate_error!(invalid()))
+        let replayed =
+            if read.rows.missing_singleton() { None } else { Some(Self::answer_about_transaction(read, proof)?) };
+        answer.verify_reopened(replayed)
     }
 
     fn continues(
@@ -237,10 +235,7 @@ where
         source: &Host::Capture,
         (reference, row): (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
     ) -> Result<Option<Nomination<Self::Proof>>> {
-        let Some((original, answer)) = initial_answer(earlier) else { return Ok(None) };
-        if answer.observation.is_none() {
-            return Ok(None);
-        }
+        let Some((original, answer)) = initial_observation(earlier) else { return Ok(None) };
         let request = incident.request_in(source, (reference, row))?;
         let Some(request) = request.filter(|request| incident.is_about(request)) else { return Ok(None) };
         let continuation = TransactionMetadataContinuation::after(original, answer, request);
@@ -254,14 +249,17 @@ where
     }
 
     fn follows(proof: &Self::Proof, earlier: &[(&Self::Proof, &PostgresAnswer)]) -> bool {
-        proof.follows_initial(initial_answer(earlier))
+        proof.follows_initial(initial_observation(earlier))
     }
 
     fn is_due(proof: &Self::Proof, earlier: &[(&Self::Proof, &PostgresAnswer)], cooldown_seconds: u32) -> bool {
-        proof.due_after(initial_answer(earlier), cooldown_seconds)
+        proof.due_after(initial_observation(earlier), cooldown_seconds)
     }
 
     fn input_from<'a>(_: &Self::Proof, _: &'a PostgresAnswer) -> Option<&'a DiagnosticEvidenceRef> {
         None
     }
 }
+
+#[cfg(test)]
+mod tests;
