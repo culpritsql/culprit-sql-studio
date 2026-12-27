@@ -149,7 +149,7 @@ fn the_screen_names_whoever_has_the_memory_as_the_incident_does() {
     assert_eq!(seen.status, TileStatus::Watch);
     assert_eq!(
         seen.headline.as_str(),
-        "2 sessions wait for memory to run queries (QUERY_MEMORY). The longest has waited 7 s."
+        "2 sessions wait for memory to run queries (QUERY_MEMORY). The longest has waited 7.0 s."
     );
 
     let incident = of_an_incident(&rows, &rows[2].key, memory, MEMORY);
