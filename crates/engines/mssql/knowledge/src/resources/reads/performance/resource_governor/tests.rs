@@ -70,7 +70,10 @@ async fn one_native_query_retains_current_group_pool_ids_and_counts_without_db_o
             .all(|counter| counter.scope == MeasurementScope::Server && counter.reset == ResetMarker::Unknown)
     );
     assert!(!reader.calls[0].sql.contains("DB_NAME(w."));
-    assert!(reader.calls[0].sql.contains("CONVERT(varbinary(256),w.name)"));
+    for names in ["w", "p"] {
+        let by_its_bytes = format!("CONVERT(varbinary(256),RTRIM(c.instance_name))={names}.name_key");
+        assert!(reader.calls[0].sql.contains(&by_its_bytes), "{names}");
+    }
 }
 
 #[tokio::test]

@@ -67,7 +67,7 @@ async fn common_inputs_share_one_native_dispatch_with_exact_type_scope_and_real_
     assert!(
         matches!(reader.calls[0].parameters.as_slice(), [crate::sql_parameter::SqlParameter::Integer(bound)] if *bound as usize == reader.calls[0].limit)
     );
-    assert!(sql.find("TOP (@P1)").unwrap() < sql.find("JOIN sys.dm_resource_governor").unwrap());
+    assert!(sql.find("TOP (@P1)").unwrap() < sql.find("JOIN @groups").unwrap());
     for field in profile.common_fields {
         assert!(sql.contains(&format!("N'{}'", field.native_name)), "{}", field.native_name);
     }
