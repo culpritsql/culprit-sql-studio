@@ -71,7 +71,8 @@ async fn final_original_owner_verification_honors_prepare_execute_setup_budget_a
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut reader = self::reader();
     let mut rows = replies(vec![event("one")]);
-    let mut changed = context("2026-11-20T12:00:03Z", None);
+    // What the login may do is only known of the first connection.
+    let mut changed = context("2026-11-20T12:00:03Z", Some("SELECT, EVENT"));
     let original = changed.remove(0).unwrap().remove(0);
     changed.insert(0, Ok(vec![original.with_fields(&[("connection_id", crate::rows::Value::UInt(56))])]));
     rows.extend(changed);

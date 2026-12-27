@@ -110,8 +110,13 @@ fn native_member_process_connection_database_role_setting_and_clock_changes_refu
             let mut rows = replies(vec![event("one")]);
             let original = std::mem::replace(&mut rows[index], Ok(vec![])).unwrap().remove(0);
             rows[index] = Ok(vec![original.with_fields(&[(field, value)])]);
+            if field == "connection_id" {
+                // What the login may do is only known of the first connection.
+                rows.push(Ok(crate::grants::test_support::answer("SELECT, EVENT")));
+            }
             let mut io = Read::with(rows);
             assert!(capture(&mut io, target(), &budget()).await.is_err(), "{field}");
+            assert!(field != "connection_id" || io.replies.is_empty());
             let _ = io.finish();
         }
     });
