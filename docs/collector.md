@@ -424,6 +424,15 @@ plan definitions, interval query runtime and query waits, derived diagnosis outp
 outcomes, exact execution counters, units and query/plan references. Definitions retain native context and plan-to-query
 parents. A complete preview or a verified compressed definition can reconstruct an available SQL or plan body.
 A recovery-only reference requires access to the recovery store. A native unavailable payload keeps its original reason.
+
+The archive retains a separate receipt for every interval. Within one source scope and redaction version,
+it can store identical complete plan text once. The writer groups compressed bodies into immutable objects
+and saves their addresses with the rows. Truncated and unavailable plans stay in their original rows.
+The reader follows the addresses and verifies the reconstructed bytes against the original batch.
+It needs no access to the source database or to the writer's lookup directory. A missing or corrupt object
+prevents verification. Never expire individual plan objects by age. A newer interval may still reference them.
+
+
 Resource samples retain the native data-I/O accounting basis separately from the percentage, scope and limit.
 Hyperscale local SSD accounting includes RBPEX and tempdb and excludes page-server I/O; unknown pool accounting
 cannot borrow a member database's profile. Read native waits with `--family wait-counter-samples`: original wait
@@ -3712,6 +3721,27 @@ Expose `/live`, `/ready` and `/metrics` only inside the monitoring network. `/li
 independent of database/ADX availability. `/ready` answers whether the collector as a whole does its work. One late
 schedule, one held group, a failed analysis or a full outbox doesn't make it 503. Do not use readiness to force a
 replacement owner.
+
+In JSON mode the service emits `service-status` on its first health check and then every five minutes.
+`delivery.phase_changes` counts healthy transitions since the last report. The `committed`, `published` and
+`retired` counters count entries into each phase. One range can pass through several phases. A clean shutdown
+flushes any remaining counts with `health` set to null. Use `--delivery-details` on `collect service run` to
+include individual successful phase changes. New failures, changed diagnoses, quarantines and recoveries
+appear immediately in either mode.
+
+`health.queues` includes the outbox charge in bytes, pending captures, archive and delivery counts and
+the age of the oldest pending delivery. A failed refresh leaves the entire queue sample null. A null age
+means the collector has no timestamp for pending work. Check the counts before interpreting it.
+
+`health.resources` samples the following values. Missing observations appear as null in the event
+and are omitted from `/metrics`.
+
+| Metric | What it measures |
+|---|---|
+| `culprit_collector_process_resident_bytes`, `culprit_collector_process_anonymous_bytes`, `culprit_collector_process_peak_resident_bytes` | Linux process memory, including allocator pages kept for reuse. The container also accounts for file cache and kernel memory. |
+| `culprit_collector_process_written_bytes_total`, `culprit_collector_process_cancelled_write_bytes_total` | Linux process write counters since launch. These include work beyond SQLite. |
+| `culprit_collector_journal_bytes{owner,file}` | File lengths for the outbox, archive, delivery and fleet journals. Each has a database file and, while present, a write-ahead log. A missing log beside a known database measures zero. |
+| `culprit_collector_scratch_bytes` | Sum of temporary file lengths. The collector skips the sample on an unreadable entry, a subdirectory, a symbolic link or more than 256 entries. |
 
 The body of `/ready` names every reason, also when it answers 200, and puts the ones that need somebody first.
 `culprit_collector_readiness_reason{reason,blocking}` has the same reasons:
