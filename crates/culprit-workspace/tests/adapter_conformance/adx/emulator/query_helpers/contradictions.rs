@@ -12,7 +12,8 @@ fn other(column: &OutputColumn) -> String {
     let name = &column.name;
     let other = match column.kind {
         ScalarType::String => format!("strcat({name},\"x\")"),
-        ScalarType::JsonContainer => "dynamic({\"another\":\"value\"})".into(),
+        // This union is written to the physical table. JSON becomes dynamic only when the views read it.
+        ScalarType::JsonContainer => r#"tostring(dynamic({"another":"value"}))"#.into(),
         ScalarType::Bool => format!("not(coalesce({name},false))"),
         ScalarType::Long => format!("coalesce({name},long(0))+1"),
         ScalarType::ExactCounter => format!("coalesce({name},decimal(0))+decimal(1)"),

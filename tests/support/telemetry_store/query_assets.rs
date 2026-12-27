@@ -223,7 +223,14 @@ fn every_alert_asks_for_the_first_arrival_of_the_case_itself() {
         for column in identity {
             assert!(first.matches(column).count() >= 2, "{name} finds an earlier copy by {column}");
         }
-        assert!(!first.contains("rules-2"), "{name}: a copy by other rules is one too");
+        // The preferred rules can choose the displayed finding. The lookup of earlier copies
+        // must include every version, or an upgrade would announce the same case again.
+        let earlier = if name == "PilotNewFindings" {
+            first.split_once("Copies").expect("the lookup of previously delivered findings").1
+        } else {
+            first
+        };
+        assert!(!earlier.contains("rules-2"), "{name}: a copy by other rules is one too");
     }
     let findings = definition(&assets.commands, "PilotNewFindings");
     let mildest_first = findings.replace('\'', "\"").contains(r#""low","medium","high""#);
@@ -248,11 +255,12 @@ fn every_alert_asks_for_the_first_arrival_of_the_case_itself() {
 #[test]
 fn a_cause_is_listed_and_counted_once_and_its_history_has_every_row() {
     let assets = configured(binding()).unwrap();
-    for (name, rows) in [("PilotFindings", "PilotFindingHistory("), ("PilotNewFindings", "PilotCountingFindings(")] {
-        let listed = definition(&assets.commands, name);
-        assert!(listed.contains(rows), "{name} starts from every row that counts");
-    }
-    assert!(definition(&assets.commands, "PilotFindings").contains(JUDGED_LAST_FIRST));
+    let findings = definition(&assets.commands, "PilotFindings");
+    assert!(findings.contains("PilotFindingHistory(") && findings.contains(JUDGED_LAST_FIRST));
+    let alerts = definition(&assets.commands, "PilotNewFindings");
+    assert!(alerts.contains("PilotAnalysisReads(") && alerts.contains("AlertReads"));
+    assert!(alerts.contains("Overruled") && alerts.contains("PilotChosenFindings("));
+    assert!(!alerts.contains("PilotCountingFindings("), "a future analysis must not erase a past alert");
     // Somebody who hears of a cause reads its worst reading, as the answers show it.
     for (name, condition) in [("PilotNewHighFindings", "Severity"), ("PilotNewRegressions", "CheckId")] {
         let alert = definition(&assets.commands, name);

@@ -215,7 +215,7 @@ pub(super) async fn assert_arrivals(
     }
     for (step, times) in steps.windows(2).enumerate() {
         let history = format!(
-            "{name}NewIncidentWindow(datetime({}),datetime({}),datetime({})) | project ConnectionAlias,Number=tostring(tolong(Revision)),Current=tostring(ConfiguredRules)",
+            "{name}NewIncidentWindow(datetime({}),datetime({}),datetime({})) | project ConnectionAlias,Number=tostring(tolong(Revision)),Current=tolower(tostring(ConfiguredRules))",
             steps[0], steps[1], times[1],
         );
         let rows = copies.strings(history, &["ConnectionAlias", "Number", "Current"]).await;
@@ -249,7 +249,7 @@ pub(super) async fn assert_arrivals(
 
     let (database, first_seen, last_seen) = OVER;
     let over = format!(
-        "{name}RecordedIncidentAlertsDuring({},datetime({began}),now()) | project Open=tostring(IsOpen),First=tostring(datetime_diff(\"minute\",datetime({began}),SeenFrom)),Last=tostring(datetime_diff(\"minute\",datetime({began}),SeenUntil))",
+        "{name}RecordedIncidentAlertsDuring({},datetime({began}),now()) | project Open=tolower(tostring(IsOpen)),First=tostring(datetime_diff(\"minute\",datetime({began}),SeenFrom)),Last=tostring(datetime_diff(\"minute\",datetime({began}),SeenUntil))",
         text(database)
     );
     let over = copies.strings(over, &["Open", "First", "Last"]).await;
