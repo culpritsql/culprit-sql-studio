@@ -59,7 +59,6 @@ export type HealthTabProps = {
   pressure: Pressure | null;
   resources: ResourceSample[];
   report: Report;
-  engineLabel: string;
   engine?: Engine;
   /** What the cloud measured for this server, drawn with the charts above the evidence. */
   cloud?: ReactNode;
@@ -69,7 +68,7 @@ export type HealthTabProps = {
  * The Health tab, most useful first: the signals, the graded summaries (open transaction, storage, replication), the
  * charts, then every source of evidence as one folded row, grouped by the question it answers.
  */
-export function HealthTab({ pressure, resources, report, engineLabel, engine, cloud, presentation }: HealthTabProps & { presentation: HealthPresentation }) {
+export function HealthTab({ pressure, resources, report, engine, cloud, presentation }: HealthTabProps & { presentation: HealthPresentation }) {
   const signals = [...(pressure?.signals ?? [])].sort((a, b) => RANK[a.status] - RANK[b.status]);
   const health = readSharedHealth(report, pressure, presentation);
   const hasEvidence = hasSharedEvidence(health)

@@ -94,7 +94,7 @@ test("a failed source stays visible without a native context or a fabricated emp
 });
 
 function health(report: Report): string {
-  return renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="MySQL" />);
+  return renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
 }
 
 function healthReport(evidence = statementEvidence()): Report {

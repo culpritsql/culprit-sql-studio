@@ -29,7 +29,7 @@ test("an engine's labels and values sit under its question, folded and paged, wi
     snapshot: { id: "log", server: { engine: "mssql" }, sources: [] },
     sections: [{ kind: "generic", ...logComponents(11) }],
   });
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   const place = (text: string) => html.indexOf(text);
   expect(place("Log components")).toBeGreaterThan(place(t("ui.health.group.storage")));
   expect(place("Log components")).toBeLessThan(place(t("ui.health.group.replication")));

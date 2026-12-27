@@ -49,7 +49,7 @@ test("not-applicable and unknown availability remain distinct from unavailable c
 test("Health renders admitted page-server evidence without an engine-name condition or a healthy empty fallback", () => {
   for (const view of [pageServerReadReport(1), unavailablePageServerReads(), null]) {
     const data = pageServerReadHealthReport(view);
-    const html = renderToStaticMarkup(<HealthTab report={data} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+    const html = renderToStaticMarkup(<HealthTab report={data} pressure={null} resources={[]} />);
     expect(html).toContain(t("view.page_server_reads.title"));
     expect(html).not.toContain(t("ui.health.empty"));
     if (!view) expect(html).toContain(t("view.page_server_reads.invalid"));
@@ -76,7 +76,7 @@ test("unrelated Query Store source failures do not pretend that page-server evid
   const source = data.snapshot.sources?.[0];
   if (!source) throw new Error("The fixture requires its original Query Store source");
   source.reason = { text: t("view.compilation.limit.source_unknown"), source: { kind: "catalog", key: "view.compilation.limit.source_unknown", arguments: {} } };
-  const html = renderToStaticMarkup(<HealthTab report={data} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={data} pressure={null} resources={[]} />);
   expect(html).not.toContain(t("view.page_server_reads.title"));
 });
 

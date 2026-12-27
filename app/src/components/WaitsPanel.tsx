@@ -135,7 +135,6 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
               report={report}
               pressure={report.snapshot.pressure ?? null}
               resources={report.snapshot.resources}
-              engineLabel={engine}
               engine={report.snapshot.server.engine}
               cloud={<CloudLimits
                 connection={connection}

@@ -43,7 +43,7 @@ test("partial and denied original coverage remains visible with bounded paging a
     saved.snapshot.sources = [];
     const read = original(name);
     saved.sections.push(ownSection({ engine: "mssql", report: { kind: "numa_nodes", body: [read] } }));
-    const html = renderToStaticMarkup(<HealthTab report={saved} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+    const html = renderToStaticMarkup(<HealthTab report={saved} pressure={null} resources={[]} />);
     expect(html).not.toContain(t("ui.health.empty"));
     for (const population of read.numa_nodes!.populations) {
       expect(html).toContain(population.title);

@@ -12,7 +12,7 @@ function show(report: ConnectionOutcomeReport): string {
 }
 
 function health(view: ConnectionOutcomeReport | null): string {
-  return renderToStaticMarkup(<HealthTab report={connectionOutcomeHealthReport(view)} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  return renderToStaticMarkup(<HealthTab report={connectionOutcomeHealthReport(view)} pressure={null} resources={[]} />);
 }
 
 test("connection outcomes keep observations and definitions folded with bounded rows and independent original counts", () => {
@@ -81,7 +81,7 @@ test("a withheld shared capsule keeps its source gap visible after the private b
   const report = connectionOutcomeHealthReport(null);
   report.snapshot.pressure = null;
   report.snapshot.sources = [{ source: "sessions", state: "unavailable", reason: { text: t("view.connection_outcomes.invalid") } }];
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html).toContain(t("view.connection_outcomes.title"));
   expect(html).toContain(t("view.connection_outcomes.invalid"));
   expect(html).toContain(t("ui.dashboard.status.unavailable"));

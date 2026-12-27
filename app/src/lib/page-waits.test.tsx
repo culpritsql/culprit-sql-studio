@@ -263,7 +263,7 @@ test("a requested page profile with missing source coverage stays visible in Hea
   const report = healthReportFixture({ snapshot: {
     server: { engine: "mssql" }, sources: [], scan_request: { collect_page_wait_targets: true },
   } });
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html).toContain(t("view.page_waits.title"));
   expect(html).toContain(t("ui.observation_list.source_unknown"));
   expect(html).not.toContain(t("ui.health.empty"));

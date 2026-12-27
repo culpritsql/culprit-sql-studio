@@ -73,7 +73,6 @@ test("the actual Health surface offers explicit file intake even when the curren
       pressure={null}
       resources={[]}
       report={healthReportFixture({ snapshot: { connection: "recorded", server: { engine: "sqlite" }, sources: [] } })}
-      engineLabel="SQLite"
     />,
   );
   expect(html).toContain(t("view.incident_history.import.section"));

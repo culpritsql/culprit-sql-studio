@@ -25,7 +25,7 @@ test("exact wide totals, zero and native NULL stay distinct and native fields re
 });
 test("Health keeps independent Galera originals while a withdrawn original cannot become a healthy zero", () => {
   const report = galeraReport();
-  expect(renderToStaticMarkup(<HealthTab report={galeraHealthReport([report])} pressure={null} resources={[]} engineLabel="PostgreSQL" />)).toContain(t("view.galera.title"));
+  expect(renderToStaticMarkup(<HealthTab report={galeraHealthReport([report])} pressure={null} resources={[]} />)).toContain(t("view.galera.title"));
   report.original = null; report.native_rows = null; report.observed_rows = 0; report.presented_rows = 0; report.entries = []; report.read_complete = false;
   report.summary = t("view.galera.invalid"); for (const source of report.sources) { source.state = "unavailable"; source.reason = { text: report.summary }; }
   const html = renderToStaticMarkup(<Galera reports={[report]} />);

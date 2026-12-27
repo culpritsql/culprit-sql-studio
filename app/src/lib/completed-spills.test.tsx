@@ -12,7 +12,7 @@ function health(input: Partial<Report> = {}, sources: Report["snapshot"]["source
 }
 
 function renderHealth(report: Report) {
-  return renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+  return renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
 }
 
 test("completed spills keep exact text counters and nanosecond bounds behind bounded folded records", () => {

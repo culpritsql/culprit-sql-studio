@@ -73,7 +73,7 @@ function waitOnlyHealthReport(): Report {
 }
 
 function renderHealth(data: Report): string {
-  return renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} engineLabel="SQL Server" />);
+  return renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} />);
 }
 
 test("Health renders wait-only evidence when no other pressure, resources or operational facts are present", () => {

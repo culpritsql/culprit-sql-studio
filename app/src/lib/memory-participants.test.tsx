@@ -280,7 +280,7 @@ test("Health shows requested participant profiles with unknown source coverage i
       server: { engine: "mysql" }, scan_request: { collect_request_memory: true, collect_session_memory: true }, sources: [],
     },
   });
-  const html = renderToStaticMarkup(<HealthTab pressure={null} resources={[]} report={value} engineLabel="MySQL" />);
+  const html = renderToStaticMarkup(<HealthTab pressure={null} resources={[]} report={value} />);
   expect(html).toContain(t("view.request_memory.title"));
   expect(html).toContain(t("view.session_memory.title"));
   expect(html).toContain(t("ui.observation_list.source_unknown"));

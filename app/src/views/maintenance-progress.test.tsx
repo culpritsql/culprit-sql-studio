@@ -33,7 +33,7 @@ function maintenance(unavailable: boolean) {
       },
     }],
   });
-  return renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  return renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
 }
 
 test("a portable maintenance read retains its native phase, measured zero and limitations", () => {

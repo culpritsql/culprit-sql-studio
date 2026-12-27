@@ -60,14 +60,14 @@ test("native partial, denied, empty and disabled histories never disappear behin
     const report = health();
     const history = cdcHistoryCase(name);
     report.sections.push(ownSection({ engine: "mssql", report: { kind: "cdc", body: [history] } }));
-    const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+    const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
     expect(html).toContain(history.summary);expect(html).not.toContain(t("ui.health.empty"));
   }
   for (const name of ["change_feed_empty", "change_feed_denied", "change_feed_partial"] as const) {
     const report = health();
     const history = changeFeedHistoryCase(name);
     report.sections.push(ownSection({ engine: "mssql", report: { kind: "change_feed", body: [history] } }));
-    const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+    const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
     expect(html).toContain(history.summary);expect(html).not.toContain(t("ui.health.empty"));
   }
 });
@@ -76,13 +76,13 @@ test("original evidence without an admitted explanation and each source-only out
   for (const family of ["cdc", "change_feed"] as const) {
     const report = health();
     report.snapshot.observations = [{ source: "test", scope: "database", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "change-capture", data: { cdc: family === "cdc" ? [changeCaptureUnavailable()] : [], change_feed: family === "change_feed" ? [changeCaptureUnavailable()] : [] } } } } }];
-    let html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+    let html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
     expect(html).toContain(t("view.change_capture.history.missing"));expect(html).not.toContain(t("ui.health.empty"));
     report.snapshot.observations = [];
     const names = family === "cdc" ? CDC_HISTORY_SOURCES : CHANGE_FEED_HISTORY_SOURCES;
     for (const state of ["empty", "partial", "unavailable"] as const) {
       report.snapshot.sources = [{ source: names[1]!, state, reason: null }];
-      html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+      html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
       expect(html).toContain(t("view.change_capture.history.missing"));expect(html).not.toContain(t("ui.health.empty"));
     }
   }
@@ -98,7 +98,7 @@ test("a history that cannot be read keeps missing original scope and has no synt
 
 test("Health retains its ordinary empty state when neither family was acquired", () => {
   const report = health();
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html).toContain(t("ui.health.empty"));
   expect(html).not.toContain(t("view.change_capture.history.missing"));
 });
@@ -112,7 +112,7 @@ test("one unavailable family never replaces its independently observed sibling o
     ownSection({ engine: "mssql", report: { kind: "cdc", body: [cdc] } }),
     ownSection({ engine: "mssql", report: { kind: "change_feed", body: [feed] } }),
   );
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html).toContain(cdc.summary);
   expect(html).toContain(feed.summary);
   expect(html).toContain(feed.context!.observed_from);

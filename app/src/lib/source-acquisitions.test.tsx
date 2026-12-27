@@ -21,7 +21,7 @@ test("a failed historical attempt stays visible in Health independently from cur
   const report = healthReportFixture({ sections: [sharedSection({ kind: "source_acquisitions", body: [historicalAcquisition()] })], snapshot: {
     server: { engine: "postgres" }, sources: [], resources: [], pressure: null,
   } });
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html).toContain(t("view.source_overhead.title")); expect(html).toContain(t("view.source_overhead.limit.incomplete"));
   expect(html).toContain("original-capture-0"); expect(html).not.toContain(t("ui.health.empty"));
 });

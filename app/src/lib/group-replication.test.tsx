@@ -26,7 +26,7 @@ test("shared replication fields retain exact wide integers and native NULL while
 
 test("Health shows historical group context independently of current engine and current database", () => {
   const report = groupReplicationHealthReport([groupReplicationReport()]);
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html).toContain(t("view.group_replication.title")); expect(html).toContain(t("view.group_replication.saved_summary"));
   expect(html).not.toContain(t("ui.health.empty"));
 });

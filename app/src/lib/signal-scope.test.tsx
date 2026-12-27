@@ -22,7 +22,7 @@ function health(signals: Signal[]): string {
   const report = healthReportFixture({ findings: [], snapshot: {
     taken_at: TAKEN_AT, server: { engine: "mssql" }, sources: [], scan_request: null,
   } });
-  return renderToStaticMarkup(<HealthTab report={report} pressure={pressure} resources={[]} engineLabel="SQL Server" />);
+  return renderToStaticMarkup(<HealthTab report={report} pressure={pressure} resources={[]} />);
 }
 
 function since(proof: Start["proof"], hours: number): Start {

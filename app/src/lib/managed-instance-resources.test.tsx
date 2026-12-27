@@ -7,7 +7,7 @@ import { t } from "./i18n";
 
 test("original instance history is folded and never becomes the current database pressure point", () => {
   const history = managedInstanceResourceReport();
-  const html = renderToStaticMarkup(<HealthTab report={managedInstanceHistoryHealthReport(history)} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={managedInstanceHistoryHealthReport(history)} pressure={null} resources={[]} />);
   expect(html).toContain(history.title); expect(html).toContain(history.summary); expect(html).not.toContain("9007199254740993"); expect(html).not.toContain("<details open");
 });
 test("canonical interval fields preserve wide totals zero and unavailable layout without an HTML or Unicode path", () => {

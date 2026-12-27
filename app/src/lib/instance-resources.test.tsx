@@ -30,7 +30,7 @@ test("native partial and denied points remain distinct, and public field values 
 
 test("the actual Health path shows shared evidence or a withheld-analysis gap without engine-name interpretation", () => {
   const data = instanceResourceHealthReport("pressure");
-  const render = () => renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} engineLabel="PostgreSQL" />);
+  const render = () => renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} />);
   expect(render()).toContain(t("view.instance_resources.title"));
   expect(render()).not.toContain(t("ui.health.empty"));
   removeDetail(data, "instance_resources");
@@ -104,7 +104,7 @@ test("Health withholds a healthy empty state when an original scheduler source h
   removeDetail(report, "instance_resources");
   report.snapshot.observations = [];
   report.snapshot.sources = [{ source: "schedulers", state: "collected", reason: null }];
-  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} />);
   expect(html).toContain(t("view.instance_resources.invalid"));
   expect(html).not.toContain(t("ui.health.empty"));
 });
@@ -156,7 +156,7 @@ test("missing or reset original CPU evidence never becomes healthy empty or meas
   data.snapshot.pressure = null;
   data.snapshot.sources = [];
   removeDetail(data, "instance_resources");
-  const html = renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} engineLabel="PostgreSQL" />);
+  const html = renderToStaticMarkup(<HealthTab report={data} pressure={data.snapshot.pressure} resources={[]} />);
   expect(html).not.toContain(t("ui.health.empty"));
   expect(html).toContain(t("view.instance_resources.invalid"));
 });
