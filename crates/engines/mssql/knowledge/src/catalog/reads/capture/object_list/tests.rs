@@ -112,10 +112,29 @@ fn a_part_limits_each_view_that_has_rows_about_all_tables() {
     ];
     for (read, views) in views {
         let statements = crate::safety::streams::catalog(read, &CollectionBudget::upper_limits());
-        let [_, between, these] = statements.as_slice() else { panic!("{read:?}: {}", statements.len()) };
-        for view in views {
-            assert!(between.contains(&format!(" {view} BETWEEN CONVERT(int,@P2)")), "{read:?}: {view}");
-            assert!(these.contains(&format!(" {view} IN(CONVERT(int,@P2)")), "{read:?}: {view}");
+        let assert_window = |between: &str, these: &str, fields: &[&str]| {
+            for field in fields {
+                assert!(between.contains(&format!(" {field} BETWEEN CONVERT(int,@P2)")), "{read:?}: {field}");
+                assert!(these.contains(&format!(" {field} IN(CONVERT(int,@P2)")), "{read:?}: {field}");
+            }
+        };
+        match (read, statements.as_slice()) {
+            (CatalogRead::Indexes, [_, between, use_denied, these, other_denied, probe]) => {
+                assert_window(between, these, views);
+                assert_window(
+                    use_denied,
+                    other_denied,
+                    &["object_id", "i.object_id", "o.object_id", "native_table.object_id"],
+                );
+                for limited in [use_denied, other_denied] {
+                    assert!(limited.contains("sys.dm_db_partition_stats"));
+                    assert!(!limited.contains("sys.dm_db_index_usage_stats"));
+                }
+                assert!(probe.contains("TOP (1)"));
+                assert!(probe.contains("WHERE database_id=DB_ID()"));
+            }
+            (_, [_, between, these]) => assert_window(between, these, views),
+            _ => panic!("{read:?}: {}", statements.len()),
         }
     }
 }
@@ -187,5 +206,26 @@ fn a_list_ends_in_order_before_the_file_has_no_room_for_a_row_or_a_page() {
     let budget = CollectionBudget { max_snapshot_rows: 100_000, page_rows: 250, ..CollectionBudget::default() };
     for (max_pages, rows) in [(400, 100_000), (32, 8_000), (1, 250)] {
         assert_eq!(kept_rows(&CollectionBudget { max_pages, ..budget.clone() }), rows);
+    }
+}
+
+#[test]
+fn only_indexes_need_a_statement_for_usage_visibility_before_listing_rows() {
+    let without_probe = AUTHORITY_AND_RECHECK + 4 * QUERIES_OF_A_STATEMENT;
+    for (read, queries, first_part_fits) in [
+        (CatalogRead::Tables, without_probe, true),
+        (CatalogRead::Indexes, without_probe, false),
+        (CatalogRead::Indexes, without_probe + 1, true),
+    ] {
+        let mut list = list(read, |budget| budget.max_queries = queries);
+        let tables = known_objects(read, &rows(read, 1..=120)).unwrap();
+        answer(&mut list, &tables);
+        assert_eq!(list.complete(QUICK).is_some(), first_part_fits, "{read:?} with {queries} queries");
+        if !first_part_fits {
+            assert!(matches!(
+                list.part(),
+                Some(SourcePart::Tables(ListedTables::First { read: 0, of: 120, stopped: CollectionStop::QueryLimit }))
+            ));
+        }
     }
 }

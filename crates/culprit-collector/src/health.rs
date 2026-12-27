@@ -3,6 +3,8 @@ mod failing;
 mod http;
 mod readiness;
 mod refused_steps;
+mod resources;
+pub use resources::{JournalBytes, LocalResources, ServiceStatus};
 mod synthesis;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
@@ -87,6 +89,7 @@ struct State {
     archive_backlog: Option<DeliveryBacklog>,
     /// 0 until this run wrote it.
     archive_root_bytes: u64,
+    resources: LocalResources,
     /// By observation, as last reported.
     waits: BTreeMap<String, ReportedWait>,
     /// By target.
@@ -360,6 +363,7 @@ impl CollectorHealth {
                 warehouse_sign_in: None,
                 archive_backlog: None,
                 archive_root_bytes: 0,
+                resources: LocalResources::default(),
                 waits: BTreeMap::new(),
                 changed: BTreeMap::new(),
                 busy: BTreeMap::new(),
@@ -806,6 +810,7 @@ impl CollectorHealth {
             .map_err(|_| locate_error!(metric_error()))?;
         unread::write_metrics(&mut body, &state.unread(now), crate::clock::now().timestamp_millis())
             .map_err(|_| locate_error!(metric_error()))?;
+        state.resources.write_metrics(&mut body).map_err(|_| locate_error!(metric_error()))?;
         state.failed_work.write_metrics(&mut body)?;
         let starts = state.runs.starts_within_an_hour(crate::clock::now().timestamp_millis());
         writeln!(body, "culprit_collector_starts_within_an_hour {starts}")

@@ -1,6 +1,6 @@
 //! One bounded SQL Server catalog scan and the visibility that qualifies its evidence.
 use super::coverage::index_usage_unreadable;
-use crate::catalog::reads::indexes::IndexRead;
+use crate::catalog::reads::indexes::{IndexRead, IndexState};
 use crate::{
     catalog::{
         indexes::MssqlIndexedViewCatalog,
@@ -37,14 +37,15 @@ async fn collect_indexes(
     probe: &Probe,
     outcome: &mut Coverage,
 ) -> Option<IndexRead> {
-    let result = reads::indexes::application(client, probe.can_read_dmvs()).await;
+    let state = if probe.can_read_dmvs() { IndexState::Use } else { IndexState::CatalogSize };
+    let result = reads::indexes::application(client, state).await;
     let mut read = sources::read(outcome, &sources::INDEXES, result, || probe.grant_hint())?;
     outcome.completed(&sources::INDEXES, read.retained_index_rows);
     outcome.unread_counts(&sources::INDEXES, &read.unread_counts);
     if !read.parent_prefix_complete {
         outcome.partial(&sources::INDEXES, culprit_model::message!("provider.mssql.indexed_views.parent_prefix"));
     }
-    if read.with_usage {
+    if read.state == IndexState::Use {
         date_index_usage(&mut read, outcome);
         outcome.delivered(Capability::IndexUsage);
     } else {
@@ -167,6 +168,35 @@ mod tests {
     };
     use culprit_check_kit::test_support::ScanFixture;
     use culprit_model::{SourceState, coverage::source_outcome};
+
+    #[tokio::test]
+    async fn a_database_state_grant_proves_index_usage_only_when_the_server_returns_it() {
+        use crate::catalog::reads::{
+            indexes::fixture,
+            settings::fixture::{identity, options},
+        };
+        use crate::session::scripted::refusal;
+        use culprit_model::ErrorCode;
+
+        let database_reader = identity(Some("16"), "16.0", crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE);
+        let mut metadata = FakeRead::new(vec![Ok(vec![database_reader]), Ok(vec![]), Ok(vec![options()])]);
+        let probe = crate::probe::reads::run(&mut metadata).await.unwrap();
+        for visible in [true, false] {
+            let mut replies = Vec::new();
+            if !visible {
+                replies.push(Err(refusal(ErrorCode::PermissionDenied, 229)));
+            }
+            replies.push(Ok(vec![fixture::row()]));
+            let mut reader = FakeRead::new(replies);
+            let mut coverage = Coverage::default();
+            let indexes = collect_indexes(&mut reader, &probe, &mut coverage).await.unwrap();
+            assert_eq!(indexes.retained_index_rows, 1);
+            let index = &indexes.table_indexes[0].row;
+            assert_eq!(index.reads.is_some(), visible);
+            assert_eq!(index.counters_since.is_some(), visible);
+            assert_eq!(coverage.has(Capability::IndexUsage), visible);
+        }
+    }
 
     #[test]
     fn a_right_counts_only_if_the_login_had_it_from_the_first_row_to_the_last() {

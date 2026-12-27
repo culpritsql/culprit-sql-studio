@@ -1322,6 +1322,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unread_texts: Option<UnreadAnswer>,
+    /// Set when the server doesn't show how often it used the indexes in the rows. The rows are complete otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_use: Option<UnreadAnswer>,
     /// Set when the server leaves out rows for a login without this right and says nothing, and nobody knows whether this
     /// login has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1393,6 +1397,11 @@ impl StateSourceCoverage {
         self
     }
 
+    /// Every index is there, only how often it was used isn't.
+    pub fn with_unread_use(self, unread: Option<UnreadAnswer>) -> Self {
+        Self { unread_use: unread, ..self }
+    }
+
     /// Every row is there, only what the other members counted isn't.
     pub fn with_other_members(self, other_members: Option<OtherMembers>) -> Self {
         Self { other_members, ..self }
@@ -1427,6 +1436,11 @@ impl StateSourceCoverage {
         let unknown = crate::message!("collection.unread_blockers");
         (!self.unread_blockers.is_empty())
             .then(|| crate::i18n::Message::paragraph(std::iter::once(unknown).chain(reasons).collect()))
+    }
+
+    pub fn unread_use_message(&self) -> Option<crate::i18n::Message> {
+        let unread = self.unread_use.as_ref()?;
+        Some(unread.message(crate::message!("collection.unread_use")))
     }
 
     /// Every session is there, only some of those who had the memory for queries aren't among them.
@@ -1525,6 +1539,7 @@ impl StateSourceCoverage {
         let memory = memory.and_then(|gap| gap.message(None));
         let texts = self.unread_texts.as_ref();
         let texts = texts.map(|unread| unread.message(crate::message!("collection.unread_texts")));
+        let index_use = self.unread_use_message();
         let unplaced = self.unplaced.as_ref().map(UnplacedAnswer::message);
         let placed = self.unplaced.as_ref().is_none_or(|answer| answer.right.is_none());
         // Rows of an unknown server already say which right would show it.
@@ -1533,7 +1548,7 @@ impl StateSourceCoverage {
             self.unproven_right.as_deref().map(|right| closed::not_proven(right, self.source.as_str().into()));
         let counts = self.unread_counts_message();
         let late = self.not_in_time_message();
-        let of_sessions = [waits, blockers, transactions, memory, texts, unplaced];
+        let of_sessions = [waits, blockers, transactions, memory, texts, index_use, unplaced];
         let of_rows =
             [rest, costliest, failure_kinds, tables, without_entry, log, counts, refused, right, unproven, late];
         let known = of_rows.into_iter().chain(of_sessions);
@@ -1634,6 +1649,7 @@ impl StateSourceCoverage {
             unread_transactions: None,
             query_memory: None,
             unread_texts: None,
+            unread_use: None,
             unproven_right: None,
             unknown_rest: false,
             server_started_at: None,
@@ -1702,7 +1718,7 @@ impl StateSourceCoverage {
                 .as_ref()
                 .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
             && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
-            && [&self.unread_transactions, &self.unread_texts]
+            && [&self.unread_transactions, &self.unread_texts, &self.unread_use]
                 .into_iter()
                 .flatten()
                 .chain(&self.unread_blockers)
@@ -2179,6 +2195,23 @@ mod tests {
         assert!(said.contains("the right SEE TRANSACTIONS"), "{said}");
         let nobody = StateSourceCoverage::collected("sessions".into(), 0);
         assert!(!nobody.with_unread_transactions(Some(refused)).is_valid(), "nobody was there to have one");
+    }
+
+    #[test]
+    fn a_list_of_indexes_stays_complete_when_only_their_use_was_refused() {
+        let list = StateSourceCoverage::collected("indexes".into(), 3);
+        assert!(list.unread_use_message().is_none());
+        assert!(serde_json::to_value(&list).unwrap().get("unread_use").is_none());
+        let refused = SourceRefusal::missing_right(&[crate::error::DeclaredRight::everywhere("SEE USE")]);
+        let unread = list.with_unread_use(Some(UnreadAnswer::Refused(Box::new(refused.clone()))));
+        assert!(unread.is_valid() && unread.fully_observed(), "an index that isn't in it doesn't exist");
+        let outcome = read_outcome(&unread, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Collected);
+        let said = outcome.reason_text().unwrap();
+        assert!(said.starts_with("The server didn't show how often the indexes are used"), "{said}");
+        assert!(said.contains("the right SEE USE"), "{said}");
+        let none = StateSourceCoverage::collected("indexes".into(), 0);
+        assert!(!none.with_unread_use(Some(UnreadAnswer::Refused(Box::new(refused)))).is_valid());
     }
 
     #[test]

@@ -19,7 +19,7 @@ mod withheld;
 pub use response::{RequiredRows, ResponseRows};
 pub use saved_manifest::SavedInvestigation;
 
-pub const EXPORT_FORMAT_VERSION: u32 = 97;
+pub const EXPORT_FORMAT_VERSION: u32 = 98;
 pub const REPRESENTATION_VERSION: u32 = 8;
 
 /// Writes a value as it stands in the file that describes a capture. The limit of that file counts every byte, so it is one

@@ -18,7 +18,7 @@ fn session(id: &str) -> NativeActivityIdentity {
 }
 
 /// An answer with these texts. A session whose name begins with `blocker` was in the way.
-fn texts(id: &str, sessions: &[&str]) -> NewAnswer {
+pub(in crate::diagnostic_revision) fn texts(id: &str, sessions: &[&str]) -> NewAnswer {
     let blockers = sessions.iter().filter(|name| name.starts_with("blocker"));
     let in_the_way = blockers.map(|name| session(name)).collect();
     let mut answer = NewAnswer { capture: capture(id), says: Vec::new(), in_the_way };

@@ -136,6 +136,15 @@ mod tests {
     };
 
     #[test]
+    fn a_valid_receipt_cannot_point_to_a_different_archive_object() {
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        let mut manifest = FixtureRecovery::new("file:warehouse", &catalog).unwrap().manifest;
+        manifest.validate().unwrap();
+        manifest.batches[0].object = format!("payloads/{}.ndjson", culprit_model::plan::digest(b"another"));
+        assert!(manifest.validate().is_err());
+    }
+
+    #[test]
     fn an_invalid_record_identifier_cannot_acquire_a_row_receipt() {
         let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
         let mut row = FixtureRecovery::new("file:warehouse", &catalog).unwrap().row;

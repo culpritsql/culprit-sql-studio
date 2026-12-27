@@ -39,11 +39,11 @@ One query answers this for a database and a window. It returns incidents and fin
 
 ```kusto
 PilotAnswers("Orders production", ago(1d), now())
-| project Rank, Kind, Title, Headline, Sql, QueryIds, PlanIds, Confidence, Shares, SharesOverDay, Waiting, Action
+| project Rank, Kind, Title, Headline, Sql, SqlKind, AttributionStatus, QueryIds, PlanIds, Confidence, Shares, SharesOverDay, Waiting, Action
 ```
 
 ```sql
-SELECT Rank,Kind,Title,Headline,Sql,QueryIds,PlanIds,Confidence,Shares,SharesOverDay,Waiting,Action
+SELECT Rank,Kind,Title,Headline,Sql,SqlKind,AttributionStatus,QueryIds,PlanIds,Confidence,Shares,SharesOverDay,Waiting,Action
 FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTERVAL 1 DAY, window_until=now64(9,'UTC'));
 ```
 
@@ -66,6 +66,10 @@ FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTER
 A case is returned once, with its last revision. The function returns the worst 50 cases, so `Cases` can be larger than
 the number of rows. An incident that began before the window belongs to it as long as it goes on. If nothing new was
 saved about it for 7 days, it is no longer found.
+
+In ADX, if a publication announces incident rows that are missing, the missing rows could change any earlier
+incident in that database. The answer omits those earlier states until a newer observation confirms them.
+Findings stay visible.
 
 After an update, an incident keeps the answer of the earlier rules until the new ones have read it, and
 `ConfiguredRules` is false for it. A finding keeps its earlier answer until an analysis of the same read by the new rules
@@ -335,12 +339,13 @@ The window of an alert means "arrived within" and not "happened within". What an
 the collector held back is therefore told when it arrives, however late that is, and `SeenFrom`, `SeenUntil`,
 `OriginalObservedFrom` and `OriginalObservedUntil` say which time it is about.
 
-What counts is the first arrival of the incident or the finding itself, in an analysis by any rules. After an
-update, Culprit analyzes the stored reads again, and the same read can be delivered twice. Both stay silent if the case
-was already there. If the first analysis of a read couldn't see it, the later analysis that can is news.
-Only what the views show counts as arrived. A copy that contradicts another one and an analysis with rows missing are
-shown nowhere, so the case is told with the first analysis that is shown. If a contradicting copy arrives only after the
-case was told, the next analysis can tell it a second time.
+The first arrival counts within the configured contract, recovery store and schema. An update can analyze the same
+read with different rules or deliver the same range twice. Neither repeats an alert that was already reported here.
+A copy in another archive cannot suppress it. If the first analysis of a read couldn't see the case, the later
+analysis that can is news. A replacement that arrives after a finding alert's window closes cannot erase that alert.
+Only a complete analysis with consistent copies counts as arrived. A retry or restart sends the same rows for the
+same range. If a manual change to the tables creates a conflicting copy, the views hide that analysis. A later
+analysis can then announce the same case again.
 Rows whose time of arrival isn't known, such as those from before the upgrade to 0.7.4, count as having arrived long ago.
 
 - **An incident** is told once, however late it arrives.
@@ -355,7 +360,8 @@ an incident too, and a second alert would tell it twice.
 
 The answers and the views for a time window have what is too old for an alert.
 
-`NewIncidents` finds the first record of an incident and shows the latest one. If the analysis had only a part of its
+`NewIncidents` finds the first record and shows the latest revision and interpretation that had arrived by `asof`.
+If the analysis had only a part of its
 inputs, it's told all the same, and `InputReadComplete` and `ContextIssues` say so. The returned cause and action may
 change later without creating a new alert:
 

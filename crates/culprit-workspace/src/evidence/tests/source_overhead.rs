@@ -4,6 +4,7 @@ use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_evidence::delivery::object_store::is_payload_key;
 use culprit_model::{
     error::ErrorDetail,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -24,7 +25,7 @@ fn payload_reads(fixture: &Fixture) -> usize {
         .lock()
         .unwrap()
         .iter()
-        .filter(|key| key.starts_with("payloads/") || key.starts_with("validation/"))
+        .filter(|key| is_payload_key(key) || key.starts_with("validation/"))
         .count()
 }
 async fn metadata(

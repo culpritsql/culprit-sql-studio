@@ -10,8 +10,8 @@ $NPublished(asof)
 .create-or-alter function $NSources(asof:datetime) {
 $NReads(asof)
 | extend IsRecent=ReadAt >= asof-$UNREAD_AFTER_DAYSd
-| summarize ResourceKind=take_any(ResourceKind),SourceId=take_any(SourceId),SourceName=take_any(SourceName),LastReadAt=max(ReadAt),FirstReadAt=minif(ReadAt,IsRecent),Moments=count_distinctif(bin(ReadAt,$MOMENT_SECONDSs),IsRecent) by ResourceId,LogicalSourceId,IsRegular
-| project ResourceId,ResourceKind,SourceId,LogicalSourceId,SourceName,IsRegular,LastReadAt,UsualSeconds=iff(Moments >= $ENOUGH_MOMENTS,datetime_diff("second",LastReadAt,FirstReadAt)/(Moments-1),long(null))
+| summarize arg_max(ReadAt,ResourceKind,SourceId,SourceName),FirstReadAt=minif(ReadAt,IsRecent),Moments=count_distinctif(bin(ReadAt,$MOMENT_SECONDSs),IsRecent) by ResourceId,LogicalSourceId,IsRegular
+| project ResourceId,ResourceKind,SourceId,LogicalSourceId,SourceName,IsRegular,LastReadAt=ReadAt,UsualSeconds=iff(Moments >= $ENOUGH_MOMENTS,datetime_diff("second",ReadAt,FirstReadAt)/(Moments-1),long(null))
 }
 
 .create-or-alter function $NSourceStates(asof:datetime,max_age:timespan) {
@@ -288,12 +288,14 @@ $NChangeWindow(window_from,window_until,asof) | join kind=leftsemi Matches on Re
 
 
 .create-or-alter function $NArrivals() {
-$PUBLICATIONS | extend ArrivedAt=coalesce(ingestion_time(),datetime(1970-01-01))
+$PUBLICATIONS
+| where ContractId == $CONTRACT and RecoveryStoreId == $STORE and SchemaDigest == $SCHEMA
+| extend ArrivedAt=coalesce(ingestion_time(),datetime(1970-01-01))
 }
 
 .create-or-alter function $NUndatedArrivals(asof:datetime) {
 $NArrivals()
-| where ContractId == $CONTRACT and RecoveryStoreId == $STORE and SchemaDigest == $SCHEMA and CollectedUntil >= asof-1d and CollectedUntil <= asof
+| where CollectedUntil >= asof-1d and CollectedUntil <= asof
 | where ArrivedAt == datetime(1970-01-01)
 }
 
@@ -303,7 +305,7 @@ $NArrivals() | where RangeId in ((Ranges | project RangeId)) | summarize FirstAr
 
 .create-or-alter function $NNewPublications(window_from:datetime,window_until:datetime,asof:datetime) {
 let Arrived=$NArrivals()
-    | where ContractId == $CONTRACT and RecoveryStoreId == $STORE and ArrivedAt >= window_from and ArrivedAt < window_until
+    | where ArrivedAt >= window_from and ArrivedAt < window_until
     | where window_from >= $FROM and window_from < window_until and window_until <= asof
     | distinct RangeId;
 $NFirstArrivals(Arrived) | where FirstArrivedAt >= window_from
@@ -312,13 +314,12 @@ $NFirstArrivals(Arrived) | where FirstArrivedAt >= window_from
 .create-or-alter function $NNewIncidentWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 let Arrived=materialize($NNewPublications(window_from,window_until,asof));
 let Episodes=materialize(CulpritIncidentsV1 | where (Revision == todecimal(1) or Lifecycle in ($MOMENTARY)) and RangeId in ((Arrived | project RangeId)) | distinct EpisodeId);
-let Rows=materialize($NEpisodeRows(Episodes,asof));
-let Copies=materialize(Rows
+let Eligible=materialize($NEpisodeRows(Episodes,asof));
+let Rows=materialize(Eligible
+    | join kind=inner ($NFirstArrivals(Eligible) | where FirstArrivedAt <= asof) on RangeId);
+let New=materialize(Rows
     | where Revision == todecimal(1) or Lifecycle in ($MOMENTARY)
     | extend HappenedAt=iff(Lifecycle in ($MOMENTARY),todatetime(NativeLastSeenAt),datetime(null))
-    | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,RangeId,HappenedAt);
-let New=materialize(Copies
-    | join kind=inner ($NFirstArrivals(Copies)) on RangeId
     | where isnull(HappenedAt) or HappenedAt >= FirstArrivedAt-$NEWS_HOURS*1h
     | summarize ArrivedAt=min(FirstArrivedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
     | where ArrivedAt >= window_from and ArrivedAt < window_until);
@@ -385,13 +386,16 @@ union (Stored | where not(IsOver) | project EpisodeId),
 
 
 .create-or-alter function $NIncidentCounts(asof:datetime) {
-let Rows=materialize($NEpisodeRows(($NPossiblyOpen(asof)),asof));
+let Candidates=materialize($NPossiblyOpen(asof));
+let Rows=materialize($NEpisodeRows(Candidates,asof));
 let Open=materialize($NNewestStates(Rows)
     | where Lifecycle !in ($ENDED)
-    | project ResourceId,EpisodeId,LastNewsAt,IsFollowed=LastNewsAt >= asof-$UNREAD_AFTER_DAYS*1d);
-let Census=materialize($NEpisodeCensus((Rows | where EpisodeId in ((Open | where IsFollowed | project EpisodeId)))));
-let Since=toscalar(Census | summarize min(LastShownAt));
-let Shown=Census
+    | extend IsFollowed=LastNewsAt >= asof-$UNREAD_AFTER_DAYS*1d);
+// SaidAt is the last publication of the highest revision. An older revision can arrive later.
+let Since=toscalar(Open | summarize minif(SaidAt,IsFollowed));
+let Followed=materialize(Rows
+    | join kind=leftsemi (Open | where IsFollowed) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion);
+let Shown=$NEpisodeCensus(Followed)
     | lookup kind=leftouter ($NIncompleteIncidents(Since,asof)) on ResourceId
     | where SelectedInterpretation and (isnull(LastIncompleteAt) or LastIncompleteAt < LastShownAt)
     | summarize Heads=count(),Active=countif(Lifecycle == "active"),Uncertain=countif(Lifecycle == "uncertain"),UnavailableFirst=countif(not(HasFirstOriginal)) by ResourceId;
@@ -461,10 +465,18 @@ Selected
 }
 
 .create-or-alter function $NNewFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
-let Matches=$NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId;
+let Matches=materialize($NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId);
 let Arrived=materialize($NNewPublications(window_from,window_until,asof));
-let Found=materialize($NCountingFindings(asof)
-    | where RangeId in ((Arrived | project RangeId))
+let Candidates=$NArrivals()
+    | where SourceName == $ANALYSES and ArrivedAt < window_until and JudgedReadUntil >= window_from-$NEWS_HOURS*1h
+    | where ResourceId in ((Matches | project ResourceId))
+    | distinct RangeId;
+let AlertReads=$NAnalysisReads(asof) | where RangeId in ((Candidates | project RangeId));
+$ALERT_JUDGED_READS
+$OVERRULED_FINDINGS
+let Found=materialize($NChosenFindings(Arrived,asof)
+    | join kind=leftanti OverruledFindings on RangeId,CaseId
+    | extend ConfiguredRules=$NConfiguredInterpretation(Analyzer,RulesVersion)
     | join kind=leftsemi Matches on ResourceId
     | join kind=inner Arrived on RangeId
     | where $IS_SERIOUS and JudgedReadUntil >= FirstArrivedAt-$NEWS_HOURS*1h);

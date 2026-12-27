@@ -255,6 +255,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 unread_counts: original.unread_counts.clone(),
                 part: None,
                 unread_texts: None,
+                unread_use: None,
                 other_members: None,
                 unproven_right: None,
             }

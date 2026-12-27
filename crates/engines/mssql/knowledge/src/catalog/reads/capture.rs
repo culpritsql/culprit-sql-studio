@@ -12,7 +12,12 @@ use crate::{
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime, clock},
     sql_parameter::limit_parameter,
 };
-use culprit_model::{DatabaseIdentity, Result, SourceFailure, coverage::UnreadCount, serialization::json_size};
+use culprit_model::{
+    DatabaseIdentity, Result, SourceFailure,
+    coverage::UnreadCount,
+    error::{DeclaredRight, SourceRefusal},
+    serialization::json_size,
+};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope, SourcePartition};
 use object_list::{ObjectList, kept_rows};
 use std::{convert::Infallible, time::Duration};
@@ -58,6 +63,13 @@ impl Authority {
         }
     }
 
+    fn index_usage_right(&self) -> &'static [DeclaredRight] {
+        match self {
+            Self::Azure { .. } => crate::rights::POOL_STATE,
+            Self::Local(_) => crate::rights::SERVER_STATE,
+        }
+    }
+
     async fn admit<R: SqlServerSession>(&self, reader: &mut R) -> Result<()> {
         match self {
             Self::Azure { .. } => admit_resources(reader).await.map_err(ReadError::into_error),
@@ -78,6 +90,7 @@ struct ObservedCatalog<L> {
     layout: L,
     statements: Statements,
     unread_counts: Vec<UnreadCount>,
+    unread_use: Option<Box<SourceRefusal>>,
 }
 pub struct CatalogCapture<D: CatalogRecipe> {
     recipe: D,
@@ -129,7 +142,8 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             Some(list) => Statements::List(Box::new(list)),
             None => Statements::One(CaptureRoom::new(kept_rows(&self.budget), &self.budget)),
         };
-        self.observed = Some(ObservedCatalog { authority, layout, statements, unread_counts: Vec::new() });
+        self.observed =
+            Some(ObservedCatalog { authority, layout, statements, unread_counts: Vec::new(), unread_use: None });
         Ok(CatalogHeader {
             read: D::READ,
             target: context.target,
@@ -161,7 +175,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 owner.require_database_id(database)?;
             }
         }
-        let ObservedCatalog { layout, statements, unread_counts, .. } = original;
+        let ObservedCatalog { authority, layout, statements, unread_counts, unread_use } = original;
         let mut kept = Vec::with_capacity(rows.len());
         for row in rows {
             let is_wanted = match statements {
@@ -181,6 +195,10 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 Statements::One(room) => room.keep(bytes)?,
             };
             if is_kept {
+                if unread_use.is_none() && decoded.iter().any(CatalogRow::usage_withheld) {
+                    let refusal = SourceRefusal::missing_right(authority.index_usage_right());
+                    *unread_use = Some(Box::new(refusal));
+                }
                 kept.extend(decoded);
             }
         }
@@ -193,7 +211,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         }
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
-        let ObservedCatalog { authority, statements, unread_counts, .. } = self.original()?;
+        let ObservedCatalog { authority, statements, unread_counts, unread_use, .. } = self.original()?;
         let (is_cut_short, part) = match statements {
             Statements::List(list) => (false, list.part()),
             Statements::One(room) => (room.is_cut_short(), None),
@@ -239,6 +257,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 unread_counts: unread_counts.clone(),
                 part,
                 unread_texts: None,
+                unread_use: unread_use.clone(),
                 other_members: None,
                 unproven_right: None,
             }],

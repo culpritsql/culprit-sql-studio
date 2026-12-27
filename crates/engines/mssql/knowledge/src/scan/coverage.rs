@@ -76,7 +76,7 @@ pub fn index_usage_unreadable(outcome: &mut Coverage, probe: &Probe) {
     if probe.state_is_unknown() {
         outcome.missing_capability(probe.closed(Capability::IndexUsage, &sources::index_usage()));
     } else {
-        outcome.part_closed(&sources::index_usage(), Some(probe.monitoring_action()));
+        outcome.part_closed(&sources::index_usage(), probe.helpful_grant());
     }
 }
 

@@ -81,9 +81,9 @@ pub mod catalog {
         culprit_model::catalog_key!("provider.mssql.source.indexes"),
         OBJECT_STATE
     );
-    /// SQL Server shows them only to a login that may see the whole server.
+    /// SQL Server shows them only to a login that may see the whole server, in an elastic pool too.
     pub const INDEX_USAGE: super::SourceDeclaration =
-        source!(INDEXES.id, culprit_model::catalog_key!("provider.mssql.source.index_usage"), STATE);
+        source!(INDEXES.id, culprit_model::catalog_key!("provider.mssql.source.index_usage"), SERVER_STATE);
     pub const COLUMNS: super::SourceDeclaration = source!(
         culprit_model::coverage::sources::COLUMNS,
         culprit_model::catalog_key!("provider.mssql.source.columns"),

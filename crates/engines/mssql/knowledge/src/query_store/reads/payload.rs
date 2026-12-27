@@ -2,6 +2,10 @@
 use crate::row::{NativeRow, invalid_data, optional_boolean};
 use culprit_model::Result;
 use culprit_model::plan::PayloadUnavailable;
+use std::borrow::Cow;
+
+/// An unavailable body is a valid observation. A malformed native row fails the read itself.
+pub(super) type PayloadText<'row> = std::result::Result<Cow<'row, str>, PayloadUnavailable>;
 
 const ENCRYPTION: (&str, PayloadUnavailable) = ("encrypted", PayloadUnavailable::Encrypted);
 const QUERY_STORE_PROTECTION: &[(&str, PayloadUnavailable)] =
@@ -13,6 +17,10 @@ pub enum Payload {
 }
 impl Payload {
     pub fn read(row: &NativeRow, bytes: Option<usize>, limit: usize) -> Result<Self> {
+        Self::read_text(row, bytes, limit).map(Self::owned)
+    }
+
+    pub(super) fn read_text(row: &NativeRow, bytes: Option<usize>, limit: usize) -> Result<PayloadText<'_>> {
         for field in ["payload", "source_bytes", "encrypted", "restricted"] {
             if row.columns().filter(|(name, _)| *name == field).nth(1).is_some() {
                 return Err(invalid_data());
@@ -24,7 +32,7 @@ impl Payload {
         Self::protection_problem(row, QUERY_STORE_PROTECTION)
     }
     pub fn read_cached(row: &NativeRow, column: &str, bytes: Option<usize>, limit: usize) -> Result<Self> {
-        Self::read_column(row, column, bytes, limit, Self::cached_protection_problem(row)?)
+        Self::read_column(row, column, bytes, limit, Self::cached_protection_problem(row)?).map(Self::owned)
     }
     pub fn cached_protection_problem(row: &NativeRow) -> Result<Option<PayloadUnavailable>> {
         Self::protection_problem(row, &[ENCRYPTION])
@@ -43,26 +51,33 @@ impl Payload {
         }
         Ok(unknown.then_some(PayloadUnavailable::SourceUnavailable))
     }
-    fn read_column(
-        row: &NativeRow,
+    fn read_column<'row>(
+        row: &'row NativeRow,
         column: &str,
         bytes: Option<usize>,
         limit: usize,
         protection_problem: Option<PayloadUnavailable>,
-    ) -> Result<Self> {
+    ) -> Result<PayloadText<'row>> {
         if let Some(reason) = protection_problem {
-            return Ok(Self::Unavailable(reason));
+            return Ok(Err(reason));
         }
         if bytes.is_some_and(|bytes| bytes > limit) {
-            return Ok(Self::Unavailable(PayloadUnavailable::Oversized));
+            return Ok(Err(PayloadUnavailable::Oversized));
         }
-        let Some(raw) = row.str(column).filter(|value| !value.is_empty()) else {
-            return Ok(Self::Unavailable(PayloadUnavailable::Missing));
+        let Some(raw) = row.text_view(column).filter(|value| !value.is_empty()) else {
+            return Ok(Err(PayloadUnavailable::Missing));
         };
         if bytes != Some(raw.encode_utf16().count() * 2) {
             return Err(invalid_data());
         }
-        Ok(Self::Text(raw))
+        Ok(Ok(raw))
+    }
+
+    fn owned(text: PayloadText<'_>) -> Self {
+        match text {
+            Ok(raw) => Self::Text(raw.into_owned()),
+            Err(reason) => Self::Unavailable(reason),
+        }
     }
     pub fn text(&self) -> Option<&str> {
         match self {
@@ -95,10 +110,12 @@ mod tests {
                 ("restricted", Val::Bool(false)),
             ]);
             assert!(Payload::read(&row, Some(n - 1), n).is_err());
-            let plan = Payload::read(&row, Some(n), n).unwrap();
-            assert_eq!(plan.text(), Some(xml.as_str()));
+            let Some(Val::Text(stored)) = row.get("payload") else { panic!("native XML") };
+            let Ok(Cow::Borrowed(plan)) = Payload::read_text(&row, Some(n), n).unwrap() else { panic!("borrowed XML") };
+            assert!(std::ptr::eq(plan, stored.as_str()));
+            assert_eq!(Payload::read(&row, Some(n), n).unwrap().text(), Some(plan));
             let archived = crate::request_work::original::redact_showplan_payload_in(
-                plan.text().unwrap(),
+                plan,
                 culprit_mssql_portable::PROFILE.grammar(),
             );
             // The historical Showplan redactor masks the two SQL strings and copies the
@@ -116,6 +133,20 @@ mod tests {
             assert!(!text.contains("statement-sample🦀"));
             assert!(!text.contains("compiled-sample🦀"));
         }
+    }
+
+    #[test]
+    fn query_store_keeps_the_native_text_and_still_converts_non_text_values() {
+        let read =
+            |value| Rec::new([("payload", value), ("encrypted", Val::Bool(false)), ("restricted", Val::Bool(false))]);
+        let row = read(Val::Text("SELECT '🦀'".into()));
+        let Some(Val::Text(original)) = row.get("payload") else { panic!("native SQL") };
+        let n = original.encode_utf16().count() * 2;
+        let Ok(Cow::Borrowed(text)) = Payload::read_text(&row, Some(n), n).unwrap() else { panic!("borrowed SQL") };
+        assert!(std::ptr::eq(text, original.as_str()));
+        let numeric = read(Val::Int(123));
+        assert_eq!(Payload::read_text(&numeric, Some(6), 6).unwrap().as_deref(), Ok("123"));
+        assert_eq!(Payload::read_cached(&numeric, "payload", Some(6), 6).unwrap().text(), Some("123"));
     }
 
     #[test]

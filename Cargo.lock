@@ -129,18 +129,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "async-broadcast"
-version = "0.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "435a87a52755b8f27fcf321ac4f04b2802e337c8c4872923137471ec39c37532"
-dependencies = [
- "event-listener",
- "event-listener-strategy",
- "futures-core",
- "pin-project-lite",
-]
-
-[[package]]
 name = "async-channel"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -151,102 +139,6 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
 ]
-
-[[package]]
-name = "async-executor"
-version = "1.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f426a31126c735126297bc5ea7a521263c9faff4f63ca415267ee625651c4f37"
-dependencies = [
- "async-task",
- "concurrent-queue",
- "fastrand",
- "futures-lite",
- "pin-project-lite",
- "slab",
-]
-
-[[package]]
-name = "async-io"
-version = "2.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "456b8a8feb6f42d237746d4b3e9a178494627745c3c56c6ea55d92ba50d026fc"
-dependencies = [
- "autocfg",
- "cfg-if",
- "concurrent-queue",
- "futures-io",
- "futures-lite",
- "parking",
- "polling",
- "rustix",
- "slab",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "async-lock"
-version = "3.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "290f7f2596bd5b78a9fec8088ccd89180d7f9f55b94b0576823bbbdc72ee8311"
-dependencies = [
- "event-listener",
- "event-listener-strategy",
- "pin-project-lite",
-]
-
-[[package]]
-name = "async-process"
-version = "2.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc50921ec0055cdd8a16de48773bfeec5c972598674347252c0399676be7da75"
-dependencies = [
- "async-channel",
- "async-io",
- "async-lock",
- "async-signal",
- "async-task",
- "blocking",
- "cfg-if",
- "event-listener",
- "futures-lite",
- "rustix",
-]
-
-[[package]]
-name = "async-recursion"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f8abc12baad266b1c8cec146854c195b5864b4221d4b2ca7296a7ae82d9e451"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "async-signal"
-version = "0.2.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52b5aaafa020cf5053a01f2a60e8ff5dccf550f0f77ec54a4e47285ac2bab485"
-dependencies = [
- "async-io",
- "async-lock",
- "atomic-waker",
- "cfg-if",
- "futures-core",
- "futures-io",
- "rustix",
- "signal-hook-registry",
- "slab",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "async-task"
-version = "4.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b75356056920673b02621b35afd0f7dda9306d03c79a30f5c56c44cf256e3de"
 
 [[package]]
 name = "async-trait"
@@ -419,19 +311,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
 dependencies = [
  "objc2",
-]
-
-[[package]]
-name = "blocking"
-version = "1.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa"
-dependencies = [
- "async-channel",
- "async-task",
- "futures-io",
- "futures-lite",
- "piper",
 ]
 
 [[package]]
@@ -920,7 +799,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -940,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-admission"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-model",
@@ -956,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-app"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "block2",
@@ -986,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-archive-web"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "chrono",
  "clap",
@@ -1011,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-auth"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-model",
@@ -1025,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-auth-aws"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1046,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-auth-azure"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1065,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-blob-azure"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1083,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-blob-s3"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1103,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-check-kit"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "culprit-protocol",
@@ -1114,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-checks"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-check-kit",
  "culprit-model",
@@ -1126,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-cli"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1169,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-clickhouse-host"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1189,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-clickhouse-knowledge"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "chrono",
  "culprit-check-kit",
@@ -1203,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-clickhouse-portable"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "serde",
@@ -1213,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-clickhouse-provider"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-clickhouse-knowledge",
@@ -1232,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-cloud"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1247,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-collector"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1268,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-collector-host"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1288,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-core"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "chrono",
  "culprit-check-kit",
@@ -1321,7 +1200,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-driver-stream"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "culprit-read",
@@ -1331,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-engine-owners-derive"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1340,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-evidence"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1349,6 +1228,7 @@ dependencies = [
  "culprit-model",
  "culprit-protocol",
  "flate2",
+ "futures-util",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -1358,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-http"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "chrono",
  "culprit-model",
@@ -1369,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-knowledge-roster"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-check-kit",
  "culprit-clickhouse-knowledge",
@@ -1382,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mcp"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1413,7 +1293,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-model"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "chrono",
  "culprit-engine-owners-derive",
@@ -1429,7 +1309,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mssql"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1448,7 +1328,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mssql-host"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1478,7 +1358,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mssql-portable"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "chrono",
  "culprit-model",
@@ -1490,7 +1370,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mssql-provider"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1514,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mysql-host"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-admission",
@@ -1535,7 +1415,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mysql-knowledge"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1551,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mysql-portable"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "serde",
@@ -1561,7 +1441,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mysql-provider"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-driver-stream",
@@ -1580,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-native-collector"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1620,7 +1500,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-notify"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1638,7 +1518,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-notify-github"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-auth",
@@ -1653,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-notify-pagerduty"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-auth",
@@ -1668,7 +1548,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-notify-slack"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-auth",
@@ -1683,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-notify-teams"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-auth",
@@ -1698,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-notify-webhook"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-auth",
@@ -1714,7 +1594,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-pgwire"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-model",
@@ -1731,7 +1611,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-pgwire-host"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-driver-stream",
@@ -1753,7 +1633,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-plans"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "serde",
@@ -1763,7 +1643,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-portable-roster"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-clickhouse-portable",
  "culprit-model",
@@ -1778,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-postgres-family-knowledge"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-check-kit",
@@ -1794,7 +1674,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-postgres-family-portable"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "serde_json",
@@ -1802,7 +1682,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-postgres-host"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-admission",
@@ -1829,7 +1709,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-postgres-knowledge"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1847,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-postgres-portable"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "culprit-postgres-family-portable",
@@ -1858,7 +1738,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-postgres-provider"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-model",
@@ -1877,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-process"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-auth",
@@ -1889,7 +1769,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-protocol"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1901,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-provider-contract"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-core",
@@ -1913,7 +1793,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-querylog"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "culprit-portable-roster",
@@ -1922,7 +1802,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-read"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1934,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-sqlite-host"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-core",
@@ -1955,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-sqlite-knowledge"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-check-kit",
  "culprit-model",
@@ -1968,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-sqlite-portable"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "serde_json",
@@ -1976,7 +1856,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-sqlite-provider"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-model",
@@ -1993,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-store-adx"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2014,7 +1894,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-store-clickhouse"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2032,7 +1912,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-store-registry"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-auth",
  "culprit-auth-aws",
@@ -2048,7 +1928,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-synthesis"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-evidence",
  "culprit-model",
@@ -2057,7 +1937,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-warehouse"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2074,7 +1954,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-wasm"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "culprit-plans",
@@ -2086,8 +1966,9 @@ dependencies = [
 
 [[package]]
 name = "culprit-workspace"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
+ "apple-native-keyring-store",
  "async-trait",
  "base64 0.23.1",
  "chrono",
@@ -2153,7 +2034,7 @@ dependencies = [
  "dirs",
  "flate2",
  "futures-util",
- "keyring",
+ "keyring-core",
  "libc",
  "proptest",
  "ring",
@@ -2169,12 +2050,14 @@ dependencies = [
  "toml",
  "ts-rs",
  "ureq",
+ "windows-native-keyring-store",
+ "zbus-secret-service-keyring-store",
  "zeroize",
 ]
 
 [[package]]
 name = "culprit-yugabyte-host"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-checks",
@@ -2198,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-yugabyte-knowledge"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2216,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-yugabyte-portable"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "culprit-model",
  "culprit-postgres-family-portable",
@@ -2227,7 +2110,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-yugabyte-provider"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-trait",
  "culprit-model",
@@ -2607,7 +2490,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
 dependencies = [
  "enumflags2_derive",
- "serde",
 ]
 
 [[package]]
@@ -2645,7 +2527,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2845,19 +2727,6 @@ name = "futures-io"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
-
-[[package]]
-name = "futures-lite"
-version = "2.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f78e10609fe0e0b3f4157ffab1876319b5b0db102a2c60dc4626306dc46b44ad"
-dependencies = [
- "fastrand",
- "futures-core",
- "futures-io",
- "parking",
- "pin-project-lite",
-]
 
 [[package]]
 name = "futures-macro"
@@ -3076,7 +2945,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3219,12 +3088,6 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
-
-[[package]]
-name = "hermit-abi"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "hex"
@@ -3823,22 +3686,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "keyring"
-version = "4.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2270074a3d26bcac93c1dc5d2845eb4c089e8d761ccf6e0ea266a16004640627"
-dependencies = [
- "apple-native-keyring-store",
- "keyring-core",
- "windows-native-keyring-store",
- "zbus-secret-service-keyring-store",
-]
-
-[[package]]
 name = "keyring-core"
-version = "1.0.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb1e621458ca9c51aa110bd0339d4751a056b9576bf1253aee1aa560dda0fc9d"
+checksum = "b62474079ee378452204a211fd13a2ba8fe769f6e57505bdf6265cc60aa951a2"
 dependencies = [
  "log",
 ]
@@ -4728,17 +4579,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
-name = "piper"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c835479a4443ded371d6c535cbfd8d31ad92c5d23ae9770a61bc155e4992a3c1"
-dependencies = [
- "atomic-waker",
- "fastrand",
- "futures-io",
-]
-
-[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4768,20 +4608,6 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "polling"
-version = "3.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d0e4f59085d47d8241c88ead0f274e8a0cb551f3625263c05eb8dd897c34218"
-dependencies = [
- "cfg-if",
- "concurrent-queue",
- "hermit-abi",
- "pin-project-lite",
- "rustix",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5246,7 +5072,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5304,7 +5130,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5442,9 +5268,9 @@ dependencies = [
 
 [[package]]
 name = "secret-service"
-version = "5.2.0"
+version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5107b24b91445dd2aa449a258a1807b63240942157292354dc5bfdbeb8bc6db8"
+checksum = "02ce5a46d499a2841b922de2d0f11f190efe0013dbd3b9d0fd0fc2bf5a0c24d8"
 dependencies = [
  "aes",
  "cbc",
@@ -5453,10 +5279,10 @@ dependencies = [
  "hkdf",
  "hybrid-array",
  "num",
- "once_cell",
  "serde",
  "sha2 0.11.3",
  "zbus",
+ "zruntime",
 ]
 
 [[package]]
@@ -6387,7 +6213,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7373,7 +7199,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7970,44 +7796,35 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
 dependencies = [
- "async-broadcast",
- "async-executor",
- "async-io",
- "async-lock",
- "async-process",
- "async-recursion",
- "async-task",
  "async-trait",
- "blocking",
- "enumflags2",
- "event-listener",
+ "bitflags 2.13.2",
+ "endi",
  "futures-core",
- "futures-lite",
  "hex",
  "libc",
  "ordered-stream",
- "rustix",
  "serde",
  "serde_repr",
- "tracing",
  "uds_windows",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winnow",
  "zbus_macros",
- "zbus_names",
- "zvariant",
+ "zbus_utils",
+ "zcheapstr",
+ "zocket",
+ "zruntime",
 ]
 
 [[package]]
 name = "zbus-secret-service-keyring-store"
-version = "1.0.1"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74801d001b9e7729adb4f1825b67b398185fed424749aa3d8bacf70417137d9a"
+checksum = "ef257ab0d97569e09b11c55218e88a120959b1ecbb9e265c0776e69b1026cf65"
 dependencies = [
  "keyring-core",
  "secret-service",
@@ -8016,35 +7833,34 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375"
 dependencies = [
- "proc-macro-crate",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
- "zbus_names",
- "zvariant",
- "zvariant_utils",
+ "zbus_utils",
 ]
 
 [[package]]
-name = "zbus_names"
-version = "4.3.4"
+name = "zbus_utils"
+version = "6.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8bf88b4a3ff53e883001e0e0115b297a9d53c31b9c1edd2bfdd853e3428624e"
+checksum = "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6"
 dependencies = [
+ "proc-macro2",
+ "quote",
  "serde",
+ "syn 3.0.10",
  "winnow",
- "zvariant",
 ]
 
 [[package]]
 name = "zcheapstr"
-version = "1.1.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1afec51604565183aeb5c54c20aeab286120d4e4460f7f76e3e8bb8c0d99473"
+checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
 dependencies = [
  "serde",
 ]
@@ -8137,42 +7953,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
-name = "zvariant"
-version = "5.15.0"
+name = "zocket"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1d34c27cc6cdd1f458427519dd6b8612f7b7e3f7b9a0b2355d041dda9869147"
+checksum = "17f93525a9098423fbb5e6106aec63a65c00ef72ead7e25b8c494b68ba6ce66c"
 dependencies = [
- "endi",
- "enumflags2",
- "serde",
- "winnow",
- "zcheapstr",
- "zvariant_derive",
- "zvariant_utils",
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
-name = "zvariant_derive"
-version = "5.15.0"
+name = "zruntime"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "864155e69b4352db0c7f374917bf45d1e0c8d17659c8b3dbf9795f3673f8c497"
+checksum = "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23"
 dependencies = [
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
- "zvariant_utils",
-]
-
-[[package]]
-name = "zvariant_utils"
-version = "4.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde",
- "syn 3.0.10",
- "winnow",
+ "futures-core",
+ "futures-io",
+ "libc",
+ "tracing",
+ "windows-sys 0.61.2",
+ "zocket",
 ]

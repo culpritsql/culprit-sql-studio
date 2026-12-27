@@ -59,7 +59,11 @@ fn prepared_interval(root: &std::path::Path, backend: &Backend, contract: Contra
             BatchManifest {
                 batch_id: batch_id(&capture.observation_id, stream).unwrap(),
                 stream,
-                object: format!("payloads/{sha256}.ndjson"),
+                object: culprit_evidence::delivery::recovery::PayloadObject::batch_key(
+                    stream,
+                    &source.captured_range().unwrap().scope_id,
+                    &sha256,
+                ),
                 sha256,
                 bytes: 0,
                 rows: vec![],

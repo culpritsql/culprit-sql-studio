@@ -99,8 +99,19 @@ SELECT SourceId,LogicalSourceId,Engine,ConnectionAlias AS Alias,DatabaseName,toB
     JSONExtractRaw(Header,'counts') AS Counts,JSONExtractRaw(Header,'context_issues') AS ContextIssues
 FROM $NCompleteness(ranges=(SELECT groupArray(RangeId) FROM $NNewestAnalyses(asof={asof:DateTime64(9, 'UTC')}) WHERE IsNewest),asof={asof:DateTime64(9, 'UTC')});
 
+CREATE OR REPLACE VIEW $NFirstArrivals SQL SECURITY INVOKER AS
+SELECT RangeId,min(ArrivedAt) AS FirstArrivedAt FROM $PUBLICATIONS
+WHERE ContractId=$CONTRACT AND RecoveryStoreId=$STORE AND SchemaDigest=$SCHEMA GROUP BY RangeId;
+
 CREATE OR REPLACE VIEW $NAnalyses SQL SECURITY INVOKER AS
-WITH Analyses AS (SELECT *,$IS_CONFIGURED AS ConfiguredRules FROM $NEpisodeRows(episodes={episodes:Array(UInt64)},asof={asof:DateTime64(9, 'UTC')})),
+WITH Analyses AS (
+    SELECT *,$IS_CONFIGURED AS ConfiguredRules FROM $NEpisodeRows(episodes={episodes:Array(UInt64)},asof={asof:DateTime64(9, 'UTC')})
+    WHERE NOT {arrivals_only:UInt8} OR RangeId IN (
+        SELECT RangeId FROM $NFirstArrivals WHERE RangeId IN (
+            SELECT RangeId FROM CulpritIncidentsV1 WHERE $EPISODE_KEY IN {episodes:Array(UInt64)}
+        ) AND FirstArrivedAt<={asof:DateTime64(9, 'UTC')}
+    )
+),
 Ranked AS (SELECT *,rank() OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId ORDER BY isNull(RecordedAt),$SHOWN_FIRST) AS AnalysisRank,
     first_value(AnalysisId) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId ORDER BY isNull(RecordedAt),$SHOWN_FIRST) AS ShownAnalysis FROM Analyses)
 SELECT * EXCEPT (ShownAnalysis),
@@ -115,7 +126,7 @@ WITH Originals AS (
         uniqExactIf((RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference),Revision=toDecimal128(1,0)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstOriginalVersions,
         countIf(Revision=toDecimal128(1,0) AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ($LIFECYCLES) AND OriginalReference!='' AND OriginalReference!='null' AND OriginalReference!='{}') OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstValidRows,
         anyIf(OriginalRecordedAt,Revision=toDecimal128(1,0)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstOriginalClock
-    FROM $NAnalyses(episodes={episodes:Array(UInt64)},asof={asof:DateTime64(9, 'UTC')})
+    FROM $NAnalyses(episodes={episodes:Array(UInt64)},asof={asof:DateTime64(9, 'UTC')},arrivals_only={arrivals_only:UInt8})
 )
 SELECT * EXCEPT (OriginalVersions,FirstOriginalVersions,FirstValidRows,FirstOriginalClock),
     if(FirstOriginalVersions=1 AND FirstValidRows>0,FirstOriginalClock,NULL) AS FirstRecordedObservation
@@ -128,7 +139,7 @@ FROM $NEpisodeRows(episodes={episodes:Array(UInt64)},asof={asof:DateTime64(9, 'U
 
 CREATE OR REPLACE VIEW $NHeadBasis SQL SECURITY INVOKER AS
 WITH (SELECT groupArray((ResourceId,LastIncompleteAt)) FROM $NIncompleteIncidents(since={since:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')})) AS Holes
-SELECT * EXCEPT (HeadRevision,AnalysisRank,LastShownAt) FROM $NConsistentOriginals(episodes={episodes:Array(UInt64)},asof={asof:DateTime64(9, 'UTC')})
+SELECT * EXCEPT (HeadRevision,AnalysisRank,LastShownAt) FROM $NConsistentOriginals(episodes={episodes:Array(UInt64)},asof={asof:DateTime64(9, 'UTC')},arrivals_only=0)
 WHERE Revision=HeadRevision AND AnalysisRank=1 AND isNotNull(RecordedAt) AND NOT arrayExists(hole -> hole.1=ResourceId AND hole.2>=LastShownAt,Holes);
 
 CREATE OR REPLACE VIEW $NHeads SQL SECURITY INVOKER AS
@@ -155,7 +166,7 @@ WHERE has(Matches,ResourceId) AND length(Matches)=1;
 
 
 CREATE OR REPLACE VIEW $NHistoryWindow SQL SECURITY INVOKER AS
-SELECT ResourceId,ConnectionAlias,DatabaseName,toBool(isNotNull(DatabaseName)) AS DatabaseNameKnown,Environment,toBool(isNotNull(Environment)) AS EnvironmentKnown,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,toBool(isNotNull(Headline)) AS HeadlineKnown,Sql,toBool(isNotNull(Sql)) AS SqlKnown,SqlKind,toBool(isNotNull(SqlKind)) AS SqlKindKnown,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,Details,RecordedAt AS InterpretationRecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions FROM $NAnalyses(episodes=(SELECT groupUniqArray($EPISODE_KEY) FROM CulpritIncidentsV1 WHERE ContractId=$CONTRACT AND OriginalRecordedAt>={from:DateTime64(9, 'UTC')} AND OriginalRecordedAt<{until:DateTime64(9, 'UTC')}),asof={asof:DateTime64(9, 'UTC')})
+SELECT ResourceId,ConnectionAlias,DatabaseName,toBool(isNotNull(DatabaseName)) AS DatabaseNameKnown,Environment,toBool(isNotNull(Environment)) AS EnvironmentKnown,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,toBool(isNotNull(Headline)) AS HeadlineKnown,Sql,toBool(isNotNull(Sql)) AS SqlKnown,SqlKind,toBool(isNotNull(SqlKind)) AS SqlKindKnown,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,Details,RecordedAt AS InterpretationRecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions FROM $NAnalyses(episodes=(SELECT groupUniqArray($EPISODE_KEY) FROM CulpritIncidentsV1 WHERE ContractId=$CONTRACT AND OriginalRecordedAt>={from:DateTime64(9, 'UTC')} AND OriginalRecordedAt<{until:DateTime64(9, 'UTC')}),asof={asof:DateTime64(9, 'UTC')},arrivals_only=0)
 WHERE {from:DateTime64(9, 'UTC')}>=$FROM AND {from:DateTime64(9, 'UTC')}<{until:DateTime64(9, 'UTC')} AND {until:DateTime64(9, 'UTC')}<={asof:DateTime64(9, 'UTC')} AND AnalysisRank=1 AND isNotNull(RecordedAt)
 AND OriginalRecordedAt>={from:DateTime64(9, 'UTC')} AND OriginalRecordedAt<{until:DateTime64(9, 'UTC')};
 
@@ -214,12 +225,9 @@ SELECT * EXCEPT (ResourceId) FROM $NChangeWindow(from={from:DateTime64(9, 'UTC')
 WHERE has(Matches,ResourceId) AND length(Matches)=1;
 
 
-CREATE OR REPLACE VIEW $NFirstArrivals SQL SECURITY INVOKER AS
-SELECT RangeId,min(ArrivedAt) AS FirstArrivedAt FROM $PUBLICATIONS GROUP BY RangeId;
-
 CREATE OR REPLACE VIEW $NNewPublications SQL SECURITY INVOKER AS
 SELECT * FROM $NFirstArrivals WHERE RangeId IN (
-    SELECT RangeId FROM $PUBLICATIONS WHERE ContractId=$CONTRACT AND RecoveryStoreId=$STORE AND ArrivedAt>={from:DateTime64(9, 'UTC')} AND ArrivedAt<{until:DateTime64(9, 'UTC')}
+    SELECT RangeId FROM $PUBLICATIONS WHERE ContractId=$CONTRACT AND RecoveryStoreId=$STORE AND SchemaDigest=$SCHEMA AND ArrivedAt>={from:DateTime64(9, 'UTC')} AND ArrivedAt<{until:DateTime64(9, 'UTC')}
         AND {from:DateTime64(9, 'UTC')}>=$FROM AND {from:DateTime64(9, 'UTC')}<{until:DateTime64(9, 'UTC')} AND {until:DateTime64(9, 'UTC')}<={asof:DateTime64(9, 'UTC')}
 ) AND FirstArrivedAt>={from:DateTime64(9, 'UTC')};
 
@@ -235,7 +243,7 @@ Copies AS (
     FROM Copies AS C ALL INNER JOIN (SELECT * FROM $NFirstArrivals WHERE RangeId IN (SELECT RangeId FROM Copies)) AS A ON C.RangeId=A.RangeId WHERE NOT C.IsMoment OR C.HappenedAt>=A.FirstArrivedAt-INTERVAL $NEWS_HOURS HOUR
     GROUP BY NewResource,NewTarget,NewScope,NewSource,NewEpisode,NewController HAVING ArrivedAt>={from:DateTime64(9, 'UTC')} AND ArrivedAt<{until:DateTime64(9, 'UTC')}
 ), Shown AS (
-    SELECT * FROM $NConsistentOriginals(episodes=Arrived,asof={asof:DateTime64(9, 'UTC')}) WHERE AnalysisRank=1 AND isNotNull(RecordedAt) AND isNotNull(FirstRecordedObservation)
+    SELECT * FROM $NConsistentOriginals(episodes=Arrived,asof={asof:DateTime64(9, 'UTC')},arrivals_only=1) WHERE AnalysisRank=1 AND isNotNull(RecordedAt) AND isNotNull(FirstRecordedObservation)
     ORDER BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision DESC,RangeId,BatchId,RowOrdinal LIMIT 1 BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 )
 SELECT H.ResourceId AS ResourceId,H.EpisodeId AS EpisodeId,H.CaseId AS CaseId,H.ControllerVersion AS ControllerVersion,H.OriginalScopeId AS OriginalScopeId,H.OriginalSource AS OriginalSource,H.TargetId AS TargetId,B.ArrivedAt AS ArrivedAt,H.FirstRecordedObservation AS FirstRecordedObservation,
@@ -351,9 +359,22 @@ SELECT *,toBool(1) AS PublicationTimeKnown FROM $NNewIncidents(resource={resourc
 CREATE OR REPLACE VIEW $NNewFindings SQL SECURITY INVOKER AS
 WITH (SELECT groupArray(ResourceId) FROM $NMatches(resource={resource:String},asof={asof:DateTime64(9, 'UTC')})) AS Matches,
 Arrived AS (SELECT * FROM $NNewPublications(from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')})),
+AlertReads AS (
+    SELECT * FROM $NAnalysisReads(asof={asof:DateTime64(9, 'UTC')})
+    WHERE RangeId IN (
+        SELECT RangeId FROM $PUBLICATIONS
+        WHERE ContractId=$CONTRACT AND RecoveryStoreId=$STORE AND SchemaDigest=$SCHEMA AND SourceName=$ANALYSES
+            AND ArrivedAt<{until:DateTime64(9, 'UTC')} AND JudgedReadUntil>={from:DateTime64(9, 'UTC')}-INTERVAL $NEWS_HOURS HOUR
+            AND has(Matches,ResourceId) AND length(Matches)=1
+    )
+),
+Overruled AS (
+$OVERRULED_ALERT_FINDINGS
+),
 Found AS (
-    SELECT F.*,A.FirstArrivedAt AS ArrivedAt FROM $NCountingFindings(asof={asof:DateTime64(9, 'UTC')}) AS F ALL INNER JOIN Arrived AS A ON F.RangeId=A.RangeId
+    SELECT F.*,$IS_CONFIGURED AS ConfiguredRules,A.FirstArrivedAt AS ArrivedAt FROM $NFindingRows(asof={asof:DateTime64(9, 'UTC')}) AS F ALL INNER JOIN Arrived AS A ON F.RangeId=A.RangeId
     WHERE F.RangeId IN (SELECT RangeId FROM Arrived) AND has(Matches,F.ResourceId) AND length(Matches)=1 AND $IS_SERIOUS AND F.JudgedReadUntil>=A.FirstArrivedAt-INTERVAL $NEWS_HOURS HOUR
+        AND (F.RangeId,F.CaseId) NOT IN (SELECT RangeId,CaseId FROM Overruled)
 ), (SELECT (groupUniqArray((ResourceId,CaseId)),min(JudgedReadUntil)-INTERVAL $NEWS_HOURS HOUR) FROM Found) AS FoundCases,
 Copies AS (
     SELECT ResourceId,CaseId,Severity,RangeId,if(JudgedReadUntil=toDateTime64(0,9,'UTC'),CollectedUntil,JudgedReadUntil) AS JudgedAt

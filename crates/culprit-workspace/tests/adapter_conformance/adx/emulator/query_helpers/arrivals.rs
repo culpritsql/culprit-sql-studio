@@ -3,10 +3,10 @@
 use super::*;
 use crate::adapter_conformance::{
     arrivals::{
-        Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_new_deadlocks,
-        assert_told, databases, deadlocks_arriving, held_back,
+        Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_heads_at,
+        assert_new_deadlocks, assert_told, databases, deadlocks_arriving, held_back,
     },
-    open_incidents::{self, Counts},
+    open_incidents::{self, Counts, IncidentView},
     several_analyses,
     source_rhythm::{
         COMPLETE, CUT_SHORT, NO_COUNTS, assert_alarms, assert_states, assert_statuses, published, written_counts,
@@ -93,7 +93,7 @@ impl<'a> Copies<'a> {
             let (rules, tables) = match row.rules {
                 Rules::Current => ("", ""),
                 Rules::Others => ("rules of another version", ""),
-                Rules::BeforeTheUpdate => ("rules of another version", "0000"),
+                Rules::ForeignArchive => ("rules of another version", "0000"),
             };
             format!(
                 "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\",\"{}\",{},{},{},\"{}\",{},\"{}\",{},{},{}",
@@ -214,6 +214,13 @@ pub(super) async fn assert_arrivals(
         assert_eq!(copies.named_as_held_back().await, expected, "until its first record arrives");
     }
     for (step, times) in steps.windows(2).enumerate() {
+        let history = format!(
+            "{name}NewIncidentWindow(datetime({}),datetime({}),datetime({})) | project ConnectionAlias,Number=tostring(tolong(Revision)),Current=tostring(ConfiguredRules)",
+            steps[0], steps[1], times[1],
+        );
+        let rows = copies.strings(history, &["ConnectionAlias", "Number", "Current"]).await;
+        let heads = rows.into_iter().map(|row| (row[0].clone(), row[1].parse().unwrap(), row[2].parse().unwrap()));
+        assert_heads_at(step, &heads.collect::<Vec<_>>());
         let [from, until] = [&times[0], &times[1]];
         let new =
             format!("{name}NewDeadlocks(datetime({from}),datetime({until}),datetime({until})) | project EventPosition");
@@ -310,24 +317,31 @@ pub(super) async fn assert_open_incidents(
     let copies = Copies::new(emulator, "OpenIncidents", template, description);
     let (name, began) = (copies.name, copies.now().await);
     copies.deliver(&began, &open_incidents::published());
-    // The fleet doesn't say why an incident isn't shown. The status does.
-    for (call, not_shown, first) in [
-        ("StatusRows(now(),30m)", "UnselectedIncidentHeads", "UnavailableFirstObservations"),
-        ("FleetSummary(now()-1d,now(),now(),30m)", "0", "0"),
-    ] {
+    for view in [IncidentView::StatusRows, IncidentView::FleetSummary] {
+        let mut columns = vec!["Alias", "Active", "Uncertain", "WithoutNews", "Oldest"];
+        let (call, reasons) = match view {
+            IncidentView::StatusRows => {
+                columns.extend(["NotShown", "First"]);
+                (
+                    "StatusRows(now(),30m)",
+                    ",NotShown=tostring(UnselectedIncidentHeads),First=tostring(UnavailableFirstObservations)",
+                )
+            }
+            IncidentView::FleetSummary => ("FleetSummary(now()-1d,now(),now(),30m)", ""),
+        };
         let counted = format!(
-            "{name}{call} | project Alias,Active=tostring(ActiveIncidents),Uncertain=tostring(UncertainIncidents),NotShown=tostring({not_shown}),First=tostring({first}),WithoutNews=tostring(IncidentsWithoutNews),Oldest=tostring(datetime_diff(\"minute\",datetime({began}),OldestNewsAt))"
+            "{name}{call} | project Alias,Active=tostring(ActiveIncidents),Uncertain=tostring(UncertainIncidents),WithoutNews=tostring(IncidentsWithoutNews),Oldest=tostring(datetime_diff(\"minute\",datetime({began}),OldestNewsAt)){reasons}"
         );
-        let columns = ["Alias", "Active", "Uncertain", "NotShown", "First", "WithoutNews", "Oldest"];
         let counted = copies.strings(counted, &columns).await;
         let counted = counted.into_iter().map(|row| {
-            let [active, uncertain, not_shown, without_first_record, without_news] =
-                [1, 2, 3, 4, 5].map(|cell| row[cell].parse().unwrap());
-            let oldest_news = row[6].parse().ok();
+            let [active, uncertain, without_news] = [1, 2, 3].map(|cell| row[cell].parse().unwrap());
+            let oldest_news = row[4].parse().ok();
+            let [not_shown, without_first_record] =
+                [5_usize, 6].map(|cell| row.get(cell).map(|value| value.parse().unwrap()));
             let counts = Counts { active, uncertain, not_shown, without_first_record, without_news, oldest_news };
             (row[0].clone(), counts)
         });
-        open_incidents::assert_counted(call, &counted.collect::<Vec<_>>());
+        view.assert_counted(&counted.collect::<Vec<_>>());
     }
     let heads = format!("{name}Heads({EVERY_EPISODE},now()) | project EpisodeId,Lifecycle");
     let heads = copies.strings(heads, &["EpisodeId", "Lifecycle"]).await;

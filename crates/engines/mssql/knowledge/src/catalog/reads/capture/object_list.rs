@@ -87,10 +87,11 @@ impl ObjectList {
     /// None if the catalog has no order.
     pub(super) fn new(read: CatalogRead, budget: &CollectionBudget) -> Option<Self> {
         let rows = kept_rows(budget);
+        let setup = AUTHORITY_AND_RECHECK + u32::from(read == CatalogRead::Indexes);
         let limits = ListLimits {
             statement: Duration::from_millis(budget.statement_timeout_ms.into()),
             read: Duration::from_millis(budget.total_timeout_ms.into()),
-            statements: budget.max_queries.saturating_sub(AUTHORITY_AND_RECHECK) / QUERIES_OF_A_STATEMENT,
+            statements: budget.max_queries.saturating_sub(setup) / QUERIES_OF_A_STATEMENT,
             rows,
             slow_statement: SlowStatement::LosesTheList,
         };

@@ -73,6 +73,10 @@ query_memory?: QueryMemoryGap,
  */
 unread_texts?: UnreadAnswer, 
 /**
+ * Set when the server doesn't show how often it used the indexes in the rows. The rows are complete otherwise.
+ */
+unread_use?: UnreadAnswer, 
+/**
  * Set when the server leaves out rows for a login without this right and says nothing, and nobody knows whether this
  * login has it.
  */

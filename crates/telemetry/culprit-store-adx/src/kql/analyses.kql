@@ -1,4 +1,5 @@
 let JudgedReads=materialize($PUBLISHED
     | where isnotempty(AnalysisId)
-    | project RangeId,JudgedRead=tostring(pack_array($JUDGED_READ)),ConfiguredRules=$IS_CONFIGURED,RecordedAt,AnalysisId,ConclusiveChecks=tostring(ConclusiveChecks)
+    | project RangeId,ResourceId,CollectedUntil,ExpectedIncidents=tolong(todynamic(SourceDescription).observation.data.counts.incidents),
+        JudgedRead=tostring(pack_array($JUDGED_READ)),ConfiguredRules=$IS_CONFIGURED,RecordedAt,AnalysisId,ConclusiveChecks=tostring(ConclusiveChecks)
     | distinct *);

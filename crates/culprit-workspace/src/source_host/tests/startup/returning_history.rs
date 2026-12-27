@@ -4,9 +4,13 @@
 use super::shard::{self, Reads, Samples, Shard, free_address, get, schedule};
 use super::*;
 use culprit_collector::clock;
+use culprit_core::evidence::settled_diagnostic_parent;
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_protocol::DiagnosticLifecycle;
-use std::{collections::BTreeMap, sync::atomic::AtomicBool};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::AtomicBool,
+};
 use tokio::time::Instant;
 
 /// Only the archive has its last diagnosis.
@@ -14,6 +18,8 @@ const MISSING: &str = "missing";
 /// The queue has everything of it.
 const COMPLETE: &str = "complete";
 const DATABASES: [(&str, &str); 2] = [(MISSING, "west"), (COMPLETE, "north")];
+const POLL_SECONDS: u32 = 60;
+const RECOVERY_CHECK: Duration = Duration::from_secs(5);
 /// Three or four samples of each database.
 const A_WHILE: Duration = Duration::from_secs(200);
 
@@ -36,6 +42,44 @@ impl Shard<Samples> {
 
     fn taken_since(&self, database: &str, start: Instant) -> usize {
         self.log.taken.lock().unwrap()[database].iter().filter(|(at, _)| *at >= start).count()
+    }
+
+    /// A locally acknowledged sample can still have its diagnosis in the upload queue.
+    async fn archive_has_diagnoses_before(&self, cutoff: Instant) -> bool {
+        let archived = self.archived().await;
+        let diagnosed = archived
+            .iter()
+            .filter_map(|range| settled_diagnostic_parent(&range.source))
+            .map(|parent| parent.capture.observation_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let taken = self.log.taken.lock().unwrap();
+        taken.values().flatten().all(|(at, id)| *at >= cutoff || diagnosed.contains(id.as_str()))
+    }
+
+    /// Catch up within the original recovery window, with one poll interval for the last upload.
+    async fn recover_diagnoses(&self) -> Instant {
+        let resumed = Instant::now();
+        self.archive.answers(true);
+        let caught_up = async || {
+            DATABASES.iter().all(|(database, _)| self.taken_since(database, resumed) > 0)
+                && self.waiting(MISSING) <= 1
+                && !self.ready().await.contains("diagnosis-returning")
+        };
+        shard::until(
+            &self.config,
+            "both databases sampled and the missing history restored",
+            (A_WHILE, RECOVERY_CHECK),
+            caught_up,
+        )
+        .await;
+
+        // Freeze the set of samples. New polls continue while the archive catches up.
+        let cutoff = Instant::now();
+        let remaining = (A_WHILE + Duration::from_secs(POLL_SECONDS.into())).saturating_sub(resumed.elapsed());
+        let archived = async || self.archive_has_diagnoses_before(cutoff).await;
+        shard::until(&self.config, "a committed diagnosis for each sample", (remaining, RECOVERY_CHECK), archived)
+            .await;
+        cutoff
     }
 
     /// Everything that was told of each incident of a database, the first answer first.
@@ -81,7 +125,8 @@ async fn an_incident_begins_while_the_archive_is_silent(goes_on: bool) {
             reads.answer(database, request)
         }
     };
-    let activity = schedule("activity", 60, ScheduledCollection::Activity { policy: ActivityPolicy::default() });
+    let activity =
+        schedule("activity", POLL_SECONDS, ScheduledCollection::Activity { policy: ActivityPolicy::default() });
     let mut shard = Shard::<Samples>::new(&DATABASES, &[activity], OutboxLimits::default(), answer).await;
     shard.config.health_listen = free_address();
     shard.during(tokio::time::sleep(A_WHILE)).await;
@@ -109,12 +154,7 @@ async fn an_incident_begins_while_the_archive_is_silent(goes_on: bool) {
             assert!(shard.ready().await.contains("diagnosis-returning: "));
 
             let answered = clock::now();
-            shard.archive.answers(true);
-            tokio::time::sleep(A_WHILE).await;
-            assert!(shard.waiting(MISSING) <= 1);
-            assert!(!shard.ready().await.contains("diagnosis-returning"));
-            let until = Instant::now();
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            let until = shard.recover_diagnoses().await;
             (until, answered, over)
         })
         .await;

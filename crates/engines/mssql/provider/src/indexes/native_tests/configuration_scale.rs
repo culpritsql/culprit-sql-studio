@@ -250,14 +250,17 @@ async fn read(
 ) -> Result<Vec<MssqlIndexConfiguration>> {
     let mut admitted = AdmittedRead::new(reader, cancellation);
     match family {
-        Family::Indexes => Box::pin(application(&mut admitted, native_statistics))
-            .await?
-            .table_indexes
-            .into_iter()
-            .map(|index| {
-                index.native.and_then(|m| m.configuration).map(|configuration| *configuration).ok_or_else(invalid_data)
-            })
-            .collect(),
+        Family::Indexes => Box::pin(application(
+            &mut admitted,
+            if native_statistics { IndexState::Use } else { IndexState::CatalogSize },
+        ))
+        .await?
+        .table_indexes
+        .into_iter()
+        .map(|index| {
+            index.native.and_then(|m| m.configuration).map(|configuration| *configuration).ok_or_else(invalid_data)
+        })
+        .collect(),
         Family::Heaps => Box::pin(crate::tables::application(&mut admitted, native_statistics))
             .await?
             .tables

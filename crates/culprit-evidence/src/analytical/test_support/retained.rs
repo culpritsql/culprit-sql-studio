@@ -139,10 +139,11 @@ impl<F: FixtureBinding> Recovery<F> {
     }
     pub fn clear_batches(&mut self) {
         self.objects.clear();
+        let scope = F::Domain::captured_range(&self.manifest.source).unwrap().scope_id;
         for batch in &mut self.manifest.batches {
             batch.bytes = 0;
             batch.sha256 = digest(b"");
-            batch.object = format!("payloads/{}.ndjson", batch.sha256);
+            batch.object = PayloadObject::batch_key(batch.stream, &scope, &batch.sha256);
             batch.rows.clear();
             self.objects.insert(batch.object.clone(), vec![]);
         }
@@ -251,6 +252,7 @@ impl<F: FixtureBinding> Recovery<F> {
             batches: Vec::new(),
             advances,
         };
+        let scope = F::Domain::captured_range(&manifest.source)?.scope_id;
         let streams = F::Domain::streams(&manifest.source);
         let mut objects = BTreeMap::new();
         manifest.batches = streams
@@ -265,7 +267,7 @@ impl<F: FixtureBinding> Recovery<F> {
                     bytes.push(b'\n');
                 }
                 let sha256 = digest(&bytes);
-                let object = format!("payloads/{sha256}.ndjson");
+                let object = PayloadObject::batch_key(*stream, &scope, &sha256);
                 let batch = BatchManifest {
                     batch_id: batch_id(&manifest.capture.observation_id, *stream).unwrap(),
                     stream: *stream,

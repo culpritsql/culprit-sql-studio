@@ -83,7 +83,7 @@ fn first_observation_consistency_precedes_its_window_and_is_shared_by_heads_aler
     let function =
         |name: &str| definitions.iter().find(|command| command.contains(&format!("function {name}("))).unwrap();
     let (counts, status) = (function("PilotIncidentCounts"), function("PilotStatusRows"));
-    assert!(counts.contains("PilotEpisodeCensus((Rows ") && status.contains("PilotIncidentCounts(asof)"));
+    assert!(counts.contains("PilotEpisodeCensus(Followed)") && status.contains("PilotIncidentCounts(asof)"));
     let census = definitions.iter().find(|command| command.contains("function PilotEpisodeCensus(")).unwrap();
     assert!(census.contains("PilotOriginalRevisionCensus(Rows)"));
     assert!(original.contains("PilotOriginalRevisionCensus(Rows)"));
@@ -235,6 +235,10 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
         let column = term.split_whitespace().next().unwrap();
         assert!(overruled.contains(&format!("{column} != prev({column})")), "{column}");
     }
+    let sources = definition("Sources");
+    assert!(
+        sources.contains("arg_max(ReadAt,ResourceKind,SourceId,SourceName)") && sources.contains("LastReadAt=ReadAt")
+    );
     let cases = definition("AnswerCases");
     let analysis = cases.find(&format!("| order by CaseId asc,Revision asc,{SHOWN_FIRST},"));
     assert!(analysis.unwrap() < cases.find("Seen=Found").unwrap(), "one analysis of a revision is one reading");
@@ -253,7 +257,7 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
         assert!(definition(window).contains(",ConfiguredRules,OtherAnalyses,OtherRulesVersions\n"), "{window}");
     }
     for command in &assets.commands {
-        let owners = ["PilotEpisodeCensus(", "PilotQueryStoreSelection("];
+        let owners = ["PilotSources(", "PilotEpisodeCensus(", "PilotQueryStoreSelection("];
         if !owners.iter().any(|owner| command.starts_with(&format!(".create-or-alter function {owner}"))) {
             assert!(
                 !command.contains("arg_max("),
@@ -297,8 +301,13 @@ fn status_uses_one_compact_episode_census_and_names_each_database_once() {
     };
     let (status, counts) = (definition("StatusRows"), definition("IncidentCounts"));
     assert_eq!(status.matches("PilotIncidentCounts(asof)").count(), 1);
-    assert_eq!(counts.matches("PilotEpisodeCensus((Rows ").count(), 1);
-    assert_eq!(counts.matches("PilotEpisodeRows((PilotPossiblyOpen(asof)),asof)").count(), 1);
+    assert_eq!(counts.matches("PilotEpisodeCensus(Followed)").count(), 1);
+    assert_eq!(counts.matches("PilotPossiblyOpen(asof)").count(), 1);
+    assert_eq!(counts.matches("PilotEpisodeRows(Candidates,asof)").count(), 1);
+    assert!(counts.contains("let Since=toscalar(Open | summarize minif(SaidAt,IsFollowed))"));
+    assert!(counts.contains(
+        "join kind=leftsemi (Open | where IsFollowed) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion"
+    ));
     for command in [status, counts] {
         assert!(!command.contains("PilotHeads(") && !command.contains("PilotConsistentOriginals("));
         assert!(!command.contains("arg_max"));
@@ -507,4 +516,24 @@ fn a_deadlock_that_was_captured_twice_is_one_row() {
     let rows =
         assets.commands.iter().find(|command| command.contains("function CulpritDeadlocksV1NamespaceRows(")).unwrap();
     assert!(rows.contains("HeadSequence=max(CaptureSequence) by SourceId, RecordId"), "{rows}");
+}
+
+#[test]
+fn an_alert_uses_its_own_archives_arrivals_before_choosing_an_interpretation() {
+    let assets = configured(binding()).unwrap();
+    let function = |name: &str| {
+        let start = format!(".create-or-alter function Pilot{name}(");
+        assets.commands.iter().find(|command| command.starts_with(&start)).unwrap()
+    };
+    let arrivals = function("Arrivals");
+    for key in ["ContractId", "RecoveryStoreId", "SchemaDigest"] {
+        assert!(arrivals.contains(&format!("{key} == ")), "{key}");
+    }
+    let incidents = function("NewIncidentWindow");
+    assert!(incidents.contains("PilotFirstArrivals(Eligible) | where FirstArrivedAt <= asof"));
+    let findings = function("NewFindings");
+    assert!(findings.contains("ArrivedAt < window_until and JudgedReadUntil >= window_from-24*1h"));
+    assert!(findings.contains("let JudgedReads=materialize(AlertReads"));
+    assert!(findings.contains("PilotChosenFindings(Arrived,asof)"));
+    assert_eq!(findings.matches("PilotAnalysisReads(asof)").count(), 1);
 }

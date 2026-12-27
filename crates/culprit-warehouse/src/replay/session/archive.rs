@@ -1,6 +1,7 @@
 //! What one action knows of the archive that it reads: the root, and the manifests that it has opened. The root is read
 //! once. A manifest is immutable and named by its digest, so the header of a capture, its body and
 //! single rows of it need it only once. It is the largest part of what the proofs of an answer cost.
+use super::metadata::TransportAllowance;
 use super::{
     ArchiveDomain, CommittedRange, EvidenceReadBudget, EvidenceService, MetadataAccounting, ReadFence, Result, capacity,
 };
@@ -17,12 +18,13 @@ use std::{
 pub(in crate::replay) struct KnownArchive<'a, D: ArchiveDomain> {
     pub(in crate::replay) service: &'a EvidenceService<D>,
     root: Arc<KnownRoot>,
+    payloads: Arc<TransportAllowance>,
     ranges: Mutex<BTreeMap<String, CommittedRange<D>>>,
 }
 
 impl<'a, D: ArchiveDomain> KnownArchive<'a, D> {
-    pub(super) fn new(service: &'a EvidenceService<D>) -> Self {
-        Self { service, root: Arc::default(), ranges: Mutex::default() }
+    pub(super) fn new(service: &'a EvidenceService<D>, budget: EvidenceReadBudget) -> Self {
+        Self { service, root: Arc::default(), payloads: TransportAllowance::payloads(budget), ranges: Mutex::default() }
     }
 
     /// For one read, with the account of what the read takes from it.
@@ -31,12 +33,8 @@ impl<'a, D: ArchiveDomain> KnownArchive<'a, D> {
         budget: EvidenceReadBudget,
         fence: &ReadFence,
     ) -> Result<(TypedRecoveryReader<D>, Arc<MetadataAccounting>)> {
-        let accounting = MetadataAccounting::new(
-            self.service.recovery.clone(),
-            budget.max_queries,
-            budget.max_proof_bytes,
-            fence.clone(),
-        );
+        let accounting =
+            MetadataAccounting::new(self.service.recovery.clone(), budget, self.payloads.clone(), fence.clone());
         let (transport, contract) = (accounting.clone(), self.service.contract.clone());
         Ok((TypedRecoveryReader::open_known(transport, contract, self.root.clone()).await?, accounting))
     }

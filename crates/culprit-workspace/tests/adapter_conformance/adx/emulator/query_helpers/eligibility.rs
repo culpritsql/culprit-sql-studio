@@ -38,3 +38,22 @@ pub(super) async fn assert_checked_cohort(emulator: &Emulator, original: &Commit
         assert_eq!(count(emulator, &call).await, expected, "{name}");
     }
 }
+
+/// Keep the publication and the original active revision. Lose only the later resolution's stored row.
+pub(super) async fn missing_resolution(emulator: &Emulator, commands: &[String], label: &str, until: &str) {
+    let cases = matrix::copied(commands, "FriendlySmokeAnswerCases", "FriendlySmokeMissingResolution");
+    let table = "CulpritIncidentsV1";
+    assert_eq!(cases.matches(table).count(), 1);
+    let broken = cases.replacen(table, r#"(CulpritIncidentsV1 | where Lifecycle != "resolved")"#, 1);
+    emulator.management(true, &broken);
+    let call = format!("FriendlySmokeMissingResolution({label},datetime(2019),datetime({until}),now())");
+    assert_eq!(
+        count(emulator, &format!(r#"{call} | where Kind == "incident""#)).await,
+        0,
+        "an older active revision cannot replace a missing resolution"
+    );
+    assert!(
+        count(emulator, &format!(r#"{call} | where Kind == "finding""#)).await > 0,
+        "findings do not depend on incident rows"
+    );
+}

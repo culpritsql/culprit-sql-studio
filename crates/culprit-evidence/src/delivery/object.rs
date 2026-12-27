@@ -13,6 +13,15 @@ use tokio::io::AsyncReadExt;
 
 pub const RECOVERY_CHUNK_BYTES: usize = 64 * 1024;
 
+/// Keep a specific error from a composite reader distinct from a generic I/O interruption.
+pub fn recovery_read_error(error: std::io::Error, fallback: DeliveryProblem) -> culprit_model::Error {
+    error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<culprit_model::Error>())
+        .cloned()
+        .unwrap_or_else(|| locate_error!(fallback.error()))
+}
+
 struct VerifiedReader {
     reader: RecoveryReader,
     expected_bytes: u64,
@@ -60,7 +69,7 @@ impl VerifiedReader {
             .reader
             .read(&mut buffer[..limit])
             .await
-            .map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
+            .map_err(|error| recovery_read_error(error, DeliveryProblem::Storage))?;
         self.bytes =
             self.bytes.checked_add(count as u64).ok_or_else(|| locate_error!(DeliveryProblem::Capacity.error()))?;
         if self.bytes > self.expected_bytes {

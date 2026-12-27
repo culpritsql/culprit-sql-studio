@@ -187,7 +187,7 @@ async fn read(
         };
         let before = reader.queries();
         let metadata = if stream {
-            let layout = Layout { with_dmvs: false, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
+            let layout = Layout { state: IndexState::CatalogSize, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
             reader
                 .begin_stream(
                     &select_sql(&layout),
@@ -216,8 +216,8 @@ async fn read(
             }
             selected
         } else {
-            let read=application(&mut reader,false).await?;
-            assert!(!read.with_usage);
+            let read=application(&mut reader,IndexState::CatalogSize).await?;
+            assert_eq!(read.state, IndexState::CatalogSize);
             let indexes=read.table_indexes;
             let selected = indexes
                 .iter()

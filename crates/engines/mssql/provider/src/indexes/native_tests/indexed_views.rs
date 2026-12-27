@@ -82,7 +82,7 @@ async fn read_views(fixture: &mut Fixture<'_>, view: &str, stream: bool) -> Vec<
     ));
     let mut reader = Box::new(ReadSession::application(pool.clone()));
     let result = AssertUnwindSafe(Box::pin(async {
-        let layout = Layout { with_dmvs: false, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
+        let layout = Layout { state: IndexState::CatalogSize, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
         let indexes = if stream {
             reader
                 .begin_stream(
@@ -110,9 +110,9 @@ async fn read_views(fixture: &mut Fixture<'_>, view: &str, stream: bool) -> Vec<
             }
             indexes
         } else {
-            let read = application(reader.as_mut(), false).await?;
+            let read = application(reader.as_mut(), IndexState::CatalogSize).await?;
             assert!(read.parent_prefix_complete);
-            assert!(!read.with_usage);
+            assert_eq!(read.state, IndexState::CatalogSize);
             assert!(
                 !read.table_indexes.iter().any(|index| index.row.table == view),
                 "a view cannot enter table-only advice"

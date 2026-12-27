@@ -4,6 +4,7 @@ use super::memory_fixture::Pause;
 use super::*;
 use culprit_collector::delivery::recovery::{is_lost, stage_and_commit};
 use culprit_core::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
+use culprit_evidence::delivery::object_store::is_payload_key;
 use culprit_evidence::delivery::recovery::*;
 use culprit_evidence::delivery::{contract::Contract, coverage::coverage_key, mutations::*, object_store::state::*};
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
@@ -255,7 +256,7 @@ async fn an_empty_payload_reads_back_empty_and_the_archive_never_hears_of_it() {
     }
     let asked = {
         let memory = blobs.0.lock().unwrap();
-        memory.objects.keys().chain(memory.reads.keys()).any(|key| key.starts_with("payloads/"))
+        memory.objects.keys().chain(memory.reads.keys()).any(|key| is_payload_key(key))
     };
     assert!(!asked, "its digest says it all");
     let sha256 = digest(b"rows");

@@ -70,10 +70,10 @@ impl<Report> FocusResult<Report> {
         Self::new(DiagnosticAnalysisStatus::Recorded, None, None).with_answer(answer)
     }
 
-    /// A fast read preserved statements while the lock question is still open. It tried no
-    /// further context, so it cannot say that the chain has ended or any detail was refused.
-    pub fn awaiting_context() -> Self {
-        Self::new(DiagnosticAnalysisStatus::Partial, None, None)
+    /// A preliminary lookup can add evidence or record an omission. The primary question
+    /// is still pending, even when the next poll shows the wait has ended.
+    pub fn awaiting_context(issue: Option<DiagnosticAnalysisIssue>) -> Self {
+        Self::new(DiagnosticAnalysisStatus::Pending, issue, None)
     }
 
     pub fn partial(report: Option<Report>, issue: DiagnosticAnalysisIssue) -> Self {
@@ -110,8 +110,15 @@ impl<Report> FocusResult<Report> {
         }
         // Another try wouldn't find it either once the wait is over.
         let gone = is_late || matches!(state.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-        if gone && state.lifecycle.has_ended() && !state.brought_something() {
+        if state.analysis == DiagnosticAnalysisStatus::Partial
+            && gone
+            && state.lifecycle.has_ended()
+            && !state.brought_something()
+        {
             state.analysis = DiagnosticAnalysisStatus::Unresolved;
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

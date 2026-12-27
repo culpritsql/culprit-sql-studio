@@ -136,7 +136,7 @@ impl<D: RangeDomain> RangeManifest<D> {
                 "evidence.range_manifest.capture_and_source_shape"
             ));
         }
-        D::captured_range(&self.source)?;
+        let scope = D::captured_range(&self.source)?.scope_id;
         let streams = D::streams(&self.source);
         let mut batches = BTreeSet::new();
         let mut rows = BTreeSet::new();
@@ -149,7 +149,7 @@ impl<D: RangeDomain> RangeManifest<D> {
                 || !streams.contains(&batch.stream)
                 || !valid_digest(&batch.batch_id)
                 || !valid_digest(&batch.sha256)
-                || !bounded_id(&batch.object)
+                || batch.object != PayloadObject::batch_key(batch.stream, &scope, &batch.sha256)
                 || !batches.insert(&batch.batch_id)
                 || batch.delivery_required != (batch.stream.delivery_required())
             {

@@ -338,6 +338,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     let told = answers(emulator, &label, &after).await;
     let incident = told.iter().find(|row| row[0] == "incident").unwrap();
     assert_eq!(incident[2..5], [json!("complete"), json!(told.len()), json!(false)], "the last revision counts");
+    eligibility::missing_resolution(emulator, &commands, &label, &after).await;
     assert_eq!(count(emulator, &alerts).await, 0);
     assert_eq!(
         count(emulator, &format!("FriendlySmokeIncidentsDuring({window}) | where Lifecycle == \"resolved\"")).await,

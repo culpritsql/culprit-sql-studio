@@ -1,6 +1,7 @@
 //! Real canonical warehouse originals enter the same pure analyzer with the Collector feature disabled.
 
 use culprit_core::{evidence::EvidenceCapture, retained_synthesis::checks_synthesis::EarlierAnalyses};
+use culprit_evidence::delivery::object_store::is_payload_key;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{
     MeasurementScope, UtcInstant,
@@ -136,7 +137,7 @@ struct ReadObjects {
 impl ObjectReadTransport for ReadObjects {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         self.requests.fetch_add(1, Ordering::SeqCst);
-        if key.starts_with("payloads/") {
+        if is_payload_key(key) {
             self.native_payloads.fetch_add(1, Ordering::SeqCst);
         }
         self.inner.get(key).await

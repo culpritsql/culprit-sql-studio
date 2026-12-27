@@ -1,6 +1,7 @@
 //! Exact committed-root/index/manifest reading; no provisioning, acquisition, PUT or scheduler capability.
 pub mod bridge;
 mod known_root;
+pub mod plans;
 pub mod provider;
 #[doc(hidden)]
 pub mod state;
@@ -206,6 +207,9 @@ impl<D: RangeDomain> RecoveryRead<D> for TypedRecoveryReader<D> {
         if batch.is_empty() {
             return Ok(Box::pin(tokio::io::empty()));
         }
+        if let Some(scope) = batch.plan_scope() {
+            return plans::open(self.transport.clone(), scope, batch).await;
+        }
         let value = self
             .transport
             .get(&batch.object)
@@ -218,9 +222,15 @@ impl<D: RangeDomain> RecoveryRead<D> for TypedRecoveryReader<D> {
         Ok(value.body)
     }
 }
+/// Transport cost of a native original, including every immutable part of a shared plan batch.
+/// The writer's mutable lookup directory is never used to recover an original.
+pub fn is_payload_key(key: &str) -> bool {
+    matches!(key.split_once('/'), Some(("payloads" | "plan-batches" | "plan-pages" | "plan-bodies", _)))
+}
+
 pub fn validate_payload(batch: &PayloadObject) -> Result<()> {
     if !valid_digest(&batch.sha256)
-        || batch.object != format!("payloads/{}.ndjson", batch.sha256)
+        || (batch.plan_scope().is_none() && batch.object != format!("payloads/{}.ndjson", batch.sha256))
         || batch.bytes > MAX_RANGE_BYTES
         || (batch.is_empty() && batch.sha256 != digest(b""))
     {
@@ -267,7 +277,8 @@ pub async fn read_json<T: DeserializeOwned>(
 fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     serde_json::from_slice(bytes).map_err(|_| locate_error!(integrity(), "evidence.recovery_object.json"))
 }
-async fn read_object(
+/// Read a bounded object and its validated version for a conditional update. The caller owns decoding.
+pub async fn read_object(
     transport: &dyn ObjectReadTransport,
     key: &str,
     limit: usize,

@@ -26,6 +26,20 @@ container = importlib.util.module_from_spec(container_spec)
 container_spec.loader.exec_module(container)
 
 
+class ContainerAllocator(unittest.TestCase):
+    def test_collector_initializes_jemalloc_on_both_linux_targets(self):
+        for arch in ["x86_64", "aarch64"]:
+            container.verify_allocator(f"1: calling init: /lib/{arch}-linux-gnu/libjemalloc.so.2\n")
+
+    def test_loader_searches_and_warnings_are_not_successful_initialization(self):
+        loaded = "1: calling init: /lib/x86_64-linux-gnu/libjemalloc.so.2\n"
+        for diagnostics in ["", "1: trying file=/lib/libjemalloc.so.2",
+                            "ERROR: ld.so: object cannot be preloaded\n" + loaded,
+                            loaded + "<jemalloc>: Invalid conf pair: bad:true"]:
+            with self.subTest(diagnostics=diagnostics), self.assertRaises(ValueError):
+                container.verify_allocator(diagnostics)
+
+
 class ContainerSchema(unittest.TestCase):
     def assets(self):
         return {"routes": [{"table": table, "mapping": f"{table}Mapping", "format": "json",

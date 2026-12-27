@@ -189,8 +189,18 @@ impl Probe {
         if self.state_is_unknown() {
             MissingCapability::new(capability, reason)
         } else {
-            MissingCapability::sql(capability, reason, self.monitoring_action())
+            match self.helpful_grant() {
+                Some(grant) => MissingCapability::sql(capability, reason, grant),
+                None => MissingCapability::new(capability, reason),
+            }
         }
+    }
+
+    /// None if the login already has the right that Culprit asks for. What a database in a pool still refuses then takes a
+    /// role on the server, which the reason names and Culprit doesn't ask for.
+    pub fn helpful_grant(&self) -> Option<AdviceSql> {
+        let has_it = self.is_azure_sql_database() && self.can_view_database_state == Some(true);
+        (!has_it).then(|| self.monitoring_action())
     }
 
     /// What `source` gives to a scan of this login.
@@ -396,7 +406,12 @@ mod tests {
         assert_eq!(promised(3, None, true, true), [""; 0]);
         // In an elastic pool the databases share their server, so some views want a role there.
         let pool = Some(ServiceObjective::ElasticPool);
-        assert_eq!(promised(5, pool, true, false), ["##MS_ServerStateReader##"; 2]);
+        assert_eq!(promised(5, pool, true, false), ["##MS_ServerStateReader##"; 3]);
+        let grants = |database| {
+            let (_, missing) = expected_capabilities(&probe_of(5, pool, database, false));
+            missing.iter().filter(|missing| missing.action.is_some()).count()
+        };
+        assert_eq!((grants(true), grants(false)), (0, 6), "nobody has to give a right that the login has");
         assert_eq!(promised(5, Some(ServiceObjective::Single), true, true), [""; 0]);
         assert_eq!(promised(5, pool, false, false)[1], "VIEW DATABASE STATE");
     }

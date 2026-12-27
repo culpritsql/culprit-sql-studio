@@ -178,12 +178,13 @@ async fn read_statement(
         read_payload(session, &ids, native, PayloadRead::FollowUp(limit), None).await.map_err(ReadError::into_error)?;
     let grammar = session.engine().grammar();
     let mut result = Vec::with_capacity(rows.len());
-    for (row, key) in rows.iter().zip(versions) {
+    // Release each raw row as soon as its redacted body is ready.
+    for (row, key) in rows.into_iter().zip(versions) {
         // Use the actual revision only within the originally admitted identity
         // and byte reservation. The next header read decides if it still applies.
-        let current = version(owner, kind, row, key.source_bytes as usize)?;
+        let current = version(owner, kind, &row, key.source_bytes as usize)?;
         let observed = match current.filter(|version| version.is_revision_of(key)) {
-            Some(version) => redact(row, &version, grammar)?.map(|body| ObservedBody { body, version }),
+            Some(version) => redact(&row, &version, grammar)?.map(|body| ObservedBody { body, version }),
             None => None,
         };
         result.push(BodyRead { requested: key.clone(), observed });
@@ -193,13 +194,11 @@ async fn read_statement(
 
 fn redact(row: &NativeRow, key: &BodyVersion, grammar: &GrammarProfile) -> Result<Option<DefinitionBody>> {
     let bytes = key.source_bytes as usize;
-    let native = Payload::read(row, Some(bytes), bytes)?;
-    if native.text().is_none() {
-        return Ok(None);
-    }
+    let native = Payload::read_text(row, Some(bytes), bytes)?;
+    let Ok(text) = &native else { return Ok(None) };
     Ok(Some(match key.kind {
         BodyKind::Query => {
-            let provenance = crate::statement_origin::read_in(row, native.text(), grammar);
+            let provenance = crate::statement_origin::read_in(row, Some(text), grammar);
             DefinitionBody::Query {
                 origin: provenance.origin,
                 monitoring_template_id: provenance.template_id,

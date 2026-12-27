@@ -3,7 +3,7 @@ use crate::catalog::indexes::{
     MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_INDEX_COLUMNS, MssqlIndexSnapshot, mssql_index_rows_are_consistent,
 };
 use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
-use crate::catalog::sql::CatalogWindow;
+use crate::catalog::sql::{CatalogWindow, INDEX_USE};
 use crate::row::{
     NativeRow, RowError, boolean, decode_rows, invalid_data, optional_boolean, optional_count, optional_text,
     optional_text_count, text,
@@ -20,9 +20,10 @@ mod columnstore;
 pub(super) mod configuration;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+pub use crate::catalog::sql::IndexState;
 pub const APPLICATION_INDEXES: usize = MAX_CURRENT_MSSQL_INDEX_ROWS;
 pub struct Layout {
-    pub with_dmvs: bool,
+    pub state: IndexState,
     pub expression_limit: usize,
 }
 pub fn select_sql(layout: &Layout) -> String {
@@ -32,7 +33,7 @@ pub fn select_sql(layout: &Layout) -> String {
 pub(crate) fn window_sql(layout: &Layout, window: CatalogWindow) -> String {
     let (before_configuration, before_ordinals, after_ordinals) = crate::catalog::sql::indexes(
         window,
-        layout.with_dmvs,
+        layout.state,
         layout.expression_limit,
         MAX_MSSQL_INDEX_COLUMNS,
         crate::sql_time::utc_local_iso,
@@ -57,7 +58,7 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
     let counted_since = optional_text(row, "counted_since")?;
     // The DMV excludes spatial and memory-optimized indexes. Their missing rows cannot establish zero use.
     // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-index-usage-stats-transact-sql
-    let usage = if !layout.with_dmvs {
+    let usage = if layout.state != IndexState::Use {
         MssqlIndexUsage::NotCollected
     } else if parent_memory_optimized == Some(true) || type_code == 4 {
         MssqlIndexUsage::NotApplicable
@@ -121,22 +122,31 @@ pub struct IndexRead {
     pub retained_index_rows: usize,
     pub unread_counts: Vec<UnreadCount>,
     pub parent_prefix_complete: bool,
-    pub with_usage: bool,
+    /// What the server said about them beside their definitions.
+    pub state: IndexState,
     /// Every counter has counted since then at least (UTC). `None` when no index shows any use.
     pub counted_since: Option<String>,
 }
-pub async fn application<R: SqlServerSession>(reader: &mut R, with_dmvs: bool) -> Result<IndexRead> {
-    let mut layout = Layout { with_dmvs, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
-    let read = |layout: &Layout| (select_sql(layout), vec![SqlParameter::Integer((APPLICATION_INDEXES + 1) as i64)]);
-    let (sql, parameters) = read(&layout);
-    let rows = match reader.query(&sql, parameters, APPLICATION_INDEXES + 1).await {
-        Ok(rows) => rows,
-        Err(ReadError::Source(error)) if with_dmvs && error.code == ErrorCode::PermissionDenied => {
-            layout.with_dmvs = false;
-            let (sql, parameters) = read(&layout);
-            reader.query(&sql, parameters, APPLICATION_INDEXES + 1).await.map_err(ReadError::into_error)?
-        }
-        Err(error) => return Err(error.into_error()),
+/// The state that the server shows this login. A capture has to know it before its first row.
+pub(crate) async fn shown_state(reader: &mut impl SqlServerSession) -> Result<IndexState> {
+    match reader.query(INDEX_USE, vec![], 1).await {
+        Ok(_) => Ok(IndexState::Use),
+        Err(ReadError::Source(error)) if error.code == ErrorCode::PermissionDenied => Ok(IndexState::Size),
+        Err(error) => Err(error.into_error()),
+    }
+}
+
+/// Asks for `state` first, and for less if the server refuses that.
+pub async fn application<R: SqlServerSession>(reader: &mut R, state: IndexState) -> Result<IndexRead> {
+    let mut layout = Layout { state, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
+    let rows = loop {
+        let parameters = vec![SqlParameter::Integer((APPLICATION_INDEXES + 1) as i64)];
+        let refused = match reader.query(&select_sql(&layout), parameters, APPLICATION_INDEXES + 1).await {
+            Ok(rows) => break rows,
+            Err(ReadError::Source(error)) if error.code == ErrorCode::PermissionDenied => error,
+            Err(error) => return Err(error.into_error()),
+        };
+        layout.state = layout.state.after_a_refusal().ok_or(refused)?;
     };
     if rows.len() > APPLICATION_INDEXES + 1 {
         return Err(CollectionStop::RowLimit.error());
@@ -167,7 +177,7 @@ pub async fn application<R: SqlServerSession>(reader: &mut R, with_dmvs: bool) -
         retained_index_rows,
         unread_counts,
         parent_prefix_complete,
-        with_usage: layout.with_dmvs,
+        state: layout.state,
         counted_since,
     })
 }

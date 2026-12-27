@@ -32,16 +32,22 @@ pub struct Counts {
     pub active: u64,
     pub uncertain: u64,
     /// It's open, but what the archive holds about it isn't enough to show how it stands.
-    pub not_shown: u64,
-    pub without_first_record: u64,
+    pub not_shown: Option<u64>,
+    pub without_first_record: Option<u64>,
     pub without_news: u64,
     /// So many minutes ago, the oldest of those without news was last seen.
     pub oldest_news: Option<u32>,
 }
-const NONE: Counts =
-    Counts { active: 0, uncertain: 0, not_shown: 0, without_first_record: 0, without_news: 0, oldest_news: None };
+const NONE: Counts = Counts {
+    active: 0,
+    uncertain: 0,
+    not_shown: Some(0),
+    without_first_record: Some(0),
+    without_news: 0,
+    oldest_news: None,
+};
 const ACTIVE: Counts = Counts { active: 1, ..NONE };
-const NOT_SHOWN: Counts = Counts { not_shown: 1, ..NONE };
+const NOT_SHOWN: Counts = Counts { not_shown: Some(1), ..NONE };
 
 struct Case {
     database: &'static str,
@@ -67,7 +73,7 @@ fn cases() -> Vec<Case> {
         Case {
             database: "its first record is missing",
             analyses: vec![Analysis { revision: 2, ..FOUND }],
-            counts: Counts { without_first_record: 1, ..ACTIVE },
+            counts: Counts { without_first_record: Some(1), ..ACTIVE },
             stands: Some("active"),
         },
         Case {
@@ -104,7 +110,8 @@ fn cases() -> Vec<Case> {
         },
         Case {
             database: "a row was missing, and then it goes on as before",
-            analyses: vec![Analysis { ago: 180, ..FOUND }, missing(120), FOUND],
+            // Both stores use the poll time as the original clock. Later news is a new revision.
+            analyses: vec![Analysis { ago: 180, ..FOUND }, missing(120), Analysis { revision: 2, ..FOUND }],
             counts: ACTIVE,
             stands: Some("active"),
         },
@@ -176,11 +183,23 @@ pub fn published() -> Vec<Row> {
     cases().iter().flat_map(|case| case.analyses.iter().flat_map(|analysis| case.rows(analysis))).collect()
 }
 
-/// What the status or the fleet says about each database, by its alias. Other databases don't matter.
-pub fn assert_counted(view: &str, counted: &[(String, Counts)]) {
-    for case in cases() {
-        let counts = counted.iter().filter(|(alias, _)| alias == case.database).map(|(_, counts)| *counts);
-        assert_eq!(counts.collect::<Vec<_>>(), [case.counts], "{view}: {}", case.database);
+/// Only the status reports why an incident was left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IncidentView {
+    StatusRows,
+    FleetSummary,
+}
+
+impl IncidentView {
+    pub fn assert_counted(self, counted: &[(String, Counts)]) {
+        for case in cases() {
+            let counts = counted.iter().filter(|(alias, _)| alias == case.database).map(|(_, counts)| *counts);
+            let expected = match self {
+                Self::StatusRows => case.counts,
+                Self::FleetSummary => Counts { not_shown: None, without_first_record: None, ..case.counts },
+            };
+            assert_eq!(counts.collect::<Vec<_>>(), [expected], "{self:?}: {}", case.database);
+        }
     }
 }
 

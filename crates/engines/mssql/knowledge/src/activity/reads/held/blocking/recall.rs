@@ -5,12 +5,12 @@ use super::super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator
 use crate::request_work::{asked_texts::AskedTexts, mssql_module, mssql_request_code};
 use crate::statement_texts::{StatementText, StatementTexts, WantedText, participant_texts, statement_texts};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_model::{ActivityKey, NativeIdentity, Result};
+use culprit_model::{ActivityKey, ErrorCode, NativeIdentity, Result};
 use culprit_protocol::CollectionStop;
 use culprit_protocol::activity::{
     ChainAnswer, ChainMember, CodeContent, CodeIdentity, CodePhase, MissingReason, RequestCode, RequestWork,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Enough for 4,096 characters of a statement. An incident shows no more.
 pub(in crate::activity::reads::held) const LARGEST_TEXT: u32 = 8 * 1024;
@@ -89,6 +89,7 @@ impl RecordedWork {
         named != RequestWork::Unnamed
             && row.facts.key == self.asked.key
             && row.facts.work() == named
+            && row.facts.query_hash == self.asked.query_hash
             && row.current_sql.text().is_some()
     }
 
@@ -192,15 +193,24 @@ impl<R: SqlServerSession> ActivityReader<R> {
         shown: &BTreeSet<ActivityKey>,
         recorded: &'r [RecordedWork],
     ) -> Result<ChainTexts<'r>> {
+        let conflicts = conflicting_versions(recorded, &frame.records);
         let mut wanted = shown.clone();
-        for row in &frame.records {
+        let mut withheld = Vec::new();
+        for (index, row) in frame.records.iter().enumerate() {
+            let key = &row.facts.key;
+            if !wanted.contains(key) {
+                continue;
+            }
             if recorded.iter().any(|work| work.already_known(row)) {
-                wanted.remove(&row.facts.key);
+                wanted.remove(key);
+            } else if row.facts.statement_identity.as_ref().is_some_and(|name| conflicts.contains(name)) {
+                wanted.remove(key);
+                withheld.push(index);
             }
         }
         let mut rows = self.wanted_texts(frame, &wanted, false, self.options.budget.max_sql_bytes)?;
-        let asked = ask_for(recorded, &mut rows.wanted);
-        Ok(ChainTexts { rows, asked })
+        let asked = ask_for(recorded, &mut rows.wanted, &conflicts);
+        Ok(ChainTexts { rows, asked, withheld })
     }
 
     /// Read volatile client text only. No schema lock, catalog names or plan cache lookup belongs to this question.
@@ -209,7 +219,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         recorded: &[RecordedWork],
     ) -> Result<AskedTexts> {
         let mut wanted = Vec::new();
-        let asked = ask_for(recorded, &mut wanted);
+        let asked = ask_for(recorded, &mut wanted, &conflicting_versions(recorded, &[]));
         let budget = &self.options.budget;
         if wanted.len() > budget.page_rows.min(budget.max_snapshot_rows) as usize {
             return Err(CollectionStop::RowLimit.error());
@@ -225,8 +235,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             Some(MissingReason::LimitReached) => return Err(CollectionStop::QueryLimit.error()),
             _ => {}
         }
-        let answers = asked.into_iter().map(|(work, at)| work.answered(read.texts[at].clone()));
-        Ok(AskedTexts::new(answers.collect(), read.failed))
+        let (answers, failed) = answers_for(asked, read);
+        Ok(AskedTexts::new(answers, failed))
     }
 
     /// The same for a question that has no rows of its own. It is the last thing that the question asks, so whatever goes
@@ -236,37 +246,93 @@ impl<R: SqlServerSession> ActivityReader<R> {
         recorded: &[RecordedWork],
     ) -> Result<(Vec<ChainAnswer>, Option<MissingReason>)> {
         let mut wanted = Vec::new();
-        let asked = ask_for(recorded, &mut wanted);
+        let asked = ask_for(recorded, &mut wanted, &conflicting_versions(recorded, &[]));
         let read = statement_texts(&mut self.io, &wanted).await?;
-        let answers = asked.into_iter().map(|(work, at)| work.answered(read.texts[at].clone()));
-        Ok((answers.collect(), read.failed))
+        Ok(answers_for(asked, read))
     }
+}
+
+/// A handle and offsets can outlive a procedure version. SQL Server returns only one text for that
+/// location. Include saved answers and current rows in the comparison even when no lookup is due for them.
+fn conflicting_versions<'a>(recorded: &'a [RecordedWork], rows: &'a [ActivityRecord]) -> BTreeSet<&'a NativeIdentity> {
+    let before = recorded.iter().map(|work| (work.recorded(), work.asked.query_hash.as_deref()));
+    let now = rows.iter().map(|row| (row.facts.work(), row.facts.query_hash.as_deref()));
+    let mut versions = BTreeMap::new();
+    let mut conflicts = BTreeSet::new();
+    for (work, hash) in before.chain(now) {
+        let RequestWork::Statement(name) = work else { continue };
+        let previous = versions.insert(name, hash);
+        if previous.is_some_and(|earlier| earlier != hash) {
+            conflicts.insert(name);
+        }
+    }
+    conflicts
 }
 
 struct ChainTexts<'r> {
     rows: RowTexts,
-    asked: Vec<(&'r RecordedWork, usize)>,
+    withheld: Vec<usize>,
+    asked: Vec<Lookup<'r>>,
 }
 
 impl<'r> ChainTexts<'r> {
     fn attach(
         self,
         frame: &mut ActivityFrame,
-        read: StatementTexts,
+        mut read: StatementTexts,
     ) -> (Vec<(&'r RecordedWork, ChainAnswer)>, Option<MissingReason>) {
-        let answers = self.asked.into_iter().map(|(work, at)| (work, work.answered(read.texts[at].clone()))).collect();
+        for index in self.withheld {
+            frame.records[index].take_text(ambiguous_text(&mut read));
+        }
+        let answers = self.asked.into_iter().map(|lookup| (lookup.work, lookup.answer(&mut read))).collect();
         (answers, self.rows.attach(frame, read))
     }
 }
 
+/// The source cannot select a version by query hash. Keep any more specific read failure.
+fn ambiguous_text(read: &mut StatementTexts) -> StatementText {
+    read.failed.get_or_insert(MissingReason::Refused { code: ErrorCode::Unsupported });
+    StatementText::missing(PayloadUnavailable::SourceUnavailable)
+}
+
+/// An absent position means the location names conflicting versions. Keep the question's identity
+/// and its missing text so a separate answer can still establish who held the lock.
+struct Lookup<'r> {
+    work: &'r RecordedWork,
+    position: Option<usize>,
+}
+
+impl Lookup<'_> {
+    fn answer(&self, read: &mut StatementTexts) -> ChainAnswer {
+        let text = match self.position {
+            Some(at) => read.texts[at].clone(),
+            None => ambiguous_text(read),
+        };
+        self.work.answered(text)
+    }
+}
+
+fn answers_for(asked: Vec<Lookup<'_>>, mut read: StatementTexts) -> (Vec<ChainAnswer>, Option<MissingReason>) {
+    let answers = asked.into_iter().map(|lookup| lookup.answer(&mut read)).collect();
+    (answers, read.failed)
+}
+
 /// Adds what isn't wanted yet, and says where each answer will stand.
-fn ask_for<'r>(recorded: &'r [RecordedWork], wanted: &mut Vec<WantedText>) -> Vec<(&'r RecordedWork, usize)> {
+fn ask_for<'r>(
+    recorded: &'r [RecordedWork],
+    wanted: &mut Vec<WantedText>,
+    conflicts: &BTreeSet<&NativeIdentity>,
+) -> Vec<Lookup<'r>> {
     let of_rows = wanted.len();
     let mut asked = Vec::new();
     for work in recorded.iter().filter(|work| !work.known) {
+        if matches!(work.recorded(), RequestWork::Statement(name) if conflicts.contains(name)) {
+            asked.push(Lookup { work, position: None });
+            continue;
+        }
         let Some(text) = work.wanted() else { continue };
         let known = wanted[..of_rows].iter().position(|of_row| of_row.covers(&text));
-        asked.push((work, known.unwrap_or(wanted.len())));
+        asked.push(Lookup { work, position: Some(known.unwrap_or(wanted.len())) });
         if known.is_none() {
             wanted.push(text);
         }

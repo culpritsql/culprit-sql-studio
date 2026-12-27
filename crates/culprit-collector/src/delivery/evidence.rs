@@ -88,6 +88,8 @@ impl<D: RangeDomain> PreparedRange<D> {
         {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
+        let source = manifest.description.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+        let scope = D::captured_range(source)?.scope_id;
         let mut batches = Vec::new();
         let mut total_rows = 0usize;
         for file in &manifest.files {
@@ -130,7 +132,7 @@ impl<D: RangeDomain> PreparedRange<D> {
             batches.push(BatchManifest {
                 batch_id: file.batch_id.clone(),
                 stream: file.stream,
-                object: format!("payloads/{sha}.ndjson"),
+                object: PayloadObject::batch_key(file.stream, &scope, sha),
                 sha256: sha.to_owned(),
                 bytes: u64::from(file.bytes),
                 rows,
@@ -138,7 +140,6 @@ impl<D: RangeDomain> PreparedRange<D> {
             });
         }
         let range_id = range_id_for(&contract, &manifest.capture)?;
-        let source = manifest.description.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         if let Some(advance) = D::file_feed_advance(source)?
             && !advances.contains(&advance)
         {

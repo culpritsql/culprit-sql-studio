@@ -21,6 +21,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+const REPORT_INTERVAL: Duration = Duration::from_secs(300);
 const REMINDER: Duration = Duration::from_secs(600);
 
 /// Tells the operator when the archive stops answering, once more every ten minutes, and when it answers. Whether it
@@ -129,12 +130,20 @@ impl HealthSources {
     pub async fn refresh(
         &self,
         observed: &ObservedReporter<'_>,
+        state: &std::path::Path,
         cancellation: &CancellationToken,
     ) -> Result<(), Ended> {
         let mut told = Told::default();
+        let mut next_report = tokio::time::Instant::now();
         while !cancellation.is_cancelled() {
             let looked = self.look(observed, &mut told).await;
-            self.outbox.records().turn(Stage::Health, true, looked).await?;
+            let report = if tokio::time::Instant::now() >= next_report {
+                next_report = tokio::time::Instant::now() + REPORT_INTERVAL;
+                self.report(observed, state, looked.is_ok()).await
+            } else {
+                Ok(())
+            };
+            self.outbox.records().turn(Stage::Health, true, looked.and(report)).await?;
             // Last, so that it also says why the look failed.
             let failing =
                 [self.outbox.records().failing(), self.backlogs.archive.failing(), self.backlogs.analytical.failing()];
@@ -147,6 +156,22 @@ impl HealthSources {
             }
         }
         Ok(())
+    }
+
+    // Workers have stopped. Read the local queues once more without replaying notices or writing service records.
+    pub(super) async fn stopped(&self, observed: &ObservedReporter<'_>, state: &std::path::Path) -> Result<()> {
+        let refreshed = async {
+            observed.health.outbox(&self.outbox.status(1, None).await?)?;
+            self.backlogs(observed.health).await
+        }
+        .await;
+        self.report(observed, state, refreshed.is_ok()).await
+    }
+
+    async fn report(&self, observed: &ObservedReporter<'_>, state: &std::path::Path, refreshed: bool) -> Result<()> {
+        let sample = super::resources::sample(state).await;
+        let status = observed.health.status(sample, refreshed)?;
+        observed.delegate.periodic(&status)
     }
 
     async fn look(&self, observed: &ObservedReporter<'_>, told: &mut Told) -> Result<()> {
@@ -191,11 +216,15 @@ impl HealthSources {
             health.refused_diagnosis(&connection, &refused.newest, refused.samples)?;
         }
         told.lost.tell(&self.outbox, observed)?;
-        health.archive_backlog(self.backlogs.archive.backlog().await?)?;
         health.archive_root(self.recovery.root_bytes())?;
         health.missing_columns(self.obstacles.columns())?;
         health.unverified_columns(self.obstacles.unverified_columns())?;
         health.warehouse_sign_in(self.store, self.obstacles.sign_in())?;
+        self.backlogs(health).await
+    }
+
+    async fn backlogs(&self, health: &CollectorHealth) -> Result<()> {
+        health.archive_backlog(self.backlogs.archive.backlog().await?)?;
         health.backlog(self.store, self.backlogs.analytical.backlog().await?, self.recovery.undelivered())
     }
 }

@@ -7,7 +7,10 @@ use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, ReadResult};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown,
+    activity::{AnswerPart, MissingPart},
+};
 
 async fn asking_about(sessions: Vec<NativeRow>) -> BlockingLookup {
     let recorded = asked(sessions.clone()).await.iter().filter_map(RecordedWork::of).collect();
@@ -256,5 +259,97 @@ async fn a_request_cannot_look_up_a_statement_recorded_in_another_database() {
     let error = StatementRequest(lookup).observe(&mut current).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(current.query_count(), 3);
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+fn another_waiter(hash: Val) -> NativeRow {
+    replace(&waiter(), &[("session_id", Val::Int(43)), ("query_hash", hash)])
+}
+
+fn unavailable_statements() -> MissingPart {
+    MissingPart { part: AnswerPart::Statements, reason: MissingReason::Refused { code: ErrorCode::Unsupported } }
+}
+
+#[tokio::test]
+async fn conflicting_versions_leave_only_the_ambiguous_statements_unavailable() {
+    for hash in [Val::Text("FEDCBA9876543210".into()), Val::Null] {
+        let lookup = asking_about(vec![waiter(), another_waiter(hash), owner()]).await;
+        let batch = "02".repeat(20);
+        let texts = vec![text(0, Some("UPDATE dbo.orders SET note='private'"), None, Some(&batch))];
+        let mut current = reader(with_answers(replies(vec![], false, false), texts), CollectionBudget::default());
+        let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!(read.missing, [unavailable_statements()]);
+        for id in ["42", "43"] {
+            let answer = about(&read.answers, id);
+            assert_eq!(
+                answer.statement,
+                DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable }
+            );
+            assert!(!answer.has_text());
+        }
+        assert!(about(&read.answers, "55").has_text());
+        assert_eq!(wanted_by(&current).matches("<text ").count(), 1);
+        assert_eq!(current.query_count(), 10);
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn one_recorded_version_still_shares_a_single_lookup() {
+    let other = another_waiter(Val::Text("0123456789ABCDEF".into()));
+    let lookup = asking_about(vec![waiter(), other]).await;
+    let texts = vec![text(0, Some("SELECT * FROM dbo.orders"), None, None)];
+    let mut current = reader(with_answers(replies(vec![], false, false), texts), CollectionBudget::default());
+    let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert!(read.missing.is_empty());
+    assert_eq!(wanted_by(&current).matches("<text ").count(), 1);
+    for id in ["42", "43"] {
+        assert!(text_of(&about(&read.answers, id).statement).contains("dbo.orders"));
+    }
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_new_version_in_the_live_frame_cannot_supply_the_polls_statement() {
+    let head = replace(
+        &waiter(),
+        &[
+            ("session_id", Val::Int(55)),
+            ("blocking_session_id", Val::Int(0)),
+            ("blocker_generation", Val::Null),
+            ("wait_type", Val::Null),
+            ("wait_ms", Val::Null),
+            ("statement_start", Val::Int(2)),
+        ],
+    );
+    let lookup = asking_about(vec![waiter(), head.clone()]).await;
+    let changed = replace(&head, &[("query_hash", Val::Text("FEDCBA9876543210".into()))]);
+    let mut current = reader(replies(vec![waiter(), changed], true, true), CollectionBudget::default());
+    let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
+    assert_eq!(read.missing, [unavailable_statements()]);
+    assert!(!wanted_by(&current).contains("begin=\"2\""));
+    let live = read.frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
+    let earlier = about(&read.answers, "55");
+    assert_ne!(earlier.query_hash, live.query_hash);
+    for sql in [&live.statement, &earlier.statement] {
+        assert_eq!(*sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable });
+    }
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_saved_version_still_prevents_an_ambiguous_client_or_history_lookup() {
+    let mut lookup = asking_about(vec![waiter(), another_waiter(Val::Text("FEDCBA9876543210".into()))]).await;
+    lookup.recorded[0].known = true;
+    let mut current = reader(Vec::new(), CollectionBudget::default());
+    let client = current.read_client_texts(&lookup.recorded).await.unwrap();
+    assert_eq!(client.missing, [unavailable_statements()]);
+    let (other, failed) = current.read_recorded_texts(&lookup.recorded).await.unwrap();
+    assert_eq!(failed, Some(unavailable_statements().reason));
+    assert_eq!(client.answers, other);
+    let [only] = other.as_slice() else { panic!("only the unsaved version needs an answer") };
+    assert!(!only.has_text());
+    assert_eq!(current.query_count(), 0);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }

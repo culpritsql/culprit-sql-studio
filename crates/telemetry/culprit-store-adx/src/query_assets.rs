@@ -81,6 +81,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         is_configured: &format!("{n}ConfiguredInterpretation(Analyzer,RulesVersion)"),
         stored: &stored,
     };
+    let alert_analyses = Analyses { published: "AlertReads", ..analyses };
     let mut values = vec![
         ("$ANALYSIS_READS", publications("AnalysisReads(asof:datetime)", &format!("SourceName == {derived}"))),
         ("$NEWEST_READS", publications("NewestReads(asof:datetime)", &newest)),
@@ -113,6 +114,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$ENDED", ended_lifecycles(string)?),
         ("$MOMENTARY", momentary_lifecycles(string)?),
         ("$JUDGED_READS", analyses.text()?),
+        ("$ALERT_JUDGED_READS", alert_analyses.text()?),
         ("$OVERRULED_FINDINGS", analyses.overruled_findings()?),
     ];
     values.extend(source_rhythm::numbers());

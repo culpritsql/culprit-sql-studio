@@ -424,6 +424,20 @@ plan definitions, interval query runtime and query waits, derived diagnosis outp
 outcomes, exact execution counters, units and query/plan references. Definitions retain native context and plan-to-query
 parents. A complete preview or a verified compressed definition can reconstruct an available SQL or plan body.
 A recovery-only reference requires access to the recovery store. A native unavailable payload keeps its original reason.
+
+The archive retains a separate receipt for every interval. Within one source scope and redaction version,
+it can store identical complete plan text once. The writer groups compressed bodies into immutable objects
+and saves their addresses with the rows. Truncated and unavailable plans stay in their original rows.
+The reader follows the addresses and verifies the reconstructed bytes against the original batch.
+It needs no access to the source database or to the writer's lookup directory. A missing or corrupt object
+prevents verification of the affected intervals. Before reusing plan text the writer checks the stored bytes
+against the fresh capture. If the stored object is missing or damaged, the new interval gets a separate
+verified copy. Older references remain unchanged. After a successful bounded read, the writer can rebuild
+a malformed lookup directory from new captures. It replaces the directory only if its version still matches.
+An archive that cannot be reached is retried.
+Never expire individual plan objects by age. A newer interval may still reference them.
+
+
 Resource samples retain the native data-I/O accounting basis separately from the percentage, scope and limit.
 Hyperscale local SSD accounting includes RBPEX and tempdb and excludes page-server I/O; unknown pool accounting
 cannot borrow a member database's profile. Read native waits with `--family wait-counter-samples`: original wait
@@ -1405,6 +1419,9 @@ or connection-retirement work is reported separately from a successful source le
 work, not proof of zero impact or measured production CPU, I/O or memory cost.
 
 On SQL Server and Azure SQL Database, Standard enrolls the applicable guarded baselines by default.
+Before a scheduled index inventory, the collector asks once whether it can read usage for that database.
+A permission denial leaves index definitions and sizes available. Coverage names the missing right and
+the collector leaves usage unknown. A timeout or cancellation stops the read.
 Run `culprit collect service validate` with the intended configuration to inspect the effective jobs and gaps.
 Check live coverage after activation. For example, Azure SQL deadlock polling needs an administrator to
 provision the [database event session](providers/mssql.md#azure-sql-deadlock-events) before it can read graphs.
@@ -3190,7 +3207,7 @@ SQL Server profile availability and authority remain native-source decisions. Lo
 does not qualify Azure topology, managed permissions or production overhead.
 
 The export format, delivery schema digest and preparation version are strict contract identities. Their current
-definitions are owned by [export identity](../crates/culprit-core/src/telemetry/identity.rs),
+definitions are owned by [the capture protocol](../crates/culprit-protocol/src/custody.rs),
 [the shared schema catalog](../crates/culprit-evidence/src/analytical/catalog.rs) and
 [preparation](../crates/culprit-evidence/src/analytical/prepared.rs). Generate assets with the same collector build
 that will deliver the data. Incompatible contracts require new collector/recovery state; there is no migration of
@@ -3709,6 +3726,40 @@ Expose `/live`, `/ready` and `/metrics` only inside the monitoring network. `/li
 independent of database/ADX availability. `/ready` answers whether the collector as a whole does its work. One late
 schedule, one held group, a failed analysis or a full outbox doesn't make it 503. Do not use readiness to force a
 replacement owner.
+
+In JSON mode the service emits `service-status` on its first health check and then every five minutes.
+`delivery.phase_changes` counts healthy transitions since the last report. The `committed`, `published` and
+`retired` counters count entries into each phase. One range can pass through several phases. A clean shutdown
+flushes any remaining counts with `health` set to null. Use `--delivery-details` on `collect service run` to
+include individual successful phase changes. New failures, changed diagnoses, quarantines and recoveries
+appear immediately in either mode.
+
+`health.queues` includes the outbox charge in bytes, pending captures, archive and delivery counts and
+the age of the oldest pending delivery. A failed refresh leaves the entire queue sample null. A null age
+means the collector has no timestamp for pending work. Check the counts before interpreting it.
+
+`health.resources` samples the following values. Missing observations appear as null in the event
+and are omitted from `/metrics`.
+
+| Metric | What it measures |
+|---|---|
+| `culprit_collector_process_resident_bytes`, `culprit_collector_process_anonymous_bytes`, `culprit_collector_process_peak_resident_bytes` | Linux process memory, including allocator pages kept for reuse. The container also accounts for file cache and kernel memory. |
+| `culprit_collector_process_written_bytes_total`, `culprit_collector_process_cancelled_write_bytes_total` | Linux process write counters since launch. These include work beyond SQLite. |
+| `culprit_collector_journal_bytes{owner,file}` | File lengths for the outbox, archive, delivery and fleet journals. Each has a database file and, while present, a write-ahead log. A missing log beside a known database measures zero. |
+| `culprit_collector_scratch_bytes` | Sum of temporary file lengths. The collector skips the sample on an unreadable entry, a subdirectory, a symbolic link or more than 256 entries. |
+
+The Linux collector image uses Debian's jemalloc. Two arenas limit separate pools of free memory.
+A background thread returns unused pages after bursts of plan processing. The image sets
+`MALLOC_CONF=narenas:2,background_thread:true,dirty_decay_ms:2000,muzzy_decay_ms:1000`.
+The [decay settings](https://manpages.debian.org/bookworm/libjemalloc-dev/jemalloc.3.en.html)
+control the average pace of reclamation. They do not impose a memory limit. A host installation keeps
+the platform allocator. To compare the image with the system allocator, set both `LD_PRELOAD`
+and `MALLOC_CONF` to empty strings in a separate test run.
+
+For a sizing test, replay the same completed intervals, verify that coverage and plan hashes match,
+and compare peak RSS, anonymous memory after the queue drains and CPU time per delivered capture.
+Watch the container working set separately since it also includes memory outside the process.
+Keep enough headroom for archive recovery and concurrent reads.
 
 The body of `/ready` names every reason, also when it answers 200, and puts the ones that need somebody first.
 `culprit_collector_readiness_reason{reason,blocking}` has the same reasons:
@@ -4369,7 +4420,7 @@ on release tags). The image runs `/usr/local/bin/culprit` directly, so operators
 without installing a local CLI:
 
 ```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store adx --format json
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store adx --format json
 ```
 
 The companion OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-collector`, source in
@@ -4392,7 +4443,7 @@ directory ends with an error that names the file, its format and this page, and 
 3. **Update the warehouse** as described below. Six tables have changed. Do it only when every collector that writes to
    this warehouse has drained its delivery, because the old version can't deliver any more after it.
 4. **Choose an unused `persistence.generation` and an unused recovery prefix.** Keep the old ones for now: they may be
-   the only copy of what wasn't delivered.
+   the only copy of what wasn't delivered. [Review retired storage](archive-retirement.md) before reclaiming space.
 5. **Check `limits` in the configuration** if you changed them. The collector refuses to start with limits for its queue
    that one damaged capture would use up, and names the least that is enough. With the default read budget that is 7
    captures and 255 MiB, and with the shipped configuration 383 MiB for MySQL and MariaDB. The defaults, 8,192 captures
@@ -4607,7 +4658,7 @@ they are there.
 what is missing, and run the result as a database admin:
 
 ```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store adx --format json |
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store adx --format json |
   jq -r '".execute database script with (ContinueOnErrors=false) <|\n" + ([.commands[]
     | sub("^\\.create table (?<name>\\w+) \\("; ".create-merge table \(.name) (")
     | sub("^\\.create "; ".create-or-alter ")] | join("\n\n"))' > adx-upgrade.kql
@@ -4624,7 +4675,7 @@ yourself, and replace the views:
 ```sh
 echo 'ALTER TABLE CulpritCollectorConnectionsV1 ADD COLUMN IF NOT EXISTS Purpose String;
 ALTER TABLE CulpritPublishedRangesV1 ADD COLUMN IF NOT EXISTS DatabaseIdentified Nullable(Bool);' > clickhouse-upgrade.sql
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store clickhouse --format json |
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store clickhouse --format json |
   jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
 ```
 

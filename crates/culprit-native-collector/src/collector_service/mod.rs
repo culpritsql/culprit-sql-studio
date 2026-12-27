@@ -10,6 +10,7 @@ mod host;
 mod monitoring;
 mod observed;
 mod recovery;
+mod resources;
 mod restore;
 mod runtime;
 mod sources;
@@ -290,7 +291,7 @@ async fn run_configured<H: SourceHost>(
     health.initialized()?;
     let background = with_background(
         run.cancellation,
-        readers.refresh(&run.observed, run.cancellation),
+        readers.refresh(&run.observed, &run.config.state, run.cancellation),
         synthesis::run(outbox.delivery(), &automatic, run.cancellation, health, &run.observed),
     );
     let work = run_workers(run, &sources, outbox, restoration, &recovery, delivery);
@@ -299,7 +300,10 @@ async fn run_configured<H: SourceHost>(
         // If even this can't be written down, the next start says that nobody knows.
         _ = records.ends(&ended).await;
     }
-    ended.map_err(Error::from)
+    let reported = readers.stopped(&run.observed, &run.config.state).await;
+    let summary = ended.map_err(Error::from)?;
+    reported?;
+    Ok(summary)
 }
 
 async fn run_workers<H: SourceHost>(

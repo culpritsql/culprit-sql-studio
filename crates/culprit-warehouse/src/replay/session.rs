@@ -72,7 +72,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
             deadline: now + time,
             allowance: budget,
             remaining: Some(budget),
-            archive: Arc::new(KnownArchive::new(service)),
+            archive: Arc::new(KnownArchive::new(service, budget)),
             metrics: CollectedEvidenceMetrics::default(),
             permit: None,
         })

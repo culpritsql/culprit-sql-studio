@@ -4,8 +4,8 @@ use super::{
     *,
 };
 use crate::adapter_conformance::arrivals::{
-    Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_new_deadlocks,
-    assert_told, databases, deadlocks_arriving, held_back,
+    Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_heads_at,
+    assert_new_deadlocks, assert_told, databases, deadlocks_arriving, held_back,
 };
 use culprit_evidence::analytical::query_helpers::operators::{HELD_BACK_INCIDENT, NAMED_INCIDENT, OTHER_INCIDENTS};
 
@@ -17,7 +17,7 @@ pub(super) fn deliver(server: &Server, template: &str, began: i64, rows: &[Row])
         let (rules, tables) = match row.rules {
             Rules::Current => ("", ""),
             Rules::Others => ("rules of another version", ""),
-            Rules::BeforeTheUpdate => ("rules of another version", "0000"),
+            Rules::ForeignArchive => ("rules of another version", "0000"),
         };
         format!(
             "('{}','{}','{}','{}',{},'{}',{},'{}',{},'{rules}','{tables}','{}',{},{},{},'{}',{},'{}','{}',{},{})",
@@ -115,6 +115,16 @@ pub(super) async fn number(server: &Server, query: &str) -> i64 {
 /// What each alert says about each database after each step.
 async fn assert_all_told(server: &Server, steps: &[i64; STEPS + 1]) {
     for (step, times) in steps.windows(2).enumerate() {
+        let history = format!(
+            "SELECT ConnectionAlias,toUInt64(Revision) AS Number,toUInt64(ConfiguredRules) AS Current FROM PilotNewIncidentWindow(from=fromUnixTimestamp64Nano({}),until=fromUnixTimestamp64Nano({}),asof=fromUnixTimestamp64Nano({}))",
+            steps[0], steps[1], times[1],
+        );
+        let columns = [("ConnectionAlias", "String"), ("Number", "UInt64"), ("Current", "UInt64")];
+        let rows = server.values(history, BTreeMap::new(), &columns).await;
+        let heads = rows
+            .iter()
+            .map(|row| (row[0].as_str().unwrap().to_owned(), row[1].as_u64().unwrap(), row[2].as_u64().unwrap() == 1));
+        assert_heads_at(step, &heads.collect::<Vec<_>>());
         let [from, until] = [times[0], times[1]].map(|at| format!("fromUnixTimestamp64Nano({at})"));
         let query = format!("SELECT EventPosition FROM PilotNewDeadlocks(from={from},until={until},asof={until})");
         let new = server.values(query, BTreeMap::new(), &[("EventPosition", "String")]).await;

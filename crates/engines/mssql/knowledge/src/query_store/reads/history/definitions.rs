@@ -12,6 +12,7 @@ use crate::query_store::identity::{plan_identity, query_identity};
 use crate::query_store::reads::catalog_sql::definitions::MAX_DEFINITION_IDS;
 use crate::query_store::reads::definitions::{Kind, PayloadRead, read_payload};
 use crate::query_store::reads::layout::NativeLayout;
+use crate::query_store::reads::payload::{Payload, PayloadText};
 use crate::row::NativeRow;
 use crate::row::{integer, invalid_data as malformed, text};
 use crate::session::{ReadError, SqlServerSession};
@@ -293,7 +294,7 @@ impl Definitions {
                     return Err(CollectionStop::SourceChanged.error());
                 }
                 let native = native_payload(row, bytes, limit);
-                let provenance = crate::statement_origin::read_in(row, native.text(), grammar);
+                let provenance = crate::statement_origin::read_in(row, native.as_deref().ok(), grammar);
                 let variant_family =
                     if variant_families { crate::query_store::reads::variants_sql::decode(row)? } else { None };
                 Ok(StoredDefinition::Query(StoredQuery {
@@ -421,25 +422,19 @@ impl PageSpace {
         Ok(())
     }
 }
-fn native_payload(row: &NativeRow, bytes: Option<usize>, limit: usize) -> crate::query_store::reads::payload::Payload {
-    crate::query_store::reads::payload::Payload::read(row, bytes, limit)
-        .unwrap_or(crate::query_store::reads::payload::Payload::Unavailable(PayloadUnavailable::SourceUnavailable))
+fn native_payload(row: &NativeRow, bytes: Option<usize>, limit: usize) -> PayloadText<'_> {
+    Payload::read_text(row, bytes, limit).unwrap_or(Err(PayloadUnavailable::SourceUnavailable))
 }
-fn payload(
-    native: crate::query_store::reads::payload::Payload,
-    stream: TelemetryStream,
-    grammar: &GrammarProfile,
-) -> DefinitionPayload {
-    use crate::query_store::reads::payload::Payload;
+fn payload(native: PayloadText<'_>, stream: TelemetryStream, grammar: &GrammarProfile) -> DefinitionPayload {
     match native {
-        Payload::Text(raw) => match stream {
+        Ok(raw) => match stream {
             TelemetryStream::QueryDefinitions => DefinitionPayload::sql_with_grammar(&raw, grammar),
             TelemetryStream::PlanDefinitions => {
                 crate::request_work::original::redact_showplan_payload_in(&raw, grammar)
             }
             _ => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
         },
-        Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
+        Err(reason) => DefinitionPayload::Unavailable { reason },
     }
 }
 

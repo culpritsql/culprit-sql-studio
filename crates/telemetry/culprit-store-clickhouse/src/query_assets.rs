@@ -67,6 +67,15 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         is_configured: &is_configured,
         stored: &format!("ContractId={contract} AND CollectedUntil<={{asof:DateTime64(9, 'UTC')}}"),
     };
+    let alert_analyses = Analyses {
+        published: "AlertReads",
+        stored: &format!(
+            "{} AND JudgedReadUntil>={{from:DateTime64(9, 'UTC')}}-INTERVAL {} HOUR",
+            overruled.stored,
+            arrivals::NEWS_HOURS,
+        ),
+        ..overruled
+    };
     let mut values = vec![
         ("$SOURCE_READS", copies("SourceReads", "1")),
         ("$ANALYSIS_READS", copies("AnalysisReads", &format!("SourceName={derived}"))),
@@ -95,6 +104,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$ENDED", ended_lifecycles(|name| Ok(literal(name)))?),
         ("$MOMENTARY", momentary_lifecycles(|name| Ok(literal(name)))?),
         ("$OVERRULED_FINDINGS", overruled.overruled_findings()?),
+        ("$OVERRULED_ALERT_FINDINGS", alert_analyses.overruled_findings()?),
     ];
     let chosen = ChosenAnalyses { catalog: &catalog, binding: &binding, archive: &archive, history: &history };
     values.extend(chosen.values()?);

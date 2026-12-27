@@ -21,6 +21,7 @@ use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::test_support::{Blobs, fleet_candidates};
 use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::object_store::is_payload_key;
 use culprit_evidence::delivery::object_store::state::CommitIndex;
 use culprit_evidence::delivery::object_store::state::Root;
 use culprit_evidence::delivery::object_store::transport::ObjectRead;
@@ -223,7 +224,7 @@ impl Archive {
                         .lock()
                         .unwrap()
                         .iter()
-                        .filter(|(key, _)| key.starts_with("payloads/"))
+                        .filter(|(key, _)| is_payload_key(key))
                         .map(|(key, value)| (key.clone(), value.clone())),
                 );
                 stored.insert(index.manifest_key(), serde_json::to_vec(&manifest).unwrap());

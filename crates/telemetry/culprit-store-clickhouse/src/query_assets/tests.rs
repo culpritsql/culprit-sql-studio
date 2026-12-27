@@ -72,7 +72,7 @@ fn the_status_asks_for_its_rows_once_and_a_head_checks_only_the_analyses_since_t
     assert_eq!(["LaterReads", "LaterBatches"].map(|rows| uses("IncompleteIncidents", rows)), [1, 1]);
     let read = ["Headers", "IncidentBatches", "FindingBatches", "ChangeBatches"];
     assert_eq!(read.map(|rows| uses("Completeness", rows)), [1; 4]);
-    assert_eq!((uses("CountingFindings", "FindingRows"), uses("NewFindings", "CountingFindings")), (1, 1));
+    assert_eq!((uses("CountingFindings", "FindingRows"), uses("NewFindings", "FindingRows")), (1, 1));
     // The same is true of a named subquery. What it found is asked once for the rows and once for all their cases.
     let new = assets.commands.iter().find(|command| command.contains("VIEW PilotNewFindings ")).unwrap();
     assert_eq!(new.matches("FROM Found").count(), 2);
@@ -280,4 +280,25 @@ fn a_deadlock_that_was_captured_twice_is_one_row() {
     let rows =
         assets.commands.iter().find(|command| command.contains("VIEW CulpritDeadlocksV1NamespaceRows ")).unwrap();
     assert!(rows.contains("max(CaptureSequence) OVER (PARTITION BY SourceId,RecordId) AS HeadSequence"), "{rows}");
+}
+
+#[test]
+fn an_alert_uses_its_own_archives_arrivals_before_choosing_an_interpretation() {
+    let assets = configured(binding()).unwrap();
+    let view = |name: &str| {
+        let start = format!("CREATE OR REPLACE VIEW Pilot{name} ");
+        assets.commands.iter().find(|command| command.starts_with(&start)).unwrap()
+    };
+    let first = view("FirstArrivals");
+    for key in ["ContractId", "RecoveryStoreId", "SchemaDigest"] {
+        assert!(first.contains(&format!("{key}=")), "{key}");
+    }
+    let analyses = view("Analyses");
+    assert!(analyses.contains("FirstArrivedAt<={asof:"));
+    assert!(view("NewIncidentWindow").contains("arrivals_only=1"));
+    assert!(view("HeadBasis").contains("arrivals_only=0"));
+    let findings = view("NewFindings");
+    assert!(findings.contains("ArrivedAt<{until:") && findings.contains("JudgedReadUntil>={from:"));
+    assert!(findings.contains("FROM AlertReads WHERE isNotNull(AnalysisId)"));
+    assert_eq!(findings.matches("PilotAnalysisReads(").count(), 1);
 }

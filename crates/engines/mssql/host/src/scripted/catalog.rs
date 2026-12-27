@@ -85,9 +85,7 @@ fn azure_replies(read: CatalogRead, visible: bool, final_visible: bool) -> Repli
         Ok(vec![metadata_at("2020-01-01T06:02:00Z", visible)]),
         Ok(vec![native::pressure()]),
     ];
-    if read == CatalogRead::IndexOperations {
-        replies.push(Ok(vec![native::index_operation_layout()]));
-    }
+    replies.extend(native::catalog_layout(read).map(Ok));
     // The load, before each data query.
     replies.extend((0..native::statements(read)).map(|_| Ok(vec![native::pressure()])));
     replies.extend([Ok(vec![identity()]), Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)])]);

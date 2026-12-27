@@ -1,6 +1,6 @@
 use super::fixture::decode;
 use crate::catalog::MssqlCatalogAvailability;
-use crate::catalog::reads::indexes::Layout;
+use crate::catalog::reads::indexes::{IndexState, Layout};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
@@ -11,7 +11,7 @@ fn row() -> NativeRow {
 }
 
 fn layout() -> Layout {
-    Layout { with_dmvs: false, expression_limit: MAX_CATALOG_EXPRESSION_BYTES }
+    Layout { state: IndexState::CatalogSize, expression_limit: MAX_CATALOG_EXPRESSION_BYTES }
 }
 
 #[tokio::test]
@@ -27,8 +27,8 @@ async fn the_same_native_projection_reaches_scan_and_snapshot_with_exact_owner_a
     assert_eq!(expected.data_clustering_availability, MssqlCatalogAvailability::Unsupported);
     assert_eq!(raw.project().unwrap().native.and_then(|m| m.columnstore), Some(expected.clone()));
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
-    let read = crate::catalog::reads::indexes::application(&mut reader, false).await.unwrap();
-    assert!(!read.with_usage);
+    let read = crate::catalog::reads::indexes::application(&mut reader, IndexState::CatalogSize).await.unwrap();
+    assert_eq!(read.state, IndexState::CatalogSize);
     let indexes = read.table_indexes;
     assert_eq!(indexes[0].native.as_ref().and_then(|m| m.columnstore.clone()), Some(expected));
     assert_eq!(reader.calls.len(), 1, "optional layout and data use the same native dispatch");
@@ -78,7 +78,10 @@ async fn optional_denied_or_unsupported_configuration_keeps_ordinary_indexes_wit
             ],
         );
         let mut reader = FakeRead::new(vec![Ok(vec![row])]);
-        let indexes = crate::catalog::reads::indexes::application(&mut reader, false).await.unwrap().table_indexes;
+        let indexes = crate::catalog::reads::indexes::application(&mut reader, IndexState::CatalogSize)
+            .await
+            .unwrap()
+            .table_indexes;
         assert_eq!(indexes.len(), 1);
         assert!(indexes[0].native.as_ref().and_then(|m| m.columnstore.as_ref()).is_none());
         assert_eq!(indexes[0].row.columns, ["id", "owner\u{1f}name DESC"]);

@@ -1285,7 +1285,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.3"
+      "version": "0.7.4"
     },
     "baselines": [],
     "collection": null,
@@ -1421,7 +1421,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.1"
+      "version": "0.7.3"
     }
   },
   "refinement": [
@@ -1717,7 +1717,7 @@
         "table": "orders"
       }
     ],
-    "format": 74,
+    "format": 75,
     "histograms": null,
     "id": "20261016T210115.862Z",
     "identity": {

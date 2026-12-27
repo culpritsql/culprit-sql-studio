@@ -4,10 +4,12 @@
 //! who took a lock is proven only for the moment of the read that saw it.
 use super::{
     ActivityRequestFocus, AnswerPart, ChainAnswer, ChainAnswers, HeldLock, LockedObject, MissingPart, NameLookup,
-    NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, WorkKind,
+    NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, WorkKind, WorkName,
 };
 use crate::DiagnosticCaptureRef;
-use culprit_model::{NativeActivityIdentity, plan::DefinitionPayload, wait_resources::ObservedWaitResource};
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity, plan::DefinitionPayload, wait_resources::ObservedWaitResource,
+};
 
 /// One follow-up, when it was taken, and its receipt.
 pub struct ChainRead<'f, Row> {
@@ -87,20 +89,50 @@ impl<Row> ChainRead<'_, Row> {
     }
 }
 
+/// A stored procedure can change without moving a statement. Its location alone cannot establish
+/// that a follow-up observed the same SQL. Keep the query hash with that location whenever reported.
+struct RecordedWork<'a> {
+    key: &'a ActivityKey,
+    name: WorkName,
+    query_hash: Option<&'a str>,
+}
+
+impl<'a> RecordedWork<'a> {
+    fn of<N: NativeSessionDetails, L>(row: &'a RequestPoint<N, L>) -> Option<Self> {
+        Some(Self { key: &row.key, name: row.work_name()?, query_hash: row.query_hash.as_deref() })
+    }
+
+    fn allows_shared_text(&self) -> bool {
+        self.name.kind != WorkKind::LastRequest
+    }
+
+    fn matches(&self, name: Option<&WorkName>, query_hash: Option<&str>) -> bool {
+        name == Some(&self.name) && query_hash == self.query_hash
+    }
+
+    fn answered_by(&self, answer: &ChainAnswer) -> bool {
+        self.matches(answer.ran.as_ref(), answer.query_hash.as_deref())
+    }
+
+    fn own_answer(&self, answer: &ChainAnswer) -> bool {
+        *self.key == answer.key && self.answered_by(answer)
+    }
+}
+
 impl<'f, N: NativeSessionDetails, L> ChainRead<'f, RequestPoint<N, L>> {
     /// The answer about this row of a poll. The same session can have run something else in another poll.
     fn answer_about(&self, row: &RequestPoint<N, L>) -> Option<&'f ChainAnswer> {
-        let name = Some(row.work_name()?);
-        self.said.answers.iter().find(|answer| answer.key == row.key && answer.ran == name)
+        let work = RecordedWork::of(row)?;
+        self.said.answers.iter().find(|answer| work.own_answer(answer))
     }
 
-    /// The same statement has the same text, whichever session ran it.
+    /// Sessions may share a statement text only when the recorded versions agree.
     pub fn text_of(&self, row: &RequestPoint<N, L>) -> Option<WorkText<'f>> {
-        let name = row.work_name()?;
-        let is_shared = name.kind != WorkKind::LastRequest;
-        let answers = self.said.answers.iter().filter(|answer| answer.ran.as_ref() == Some(&name));
+        let work = RecordedWork::of(row)?;
+        let is_shared = work.allows_shared_text();
+        let answers = self.said.answers.iter().filter(|answer| work.answered_by(answer));
         let answers = answers.map(|answer| (answer.key == row.key, WorkText::answered(answer)));
-        let rows = self.rows.iter().filter(|seen| seen.work_name().as_ref() == Some(&name));
+        let rows = self.rows.iter().filter(|seen| work.matches(seen.work_name().as_ref(), seen.query_hash.as_deref()));
         let rows = rows.map(|seen| (seen.key == row.key, WorkText::shown(seen)));
         let same = answers.chain(rows).filter(|(is_own, _)| *is_own || is_shared);
         same.min_by_key(|(is_own, text)| (!text.is_known(), !is_own)).map(|(_, text)| text)
