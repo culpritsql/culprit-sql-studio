@@ -235,7 +235,7 @@ fn assert_limited(original: &original::Original) {
             match read.sources[0].state {
                 SourceState::Partial => {
                     assert_eq!(read.metadata.layout, MysqlEventCatalogLayout::Available);
-                    assert_eq!(read.sources[0].error_code, None);
+                    assert_eq!(read.sources[0].failure(), Some(culprit_model::SourceFailure::missing(&["EVENT"])));
                 }
                 SourceState::Unavailable => {
                     assert_eq!(read.sources[0].error_code, Some(culprit_model::error::ErrorCode::PermissionDenied));
