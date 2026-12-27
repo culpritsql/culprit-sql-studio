@@ -5,13 +5,14 @@ use super::{
 use crate::collector::{diagnostics::analyze_pending, fleet::scheduler::Outcome};
 use culprit_core::{facts::MssqlFact, telemetry::*};
 use culprit_model::{
+    ErrorCode,
     error_detail::CollectionStop,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_mssql::activity::blocking::statements::{BlockingStatements, SOURCE};
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlFocusedRecipeKind};
 use culprit_protocol::activity::{AskedChain, ChainAnswer, ChainAnswers, ChainMember};
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle};
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, SourceWorkState};
 use tokio_util::sync::CancellationToken;
 
 const STATEMENTS: &str = "fixture.blocking-statements";
@@ -115,7 +116,41 @@ async fn a_statement_timeout_keeps_the_wait_and_does_not_consume_the_lock_questi
     assert_eq!(saved.lifecycle, DiagnosticLifecycle::Active);
     assert!(saved.report.is_none() && saved.answers.is_empty());
     assert!(saved.has_owed_question(), "{:?}", saved.issue);
+    assert!(saved.investigation_event.is_some(), "the timed out attempt has a receipt");
+    assert_eq!(saved.analysis, original.analysis, "the main question has not run");
     assert!(runtime.enroll().await);
     let next = runtime.take_focus().await;
     assert_eq!(next.recipe_id, runtime.fixture.backend.recipe.id);
+}
+
+#[tokio::test]
+async fn a_denied_statement_read_leaves_the_main_question_for_the_same_wait() {
+    let mut runtime = both_questions().await;
+    assert!(runtime.enroll().await);
+    let read = runtime.take_focus().await;
+    assert_eq!(read.recipe_id, STATEMENTS);
+    runtime.fixture.backend.focus_refusal = Some(ErrorCode::PermissionDenied);
+    let result = runtime.execute(&read).await;
+    runtime.finish(result.outcome).await;
+    runtime.follow_read().await;
+    let [intent] = runtime.fixture.journal.focused_intents().await.unwrap().try_into().unwrap();
+    assert_eq!(intent.episode_id, incident(&runtime).await.id);
+    assert_eq!(intent.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::Blocking));
+}
+
+#[tokio::test]
+async fn an_uncertain_stop_retains_the_original_read_and_prevents_a_second_one() {
+    let mut runtime = both_questions().await;
+    assert!(runtime.enroll().await);
+    let read = runtime.take_focus().await;
+    runtime.fixture.backend.focus_failure = Some(CollectionStop::CancellationUnconfirmed);
+    let result = runtime.execute(&read).await;
+    runtime.finish(result.outcome).await;
+    runtime.reconcile().await;
+    runtime.follow_read().await;
+    let state = runtime.scheduler.focused_state(&read.key).unwrap();
+    assert_eq!(state.source_work, SourceWorkState::Unconfirmed);
+    assert_eq!(state.job.recipe_id, STATEMENTS);
+    assert_eq!(runtime.fixture.journal.focused_intents().await.unwrap().len(), 1);
+    assert_eq!(runtime.fixture.outbox.status(100, None).await.unwrap().unconfirmed_sources, 1);
 }

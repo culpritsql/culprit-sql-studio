@@ -32,10 +32,9 @@ impl DiagnosticInvestigationIntent {
 }
 
 impl DiagnosticEpisode {
-    /// Whether the incident's own state tells how this question goes. The tasks of a whole poll are asked about beside
-    /// the general question, so neither their refusal nor their answer may close it.
+    /// A preliminary attempt has its own receipt. Its refusal cannot close the main question.
     fn is_state_of(&self, question: &DiagnosticFocus) -> bool {
-        question.population_participant().is_none() && self.states_general_question()
+        !question.selector().is_preliminary() && self.states_general_question()
     }
 
     /// An incident that has only follow-ups shows nothing about a general question.
@@ -82,7 +81,7 @@ impl DiagnosticEpisode {
         if !self.matches_focus(question) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        if question.population_participant().is_some() {
+        if question.selector().is_preliminary() {
             return Ok(None);
         }
         let followup = if let DiagnosticFocus::SourceRead { focus } = question { Some(focus.as_ref()) } else { None };

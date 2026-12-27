@@ -884,6 +884,11 @@ impl EvidencePlanner<'_> {
             tokio::join!(self.journal.focused_stage(&stage), self.require_proof(outbox, target, &intent));
         match stage? {
             Some(FocusedStage::Outstanding | FocusedStage::Completed) => return Err(Unasked::NotNow),
+            // A preliminary read gets one turn per stage. Recording a failure changes the
+            // incident revision and hence the intent key, but it does not buy another turn.
+            Some(FocusedStage::Cancelled { .. }) if intent.focus.selector().is_preliminary() => {
+                return Err(Unasked::NotNow);
+            }
             // What the server refused may be asked again in the same words, and so may a question whose try broke a rule.
             // The refusal and the count of the tries decide when.
             Some(FocusedStage::Cancelled { key, may_be_asked_again: false })
