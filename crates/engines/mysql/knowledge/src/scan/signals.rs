@@ -14,6 +14,7 @@ use culprit_model::{
 use crate::{
     reads::{Flavor, ScanRow},
     scan::error_label,
+    workload::{EXECUTED_DIGEST, SUMMARY},
 };
 
 const PICOS_PER_MS: f64 = 1_000_000_000.0;
@@ -28,8 +29,8 @@ pub fn digest_errors_sql(digest_count: usize) -> String {
     let marks = vec!["?"; digest_count].join(", ");
     format!(
         "SELECT DIGEST AS digest, SUM_ERRORS AS errors, SUM_WARNINGS AS warnings
-           FROM performance_schema.events_statements_summary_by_digest
-          WHERE SCHEMA_NAME = ? AND DIGEST IN ({marks})"
+           FROM {SUMMARY}
+          WHERE {EXECUTED_DIGEST} AND DIGEST IN ({marks})"
     )
 }
 

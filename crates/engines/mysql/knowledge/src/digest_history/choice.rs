@@ -21,7 +21,7 @@ use super::reading::DigestCounter;
 use crate::{
     invalid,
     reads::{NativeEvidenceRow, row_integer, row_text},
-    workload::{DISK_TABLES, SORT_MERGE_PASSES, SUMMARY, native_digest},
+    workload::{DISK_TABLES, EXECUTED_DIGEST, SORT_MERGE_PASSES, SUMMARY, native_digest},
 };
 use chrono::DateTime;
 use culprit_check_kit::statement_changes::{
@@ -88,7 +88,7 @@ impl DigestOverview {
             .map(|column| format!("CAST(COALESCE(SUM(IF(own,{column},0)),0) AS CHAR) AS {column},"))
             .collect();
         let (since, first_seen) = if columns.contains("FIRST_SEEN") {
-            ("CAST(UNIX_TIMESTAMP(MIN(FIRST_SEEN))*1000000 AS UNSIGNED)", "FIRST_SEEN,")
+            ("CAST(UNIX_TIMESTAMP(MIN(IF(COUNT_STAR>0,FIRST_SEEN,NULL)))*1000000 AS UNSIGNED)", "FIRST_SEEN,")
         } else {
             ("NULL", "")
         };
@@ -96,7 +96,7 @@ impl DigestOverview {
             "/* culprit */ SELECT CAST(COALESCE(SUM(own),0) AS UNSIGNED) AS statements,\
              CAST(COALESCE(SUM(IF(DIGEST IS NULL,COUNT_STAR,0)),0) AS UNSIGNED) AS calls,{since} AS counted_since_us,{sums}\
              CAST(GREATEST(MAX({TOOK}),0) AS UNSIGNED) AS took_us \
-             FROM (SELECT SCHEMA_NAME=? AND DIGEST IS NOT NULL AS own,DIGEST,{first_seen}{} FROM {SUMMARY}) digests",
+             FROM (SELECT {EXECUTED_DIGEST} AS own,DIGEST,{first_seen}{} FROM {SUMMARY}) digests",
             work.join(",")
         )
     }
@@ -166,7 +166,7 @@ impl LeastWork {
         }
         format!(
             "/* culprit */ SELECT {},CAST(GREATEST(MAX({TOOK}),0) AS UNSIGNED) AS took_us \
-             FROM (SELECT {},{} FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL) digests",
+             FROM (SELECT {},{} FROM {SUMMARY} WHERE {EXECUTED_DIGEST}) digests",
             least.join(","),
             amounts.join(","),
             ranks.join(",")

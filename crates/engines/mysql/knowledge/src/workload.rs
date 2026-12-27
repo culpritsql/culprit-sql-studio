@@ -19,6 +19,9 @@ use crate::{
 };
 
 pub const SUMMARY: &str = "performance_schema.events_statements_summary_by_digest";
+/// MySQL 8.0 can expose several slots for one digest when sessions first execute it concurrently.
+/// Only the slot with calls is evidence. Use the same population before ranking, paging or taking a sample.
+pub(crate) const EXECUTED_DIGEST: &str = "SCHEMA_NAME=? AND DIGEST IS NOT NULL AND COUNT_STAR>0";
 pub const HISTOGRAM: &str = "performance_schema.events_statements_histogram_by_digest";
 pub const SLOW_LOG: &str = "slow query log";
 pub const MAX_DIGESTS: usize = 128;
@@ -70,8 +73,8 @@ pub fn digest_query(available: &BTreeSet<String>) -> String {
                 DATE_FORMAT(FIRST_SEEN, '%Y-%m-%dT%H:%i:%sZ') AS first_seen,
                 DATE_FORMAT(LAST_SEEN, '%Y-%m-%dT%H:%i:%sZ') AS last_seen,
                 DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at
-           FROM performance_schema.events_statements_summary_by_digest
-          WHERE SCHEMA_NAME = ? AND DIGEST IS NOT NULL AND DIGEST_TEXT NOT LIKE 'EXPLAIN %'
+           FROM {SUMMARY}
+          WHERE {EXECUTED_DIGEST} AND DIGEST_TEXT NOT LIKE 'EXPLAIN %'
             AND DIGEST_TEXT NOT LIKE 'ANALYZE FORMAT%' AND DIGEST_TEXT NOT LIKE 'SHOW ANALYZE%'
             AND DIGEST_TEXT NOT LIKE 'SHOW EXPLAIN%' AND DIGEST_TEXT NOT LIKE 'SELECT @@%'",
         cpu = optional("SUM_CPU_TIME"),
@@ -206,7 +209,7 @@ pub(crate) fn statement_definitions_query(
         .push(format!("CASE WHEN OCTET_LENGTH(DIGEST_TEXT)<={sql_limit} THEN DIGEST_TEXT ELSE NULL END AS sql_text"));
     columns.push("OCTET_LENGTH(DIGEST_TEXT) AS source_text_bytes".into());
     let list = list.clause(available, max_rows);
-    format!("SELECT {} FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL{list}", columns.join(","))
+    format!("SELECT {} FROM {SUMMARY} WHERE {EXECUTED_DIGEST}{list}", columns.join(","))
 }
 
 /// Caller must have validated `statement` as a single statement for the engine grammar.
@@ -309,7 +312,7 @@ pub(crate) fn statement_counters_query(
             .filter(|column| available.contains(*column) && (*column != "SUM_CPU_TIME" || cpu_enabled)),
     );
     Ok(format!(
-        "/* culprit */ SELECT SQL_BUFFER_RESULT {} FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL{}",
+        "/* culprit */ SELECT SQL_BUFFER_RESULT {} FROM {SUMMARY} WHERE {EXECUTED_DIGEST}{}",
         columns.join(","),
         list.clause(available, max_rows)
     ))
@@ -348,7 +351,7 @@ pub fn summary_query(columns: &BTreeSet<String>, max_digests: usize) -> Result<S
     Ok(format!(
         "/* culprit */ SELECT DIGEST AS digest, SCHEMA_NAME AS schema_name,
             DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at,{quantiles}
-         FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL LIMIT {}",
+         FROM {SUMMARY} WHERE {EXECUTED_DIGEST} LIMIT {}",
         max_digests + 1
     ))
 }

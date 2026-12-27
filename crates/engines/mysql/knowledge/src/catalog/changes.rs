@@ -65,6 +65,7 @@ pub const SERVER_SETS_SQL: &str = "SELECT IF(LAST_SEEN > ? AND DIGEST_TEXT LIKE 
             MAX(DIGEST IS NULL AND LAST_SEEN > ?) AS overflowed,
             MAX((DIGEST_TEXT LIKE 'CALL %' OR DIGEST_TEXT LIKE 'EXECUTE %') AND LAST_SEEN > ?) AS programs
        FROM performance_schema.events_statements_summary_by_digest
+      WHERE COUNT_STAR>0
       GROUP BY sql_text ORDER BY sql_text IS NULL DESC, MAX(LAST_SEEN) DESC LIMIT 1002";
 /// One row less than the statement asks for.
 const MAX_SERVER_SETS: usize = 1_001;

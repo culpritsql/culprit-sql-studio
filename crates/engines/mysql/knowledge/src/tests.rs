@@ -266,6 +266,27 @@ fn scheduled_event_bounds_native_display_text_and_keeps_evidence_keys_strict() {
 }
 
 #[test]
+fn empty_digest_slots_do_not_count_toward_workload_or_its_start_time() {
+    use crate::digest_history::{DigestList, DigestOverview, LeastWork};
+    let columns = workload::known_digest_columns();
+    let overview = DigestOverview::sql(&columns);
+    assert!(overview.contains("MIN(IF(COUNT_STAR>0,FIRST_SEEN,NULL))"));
+    assert!(overview.contains("SUM(IF(DIGEST IS NULL,COUNT_STAR,0))"));
+    for sql in [
+        overview,
+        LeastWork::sql(&columns, 100),
+        workload::digest_query(&columns),
+        workload::statement_definitions_query(&columns, &DigestList::Every, 129, 1024),
+        workload::statement_counters_query(&columns, false, &DigestList::Every, 129).unwrap(),
+        workload::summary_query(&columns, 128).unwrap(),
+        crate::scan::signals::digest_errors_sql(2),
+    ] {
+        assert!(sql.contains("SCHEMA_NAME=? AND DIGEST IS NOT NULL AND COUNT_STAR>0"), "{sql}");
+    }
+    assert!(catalog::SERVER_SETS_SQL.contains("WHERE COUNT_STAR>0"));
+}
+
+#[test]
 fn native_distribution_bounds_and_population_remain_exact_and_independent() {
     let summary = workload::SummaryRow {
         schema: "orders".into(),
