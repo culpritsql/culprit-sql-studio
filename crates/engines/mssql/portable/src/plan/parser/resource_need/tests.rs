@@ -25,6 +25,17 @@ fn named(step: &KeepingStep) -> (u32, &str, f64, Vec<&str>) {
     (step.node, &step.name, step.rows, step.tables.iter().map(String::as_str).collect())
 }
 
+#[test]
+fn an_invalid_size_cannot_put_a_step_ahead_of_a_measured_one() {
+    let sorted = |node, rows| relop(node, ("Sort", "Sort"), "1", true, &scan(node + 1, "items", rows));
+    for rows in ["-1", "inf", "NaN"] {
+        let steps = sorted(1, rows) + &sorted(3, "12") + &sorted(5, "0");
+        let need = resource_need(&plan(&steps)).unwrap();
+        let estimates = need.in_memory.iter().map(|step| (step.node, step.rows)).collect::<Vec<_>>();
+        assert_eq!(estimates, [(3, 12.0), (5, 0.0)], "{rows}");
+    }
+}
+
 /// As SQL Server 2022 writes the plan of an aggregate over a sort over a hash join.
 #[test]
 fn only_a_step_with_a_share_of_the_memory_asked_for_it() {
