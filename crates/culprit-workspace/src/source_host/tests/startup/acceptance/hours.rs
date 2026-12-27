@@ -165,7 +165,9 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
     assert_eq!(shares, [(4_849.0, 4_955.0)], "once, with the last numbers");
     let statement = case.answer().statement.unwrap();
     assert_eq!(statement.queries.iter().map(|query| query.query_id.as_str()).collect::<Vec<_>>(), ["41"]);
-    assert_eq!(statement.plans.iter().map(|plan| plan.plan_id.as_str()).collect::<Vec<_>>(), ["941"]);
+    // This server names a running statement only by its query hash, which statements with other constants share. So nobody
+    // can say that this one ran with plan 941.
+    assert!(statement.plans.is_empty(), "{:?}", statement.plans);
 }
 
 /// The same answer again under a new number would tell a person of news that there aren't. The collector keeps such a step
