@@ -499,7 +499,7 @@ def binding_owners():
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
             MssqlFact MssqlReport MssqlReportKind
             PageTaskHolderFocus PageWaitWriterFocus
-            ActivityCompilationAdmissionFocusResult ActivityRequestMemoryFocusResult ActivityWaitFocusResult
+            BlockingStatements ActivityCompilationAdmissionFocusResult ActivityRequestMemoryFocusResult ActivityWaitFocusResult
             ChangeCaptureReports
 
             MssqlCdcData MssqlCdcError MssqlCdcObservation MssqlCdcPermission MssqlCdcScanSession
