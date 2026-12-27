@@ -705,6 +705,15 @@ mod tests {
     }
 
     fn maintenance(stmt: &str, in_transaction: bool, rows: f64) -> Option<Finding> {
+        finding(stmt, in_transaction, rows, check_maintenance)
+    }
+
+    fn finding(
+        stmt: &str,
+        in_transaction: bool,
+        rows: f64,
+        rule: impl FnOnce(&LintStatementContext<'_>, &mut SqlLintOutcome),
+    ) -> Option<Finding> {
         let server = ServerInfo {
             engine: crate::ID,
             product: "PostgreSQL".into(),
@@ -756,10 +765,31 @@ mod tests {
             statement_first: 0,
         };
         let mut outcome = SqlLintOutcome::default();
-        check_maintenance(&ctx, &mut outcome);
+        rule(&ctx, &mut outcome);
         assert!(outcome.limitations.is_empty());
         assert!(outcome.findings.len() <= 1);
         outcome.findings.pop()
+    }
+
+    #[test]
+    fn validating_not_null_warns_once_unless_the_shared_rule_already_reports_a_rewrite() {
+        let run = |rewrites_table| {
+            let sql = "ALTER TABLE orders ALTER COLUMN customer_id SET NOT NULL";
+            finding(sql, false, HIGH_TABLE_ROWS, |statement, outcome| {
+                let clause =
+                    AlterTableClause { tokens: &statement.tokens[3..], upper: &statement.upper[3..], rewrites_table };
+                let scope = AlterTableRuleContext {
+                    statement,
+                    table: &statement.catalog.tables[0],
+                    table_token: &statement.tokens[2],
+                    clauses: &[clause],
+                    before_count: 0,
+                };
+                check_large_table_changes(&scope, outcome);
+            })
+        };
+        assert_eq!(run(false).unwrap().facts.cause, Some(FindingCause::ConstraintValidation));
+        assert!(run(true).is_none());
     }
 
     #[test]
