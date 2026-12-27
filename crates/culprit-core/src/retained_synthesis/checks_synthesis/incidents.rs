@@ -240,7 +240,7 @@ pub(super) fn project(
             Ok(Some(waits)) if !waits.is_empty() => incident.case.impact.shares = waits,
             Ok(_) => {}
             Err(reason) => {
-                incident.entry.reasons.push(CasePart::QueryHistory.missing(&reason).into());
+                incident.add_limit(CasePart::QueryHistory.missing(&reason));
                 refused.push(reason);
             }
         }

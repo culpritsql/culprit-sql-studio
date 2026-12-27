@@ -29,6 +29,25 @@ fn recorded() -> DerivedIncident {
     row
 }
 
+/// Which statement comes first is known only when the answer is finished, and only then can its hour turn out to be
+/// unusable. That costs the numbers of the hour, and never the answer.
+#[test]
+fn a_limit_that_is_found_after_the_answer_is_finished_leaves_it_usable() {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
+    let limit = message!("view.incident_history.limit.groups");
+    let mut row = recorded();
+    let before = row.entry.reasons.len();
+    for _ in 0..2 {
+        row.add_limit(limit.clone());
+        row.redact_for_grammar(grammar).unwrap();
+        assert!(row.is_valid());
+        assert_eq!(row.entry.reasons.len(), before + 1, "it is said once");
+    }
+    let read: DerivedIncident = serde_json::from_value(serde_json::to_value(&row).unwrap()).unwrap();
+    assert_eq!(read.entry.reasons.last().unwrap().as_str(), limit.render());
+}
+
 #[test]
 fn historical_references_must_match_their_link_even_when_the_payload_was_not_reopened() {
     let mut row = recorded();

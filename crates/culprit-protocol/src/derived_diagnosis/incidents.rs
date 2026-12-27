@@ -15,6 +15,7 @@ use culprit_model::{
     derived_diagnosis::{DerivedDisplayContext, valid_derived_label as label},
     dialect::grammar::GrammarProfile,
     error_detail::DeliveryProblem,
+    i18n::Message,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -122,6 +123,15 @@ impl DerivedIncident {
             && messages.developer_action.matches_rendering(&self.developer_action)
             && messages.verification.matches_rendering(&self.verification)
             && messages.matches_history(&self.entry)
+    }
+
+    /// What only the finished answer showed to be missing. Its recipe is saved with it, like that of every other sentence,
+    /// because an incident with a sentence of which nobody knows the recipe is refused as a whole.
+    pub fn add_limit(&mut self, limit: Message) {
+        if !self.messages.reasons.contains(&limit) {
+            self.entry.reasons.push(limit.clone().into());
+            self.messages.reasons.push(limit);
+        }
     }
 
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) -> Result<()> {
