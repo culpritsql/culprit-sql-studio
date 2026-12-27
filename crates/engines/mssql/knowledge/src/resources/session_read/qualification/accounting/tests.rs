@@ -2,11 +2,13 @@
 use super::*;
 use crate::{own_scopes::tests::Own, session_work::fixture};
 use culprit_model::Counter;
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 
-/// The session worked for one second on one member of the server.
+/// The session worked for one second on one member of the server, and then its connection was closed.
 fn record() -> RecordedSessionWork {
-    fixture::body(&fixture::completed()).into_unqualified()
+    let mut work = fixture::completed();
+    work.close(SourceShutdown::Quiescent, 1);
+    fixture::body(&work).into_unqualified()
 }
 
 fn owner(work: &RecordedSessionWork) -> NativeReadContext {
