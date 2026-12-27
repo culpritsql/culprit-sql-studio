@@ -435,6 +435,7 @@ fn export_protocol_declarations() {
     activity::RequestResourceCounters::export(&config).unwrap();
     activity::SessionProgressContext::export(&config).unwrap();
     LocalResourceReadScope::export(&config).unwrap();
+    SharedResourceReadScope::export(&config).unwrap();
     activity::BlockingClosureDescription::export(&config).unwrap();
     activity::BlockingClosureStatus::export(&config).unwrap();
     ReadConnectionAttempt::export(&config).unwrap();
