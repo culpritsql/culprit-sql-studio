@@ -2,7 +2,7 @@
   "mssql.activity": {"not_measured": "not measured yet"},
   "mssql.agent-jobs": {"not_measured": "not measured yet"},
   "mssql.backup-history": {"not_measured": "not measured yet"},
-  "mssql.blocking": {"statements": "75cc09b9826725d0797bf795dcda87c173b29bc92ed58a8174e2f2b478d35c0a", "sizes": {"small": {"statements": 13, "cpu_ms": 476, "duration_ms": 1465, "logical_reads": 36033, "physical_reads": 0, "cold_physical_reads": 766, "log_bytes": 0, "cold_log_bytes": 2112, "tempdb_log_bytes": 54046, "bytes": 50104, "grant_kb": 0, "asked_grant_kb": 0, "price": 0, "spills": 0, "tempdb_kb": 64, "workers": 1, "locks_application_tables": false, "answered": true}}},
+  "mssql.blocking": {"statements": "d9238364c3b52cd2ecf919d3461ac916e367e7d69a9c3d084ddaf15a79a7db58", "sizes": {"small": {"statements": 13, "cpu_ms": 254, "duration_ms": 1383, "logical_reads": 24959, "physical_reads": 0, "cold_physical_reads": 752, "log_bytes": 0, "cold_log_bytes": 242, "tempdb_log_bytes": 54046, "bytes": 49742, "grant_kb": 0, "asked_grant_kb": 0, "price": 0, "spills": 0, "tempdb_kb": 64, "workers": 1, "locks_application_tables": false, "answered": true}}},
   "mssql.cache-entry-memory": {"not_measured": "only Azure SQL Database answers it"},
   "mssql.cached-definitions": {"not_measured": "not measured yet"},
   "mssql.cached-runtime": {"not_measured": "not measured yet"},
@@ -68,5 +68,5 @@
   "mssql.triggers": {"not_measured": "not measured yet"},
   "mssql.tuning": {"not_measured": "not measured yet"},
   "mssql.wait-counters": {"not_measured": "not measured yet"},
-  "mssql.worker-starvation": {"statements": "232f21bd9bf4b743fffe5affdeca7f59017a704dd60623d70fdd3dfdf44a22d4", "sizes": {"small": {"statements": 15, "cpu_ms": 396, "duration_ms": 1259, "logical_reads": 33417, "physical_reads": 0, "cold_physical_reads": 303, "log_bytes": 0, "cold_log_bytes": 1870, "tempdb_log_bytes": 64498, "bytes": 106987, "grant_kb": 1584, "asked_grant_kb": 1584, "price": 2.387, "spills": 0, "tempdb_kb": 576, "workers": 1, "locks_application_tables": false, "answered": true}}}
+  "mssql.worker-starvation": {"statements": "28fb12e189e18a3f4e7ce79fa3168e1ae39b159f1226901b7fa9e13e7b80c536", "sizes": {"small": {"statements": 10, "cpu_ms": 310, "duration_ms": 366, "logical_reads": 43528, "physical_reads": 0, "cold_physical_reads": 120, "log_bytes": 0, "cold_log_bytes": 1870, "tempdb_log_bytes": 193648, "bytes": 130046, "grant_kb": 0, "asked_grant_kb": 0, "price": 0, "spills": 0, "tempdb_kb": 512, "workers": 1, "locks_application_tables": false, "answered": true}}}
 }}
