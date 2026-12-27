@@ -175,3 +175,6 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
         None
     }
 }
+
+#[cfg(test)]
+mod tests;

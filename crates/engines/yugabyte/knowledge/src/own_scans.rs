@@ -218,3 +218,6 @@ fn sampled_sessions<Read, Source, Row: SavedRow>(
 fn invalid() -> Error {
     DeliveryProblem::Integrity.error()
 }
+
+#[cfg(test)]
+mod tests;

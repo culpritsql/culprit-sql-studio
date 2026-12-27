@@ -75,25 +75,10 @@ fn node_memory<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operational_fixture::{FROM, NODE, UNTIL, gauges};
 
     #[test]
     fn a_hard_limit_incident_needs_a_qualified_node_clock_and_two_exact_gauges() {
-        const NODE: &str = "aaaaaaaa111122223333bbbbbbbbbbbb";
-        const FROM: &str = "2026-01-03T00:00:00Z";
-        const UNTIL: &str = "2026-01-03T00:00:01Z";
-        let mut sample = NativeCounterSet {
-            identity: NativeIdentity::new(NODE).qualified("node", NODE),
-            scope: MeasurementScope::Node,
-            properties: std::collections::BTreeMap::from([
-                ("observed-from".into(), FROM.into()),
-                ("observed-until".into(), UNTIL.into()),
-                ("available".into(), "true".into()),
-                ("shared-host".into(), "true".into()),
-            ]),
-            counters: vec![],
-            ratios: vec![],
-            ratio_gaps: vec![],
-        };
         for (used, limit, expected) in [
             (Some(u64::MAX), Some(u64::MAX), Some(NODE)),
             (Some(0), Some(1), None),
@@ -102,22 +87,10 @@ mod tests {
             (None, Some(1), None),
             (Some(1), Some(1), Some(NODE)),
         ] {
-            sample.counters =
-                [("tserver-root-tracked-bytes", "tracked", used), ("tserver-root-hard-limit", "hard_limit", limit)]
-                    .into_iter()
-                    .filter_map(|(key, name, value)| {
-                        Some(culprit_model::native_counters::NativeCounterSample::gauge(
-                            key,
-                            value?,
-                            CounterUnit::Bytes,
-                            MeasurementScope::Node,
-                            YB_SERVERS_METRICS_SOURCE,
-                            name,
-                        ))
-                    })
-                    .collect();
+            let sample = gauges(NODE, used, limit);
             assert_eq!(node_at_hard_limit(&sample, FROM, UNTIL), expected);
         }
+        let mut sample = gauges(NODE, Some(1), Some(1));
         assert_eq!(node_at_hard_limit(&sample, FROM, FROM), None);
         sample.counters[0].unit = CounterUnit::Count;
         assert_eq!(node_at_hard_limit(&sample, FROM, UNTIL), None);

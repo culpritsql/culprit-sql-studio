@@ -16,6 +16,8 @@ pub mod evidence;
 pub mod evidence_rules;
 pub mod hints;
 pub mod maintenance_progress;
+#[cfg(test)]
+mod operational_fixture;
 mod own_answers;
 pub mod own_catalog;
 pub mod own_checks;
