@@ -313,10 +313,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.posture_unmeasured",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "Security and backup posture metadata was not collected in this scan."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
@@ -365,10 +365,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.pressure_signal_missing",
+          "key": "evidence.connections_now",
           "kind": "catalog"
         },
-        "text": "The required pressure measurement was not recorded by this scan."
+        "text": "The server says how many connections are open now, but not how many were open before. So nobody knows whether it ever ran out of them."
       },
       "status": "insufficient-evidence",
       "title": "Running out of workers or connections"
@@ -1677,7 +1677,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-23T20:58:53Z",
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX devices_pkey ON public.devices USING btree (id)",
         "filter": null,
@@ -1945,7 +1945,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "percent",
           "value": 99.95275514485908
@@ -1967,7 +1967,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "bytes",
           "value": 0.0
@@ -1982,7 +1982,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "per-second",
           "value": 0.8091071876617698
@@ -2004,7 +2004,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "percent",
           "value": 0.9041591320072332
@@ -2026,7 +2026,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "count",
           "value": 0.0
@@ -2132,8 +2132,7 @@
           "unit": "percent",
           "value": 0.0
         }
-      ],
-      "uptime_hours": 0.56440812
+      ]
     },
     "query_families": [],
     "resources": [],
@@ -2512,6 +2511,10 @@
     ],
     "tables": [
       {
+        "counted_from": {
+          "at": "2026-10-23T20:58:53Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 12394496.0,
         "dead_rows": null,
@@ -2649,7 +2652,6 @@
         "seq_scans": null,
         "storage": {
           "bloat_bytes": null,
-          "counter_hours": null,
           "fillfactor": null,
           "hot_updates": null,
           "new_page_updates": null,
@@ -2661,6 +2663,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-23T20:58:53Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 16384.0,
         "dead_rows": 0.0,
@@ -2686,7 +2692,6 @@
         "seq_scans": 301.0,
         "storage": {
           "bloat_bytes": null,
-          "counter_hours": null,
           "fillfactor": 100.0,
           "hot_updates": 0.0,
           "new_page_updates": 0.0,
@@ -7986,7 +7991,7 @@
       ],
       "separator": " "
     },
-    "index_counting": "in the 34 minutes since the server last restarted",
+    "index_counting": "in the 34 minutes since the server's data was set up",
     "index_notes": [],
     "new_plans": [],
     "no_workload": null,

@@ -8696,7 +8696,6 @@
         "seq_scans": null,
         "storage": {
           "bloat_bytes": null,
-          "counter_hours": null,
           "fillfactor": null,
           "hot_updates": null,
           "new_page_updates": null,
@@ -8743,7 +8742,6 @@
         "seq_scans": null,
         "storage": {
           "bloat_bytes": null,
-          "counter_hours": null,
           "fillfactor": null,
           "hot_updates": null,
           "new_page_updates": null,

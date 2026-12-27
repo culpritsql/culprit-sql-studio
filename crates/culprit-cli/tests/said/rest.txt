@@ -72,11 +72,11 @@ unencrypted-connections  Unencrypted client connections
 password-auth-enabled  Password authentication enabled
                   SQL Server, PostgreSQL, MySQL/MariaDB · Local SQL password logins remain enabled where short-lived cloud identity tokens (Microsoft Entra ID or AWS IAM) are supported.
 audit-disabled    Database auditing disabled
-                  SQL Server, PostgreSQL, MySQL/MariaDB · Server or database security audit logging and log export are turned off.
+                  SQL Server, PostgreSQL, MySQL/MariaDB · The server keeps no record of who changed its rights and objects.
 backup-retention-short  Short backup retention or stale backup
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB · Point-in-time backup retention is shorter than policy or no recent full backup has completed.
 integrity-check-overdue  Physical integrity check overdue
-                  SQL Server, PostgreSQL, MySQL/MariaDB · Physical page consistency verification (DBCC CHECKDB / checksum validation) has not run within the last 14 days.
+                  SQL Server, PostgreSQL, MySQL/MariaDB · Nobody would notice pages that the disk damaged: no integrity check ran within the last 14 days, or the server writes its pages without a checksum.
 damaged-pages     Damaged pages in the database
                   SQL Server · Pages that SQL Server couldn't read, or read with the wrong content, while msdb still lists them as damaged. Restored, repaired and deallocated pages don't count.
 deadlocks         Deadlocks
@@ -239,6 +239,7 @@ SQL Server
   database settings         database configuration and status · adds detail
   database-properties       Selected database catalog · adds detail
   unencrypted-sessions      the number of unencrypted sessions · adds detail
+  audit-trail               whether the server keeps an audit trail · adds detail
   database scoped settings  database scoped configurations · adds detail
   server settings           configured and active server settings · adds detail
   server-start              when the server started · adds detail
@@ -288,6 +289,7 @@ PostgreSQL
   connection-use            connections in use and their limit · adds detail
   wal-buffers               how often the WAL buffers were full (14+) · adds detail
   unencrypted-sessions      the number of unencrypted sessions · adds detail
+  audit-trail               whether the server keeps an audit trail · adds detail
   open transactions         open transactions · adds detail
   cleanup slots             replication slots retaining row or catalog cleanup · adds detail
   cleanup prepared          prepared transactions retaining cleanup · adds detail
@@ -295,6 +297,7 @@ PostgreSQL
   query costs               statement costs · adds detail
   query_families            query families · adds detail
   table storage             table storage · adds detail
+  server-set-up             when the server's data was set up · adds detail
   bloat-estimate            estimated table bloat · adds detail
   constraints               constraints · adds detail
   advice settings           the settings advice depends on · adds detail
@@ -358,6 +361,7 @@ MySQL
   file latency              file latency · adds detail
   connections               connection counters · adds detail
   server variables          server variables · adds detail
+  audit-trail               whether the server keeps an audit trail · adds detail
   server-start              when the server started · adds detail
   platform                  whether the server is Amazon Aurora · adds detail
   server-role               whether the server is a replica · Index usage statistics
@@ -490,12 +494,12 @@ Note: Query attribution includes observed totals; missing categories are not mea
 
 Note: PostgreSQL records per-statement I/O totals, which can overlap across parallel workers. CPU and lock waits remain unknown; use Right now to sample current sessions.
 
-Health ("since start" covers 6 h 59 min)
-    Reads served from shared_buffers         55.29%  since start Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage.
-    Temporary files written since reset      661 MB  since start Temporary data written by this database over its statistics period. This amount alone does not establish a performance problem; the findings identify costly spills.
-    Commits                                   0.7/s  since start
-    Transactions rolled back                  0.25%  since start Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests.
-    Deadlocks                                     1  since start A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
+Health
+    Reads served from shared_buffers         55.29%  recorded counters Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage.
+    Temporary files written since reset      661 MB  recorded counters Temporary data written by this database over its statistics period. This amount alone does not establish a performance problem; the findings identify costly spills.
+    Commits                                   0.7/s  recorded counters
+    Transactions rolled back                  0.25%  recorded counters Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests.
+    Deadlocks                                     1  recorded counters A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
     Checkpoints (whole server)                   32  since start
     Checkpoints forced early (whole server)     15.62%  since start Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
     Connections in use (whole server)         6.19%  when scanned under 80% of max_connections is healthy

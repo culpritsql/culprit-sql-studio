@@ -73,10 +73,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.tables_unmeasured",
+          "key": "evidence.tables_undated",
           "kind": "catalog"
         },
-        "text": "Some tables lack the measurements this check needs."
+        "text": "Some tables don't say since when their usage is counted, or it is less than an hour. So nobody knows how much that is in a day."
       },
       "status": "insufficient-evidence",
       "title": "Many indexes on write-heavy tables"
@@ -435,10 +435,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.posture_unmeasured",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "Security and backup posture metadata was not collected in this scan."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
@@ -3127,7 +3127,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3157,7 +3157,7 @@
         "columns": [
           "email"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3187,7 +3187,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3217,7 +3217,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3247,7 +3247,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3277,7 +3277,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3308,7 +3308,7 @@
           "customer_id",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3338,7 +3338,7 @@
         "columns": [
           "status"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3369,7 +3369,7 @@
           "status",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3399,7 +3399,7 @@
         "columns": [
           "channel"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3429,7 +3429,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3459,7 +3459,7 @@
         "columns": [
           "product_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3489,7 +3489,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3519,7 +3519,7 @@
         "columns": [
           "customer_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -3549,7 +3549,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T12:13:03Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -4189,8 +4189,7 @@
           "unit": "percent",
           "value": 73.97654166666666
         }
-      ],
-      "uptime_hours": null
+      ]
     },
     "query_families": [],
     "resources": [
@@ -7329,6 +7328,10 @@
     ],
     "tables": [
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 17506304.0,
         "dead_rows": null,
@@ -7358,6 +7361,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 64495616.0,
         "dead_rows": null,
@@ -7387,6 +7394,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 62070784.0,
         "dead_rows": null,
@@ -7416,6 +7427,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 1646592.0,
         "dead_rows": null,
@@ -7445,6 +7460,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 27992064.0,
         "dead_rows": null,
@@ -7474,6 +7493,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T12:13:03Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 39460864.0,
         "dead_rows": null,
@@ -7617,14 +7640,14 @@
       ],
       "separator": " "
     },
-    "index_counting": "in the recorded counters",
+    "index_counting": "in the 2 minutes since the server last restarted",
     "index_notes": [
       {
         "finding": null,
         "index": "uq_products_sku",
         "schema": "shop",
         "table": "products",
-        "text": "Never read in the recorded counters; it still enforces uniqueness",
+        "text": "Never read in the 2 minutes since the server last restarted; it still enforces uniqueness",
         "tone": "low"
       },
       {
@@ -7648,7 +7671,7 @@
         "index": "ix_orders_status_created",
         "schema": "shop",
         "table": "orders",
-        "text": "No reads recorded over a period the counters don't establish; a week of known counting is needed before calling it unused",
+        "text": "No reads in the 2 minutes since the server last restarted; a week of counting is needed before calling it unused",
         "tone": "low"
       },
       {
@@ -7656,7 +7679,7 @@
         "index": "ix_order_items_product_id",
         "schema": "shop",
         "table": "order_items",
-        "text": "Never read in the recorded counters, but it backs foreign key fk_order_items_product: without it, deleting or updating a products row scans order_items",
+        "text": "Never read in the 2 minutes since the server last restarted, but it backs foreign key fk_order_items_product: without it, deleting or updating a products row scans order_items",
         "tone": "low"
       },
       {
@@ -7664,7 +7687,7 @@
         "index": "ix_support_tickets_customer_id",
         "schema": "shop",
         "table": "support_tickets",
-        "text": "Never read in the recorded counters, but it backs foreign key fk_support_tickets_customer: without it, deleting or updating a customers row scans support_tickets",
+        "text": "Never read in the 2 minutes since the server last restarted, but it backs foreign key fk_support_tickets_customer: without it, deleting or updating a customers row scans support_tickets",
         "tone": "low"
       }
     ],

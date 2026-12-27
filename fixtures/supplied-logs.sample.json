@@ -2198,7 +2198,7 @@
                   "login": "sa",
                   "procedure": null,
                   "session": "65",
-                  "statement": "SET …;\nBEGIN …;\nUPDATE dbo.a SET note = '?' WHERE id = ?;\nWAITFOR …;\nUPDATE dbo.b SET note = '?' WHERE id = ?;\nCOMMIT;",
+                  "statement": "SET …;\nBEGIN TRAN;\nUPDATE dbo.a SET note = '?' WHERE id = ?;\nWAITFOR …;\nUPDATE dbo.b SET note = '?' WHERE id = ?;\nCOMMIT;",
                   "victim": true,
                   "wait_mode": "X"
                 },
@@ -2213,7 +2213,7 @@
                   "login": "sa",
                   "procedure": null,
                   "session": "80",
-                  "statement": "SET …;\nBEGIN …;\nUPDATE dbo.b SET note = '?' WHERE id = ?;\nWAITFOR …;\nUPDATE dbo.a SET note = '?' WHERE id = ?;\nCOMMIT;",
+                  "statement": "SET …;\nBEGIN TRAN;\nUPDATE dbo.b SET note = '?' WHERE id = ?;\nWAITFOR …;\nUPDATE dbo.a SET note = '?' WHERE id = ?;\nCOMMIT;",
                   "victim": false,
                   "wait_mode": "X"
                 }
@@ -2895,7 +2895,7 @@
                   "login": "sa",
                   "procedure": null,
                   "session": "65",
-                  "statement": "SET …;\nBEGIN …;\nUPDATE dbo.a SET note = '?' WHERE id = ?;\nWAITFOR …;\nUPDATE dbo.b SET note = '?' WHERE id = ?;\nCOMMIT;",
+                  "statement": "SET …;\nBEGIN TRAN;\nUPDATE dbo.a SET note = '?' WHERE id = ?;\nWAITFOR …;\nUPDATE dbo.b SET note = '?' WHERE id = ?;\nCOMMIT;",
                   "victim": true,
                   "wait_mode": "X"
                 },
@@ -2910,7 +2910,7 @@
                   "login": "sa",
                   "procedure": null,
                   "session": "80",
-                  "statement": "SET …;\nBEGIN …;\nUPDATE dbo.b SET note = '?' WHERE id = ?;\nWAITFOR …;\nUPDATE dbo.a SET note = '?' WHERE id = ?;\nCOMMIT;",
+                  "statement": "SET …;\nBEGIN TRAN;\nUPDATE dbo.b SET note = '?' WHERE id = ?;\nWAITFOR …;\nUPDATE dbo.a SET note = '?' WHERE id = ?;\nCOMMIT;",
                   "victim": false,
                   "wait_mode": "X"
                 }

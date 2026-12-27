@@ -1016,7 +1016,7 @@
         "title": "Deadlocks"
       },
       {
-        "detail": "Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.",
+        "detail": "Index usage counters have counted for 1 h 7 min; an index has to go unread for a week before it's listed to clean up.",
         "fix_sql": null,
         "items": [
           {
@@ -1467,7 +1467,7 @@
         "title": "Top queries"
       },
       {
-        "detail": "Server totals since SQL Server started.",
+        "detail": "Server totals since SQL Server started 2 minutes ago.",
         "fix_sql": null,
         "items": [
           {
@@ -1649,7 +1649,7 @@
         "title": "Deadlocks"
       },
       {
-        "detail": "Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.",
+        "detail": "Index usage counters have counted for 2 min; an index has to go unread for a week before it's listed to clean up.",
         "fix_sql": null,
         "items": [
           {

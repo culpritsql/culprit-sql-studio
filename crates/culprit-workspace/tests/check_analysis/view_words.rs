@@ -420,7 +420,7 @@ table customers ForwardedFetches: A heap: reads followed a forwarding pointer to
 table order_items OverIndexed: 18 secondary indexes and about 1.0M write statements a day: every insert updates all of them.
 note: 2 indexes on partitions are left out of the clean-ups: each is a partition's copy of its partitioned table's index, a cold partition reads as unused because queries skip it, and a copy can't be dropped on its own.
 ---
-counters: in the 10 days since the server last restarted
+counters: in the 10 days since its statistics were last reset
 candidate orders(customer_id) PlanScan: One captured query plan scans public.orders and keeps only those matching (orders.customer_id = $1); no enabled index starts with customer_id. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size.
   write cost: public.orders receives about 1.0M writes a day; each one will also update this index.
   verify: PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
@@ -428,30 +428,30 @@ SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_creat
   verify: Obtain a newly compiled plan and check whether orders uses the candidate index to read fewer rows; a scan can still be appropriate for some parameters.
   verify: Compare reads and time per run after equivalent workload, including storage and write cost. Old saved plans and a changing share of database time alone do not verify improvement.
 candidate order_items(product_id) PlanScan: One captured query plan scans public.order_items and keeps only those matching (order_items.product_id = $1); no enabled index starts with product_id. The captured scan uses 1.0M rows as its size basis; this scan's catalog reports 1.0M rows in the table. Captured estimates can predate the current table size.
-  write cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+  write cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
   verify: PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
 SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
   verify: Obtain a newly compiled plan and check whether order_items uses the candidate index to read fewer rows; a scan can still be appropriate for some parameters.
   verify: Compare reads and time per run after equivalent workload, including storage and write cost. Old saved plans and a changing share of database time alone do not verify improvement.
-candidate order_items(order_id) ForeignKey: order_id is the foreign key to orders. Without an index, deleting or re-keying a row in orders reads all 1.0M rows of public.order_items looking for matches, and joins from orders can't seek. public.orders has had no deletes in the 10 days since the server last restarted, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
-  write cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+candidate order_items(order_id) ForeignKey: order_id is the foreign key to orders. Without an index, deleting or re-keying a row in orders reads all 1.0M rows of public.order_items looking for matches, and joins from orders can't seek. public.orders has had no deletes in the 10 days since its statistics were last reset, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
+  write cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
   verify: PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
 SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
   verify: Deletes from orders no longer scan order_items.
-cleanup ix_twin_b Unused: Not read once in the 10 days since the server last restarted, and it has the same keys as ix_twin_a (which isn't read either).
-cleanup ix_prefix Unused: Not read once in the 10 days since the server last restarted, and its keys are the start of ix_prefix_long (which isn't read either).
+cleanup ix_twin_b Unused: Not read once in the 10 days since its statistics were last reset, and it has the same keys as ix_twin_a (which isn't read either).
+cleanup ix_prefix Unused: Not read once in the 10 days since its statistics were last reset, and its keys are the start of ix_prefix_long (which isn't read either).
 cleanup ix_rare Overlap: Read 12 times next to ix_busy's 900K; both start with zz_tenant, so its queries can almost always seek on ix_busy instead.
   caveat: Check the plans of the queries that read ix_rare before hiding it.
-cleanup ix_twin_a Unused: Not read once in the 10 days since the server last restarted while maintained 5.0M times, yet updated with every write to public.orders.
-cleanup ix_prefix_long Unused: Not read once in the 10 days since the server last restarted while maintained 5.0M times, yet updated with every write to public.orders.
-cleanup ix_quiet Unused: Not read once in the 10 days since the server last restarted, yet updated with every write to public.orders.
+cleanup ix_twin_a Unused: Not read once in the 10 days since its statistics were last reset while maintained 5.0M times, yet updated with every write to public.orders.
+cleanup ix_prefix_long Unused: Not read once in the 10 days since its statistics were last reset while maintained 5.0M times, yet updated with every write to public.orders.
+cleanup ix_quiet Unused: Not read once in the 10 days since its statistics were last reset, yet updated with every write to public.orders.
 cleanup ix_invalid Unused: Marked invalid after an unfinished concurrent build; the planner never reads it, yet every write to public.orders still updates it. On Oct 11, 12:00 UTC, nobody was building ix_invalid. Run this just before the drop, with any login. Drop it only if this still lists it as invalid, without ShareUpdateExclusiveLock or ShareLock. With one of these locks, somebody may be building it, so wait until that ends.
 SELECT x.indexrelid::regclass AS invalid_index, x.indrelid::regclass AS on_table, (SELECT array_agg(DISTINCT l.mode) FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation = x.indrelid OR l.relation IN (SELECT part.inhrelid FROM pg_inherits part WHERE part.inhparent = x.indrelid)) AS build_locks FROM pg_index x WHERE NOT (x.indisvalid AND x.indisready);
 cleanup ix_invalid_idle Unused: Marked invalid after an unfinished concurrent build; the planner never reads it. On Oct 11, 12:00 UTC, nobody was building ix_invalid_idle. Run this just before the drop, with any login. Drop it only if this still lists it as invalid, without ShareUpdateExclusiveLock or ShareLock. With one of these locks, somebody may be building it, so wait until that ends.
 SELECT x.indexrelid::regclass AS invalid_index, x.indrelid::regclass AS on_table, (SELECT array_agg(DISTINCT l.mode) FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation = x.indrelid OR l.relation IN (SELECT part.inhrelid FROM pg_inherits part WHERE part.inhparent = x.indrelid)) AS build_locks FROM pg_index x WHERE NOT (x.indisvalid AND x.indisready);
 cleanup orders_status_idx Prefix: Its keys are the start of orders_status_created_idx's, so any seek it serves orders_status_created_idx serves too.
   caveat: orders_status_idx is narrower; keep it if a hot query scans it rather than seeking.
-cleanup customers_region_idx Unused: Not read once in the 10 days since the server last restarted, yet updated with every write to public.customers.
+cleanup customers_region_idx Unused: Not read once in the 10 days since its statistics were last reset, yet updated with every write to public.customers.
 cleanup products_sku_idx Duplicate: Same keys as products_sku_key: the same index twice, both maintained on every write.
 table orders OverIndexed: 19 secondary indexes and about 1.0M rows written a day: every insert updates all of them.
 note: PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
@@ -530,7 +530,7 @@ fn tables_read_in_full_and_engine_built_indexes_say_what_they_said() {
     same(&out.join("\n---\n"), FULL_READS);
 }
 
-const FULL_READS: &str = r#"counters: in the 10 days since the server last restarted
+const FULL_READS: &str = r#"counters: in the 10 days since its statistics were last reset
 table events ScanHeavy: Read in full about 400 times a day (1.2B rows without an index). Explain the statements listed with it to check their access paths, then measure rows kept in representative runs.
 note: PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
 ---
@@ -604,27 +604,27 @@ fn advisor_notes_say_what_they_said() {
     );
 }
 
-const NOTES: &str = r#"counters: in the 10 days since the server last restarted
+const NOTES: &str = r#"counters: in the 10 days since its statistics were last reset
 candidate orders(customer_id) PlanScan: 2 captured query plans scan public.orders and keep only those matching (orders.customer_id = $1); no enabled index starts with customer_id. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size.
-  write cost: public.orders received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+  write cost: public.orders received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
   verify: PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
 SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
   verify: Obtain a newly compiled plan and check whether orders uses the candidate index to read fewer rows; a scan can still be appropriate for some parameters.
   verify: Compare reads and time per run after equivalent workload, including storage and write cost. Old saved plans and a changing share of database time alone do not verify improvement.
 candidate order_items(product_id) PlanScan: 2 captured query plans scan public.order_items and keep only those matching (order_items.product_id = $1); no enabled index starts with product_id. The captured scan uses 1.0M rows as its size basis; this scan's catalog reports 1.0M rows in the table. Captured estimates can predate the current table size.
-  write cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+  write cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
   verify: PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
 SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
   verify: Obtain a newly compiled plan and check whether order_items uses the candidate index to read fewer rows; a scan can still be appropriate for some parameters.
   verify: Compare reads and time per run after equivalent workload, including storage and write cost. Old saved plans and a changing share of database time alone do not verify improvement.
-candidate order_items(order_id) ForeignKey: order_id is the foreign key to orders. Without an index, deleting or re-keying a row in orders reads all 1.0M rows of public.order_items looking for matches, and joins from orders can't seek. public.orders has had no deletes in the 10 days since the server last restarted and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
-  write cost: public.order_items received no writes in the 10 days since the server last restarted, so this index would cost next to nothing to maintain.
+candidate order_items(order_id) ForeignKey: order_id is the foreign key to orders. Without an index, deleting or re-keying a row in orders reads all 1.0M rows of public.order_items looking for matches, and joins from orders can't seek. public.orders has had no deletes in the 10 days since its statistics were last reset and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
+  write cost: public.order_items received no writes in the 10 days since its statistics were last reset, so this index would cost next to nothing to maintain.
   verify: PostgreSQL doesn't list an index that a plain CREATE INDEX is still building. Run this just before you create one, with any login: it names the tables on which somebody is building an index. If yours is one of them, wait until that ends, and look at its indexes again.
 SELECT p.pid, l.relation::regclass AS locked, l.mode FROM pg_stat_progress_create_index p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;
   verify: Deletes from orders no longer scan order_items.
 cleanup orders_status_idx Prefix: Its keys are the start of orders_status_created_idx's, so any seek it serves orders_status_created_idx serves too.
   caveat: orders_status_idx is narrower; keep it if a hot query scans it rather than seeking.
-cleanup customers_region_idx Unused: Not read once in the 10 days since the server last restarted, yet updated with every write to public.customers.
+cleanup customers_region_idx Unused: Not read once in the 10 days since its statistics were last reset, yet updated with every write to public.customers.
 cleanup products_sku_idx Duplicate: Same keys as products_sku_key: the same index twice, both maintained on every write.
 note: PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
 note: 1 index on partitions is left out of the clean-ups: each is a partition's copy of its partitioned table's index, a cold partition reads as unused because queries skip it, and a copy can't be dropped on its own.

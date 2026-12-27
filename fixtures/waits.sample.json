@@ -3232,7 +3232,7 @@
     "These are server totals since startup and can't be tied to queries."
    ],
    "scope": "since-startup",
-   "source": "Server totals since SQL Server started",
+   "source": "Server totals since SQL Server started 2 minutes ago",
    "total_ms": 106491.0
   }
  },

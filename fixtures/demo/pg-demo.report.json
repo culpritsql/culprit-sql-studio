@@ -353,10 +353,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.posture_unmeasured",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "Security and backup posture metadata was not collected in this scan."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
@@ -405,10 +405,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.pressure_signal_missing",
+          "key": "evidence.connections_now",
           "kind": "catalog"
         },
-        "text": "The required pressure measurement was not recorded by this scan."
+        "text": "The server says how many connections are open now, but not how many were open before. So nobody knows whether it ever ran out of them."
       },
       "status": "insufficient-evidence",
       "title": "Running out of workers or connections"
@@ -1358,7 +1358,7 @@
                 },
                 "span": {
                   "kind": "duration",
-                  "value": 25130415.960000005
+                  "value": 25131000.0
                 },
                 "table": {
                   "kind": "text",
@@ -2180,7 +2180,7 @@
       "category": "maintenance",
       "caveats": [
         "The update behind most of these ran once in the 5 hours since statistics were reset: a backfill or a migration looks like this, and its share stays in the counts long after. It needs work only if updates like it keep coming.",
-        "How long these counts have run isn't known (PostgreSQL 15+ records no start until its statistics are first reset, and the counts outlive restarts): one large update or backfill long ago would keep the share low. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table."
+        "The counts cover the 7 hours since the statistics were last reset: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table."
       ],
       "check": "hot-updates",
       "confidence": "high",
@@ -2317,8 +2317,26 @@
               "kind": "catalog"
             },
             {
-              "arguments": {},
-              "key": "check.hot_updates.caveat.unknown_start",
+              "arguments": {
+                "span": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {
+                      "count": {
+                        "kind": "digits",
+                        "value": "7"
+                      },
+                      "n": {
+                        "kind": "number",
+                        "value": 7.0
+                      }
+                    },
+                    "key": "model.span.hours",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "check.hot_updates.caveat.counted_for",
               "kind": "catalog"
             },
             {
@@ -3396,7 +3414,7 @@
                 },
                 "span": {
                   "kind": "duration",
-                  "value": 25130415.960000005
+                  "value": 25131000.0
                 },
                 "table": {
                   "kind": "text",
@@ -4549,7 +4567,7 @@
                 },
                 "span": {
                   "kind": "duration",
-                  "value": 25130415.960000005
+                  "value": 25131000.0
                 },
                 "table": {
                   "kind": "text",
@@ -8048,7 +8066,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX customers_pkey ON public.customers USING btree (id)",
         "filter": null,
@@ -8078,7 +8096,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX products_pkey ON public.products USING btree (id)",
         "filter": null,
@@ -8108,7 +8126,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX products_sku_key ON public.products USING btree (sku)",
         "filter": null,
@@ -8138,7 +8156,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX orders_pkey ON public.orders USING btree (id)",
         "filter": null,
@@ -8168,7 +8186,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX order_items_pkey ON public.order_items USING btree (id)",
         "filter": null,
@@ -8198,7 +8216,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX events_pkey ON public.events USING btree (id)",
         "filter": null,
@@ -8228,7 +8246,7 @@
         "columns": [
           "customer_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX events_customer_idx ON public.events USING btree (customer_id)",
         "filter": null,
@@ -8258,7 +8276,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX products_sku_idx ON public.products USING btree (sku)",
         "filter": null,
@@ -8288,7 +8306,7 @@
         "columns": [
           "status"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX orders_status_idx ON public.orders USING btree (status)",
         "filter": null,
@@ -8319,7 +8337,7 @@
           "status",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX orders_status_created_idx ON public.orders USING btree (status, created_at)",
         "filter": null,
@@ -8349,7 +8367,7 @@
         "columns": [
           "region"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX customers_region_idx ON public.customers USING btree (region)",
         "filter": null,
@@ -8379,7 +8397,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX wide_pkey ON archive.wide USING btree (id)",
         "filter": null,
@@ -8409,7 +8427,7 @@
         "columns": [
           "touched"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T04:55:30Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX wide_touched ON archive.wide USING btree (touched)",
         "filter": null,
@@ -8538,7 +8556,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "percent",
           "value": 55.28549966457573
@@ -8560,7 +8578,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "bytes",
           "value": 692606779.3109461
@@ -8575,7 +8593,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "per-second",
           "value": 0.7230282232065369
@@ -8597,7 +8615,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "percent",
           "value": 0.25252525252525254
@@ -8619,7 +8637,7 @@
             "kind": "catalog"
           },
           "measurement_scope": "database",
-          "scope": "since-startup",
+          "scope": "cumulative",
           "status": "info",
           "unit": "count",
           "value": 1.0
@@ -8732,8 +8750,7 @@
           "unit": "seconds",
           "value": 4.189612
         }
-      ],
-      "uptime_hours": 6.9806711
+      ]
     },
     "query_families": [],
     "resources": [],
@@ -8978,6 +8995,10 @@
     ],
     "tables": [
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 268673024.0,
         "dead_rows": 0.0,
@@ -9003,7 +9024,6 @@
         "seq_scans": 2536.0,
         "storage": {
           "bloat_bytes": 0.0,
-          "counter_hours": null,
           "fillfactor": 100.0,
           "hot_updates": 9.0,
           "new_page_updates": 1.0,
@@ -9015,6 +9035,10 @@
         "xid_age": 78.0
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 17195008.0,
         "dead_rows": 0.0,
@@ -9040,7 +9064,6 @@
         "seq_scans": 0.0,
         "storage": {
           "bloat_bytes": 270336.0,
-          "counter_hours": null,
           "fillfactor": 100.0,
           "hot_updates": 0.0,
           "new_page_updates": 1.0,
@@ -9052,6 +9075,10 @@
         "xid_age": 80.0
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 60268544.0,
         "dead_rows": 0.0,
@@ -9077,7 +9104,6 @@
         "seq_scans": 1190.0,
         "storage": {
           "bloat_bytes": 0.0,
-          "counter_hours": null,
           "fillfactor": 100.0,
           "hot_updates": 0.0,
           "new_page_updates": 0.0,
@@ -9089,6 +9115,10 @@
         "xid_age": 77.0
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 720896.0,
         "dead_rows": 2.0,
@@ -9114,7 +9144,6 @@
         "seq_scans": 0.0,
         "storage": {
           "bloat_bytes": null,
-          "counter_hours": null,
           "fillfactor": 100.0,
           "hot_updates": 1.0,
           "new_page_updates": 1.0,
@@ -9126,6 +9155,10 @@
         "xid_age": 79.0
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 50069504.0,
         "dead_rows": 0.0,
@@ -9151,7 +9184,6 @@
         "seq_scans": 0.0,
         "storage": {
           "bloat_bytes": 1081344.0,
-          "counter_hours": null,
           "fillfactor": 100.0,
           "hot_updates": 0.0,
           "new_page_updates": 0.0,
@@ -9163,6 +9195,10 @@
         "xid_age": 76.0
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T04:55:30Z",
+          "proof": "server-set-up"
+        },
         "counters_since": null,
         "data_bytes": 175620096.0,
         "dead_rows": 126428.0,
@@ -9188,7 +9224,6 @@
         "seq_scans": 4.0,
         "storage": {
           "bloat_bytes": 129466368.0,
-          "counter_hours": null,
           "fillfactor": 100.0,
           "hot_updates": 0.0,
           "new_page_updates": 21428.0,
@@ -15556,14 +15591,14 @@
       ],
       "separator": " "
     },
-    "index_counting": "in the 7 hours since the server last restarted",
+    "index_counting": "in the 7 hours since the server's data was set up",
     "index_notes": [
       {
         "finding": null,
         "index": "products_sku_key",
         "schema": "public",
         "table": "products",
-        "text": "Never read in the 7 hours since the server last restarted; it still enforces uniqueness",
+        "text": "Never read in the 7 hours since the server's data was set up; it still enforces uniqueness",
         "tone": "low"
       },
       {
@@ -15587,7 +15622,7 @@
         "index": "customers_region_idx",
         "schema": "public",
         "table": "customers",
-        "text": "No reads in the 7 hours since the server last restarted; a week of counting is needed before calling it unused",
+        "text": "No reads in the 7 hours since the server's data was set up; a week of counting is needed before calling it unused",
         "tone": "low"
       },
       {
@@ -15595,7 +15630,7 @@
         "index": "wide_touched",
         "schema": "archive",
         "table": "wide",
-        "text": "No reads in the 7 hours since the server last restarted; a week of counting is needed before calling it unused",
+        "text": "No reads in the 7 hours since the server's data was set up; a week of counting is needed before calling it unused",
         "tone": "low"
       }
     ],

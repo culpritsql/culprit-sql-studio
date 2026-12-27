@@ -468,7 +468,7 @@
   },
   {
     "category": "posture",
-    "description": "Server or database security audit logging and log export are turned off.",
+    "description": "The server keeps no record of who changed its rights and objects.",
     "engines": [
       "mssql",
       "postgres",
@@ -493,7 +493,7 @@
   },
   {
     "category": "posture",
-    "description": "Physical page consistency verification (DBCC CHECKDB / checksum validation) has not run within the last 14 days.",
+    "description": "Nobody would notice pages that the disk damaged: no integrity check ran within the last 14 days, or the server writes its pages without a checksum.",
     "engines": [
       "mssql",
       "postgres",

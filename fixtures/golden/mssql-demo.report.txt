@@ -628,7 +628,7 @@ brief:
 === finding missing-index:shop.order_items(order_id)
 Needs attention · medium severity · high confidence · indexes
 title: order_items is searched by order_id without a supporting index
-summary: 20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the recorded counters. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.
+summary: 20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the hour since the server last restarted. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.
 impact: 20.3 s of database time over the last 5 hours (6%) · 6.0% of database time
 metrics:
   - Share of database time: 6%
@@ -640,6 +640,7 @@ fix: Create an index on order_id.
       CREATE NONCLUSTERED INDEX [IX_order_items_order_id]
           ON [shop].[order_items] ([order_id])
           WITH (ONLINE = ON);
+  cost: shop.order_items had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
 verify:
   1. SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
       SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
@@ -657,7 +658,7 @@ brief:
 
     ## What's happening
 
-    20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the recorded counters. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.
+    20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the hour since the server last restarted. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.
 
     ## Evidence
 
@@ -693,6 +694,8 @@ brief:
         ON [shop].[order_items] ([order_id])
         WITH (ONLINE = ON);
     ```
+
+    Cost: shop.order_items had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
 
     ## How to verify
 
@@ -831,6 +834,7 @@ fix: Index the foreign key column on shop.ticket_events.
       CREATE NONCLUSTERED INDEX [IX_ticket_events_ticket_id]
           ON [shop].[ticket_events] ([ticket_id])
           WITH (ONLINE = ON);
+  cost: shop.ticket_events had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
 verify:
   1. SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
       SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
@@ -859,6 +863,8 @@ brief:
         WITH (ONLINE = ON);
     ```
 
+    Cost: shop.ticket_events had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
+
     ## How to verify
 
     - SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
@@ -872,7 +878,7 @@ brief:
 === finding missing-index:shop.orders(shipped_at)
 Optional improvement · low severity · high confidence · indexes
 title: orders is searched by shipped_at without a supporting index
-summary: 5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the recorded counters. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.
+summary: 5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the hour since the server last restarted. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.
 impact: 5.0 s of database time over the last 5 hours (1%) · 1.5% of database time
 metrics:
   - Share of database time: 1%
@@ -885,6 +891,7 @@ fix: Create an index on shipped_at, including total.
           ON [shop].[orders] ([shipped_at])
           INCLUDE ([total])
           WITH (ONLINE = ON);
+  cost: shop.orders had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
 verify:
   1. SQL Server doesn't list an index until it's built, and it shows a disabled one as disabled until its rebuild ends. Run this just before you build this one, with VIEW DATABASE STATE: it names the tables on which somebody is building an index. A row can stay for some seconds after a build was stopped. If the statement has to wait, an offline build is holding it up.
       SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS (SELECT * FROM sys.dm_db_partition_stats AS p WHERE p.object_id = s.object_id AND p.index_id = s.index_id);
@@ -901,7 +908,7 @@ brief:
 
     ## What's happening
 
-    5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the recorded counters. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.
+    5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the hour since the server last restarted. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.
 
     ## Evidence
 
@@ -930,6 +937,8 @@ brief:
         INCLUDE ([total])
         WITH (ONLINE = ON);
     ```
+
+    Cost: shop.orders had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
 
     ## How to verify
 

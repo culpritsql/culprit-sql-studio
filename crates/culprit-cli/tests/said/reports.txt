@@ -58,7 +58,7 @@ Information and history (5)
  27  ○  An update of wide writes 7.9 KB of transaction log per row it changes
        log-volume:255
 
-Check coverage: 4 assessed without a finding; 44 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 5 assessed without a finding; 43 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -81,27 +81,29 @@ Query Store · the last 5 hours · share of DB time · runs · avg
   <1%      4.0K    0.06 ms  5         SELECT TOP (?) [id], [status], [total], [created_at] FROM [shop].[orders] WHERE…
   <1%       200    0.05 ms  246       SELECT TOP (?) total / @d AS share FROM shop.orders WHERE id = ?
 $ culprit --format text indexes <repo>/fixtures/mssql-demo.report.json
-Index advisor · mssql-demo  usage counted in the recorded counters
+Index advisor · mssql-demo  usage counted in the hour since the server last restarted
 Unused indexes can't be judged yet: the usage counters don't show a full week.
-Table activity can't be judged yet: the usage counters don't show a full hour.
 
 Add (3)
    1  shop.order_items (order_id)  6% of DB time · 2 queries
-      SQL Server's optimizer asked for it 300 times in the recorded counters and estimates those lookups would be about 99% cheaper. The 2 queries behind it account for 6% of database time.
+      SQL Server's optimizer asked for it 300 times in the hour since the server last restarted and estimates those lookups would be about 99% cheaper. The 2 queries behind it account for 6% of database time.
       CREATE NONCLUSTERED INDEX [IX_order_items_order_id]
           ON [shop].[order_items] ([order_id])
           WITH (ONLINE = ON);
+      shop.order_items had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
    2  shop.orders (shipped_at) include (total)  1% of DB time · 1 query
-      SQL Server's optimizer asked for it 150 times in the recorded counters and estimates those lookups would be about 81% cheaper. The query behind it accounts for 1% of database time.
+      SQL Server's optimizer asked for it 150 times in the hour since the server last restarted and estimates those lookups would be about 81% cheaper. The query behind it accounts for 1% of database time.
       CREATE NONCLUSTERED INDEX [IX_orders_shipped_at]
           ON [shop].[orders] ([shipped_at])
           INCLUDE ([total])
           WITH (ONLINE = ON);
+      shop.orders had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
    3  shop.ticket_events (ticket_id)  
       ticket_id is the foreign key to support_tickets. Without an index, deleting or re-keying a row in support_tickets reads all 800K rows of shop.ticket_events looking for matches, and joins from support_tickets can't seek.
       CREATE NONCLUSTERED INDEX [IX_ticket_events_ticket_id]
           ON [shop].[ticket_events] ([ticket_id])
           WITH (ONLINE = ON);
+      shop.ticket_events had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.
 
 Clean up (2)
   covered    shop.orders.ix_orders_status  26.5 MB
@@ -112,7 +114,7 @@ Clean up (2)
              Same keys as uq_products_sku: the same index twice, both maintained on every write.
              DROP INDEX [ix_products_sku] ON [shop].[products];
 
-Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
+Index usage counters have counted for 1 h 7 min; an index has to go unread for a week before it's listed to clean up.
 $ culprit --format text dashboard fixtures/mssql-demo.report.json
 mssql-demo · SQL Server 2022 · culprit_demo
 5 hours · local · scanned <age>
@@ -285,7 +287,7 @@ pg_stat_statements · the 5 hours since statistics were reset · share of DB tim
   <1%         —    0.07 ms  -6576252161252119529  SELECT pg_stat_statements_reset()  (1 run, sometime between 09:28 and 10:12 UTC on Oct 11)
   <1%         —    0.06 ms  5306524445554315840  select count(*), sum(calls) from pg_stat_statements where query like $1  (1 run, sometime between 10:12 and 10:57 UTC on Oct 11)
 $ culprit --format text indexes <repo>/fixtures/pg-demo.report.json
-Index advisor · pg-demo  usage counted in the 7 hours since the server last restarted
+Index advisor · pg-demo  usage counted in the 7 hours since the server's data was set up
 Unused indexes can't be judged yet: the usage counters don't show a full week.
 
 Add (3)
@@ -383,12 +385,12 @@ Note: Query attribution includes observed totals; missing categories are not mea
 
 Note: PostgreSQL records per-statement I/O totals, which can overlap across parallel workers. CPU and lock waits remain unknown; use Right now to sample current sessions.
 
-Health ("since start" covers 6 h 59 min)
-    Reads served from shared_buffers         55.29%  since start Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage.
-    Temporary files written since reset      661 MB  since start Temporary data written by this database over its statistics period. This amount alone does not establish a performance problem; the findings identify costly spills.
-    Commits                                   0.7/s  since start
-    Transactions rolled back                  0.25%  since start Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests.
-    Deadlocks                                     1  since start A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
+Health
+    Reads served from shared_buffers         55.29%  recorded counters Reads served by PostgreSQL's shared_buffers; misses may be served by the operating system cache. The ratio alone does not establish slow storage or a memory shortage.
+    Temporary files written since reset      661 MB  recorded counters Temporary data written by this database over its statistics period. This amount alone does not establish a performance problem; the findings identify costly spills.
+    Commits                                   0.7/s  recorded counters
+    Transactions rolled back                  0.25%  recorded counters Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests.
+    Deadlocks                                     1  recorded counters A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
     Checkpoints (whole server)                   32  since start
     Checkpoints forced early (whole server)     15.62%  since start Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
     Connections in use (whole server)         6.19%  when scanned under 80% of max_connections is healthy

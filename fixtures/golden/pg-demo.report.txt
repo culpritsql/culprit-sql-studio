@@ -211,7 +211,7 @@ verify:
   1. Re-scan a few days later: the HOT share counts since the last statistics reset, so compare how n_tup_hot_upd grows against n_tup_upd.
 caveats:
   - The update behind most of these ran once in the 5 hours since statistics were reset: a backfill or a migration looks like this, and its share stays in the counts long after. It needs work only if updates like it keep coming.
-  - How long these counts have run isn't known (PostgreSQL 15+ records no start until its statistics are first reset, and the counts outlive restarts): one large update or backfill long ago would keep the share low. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
+  - The counts cover the 7 hours since the statistics were last reset: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
 queries:
   - -463560455567765064: <1% of database time
     note: Wrote 174 MB of WAL.
@@ -255,7 +255,7 @@ brief:
     ## Caveats
 
     - The update behind most of these ran once in the 5 hours since statistics were reset: a backfill or a migration looks like this, and its share stays in the counts long after. It needs work only if updates like it keep coming.
-    - How long these counts have run isn't known (PostgreSQL 15+ records no start until its statistics are first reset, and the counts outlive restarts): one large update or backfill long ago would keep the share low. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
+    - The counts cover the 7 hours since the statistics were last reset: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
 
     ## What to do in the codebase
 

@@ -724,7 +724,7 @@ fn indexes_and_plans_say_what_they_said() {
 }
 
 const INDEXES_PLANS: &str = r#"Indexes Info Indexes: One new index is worth a look; 2 indexes could go (27.1 MB).
-  detail: Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
+  detail: Index usage counters have counted for 1 h 7 min; an index has to go unread for a week before it's listed to clean up.
   metric To add: 1
   metric To clean up: 2
   metric Space back: 27.1 MB
@@ -733,7 +733,7 @@ const INDEXES_PLANS: &str = r#"Indexes Info Indexes: One new index is worth a lo
   item ix_orders_status on orders: 26.5 MB
   item ix_products_sku on products: 648 KB
 Indexes Info Indexes: One new index would help queries that take 6% of database time; 2 indexes could go (27.1 MB).
-  detail: Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
+  detail: Index usage counters have counted for 1 h 7 min; an index has to go unread for a week before it's listed to clean up.
   metric To add: 1
   metric To clean up: 2
   metric Space back: 27.1 MB
@@ -742,7 +742,7 @@ Indexes Info Indexes: One new index would help queries that take 6% of database 
   item ix_orders_status on orders: 26.5 MB
   item ix_products_sku on products: 648 KB
 Indexes Info Indexes: One new index is worth a look; 1 index could go (26.5 MB).
-  detail: Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
+  detail: Index usage counters have counted for 1 h 7 min; an index has to go unread for a week before it's listed to clean up.
   metric To add: 1
   metric To clean up: 1
   metric Space back: 26.5 MB
@@ -1086,7 +1086,7 @@ Now Watch Right now: Session 52 has been running a SELECT statement for 4.0 s wh
   item Session 54 · active: 2.0 s
 Now Unavailable Right now: Couldn't read sessions: Permission denied for pg_stat_activity
   detail: Everything else here comes from the latest scan.
-headline: 13 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
+headline: 12 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
 headline: Nothing needs a look right now.
 headline: Nothing needs a look in what this scan can see; one tile has no data here.
 headline: Nothing needs a look in what this scan can see; 2 tiles have no data here."#;
@@ -1137,13 +1137,17 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     // New connections a second, and none counted.
     let mysql = snapshot("mysql-demo.report.json");
     let mut s = mysql.clone();
-    s.pressure.as_mut().unwrap().signals.push(Signal::new(
-        culprit_model::resources::signal_id::NEW_CONNECTIONS,
-        "Provided native connection rate",
-        12.5,
-        culprit_model::resources::SignalUnit::PerSecond,
-        culprit_model::waits::SignalScope::SinceStartup,
-    ));
+    let pressure = s.pressure.as_mut().unwrap();
+    pressure.signals.push(Signal {
+        counted_from: pressure.counted_from().cloned(),
+        ..Signal::new(
+            culprit_model::resources::signal_id::NEW_CONNECTIONS,
+            "Provided native connection rate",
+            12.5,
+            culprit_model::resources::SignalUnit::PerSecond,
+            culprit_model::waits::SignalScope::SinceStartup,
+        )
+    });
     out.push(said(s.clone(), TileKey::Connections));
     s.pressure.as_mut().unwrap().signals.retain(|g| g.key != culprit_model::resources::signal_id::NEW_CONNECTIONS);
     out.push(said(s, TileKey::Connections));

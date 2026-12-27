@@ -74,15 +74,8 @@
     },
     {
       "check": "over-indexed",
-      "reason": {
-        "source": {
-          "arguments": {},
-          "key": "evidence.tables_unmeasured",
-          "kind": "catalog"
-        },
-        "text": "Some tables lack the measurements this check needs."
-      },
-      "status": "insufficient-evidence",
+      "reason": null,
+      "status": "assessed",
       "title": "Many indexes on write-heavy tables"
     },
     {
@@ -349,10 +342,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.posture_unmeasured",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "Security and backup posture metadata was not collected in this scan."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
@@ -5532,6 +5525,28 @@
             },
             {
               "arguments": {
+                "index": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {},
+                    "key": "common.write_cost.this_index",
+                    "kind": "catalog"
+                  }
+                },
+                "span": {
+                  "kind": "duration",
+                  "value": 4034000.0
+                },
+                "table": {
+                  "kind": "text",
+                  "value": "shop.order_items"
+                }
+              },
+              "key": "common.write_cost.none_too_short",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
                 "of": {
                   "kind": "keyword",
                   "value": "other"
@@ -5626,8 +5641,21 @@
                   "since": {
                     "kind": "message",
                     "value": {
-                      "arguments": {},
-                      "key": "support.since.unknown",
+                      "arguments": {
+                        "n": {
+                          "kind": "number",
+                          "value": 1.0
+                        },
+                        "since": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {},
+                            "key": "support.since.restart",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "support.since.hours",
                       "kind": "catalog"
                     }
                   },
@@ -5743,7 +5771,7 @@
         "workload_dependency": "current-statements"
       },
       "fix": {
-        "cost": null,
+        "cost": "shop.order_items had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.",
         "sql": "CREATE NONCLUSTERED INDEX [IX_order_items_order_id]\n    ON [shop].[order_items] ([order_id])\n    WITH (ONLINE = ON);",
         "summary": "Create an index on order_id."
       },
@@ -5804,7 +5832,7 @@
         "kind": "table",
         "name": "shop.order_items"
       },
-      "summary": "20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the recorded counters. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.",
+      "summary": "20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the hour since the server last restarted. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.",
       "title": "order_items is searched by order_id without a supporting index",
       "verification_basis": "rescan",
       "verify": [
@@ -6829,6 +6857,28 @@
               "arguments": {},
               "key": "check.unindexed_fk.metric.foreign_key",
               "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "index": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {},
+                    "key": "common.write_cost.this_index",
+                    "kind": "catalog"
+                  }
+                },
+                "span": {
+                  "kind": "duration",
+                  "value": 4034000.0
+                },
+                "table": {
+                  "kind": "text",
+                  "value": "shop.ticket_events"
+                }
+              },
+              "key": "common.write_cost.none_too_short",
+              "kind": "catalog"
             }
           ],
           "summary": {
@@ -6919,7 +6969,7 @@
         "refine_role": "unindexed-foreign-key"
       },
       "fix": {
-        "cost": null,
+        "cost": "shop.ticket_events had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.",
         "sql": "CREATE NONCLUSTERED INDEX [IX_ticket_events_ticket_id]\n    ON [shop].[ticket_events] ([ticket_id])\n    WITH (ONLINE = ON);",
         "summary": "Index the foreign key column on shop.ticket_events."
       },
@@ -7134,6 +7184,28 @@
             },
             {
               "arguments": {
+                "index": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {},
+                    "key": "common.write_cost.this_index",
+                    "kind": "catalog"
+                  }
+                },
+                "span": {
+                  "kind": "duration",
+                  "value": 4034000.0
+                },
+                "table": {
+                  "kind": "text",
+                  "value": "shop.orders"
+                }
+              },
+              "key": "common.write_cost.none_too_short",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
                 "of": {
                   "kind": "keyword",
                   "value": "other"
@@ -7228,8 +7300,21 @@
                   "since": {
                     "kind": "message",
                     "value": {
-                      "arguments": {},
-                      "key": "support.since.unknown",
+                      "arguments": {
+                        "n": {
+                          "kind": "number",
+                          "value": 1.0
+                        },
+                        "since": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {},
+                            "key": "support.since.restart",
+                            "kind": "catalog"
+                          }
+                        }
+                      },
+                      "key": "support.since.hours",
                       "kind": "catalog"
                     }
                   },
@@ -7345,7 +7430,7 @@
         "workload_dependency": "current-statements"
       },
       "fix": {
-        "cost": null,
+        "cost": "shop.orders had no writes in the 1 h 7 min its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.",
         "sql": "CREATE NONCLUSTERED INDEX [IX_orders_shipped_at]\n    ON [shop].[orders] ([shipped_at])\n    INCLUDE ([total])\n    WITH (ONLINE = ON);",
         "summary": "Create an index on shipped_at, including total."
       },
@@ -7401,7 +7486,7 @@
         "kind": "table",
         "name": "shop.orders"
       },
-      "summary": "5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the recorded counters. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.",
+      "summary": "5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the hour since the server last restarted. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.",
       "title": "orders is searched by shipped_at without a supporting index",
       "verification_basis": "rescan",
       "verify": [
@@ -12078,7 +12163,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12131,7 +12216,7 @@
         "columns": [
           "email"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12161,7 +12246,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12191,7 +12276,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12221,7 +12306,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12251,7 +12336,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12305,7 +12390,7 @@
           "customer_id",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12335,7 +12420,7 @@
         "columns": [
           "status"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12366,7 +12451,7 @@
           "status",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12396,7 +12481,7 @@
         "columns": [
           "channel"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12426,7 +12511,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12456,7 +12541,7 @@
         "columns": [
           "product_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12486,7 +12571,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12516,7 +12601,7 @@
         "columns": [
           "customer_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12546,7 +12631,7 @@
         "columns": [
           "priority"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12599,7 +12684,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12629,7 +12714,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12659,7 +12744,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T11:06:33Z",
         "created_at_latest": null,
         "definition": null,
         "filter": null,
@@ -12958,6 +13043,10 @@
       "replicas": [],
       "signals": [
         {
+          "counted_from": {
+            "at": "2026-10-11T11:06:33Z",
+            "proof": "server-start"
+          },
           "healthy": {
             "source": {
               "arguments": {},
@@ -13034,6 +13123,10 @@
           "value": 0.0
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T11:06:33Z",
+            "proof": "server-start"
+          },
           "healthy": {
             "source": {
               "arguments": {},
@@ -13065,6 +13158,10 @@
           "value": 1.7635830724973312
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T11:06:33Z",
+            "proof": "server-start"
+          },
           "healthy": null,
           "key": "threadpool-wait-ms",
           "label": "Recorded worker wait time (whole instance)",
@@ -13106,8 +13203,7 @@
           "unit": "bytes",
           "value": 0.0
         }
-      ],
-      "uptime_hours": null
+      ]
     },
     "query_families": [],
     "resources": [],
@@ -13837,6 +13933,10 @@
     ],
     "tables": [
       {
+        "counted_from": {
+          "at": "2026-10-11T11:06:33Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 17506304.0,
         "dead_rows": null,
@@ -13866,6 +13966,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T11:06:33Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 64495616.0,
         "dead_rows": null,
@@ -13895,6 +13999,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T11:06:33Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 62070784.0,
         "dead_rows": null,
@@ -13924,6 +14032,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T11:06:33Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 1646592.0,
         "dead_rows": null,
@@ -13953,6 +14065,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T11:06:33Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 27992064.0,
         "dead_rows": null,
@@ -13982,6 +14098,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T11:06:33Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 39460864.0,
         "dead_rows": null,
@@ -14011,6 +14131,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T11:06:33Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 0.0,
         "dead_rows": null,
@@ -14040,6 +14164,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T11:06:33Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 3743744.0,
         "dead_rows": null,
@@ -21380,14 +21508,14 @@
       ],
       "separator": " "
     },
-    "index_counting": "in the recorded counters",
+    "index_counting": "in the hour since the server last restarted",
     "index_notes": [
       {
         "finding": null,
         "index": "uq_products_sku",
         "schema": "shop",
         "table": "products",
-        "text": "Never read in the recorded counters; it still enforces uniqueness",
+        "text": "Never read in the hour since the server last restarted; it still enforces uniqueness",
         "tone": "low"
       },
       {
@@ -21411,7 +21539,7 @@
         "index": "ix_orders_status_created",
         "schema": "shop",
         "table": "orders",
-        "text": "No reads recorded over a period the counters don't establish; a week of known counting is needed before calling it unused",
+        "text": "No reads in the hour since the server last restarted; a week of counting is needed before calling it unused",
         "tone": "low"
       },
       {
@@ -21419,7 +21547,7 @@
         "index": "ix_order_items_product_id",
         "schema": "shop",
         "table": "order_items",
-        "text": "Never read in the recorded counters, but it backs foreign key fk_order_items_product: without it, deleting or updating a products row scans order_items",
+        "text": "Never read in the hour since the server last restarted, but it backs foreign key fk_order_items_product: without it, deleting or updating a products row scans order_items",
         "tone": "low"
       },
       {
@@ -21427,7 +21555,7 @@
         "index": "ix_support_tickets_customer_id",
         "schema": "shop",
         "table": "support_tickets",
-        "text": "Never read in the recorded counters, but it backs foreign key fk_support_tickets_customer: without it, deleting or updating a customers row scans support_tickets",
+        "text": "Never read in the hour since the server last restarted, but it backs foreign key fk_support_tickets_customer: without it, deleting or updating a customers row scans support_tickets",
         "tone": "low"
       }
     ],

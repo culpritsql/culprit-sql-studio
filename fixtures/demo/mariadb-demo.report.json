@@ -243,10 +243,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.posture_unmeasured",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "Security and backup posture metadata was not collected in this scan."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
@@ -5025,7 +5025,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`customers` ADD PRIMARY KEY (id)",
         "filter": null,
@@ -5055,7 +5055,7 @@
         "columns": [
           "region"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_customers_region` ON `shop`.`customers` (region)",
         "filter": null,
@@ -5085,7 +5085,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`order_items` ADD PRIMARY KEY (id)",
         "filter": null,
@@ -5115,7 +5115,7 @@
         "columns": [
           "order_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `fk_items_order` ON `shop`.`order_items` (order_id)",
         "filter": null,
@@ -5145,7 +5145,7 @@
         "columns": [
           "product_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `fk_items_product` ON `shop`.`order_items` (product_id)",
         "filter": null,
@@ -5175,7 +5175,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`orders` ADD PRIMARY KEY (id)",
         "filter": null,
@@ -5205,7 +5205,7 @@
         "columns": [
           "customer_id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `fk_orders_customer` ON `shop`.`orders` (customer_id)",
         "filter": null,
@@ -5235,7 +5235,7 @@
         "columns": [
           "status"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_orders_status` ON `shop`.`orders` (status)",
         "filter": null,
@@ -5266,7 +5266,7 @@
           "status",
           "created_at"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_orders_status_created` ON `shop`.`orders` (status, created_at)",
         "filter": null,
@@ -5296,7 +5296,7 @@
         "columns": [
           "id"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`products` ADD PRIMARY KEY (id)",
         "filter": null,
@@ -5326,7 +5326,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_products_sku` ON `shop`.`products` (sku)",
         "filter": null,
@@ -5356,7 +5356,7 @@
         "columns": [
           "sku"
         ],
-        "counters_since": null,
+        "counters_since": "2026-10-11T14:56:16Z",
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX `uq_products_sku` ON `shop`.`products` (sku)",
         "filter": null,
@@ -5870,6 +5870,10 @@
       "replicas": [],
       "signals": [
         {
+          "counted_from": {
+            "at": "2026-10-11T14:56:16Z",
+            "proof": "server-start"
+          },
           "healthy": {
             "source": {
               "arguments": {},
@@ -5901,6 +5905,10 @@
           "value": 99.95581781413362
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T14:56:16Z",
+            "proof": "server-start"
+          },
           "healthy": {
             "source": {
               "arguments": {},
@@ -5932,6 +5940,10 @@
           "value": 17.161769454310623
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T14:56:16Z",
+            "proof": "server-start"
+          },
           "healthy": null,
           "key": "questions",
           "label": "Statements (whole server)",
@@ -5980,6 +5992,10 @@
           "value": 0.0
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T14:56:16Z",
+            "proof": "server-start"
+          },
           "healthy": null,
           "key": "row-lock-waits",
           "label": "Row-lock waits (whole server)",
@@ -6004,6 +6020,10 @@
           "value": 17.291066282420747
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T14:56:16Z",
+            "proof": "server-start"
+          },
           "healthy": null,
           "key": "row-lock-time",
           "label": "Time waiting for row locks since start (whole server)",
@@ -6019,6 +6039,10 @@
           "value": 152020.0
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T14:56:16Z",
+            "proof": "server-start"
+          },
           "healthy": {
             "source": {
               "arguments": {},
@@ -6081,6 +6105,10 @@
           "value": 2.6490066225165565
         },
         {
+          "counted_from": {
+            "at": "2026-10-11T14:56:16Z",
+            "proof": "server-start"
+          },
           "healthy": {
             "source": {
               "arguments": {},
@@ -6133,8 +6161,7 @@
           "unit": "count",
           "value": 0.0
         }
-      ],
-      "uptime_hours": 1.1566666666666667
+      ]
     },
     "query_families": [],
     "resources": [],
@@ -6365,6 +6392,10 @@
     "statistics": [],
     "tables": [
       {
+        "counted_from": {
+          "at": "2026-10-11T14:56:16Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 17317888.0,
         "dead_rows": null,
@@ -6394,6 +6425,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T14:56:16Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 1589248.0,
         "dead_rows": null,
@@ -6423,6 +6458,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T14:56:16Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 28901376.0,
         "dead_rows": null,
@@ -6452,6 +6491,10 @@
         "xid_age": null
       },
       {
+        "counted_from": {
+          "at": "2026-10-11T14:56:16Z",
+          "proof": "server-start"
+        },
         "counters_since": null,
         "data_bytes": 34144256.0,
         "dead_rows": null,
