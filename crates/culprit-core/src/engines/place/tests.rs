@@ -85,7 +85,8 @@ fn a_fact_outside_the_row_of_its_own_read_never_reaches_a_check() {
     snapshot.set_own_fact(health.into()).unwrap();
     assert_eq!(shop.facts(&snapshot).observed.len(), 1);
     let source = snapshot.observations[0].source.clone();
-    let gap = SourceOutcome { source: source.as_str().into(), state: SourceState::Partial, reason: None };
+    let source = culprit_model::SourceId::parse(source.as_str()).unwrap();
+    let gap = SourceOutcome { source, state: SourceState::Partial, reason: None };
     let spoil: [&dyn Fn(&mut Observation); 4] = [
         &|row| row.source = "another-read".into(),
         &|row| row.scope = MeasurementScope::Server,
