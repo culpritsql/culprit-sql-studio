@@ -1,5 +1,8 @@
 use super::fixture::Fixture;
-use culprit_core::telemetry::SourceObservation;
+use culprit_core::{
+    facts::{EngineFact, MssqlFact},
+    telemetry::{SourceObservation, TelemetryRecord},
+};
 use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
 use culprit_protocol::TelemetryStream;
 
@@ -186,14 +189,18 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
     }
 }
 
-/// One capture answers several questions of the same poll. The host keeps the rows of its storage itself.
+/// One capture answers several questions of the same poll, here also how full the files are.
 #[test]
 fn properties_are_the_same_in_a_capture_that_also_asked_other_sources() {
     let (mut source, mut rows) =
         crate::capture_fixtures::database_properties::database_properties_evidence(DatabasePropertiesCase::Exact);
     let alone = own_reports::database_properties::explained(&source, &rows);
     let (storage, files) = crate::capture_fixtures::storage::storage_evidence(StorageCase::Exact);
-    assert!(files.iter().any(|row| row.operational().unwrap().body.engine_fact().is_none()));
+    let is_space = |row: &TelemetryRecord| {
+        let fact = row.operational().unwrap().body.engine_fact();
+        matches!(fact, Some(EngineFact::Mssql(MssqlFact::OperationalSpace(_))))
+    };
+    assert!(files.iter().any(is_space));
 
     let mut header = source.observation.snapshot().unwrap().clone();
     let log_rates = culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;

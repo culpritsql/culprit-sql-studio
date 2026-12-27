@@ -2157,7 +2157,7 @@ async fn current_operational_facts_commit_and_replay_without_inventing_unknown_s
     assert_eq!(replay.batches, 1);
     let content = std::fs::read_to_string(dir.0.path().join("replay/operations.ndjson")).unwrap();
     let value: Value = serde_json::from_str(content.trim()).unwrap();
-    assert_eq!(value.pointer("/record/data/body/data/used_bytes"), Some(&Value::Null));
+    assert_eq!(value.pointer("/record/data/body/data/fact/data/used_bytes"), Some(&Value::Null));
 }
 #[tokio::test]
 async fn matching_total_rows_cannot_hide_incorrect_per_source_operational_coverage() {
