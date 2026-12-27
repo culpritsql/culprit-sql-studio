@@ -58,7 +58,7 @@ pub(in crate::collector::synthesis::store::automatic) fn select(
         let first = originals.iter().find(|original| *original.original() == opened);
         seen.push(opened);
         let Some(first) = first.filter(|original| !asks_for_machines(original.source())) else { continue };
-        let (found, broken) = near(conn, first)?;
+        let Closest { found, broken } = closest(conn, first)?;
         selected.broken.extend(broken);
         // Incidents that began at the same time share their read.
         let is_new =
@@ -77,11 +77,14 @@ fn openings(incidents: &SynthesisCapture) -> impl Iterator<Item = DiagnosticCapt
     })
 }
 
-/// With the reads of which the queue remembers something that can't be right. One of them can be the closest.
-fn near(
-    conn: &JournalRead<'_>,
-    opened: &SynthesisCapture,
-) -> Result<(Option<(heads::Hint, FrozenPoint)>, Vec<RefusedOriginal>)> {
+/// The read of the machines that is closest to the beginning of one incident.
+struct Closest {
+    found: Option<(heads::Hint, FrozenPoint)>,
+    /// The reads of which the queue remembers something that can't be right. One of them can be the closest.
+    broken: Vec<RefusedOriginal>,
+}
+
+fn closest(conn: &JournalRead<'_>, opened: &SynthesisCapture) -> Result<Closest> {
     let scope = of_database(&opened.source().target)?;
     let heads::Listed { entries: kept, broken } =
         heads::select(conn, &scope, opened.original(), |hint| listed(hint, &scope))?;
@@ -90,14 +93,16 @@ fn near(
     let broken = broken.into_iter().map(of_a_read).collect();
     let nearest =
         nearest_to_machines(opened.source(), kept.iter().enumerate().map(|(index, hint)| (index, &hint.source)));
-    let Some(hint) = nearest.and_then(|index| kept.into_iter().nth(index)) else { return Ok((None, broken)) };
-    let Some(read) = machines_read_at(&hint.source) else { return Ok((None, broken)) };
+    let Some(hint) = nearest.and_then(|index| kept.into_iter().nth(index)) else {
+        return Ok(Closest { found: None, broken });
+    };
+    let Some(read) = machines_read_at(&hint.source) else { return Ok(Closest { found: None, broken }) };
     let binding = FrozenPoint {
         point: hint.capture.key()?,
         anchor: opened.original().clone(),
         witness: PointWitness::MachinesAtTheBeginning { read },
     };
-    Ok((Some((hint, binding)), broken))
+    Ok(Closest { found: Some((hint, binding)), broken })
 }
 
 /// Whether the read still belongs to the capture that opened the incident, and was made when the plan says.

@@ -1138,8 +1138,9 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     let mysql = snapshot("mysql-demo.report.json");
     let mut s = mysql.clone();
     let pressure = s.pressure.as_mut().unwrap();
+    let counted_from = pressure.counted_from().cloned();
     pressure.signals.push(Signal {
-        counted_from: pressure.counted_from().cloned(),
+        counted_from,
         ..Signal::new(
             culprit_model::resources::signal_id::NEW_CONNECTIONS,
             "Provided native connection rate",

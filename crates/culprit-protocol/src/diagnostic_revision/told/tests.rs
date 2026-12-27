@@ -289,7 +289,8 @@ fn what_only_the_event_says_goes_out_with_it() {
 /// and this test shows that the decided ones are really compared.
 #[test]
 fn every_other_change_of_an_incident_is_news() {
-    let changes: [(&str, fn(&mut History)); 11] = [
+    type Change = fn(&mut History);
+    let changes: [(&str, Change); 11] = [
         ("lifecycle", |next| next.lifecycle = DiagnosticLifecycle::Uncertain),
         ("a partial answer", |next| (next.analysis, next.issue) = (Status::Partial, Some(Issue::Capacity))),
         ("last seen", |next| next.last_seen_at = at(1)),

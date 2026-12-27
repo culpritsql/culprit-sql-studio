@@ -103,7 +103,7 @@ async fn an_analysis_names_each_capture_that_it_had_no_room_for_and_says_the_sam
     assert_eq!(tries.len(), 2);
     let read = ReadInterval { from: "2020-01-01T11:59:00Z".into(), until: "2020-01-01T11:59:01Z".into() };
     for tried in tries {
-        assert_eq!(tried.context, [opened.clone()]);
+        assert_eq!(tried.context, std::slice::from_ref(&opened));
         assert_eq!(tried.refused, [(closest.clone(), Some(ErrorDetail::Outbox(OutboxProblem::NoRoom)), false)]);
         assert_eq!(tried.refused_machines, [(closest.clone(), read.clone())]);
         let named = SynthesisContextIssue::NoRoom { capture: closest.clone() };

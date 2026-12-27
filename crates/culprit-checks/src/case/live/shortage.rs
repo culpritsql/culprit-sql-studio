@@ -156,7 +156,7 @@ fn advice<N: NativeSessionDetails, L: ActivityLock>(signal: &impl OwnSignal) -> 
 /// The first of the reads that an incident about this wait asks for.
 fn asked_by_a_collector(signal: &impl OwnSignal) -> Option<Message> {
     let Trigger::Own((_, Asks::Reads([read, ..]))) = signal.trigger() else { return None };
-    Some(message!("view.case.live.answered_by", read = MessageValue::name(*read)))
+    Some(message!("view.case.live.answered_by", read = MessageValue::name(read)))
 }
 
 #[cfg(test)]

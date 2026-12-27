@@ -304,8 +304,7 @@ impl QueryRead for ReadSession {
             prepared: false,
         };
         let owner = self.start(request, RowOutput::buffered()).await?;
-        let result = culprit_read::until_settled(self.finish_active(), owner).await;
-        result
+        culprit_read::until_settled(self.finish_active(), owner).await
     }
     fn queries_left(&self) -> u32 {
         self.accounting.queries_left()

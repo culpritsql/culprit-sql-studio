@@ -39,7 +39,7 @@ pub const TURN_ON_CHECKSUMS: CatalogKey<'static> = culprit_model::catalog_key!("
 /// Whether the server compares each page that it reads with its checksum. With `none` it writes a fixed number instead.
 pub fn page_checksums(settings: &[Setting]) -> Option<bool> {
     let algorithm = Setting::unique_server(settings, PAGE_CHECKSUMS)?.value.to_ascii_lowercase();
-    (!algorithm.is_empty()).then(|| !matches!(algorithm.as_str(), "none" | "strict_none"))
+    (!algorithm.is_empty()).then_some(!matches!(algorithm.as_str(), "none" | "strict_none"))
 }
 
 /// Global long_query_time is measured in seconds. A session override or another recorded

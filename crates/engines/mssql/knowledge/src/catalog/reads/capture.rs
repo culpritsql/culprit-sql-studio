@@ -68,7 +68,7 @@ impl Authority {
 
 /// How many statements the rows come from.
 enum Statements {
-    List(ObjectList),
+    List(Box<ObjectList>),
     /// The rows have no order, so the next statement couldn't tell which ones the capture has.
     One(CaptureRoom),
 }
@@ -126,7 +126,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         authority.admit(io).await?;
         let layout = self.recipe.layout(io, &self.budget).await?;
         let statements = match ObjectList::new(D::READ, &self.budget) {
-            Some(list) => Statements::List(list),
+            Some(list) => Statements::List(Box::new(list)),
             None => Statements::One(CaptureRoom::new(kept_rows(&self.budget), &self.budget)),
         };
         self.observed = Some(ObservedCatalog { authority, layout, statements, unread_counts: Vec::new() });
