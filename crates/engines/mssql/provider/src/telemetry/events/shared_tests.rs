@@ -11,6 +11,7 @@ use culprit_mssql_knowledge::capture_recipes::CaptureRead;
 use culprit_mssql_knowledge::deadlock_history::reads::fixture::{file_end, file_row};
 use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
 use culprit_mssql_knowledge::plan_capture::fixture::{KEY_LOOKUP_XDL, event};
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:01:00Z";
@@ -35,6 +36,7 @@ fn replies(events: Vec<Rec>, final_configuration: Vec<Rec>, final_instance: Rec)
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![configuration()]),
+        Ok(vec![instance_pressure_row()]),
         Ok(events),
         Ok(final_configuration),
         Ok(vec![replace(&final_instance, &[("observed_at", Val::Text("2020-01-01T06:03:00Z".into()))])]),
@@ -102,7 +104,7 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     let shutdown = source.close().await;
     assert!(verified);
     assert_eq!(shutdown, SourceShutdown::Quiescent);
-    assert_eq!(source.query_count(), 7);
+    assert_eq!(source.query_count(), 8);
     assert!(
         source.read.session().calls.iter().all(|call| !call.sql.contains("sys.dm_xe_sessions")),
         "active emitter state is not retained-file ownership"
@@ -138,7 +140,7 @@ async fn native_tick_xel_parameters_preserve_the_original_window_through_recheck
     assert!(!header.history.accepts("2020-01-01T06:00:01.1234567Z"));
     assert!(source.recheck().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let read = &source.read.session().calls[3];
+    let read = &source.read.session().calls[4];
     assert_eq!(read.parameters[3], Parameter::Text("2020-01-01T06:00:01.1234568Z".into()));
 }
 
@@ -316,12 +318,30 @@ async fn a_malformed_graph_never_becomes_an_empty_history() {
 }
 
 #[tokio::test]
+async fn busy_or_unmeasured_server_stops_before_reading_any_event_file() {
+    let high_cpu = replace(&instance_pressure_row(), &[("runnable_tasks", Val::Int(1000))]);
+    for (sample, expected) in
+        [(vec![high_cpu], CollectionStop::Pressure), (vec![], CollectionStop::PressureUnavailable)]
+    {
+        let io = FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![configuration()]), Ok(sample)]);
+        let mut source = fixture(io, &subject(), FROM, UNTIL, &budget(), "unused".into(), 1433).unwrap();
+        source.observe().await.unwrap();
+        let error = source.read_page(TelemetryStream::DeadlockEvents, None).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), expected);
+        let calls = &source.read.session().calls;
+        assert_eq!(calls.len(), 4);
+        assert!(calls.last().unwrap().sql.contains("sys.dm_os_schedulers"));
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
 async fn cancellation_keeps_the_same_original_reader_and_unconfirmed_close_remains_failure() {
-    let mut io = replies(vec![file_end(None, None)], vec![configuration()], metadata()).pause_on_query(4);
+    let mut io = replies(vec![file_end(None, None)], vec![configuration()], metadata()).pause_on_query(5);
     io.shutdown = SourceShutdown::Unconfirmed;
     let mut source = fixture(io, &subject(), FROM, UNTIL, &budget(), "unused".into(), 1433).unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.observe()).await.is_err());
-    assert_eq!(source.read.session().calls.len(), 4);
+    assert_eq!(source.read.session().calls.len(), 5);
     assert_eq!(source.read.session().closed, 0);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(source.read.session().closed, 1);
@@ -342,7 +362,7 @@ fn shared_profile_only_intersects_caller_limits_and_never_becomes_a_database_or_
         total_timeout_ms: 20,
     };
     assert_eq!(shared_budget(&strict), strict);
-    assert_eq!(shared_budget(&CollectionBudget::upper_limits()).max_queries, 7 + ReadSession::SESSION_SETUP_QUERIES);
+    assert_eq!(shared_budget(&CollectionBudget::upper_limits()).max_queries, 8 + ReadSession::SESSION_SETUP_QUERIES);
     let mut unsupported = subject();
     let CollectionSubject::Shared { resource } = &mut unsupported else { panic!() };
     resource.kind = SharedResourceKind::Pool;

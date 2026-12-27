@@ -4,7 +4,7 @@ use crate::{
     activity::profile::ActivityReadApproval,
     database_identity::profile,
     deadlock_history::DeadlockHistoryHeader,
-    resources::reads::admission::admit_resources,
+    resources::reads::{admission::admit_resources, instance_admission::admit_instance_resources},
     row::{integer, invalid_data, text},
     session::{ReadError, SqlServerSession},
 };
@@ -180,6 +180,7 @@ impl<R: SqlServerSession> EventRead<R> {
             }
             EventOwner::Database { session: None, .. } => Covered::default(),
             EventOwner::Instance { instance, target } => {
+                admit_instance_resources(&mut self.io).await.map_err(ReadError::into_error)?;
                 // Half of the read's bytes, so that its other answers have room too.
                 let limits = Limits { deadlocks, bytes: self.request.budget.total_bytes / 2 };
                 let epoch = target.capture_epoch(instance)?;

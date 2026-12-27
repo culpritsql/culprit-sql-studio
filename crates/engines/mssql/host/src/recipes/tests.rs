@@ -269,7 +269,7 @@ fn configured_system_health_declares_bounded_shared_baseline_safety_with_finite_
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Instance)]);
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 8, "seven reader queries and one possible session SET batch");
+    assert_eq!(recipe.budget.max_queries, 9, "seven reader queries, the load check and one session SET batch");
     assert_eq!(recipe.budget.max_snapshot_rows, 50);
     assert_eq!(recipe.budget.statement_timeout_ms, 1000);
     assert_eq!(recipe.budget.total_timeout_ms, 15000);

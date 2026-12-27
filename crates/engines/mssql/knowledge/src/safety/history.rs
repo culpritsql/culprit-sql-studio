@@ -83,5 +83,5 @@ pub(crate) fn database_deadlocks() -> Vec<String> {
 }
 
 pub(crate) fn system_health() -> Vec<String> {
-    vec![xel::CONFIGURATION.to_owned(), continued::events_sql()]
+    vec![xel::CONFIGURATION.to_owned(), instance_pressure_sql(), continued::events_sql()]
 }

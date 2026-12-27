@@ -3,6 +3,7 @@
 use super::*;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_mssql::resources::reads::history::fixture::instance_pressure_row;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,
@@ -203,6 +204,7 @@ fn shared_replies(events: Vec<NativeRow>, final_configuration: Vec<NativeRow>, f
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![shared_configuration()]),
+        Ok(vec![instance_pressure_row()]),
         Ok(events),
         Ok(final_configuration),
         Ok(vec![replace(&final_instance, &[("observed_at", Val::Text("2020-01-01T06:03:00Z".into()))])]),
@@ -432,7 +434,7 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     )));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.query_count(), 7);
+    assert_eq!(source.query_count(), 8);
     assert!(trace.calls().iter().all(|call| !call.sql.contains("sys.dm_xe_sessions")));
     assert_eq!(trace.close_count(), 1);
     assert!(trace.calls().iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
