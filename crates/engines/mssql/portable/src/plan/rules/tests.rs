@@ -164,3 +164,66 @@ fn an_exchange_that_wrote_to_tempdb_is_no_problem_of_the_memory_grant() {
     let [unsized_] = told(Some(true), None).try_into().ok().unwrap();
     assert_eq!(unsized_.title.render(), t!("insight.spill.exchange.title", op = "Parallelism"));
 }
+
+fn computed(id: u32, table: &str, rows: f64) -> PlanNode {
+    let mut node = step(id, "Compute Scalar", NodeKind::Compute, rows, rows, 1.0);
+    node.object = Some(table.into());
+    node.facts.user_functions = vec!["dbo.Calculate".into()];
+    node
+}
+
+#[test]
+fn the_same_rule_can_report_separate_steps_but_skips_system_objects() {
+    use culprit_model::plan::view::PlanViewContext;
+    let mut parent = step(0, "Concatenation", NodeKind::Other, 3.0, 3.0, 1.0);
+    parent.children = vec![computed(1, "dbo.A", 1.0), computed(2, "sys.tables", 1.0), computed(3, "dbo.B", 1.0)];
+    let plan = plan(PlanKind::Actual, parent);
+    let context = PlanViewContext { measurement: None, runs: None, insights: None };
+    let input = ContributionInput { plan: &plan, policy: &crate::PLAN_POLICY, context: &context };
+    let mut insights = Vec::new();
+    contribute(input, None, &mut insights).unwrap();
+    let functions = insights.into_iter().filter(|item| item.rule == MssqlPlanRule::ScalarUdf.id());
+    assert_eq!(functions.map(|item| item.nodes).collect::<Vec<_>>(), [vec![1], vec![3]]);
+}
+
+#[test]
+fn a_large_number_of_function_calls_is_only_a_fallback_when_time_was_not_measured() {
+    let floor = |rows, time| {
+        let mut plan = plan(PlanKind::Actual, computed(1, "dbo.A", rows));
+        plan.facts.elapsed_ms = Some(100.0);
+        plan.facts.udf_elapsed_ms = time;
+        query::scalar_udf(&Cx::new(&plan, &crate::PLAN_POLICY)).remove(0).floor
+    };
+    assert_eq!(floor(9_999.0, None), Severity::Low);
+    assert_eq!(floor(10_000.0, None), Severity::Medium);
+    assert_eq!(floor(10_000.0, Some(1.0)), Severity::Low);
+}
+
+#[test]
+fn parameter_context_names_only_the_first_four_examples() {
+    use culprit_model::plan_facts::{
+        PlanParameter, PlanParameterComparison, PlanParameterContext, PlanParameterValueState,
+    };
+    let parameters = (1..=5)
+        .map(|id| PlanParameter {
+            name: Some(format!("@input{id}")),
+            data_type: Some("int".into()),
+            compiled: PlanParameterValueState::Recorded,
+            runtime: PlanParameterValueState::Recorded,
+            comparison: PlanParameterComparison::DifferentRepresentation,
+            integer_values_equal: Some(false),
+        })
+        .collect();
+    let mut plan = plan(PlanKind::Actual, step(1, "Index Seek", NodeKind::Seek, 1.0, 1.0, 1.0));
+    plan.facts.parameter_context = Some(PlanParameterContext {
+        retrieved_from_cache: Some(true),
+        parameters,
+        uses: Vec::new(),
+        issues: Vec::new(),
+    });
+    let detail = parameters::context(&Cx::new(&plan, &crate::PLAN_POLICY)).remove(0).detail.render();
+    for name in ["@input1", "@input2", "@input3", "@input4"] {
+        assert!(detail.contains(name), "{detail}");
+    }
+    assert!(!detail.contains("@input5"), "{detail}");
+}
