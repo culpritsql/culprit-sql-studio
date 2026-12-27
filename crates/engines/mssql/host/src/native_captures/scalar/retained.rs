@@ -7,6 +7,7 @@ use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use super::*;
 use culprit_model::Severity;
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::own_cached_statements::OwnCachedStatements as _;
 mod source_parameters;
 
 pub(super) struct Original {
@@ -151,13 +152,9 @@ fn explain(capture: &Captured, position: usize, statement: &CachedStatementIdent
     let row = &capture.records[position];
     capture.reference(position).unwrap().validate_canonical_record(source, &row.record).unwrap();
     let TelemetryRecord::ObjectDefinition(record) = &row.record else { panic!() };
-    assert!(record.fact.native_plan_proofs_match(source));
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
-    )) = &record.fact
-    else {
-        panic!()
-    };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(fact)) = &record.fact else { panic!() };
+    assert!(fact.cached_statement(source).is_ok());
+    let culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition) = fact else { panic!() };
     assert!(definition.context.identity.same_statement(statement));
     if definition.parameter_context_proof.is_none() {
         crate::assertions::scalar_plan_diagnostics::report(source, definition);

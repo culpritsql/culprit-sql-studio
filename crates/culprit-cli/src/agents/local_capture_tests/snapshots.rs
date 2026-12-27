@@ -312,7 +312,8 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
             let CollectionTarget::Database(database) = &mut source.target else { panic!() };
             database.incarnation = None;
         }
-        let namespace = source.query_store_namespace();
+        let namespace =
+            culprit_mssql::query_store::identity::query_store_database_namespace(&source.target, &source.partition);
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),

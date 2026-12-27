@@ -1,12 +1,14 @@
 use super::{ENTRY_LIMIT, entry_reference as reference, snapshots::SavedRead, summary};
 use crate::{
-    LocalCaptureAnalysisKind, LocalSnapshotAnalysis,
+    LocalCaptureAnalysisKind, LocalSnapshotAnalysis, MssqlCapturedAnalysis,
     presentation::{
         sections::{brief_json, projected},
         waits::wire,
     },
+    reports::mssql::{CompilationReport, CompletedSpillReport, QueryStoreStatementExplanation},
 };
 use culprit_core::analysis::labelled::{AgentView, labelled};
+use culprit_core::facts::mssql::query_store::identity;
 use culprit_model::{GenericSection, Result, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
@@ -43,8 +45,9 @@ pub(super) fn snapshot_with(
     })
 }
 
-fn compilation(analysis: &LocalSnapshotAnalysis, report: &crate::reports::mssql::CompilationReport) -> Value {
-    let namespace = analysis.original().read().description.query_store_namespace();
+fn compilation(analysis: &LocalSnapshotAnalysis, report: &CompilationReport) -> Value {
+    let source = &analysis.original().read().description;
+    let namespace = identity::query_store_database_namespace(&source.target, &source.partition);
     summary(
         &report.title,
         &report.summary,
@@ -75,7 +78,7 @@ fn compilation(analysis: &LocalSnapshotAnalysis, report: &crate::reports::mssql:
     )
 }
 
-fn statement(statement: &crate::reports::mssql::QueryStoreStatementExplanation) -> Value {
+fn statement(statement: &QueryStoreStatementExplanation) -> Value {
     json!({
         "binding":statement.binding,"origin":statement.origin,"monitoring_template_id":statement.monitoring_template_id,
         "preview":statement.preview,"preview_truncated":statement.preview_truncated,
@@ -84,10 +87,7 @@ fn statement(statement: &crate::reports::mssql::QueryStoreStatementExplanation) 
     })
 }
 
-fn completed_spills(
-    analysis: &LocalSnapshotAnalysis,
-    report: &crate::reports::mssql::CompletedSpillReport,
-) -> Result<Value> {
+fn completed_spills(analysis: &LocalSnapshotAnalysis, report: &CompletedSpillReport) -> Result<Value> {
     let entries = report
         .entries
         .iter()
@@ -101,8 +101,7 @@ fn completed_spills(
     Ok(summary(&report.title, &report.summary, None, None, &report.limitations, report.entries.len(), entries))
 }
 
-pub(super) fn captured_with(analysis: crate::MssqlCapturedAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
-    use crate::MssqlCapturedAnalysis;
+pub(super) fn captured_with(analysis: MssqlCapturedAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
     let kind = LocalCaptureAnalysisKind::Mssql(analysis.kind());
     Ok(match analysis {
         MssqlCapturedAnalysis::PageServerReads(analysis) => wire::page_server_reads::captured_with(&analysis, policy)?,

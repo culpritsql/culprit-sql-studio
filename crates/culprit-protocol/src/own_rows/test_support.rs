@@ -8,7 +8,7 @@ use crate::{
     activity::{ActivityFocusSource, OriginalActivity},
     captured_snapshot::{CapturedPopulation, CapturedSource, CapturedStreamRows, HeaderSource, OperationalSource},
     redact::ShareRows,
-    source_observation::CollectionSource,
+    source_observation::{CollectionSource, ReadSays, StateRead},
 };
 use culprit_model::{
     CaptureIdentity, Engine, EngineId, EngineOwners, MeasurementScope, NativeIdentity, OwnerVisitor, OwnerWalkResult,
@@ -104,6 +104,14 @@ impl<D: 'static> HeaderSource for SavedRead<D> {
     type NativeDataset = D;
     fn operational_header(&self) -> Option<&StateSnapshotDescription<DatasetFields<D>>> {
         Some(&self.snapshot)
+    }
+    fn state_read(&self) -> Option<StateRead<'_, DatasetFields<D>>> {
+        Some(StateRead {
+            dataset: &self.snapshot.dataset,
+            observed_from: &self.snapshot.observed_from,
+            observed_until: Some(&self.snapshot.observed_until),
+            says: if self.bare { ReadSays::Nothing } else { ReadSays::More },
+        })
     }
     fn operational_context(&self) -> Result<NativeReadContext> {
         Ok(self.snapshot.read_context(&self.target, &self.partition, None))

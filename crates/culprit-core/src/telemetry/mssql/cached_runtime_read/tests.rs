@@ -1,5 +1,7 @@
-use super::{CachedRuntimeRead, CollectionDescription, SnapshotDataset};
-use crate::telemetry::{NativeDataset, SourceObservation, StateSnapshotDescription};
+use crate::telemetry::{
+    CachedRuntimeRead, CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription,
+};
 use culprit_model::Counter;
 use culprit_model::error::ErrorCode;
 use culprit_model::{CaptureIdentity, plan::digest, valid_digest};

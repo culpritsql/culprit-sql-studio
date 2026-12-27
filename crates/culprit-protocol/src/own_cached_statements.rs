@@ -22,6 +22,23 @@ pub trait CachedStatement {
     fn parsed_plan(&self) -> Result<Option<PlanWire<Self::PlanFacts>>>;
 }
 
+/// The host's record, as an engine sees it that looks for its statements.
+pub trait StatementRow {
+    type Row;
+    type Fact;
+
+    /// A row of measured values, whatever they are about.
+    fn measured(&self) -> Option<&Self::Row>;
+    /// A definition in the form of one engine.
+    fn own_definition(&self) -> Option<OwnDefinition<'_, Self::Fact>>;
+}
+
+pub struct OwnDefinition<'a, Fact> {
+    pub source: &'a str,
+    pub key: &'a str,
+    pub fact: &'a Fact,
+}
+
 pub trait OwnCachedStatements<Source>: FactOwner {
     type Statement<'a>: CachedStatement
     where

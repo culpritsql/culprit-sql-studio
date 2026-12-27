@@ -1,7 +1,7 @@
 //! Ask the engine of a capture which rows it may hold.
 use super::{
-    CollectionDescription, NativeDataset, SessionNativeContext, SnapshotDataset, SourceObservation, SourceReadQuestion,
-    require_rule,
+    CollectionDescription, NativeDataset, ObjectDefinitionFact, SessionNativeContext, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, SourceReadQuestion, TelemetryRecord, require_rule,
 };
 use crate::{
     Observation, ObservationBody,
@@ -19,10 +19,12 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CapturedRange, CollectionTarget, NativeReadContext, ObservedSample, SampleHistoryHeader, SourcePartition,
+    own_cached_statements::{OwnDefinition, StatementRow},
     own_rows::{
         Answered, BareRead, CatalogEntry, FactOwner, HostRow, HostSource, Lends, LendsMut, OwnRows, RowFits, RowSource,
         RowView, RowsOf, SharedBody, StoredRow,
     },
+    redact::{ReadNames, ShareRead},
     saved_scan::SavedScans,
 };
 
@@ -77,6 +79,40 @@ impl HostRow for Observation {
 
     fn rename(&mut self, key: String) {
         self.key = key;
+    }
+}
+
+impl StatementRow for TelemetryRecord {
+    type Row = Observation;
+    type Fact = EngineFact;
+
+    fn measured(&self) -> Option<&Observation> {
+        if let Self::Operational(row) = self { Some(row) } else { None }
+    }
+
+    fn own_definition(&self) -> Option<OwnDefinition<'_, EngineFact>> {
+        let Self::ObjectDefinition(row) = self else { return None };
+        let ObjectDefinitionFact::Engine(fact) = &row.fact else { return None };
+        Some(OwnDefinition { source: &row.source, key: &row.key, fact })
+    }
+}
+
+impl ShareRead for CollectionDescription {
+    fn names_mut(&mut self) -> Option<ReadNames<'_>> {
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
+            scope: None,
+        } = &mut self.observation
+        else {
+            return None;
+        };
+        Some(ReadNames {
+            target: &mut self.target,
+            partition: &mut self.partition,
+            source: &mut self.source,
+            sources: &mut snapshot.sources,
+        })
     }
 }
 

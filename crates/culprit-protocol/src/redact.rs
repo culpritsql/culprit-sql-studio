@@ -35,6 +35,20 @@ pub struct SharingGap {
     pub reason: culprit_model::i18n::Message,
 }
 
+/// The host's description of a read, as far as a shared copy of a scan changes it.
+pub trait ShareRead {
+    /// `None` if the read recorded more than its state and the role of its database. Nobody knows which names that holds.
+    fn names_mut(&mut self) -> Option<ReadNames<'_>>;
+}
+
+/// The names in the description of a read.
+pub struct ReadNames<'a> {
+    pub target: &'a mut CollectionTarget,
+    pub partition: &'a mut SourcePartition,
+    pub source: &'a mut String,
+    pub sources: &'a mut [StateSourceCoverage],
+}
+
 pub fn redact_target(target: &mut CollectionTarget) {
     match target {
         CollectionTarget::Database(identity) => redact_identity(identity),

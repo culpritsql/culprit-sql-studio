@@ -7,9 +7,29 @@ use crate::plan_cache::{
 };
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
-use culprit_protocol::{DatasetFields, LocalResourceReadScope, NativeReadContext};
+use culprit_protocol::{
+    DatasetFields, LocalResourceReadScope, NativeReadContext, captured_snapshot::HeaderSource,
+    source_observation::CollectionSource,
+};
 pub const RETAINED_PLANS_SOURCE: &str = "retained_plans";
 pub const CACHED_RUNTIME_READ_SOURCE: &str = "statement-runtime-cache";
+
+/// The host's capture, as far as it tells a read of the cache from any other.
+pub trait CacheSource: CollectionSource + HeaderSource<NativeDataset: From<MssqlDataset> + PartialEq> {
+    /// The same for a read with pages to come and for a finished one.
+    fn cache_read(&self) -> Option<CacheRead> {
+        CacheRead::of_dataset(self.state_read()?.dataset)
+    }
+
+    fn is_plain(&self) -> bool {
+        self.state_read().is_some_and(|read| read.is_plain())
+    }
+}
+
+impl<Source> CacheSource for Source where
+    Source: CollectionSource + HeaderSource<NativeDataset: From<MssqlDataset> + PartialEq>
+{
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheRead {
@@ -52,11 +72,24 @@ impl CacheRead {
         }
     }
 
+    /// The question that reads single statements out of this read's dataset.
+    pub(crate) fn asked_as(self) -> Option<MssqlQuestion> {
+        let same_dataset = |read: &Self| read.dataset() == self.dataset();
+        [Self::StatementDefinitions, Self::RetainedPlans].into_iter().find(same_dataset)?.question()
+    }
+
+    /// Whether a host names this read's dataset so.
+    pub(crate) fn reads<Dataset: From<MssqlDataset> + PartialEq>(self, dataset: &DatasetFields<Dataset>) -> bool {
+        self.dataset().map_native(Dataset::from) == *dataset
+    }
+
     /// The read of all statements. A read of single ones shares its dataset.
-    pub fn from_dataset(dataset: DatasetFields<MssqlDataset>) -> Option<Self> {
+    pub(crate) fn of_dataset<Dataset: From<MssqlDataset> + PartialEq>(
+        dataset: &DatasetFields<Dataset>,
+    ) -> Option<Self> {
         [Self::StatementGrants, Self::Runtime, Self::Definitions, Self::RetainedPlans]
             .into_iter()
-            .find(|read| read.dataset() == dataset)
+            .find(|read| read.reads(dataset))
     }
 
     pub fn source(self) -> &'static str {

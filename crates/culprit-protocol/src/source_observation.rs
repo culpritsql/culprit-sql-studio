@@ -104,6 +104,34 @@ pub enum SourceObservationEnvelope<'a, Dataset, Scope> {
     QueryHistory(&'a QueryHistoryDescription),
 }
 
+/// The read of a state, finished or with pages to come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StateRead<'a, Dataset> {
+    pub dataset: &'a Dataset,
+    pub observed_from: &'a str,
+    /// `None` while pages are still to come.
+    pub observed_until: Option<&'a str>,
+    pub says: ReadSays<'a>,
+}
+
+/// What a read recorded about itself besides what it read and when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReadSays<'a> {
+    Nothing,
+    /// Only whether its database was writable.
+    DatabaseRole,
+    /// It answered a question, and ran there.
+    Question(&'a NativeReadContext),
+    /// Anything else.
+    More,
+}
+
+impl<Dataset> StateRead<'_, Dataset> {
+    pub fn is_plain(&self) -> bool {
+        matches!(self.says, ReadSays::Nothing | ReadSays::DatabaseRole)
+    }
+}
+
 impl<Dataset, Settings, Request, Blocking, Scope, Fact>
     SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
 {
@@ -203,15 +231,34 @@ impl<Dataset, Settings, Request, Blocking, Scope, Fact>
         }
     }
 
+    /// `None` if the capture isn't the state of something at one time.
+    pub fn state_read(&self) -> Option<StateRead<'_, Dataset>> {
+        let (dataset, observed_from, observed_until, says) = match self {
+            Self::Snapshot { snapshot, header, scope } => {
+                let says = match (header, scope) {
+                    (None, None) => ReadSays::Nothing,
+                    (Some(SnapshotCaptureHeader::LocalResource { .. }), None) => ReadSays::DatabaseRole,
+                    (Some(SnapshotCaptureHeader::SourceRead(read)), Some(_)) => ReadSays::Question(&read.execution),
+                    _ => ReadSays::More,
+                };
+                (&snapshot.dataset, &snapshot.observed_from, Some(snapshot.observed_until.as_str()), says)
+            }
+            Self::PagedSnapshot { snapshot, header, scope } => {
+                let says = match (header, scope) {
+                    (None, None) => ReadSays::Nothing,
+                    (Some(PagedCaptureHeader::SourceRead(read)), Some(_)) => ReadSays::Question(&read.execution),
+                    _ => ReadSays::More,
+                };
+                (&snapshot.dataset, &snapshot.observed_from, None, says)
+            }
+            _ => return None,
+        };
+        Some(StateRead { dataset, observed_from, observed_until, says })
+    }
+
     /// Whether the capture of a state says nothing more about its reading, or only whether its database was writable.
     pub fn is_plain_state(&self) -> bool {
-        match self {
-            Self::Snapshot { header, scope: None, .. } => {
-                matches!(header, None | Some(SnapshotCaptureHeader::LocalResource { .. }))
-            }
-            Self::PagedSnapshot { header, scope: None, .. } => header.is_none(),
-            _ => false,
-        }
+        self.state_read().is_some_and(|read| read.is_plain())
     }
 
     /// The same retained-window semantics serve ordinary and explicitly scoped readable-member histories.
@@ -309,3 +356,6 @@ impl<Dataset, Settings, Request, Blocking, Scope, Fact>
         }
     }
 }
+
+#[cfg(test)]
+mod state_read_tests;

@@ -151,6 +151,7 @@ operations, the lifetime of each projection and the handling of missing evidence
 | Retained query history | [`OwnRemoteReads`](../crates/culprit-protocol/src/own_remote_reads.rs) | Sum up what a plan read from other machines. Evidence chooses the summary once for every population of an admitted capture. |
 | [Rows of a follow-up read](../crates/culprit-core/src/telemetry/collection_references.rs) | [`OwnPromises`](../crates/culprit-protocol/src/own_promised_rows.rs) | Say which rows the read promised, and count them page after page. A capture without one of them isn't complete. |
 | [Rows about replicas](../crates/culprit-core/src/engines/replication.rs) | [`OwnReplication`](../crates/culprit-check-kit/src/own_replication.rs) | Say what a row in a form of its own means, and which member of the server had to answer for it. The shared form needs only the `ReplicationPolicy`. |
+| [Reads of cached statements](../crates/culprit-core/src/telemetry/own_rows.rs) | [`OwnCachedStatements`](../crates/culprit-protocol/src/own_cached_statements.rs) | Say which rows a read of its statement cache may hold, and which text and plan a row proves. Core only says what a read recorded about itself: its dataset, its two times and its header. |
 | Local reports | [`OwnReports`](../crates/culprit-check-kit/src/own_reports.rs) | Interpret the captured dataset under the admitted owner, including a read with zero rows. |
 
 During export, `SnapshotShare` gets its rules and its vocabulary from the same `OwnPolicies`.

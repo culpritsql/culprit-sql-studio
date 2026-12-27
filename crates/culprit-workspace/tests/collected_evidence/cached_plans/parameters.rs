@@ -11,7 +11,9 @@ use culprit_model::{
 };
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
-use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
+use culprit_protocol::{
+    CollectionTarget, SourcePartition, TelemetryStream, own_cached_statements::OwnCachedStatements as _,
+};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
@@ -121,13 +123,13 @@ async fn original_optimizer_statistics_metadata_survives_recovery_without_curren
     crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
     let original = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     let expected = serde_json::to_value(&original).unwrap();
-    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
-    )) = &definition(&capture.records()[0].row().record).fact
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(fact)) =
+        &definition(&capture.records()[0].row().record).fact
     else {
-        panic!("original retained plan")
+        panic!("a statement of SQL Server")
     };
-    assert!(definition(&capture.records()[0].row().record).fact.native_plan_proofs_match(&source));
+    assert!(fact.cached_statement(&source).is_ok());
+    let culprit_core::facts::MssqlFact::MssqlRetainedPlan(native) = fact else { panic!("original retained plan") };
     let DefinitionPayload::Available { text, .. } = &native.batch_plan.payload else {
         panic!("authenticated original body")
     };

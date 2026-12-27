@@ -205,9 +205,6 @@ pub(super) fn validate_operational(
     require_rule(source.observation.accepts_snapshot_record(row.stream(), &row.source), || {
         locate_error!(invalid_page(), "telemetry.export.operational_stream_and_source_match")
     })?;
-    require_rule(source.accepts_cache_point(row), || {
-        locate_error!(invalid_page(), "telemetry.export.cached_sample_matches")
-    })?;
     if let ObservationBody::Engine(fact) = &row.body {
         require_own_dataset(fact, source.observation.snapshot_dataset())?;
     }

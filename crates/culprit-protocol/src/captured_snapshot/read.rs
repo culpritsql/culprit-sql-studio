@@ -4,6 +4,7 @@ use super::{CapturedSnapshotOrigin, CapturedSnapshotPosition, CapturedSource};
 use crate::{
     DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, StateSnapshotDescription,
     capture_history::OperationalReceipt, custody::canonical::CanonicalRecord, invalid_page,
+    source_observation::StateRead,
 };
 use culprit_model::{CaptureIdentity, Result, StateSourceCoverage};
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,8 @@ pub trait CapturedPopulation<Row>: CapturedSource {
 pub trait HeaderSource {
     type NativeDataset: 'static;
     fn operational_header(&self) -> Option<&StateSnapshotDescription<DatasetFields<Self::NativeDataset>>>;
+    /// What was read, also while pages are still to come. `None` if the capture isn't the state of something at one time.
+    fn state_read(&self) -> Option<StateRead<'_, DatasetFields<Self::NativeDataset>>>;
     fn operational_context(&self) -> Result<NativeReadContext>;
 }
 

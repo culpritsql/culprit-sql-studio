@@ -8,6 +8,7 @@ use culprit_protocol::{
     captured_snapshot::{
         CapturedPopulation, CapturedSnapshotRead, HeaderSource, OperationalSource, VerifiedSnapshotRead,
     },
+    source_observation::StateRead,
 };
 
 pub type CapturedOperationalRead = CapturedSnapshotRead<CollectionDescription, crate::Observation>;
@@ -90,6 +91,10 @@ impl HeaderSource for CollectionDescription {
 
     fn operational_header(&self) -> Option<&super::StateSnapshotDescription> {
         self.observation.snapshot()
+    }
+
+    fn state_read(&self) -> Option<StateRead<'_, super::SnapshotDataset>> {
+        self.observation.state_read()
     }
 
     fn operational_context(&self) -> Result<NativeReadContext> {

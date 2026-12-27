@@ -5,7 +5,9 @@ use culprit_model::error::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::DefinitionPayload};
 use culprit_native_collector::collector::analytical::test_support::native_capture;
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{NativeRecordIdentity, SourceShutdown, TelemetryStream};
+use culprit_protocol::{
+    NativeRecordIdentity, SourceShutdown, TelemetryStream, own_cached_statements::OwnCachedStatements as _,
+};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -72,14 +74,14 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
     let retained = match record {
         TelemetryRecord::ObjectDefinition(row) => match &row.fact {
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlRetainedPlan(value),
+                fact @ culprit_core::facts::MssqlFact::MssqlRetainedPlan(value),
             )) => Some(json!({
                 "context_valid":value.context.is_valid(),
                 "statement_valid":value.statement.is_valid(),
                 "plan_valid":value.batch_plan.is_valid(),
                 "has_relational_proof":value.relational_input_proof.is_some(),
                 "has_parameter_proof":value.parameter_context_proof.is_some(),
-                "proofs_match_source":row.fact.native_plan_proofs_match(source),
+                "proofs_match_source":fact.cached_statement(source).is_ok(),
                 "statement_redaction_stable":stable(&value.statement.payload, |payload| payload.clone_redacted_for_grammar(owner.grammar())),
                 "plan_redaction_stable":stable(&value.batch_plan.payload, |payload| match payload {
                     DefinitionPayload::Available { text, .. } => culprit_plans::redact::plan_in(text, owner.plan_policy()),

@@ -3,13 +3,15 @@ mod requests;
 
 use culprit_model::redact::redact_native_identity;
 use culprit_model::{GrammarProfile, ResetMarker, Result, hide_secrets, ids::valid_evidence_key, message};
-use culprit_protocol::redact::{FactShareDisposition, ShareRows, redact_partition, redact_read_context, redact_target};
+use culprit_protocol::redact::{
+    FactShareDisposition, ReadNames, ShareRows, redact_partition, redact_read_context, redact_target,
+};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
 use crate::facts::{MssqlFact, snapshot::OwnRow};
 use crate::plan_cache::{
     grants::StatementGrantSnapshot,
-    runtime::read::{CachedRuntimeRead, ScannedParts, StatementSource},
+    runtime::read::{CachedRuntimeRead, StatementSource},
 };
 use crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 use crate::request_work::memory::RequestMemorySnapshot;
@@ -140,7 +142,7 @@ impl<Request> TaskSpaceSnapshot<Request> {
 impl<Source: StatementSource> StatementGrantSnapshot<Source> {
     /// Refuses a description that no read of the cache can have, because nobody knows which names it holds.
     pub(crate) fn redact_for_sharing(&mut self, grammar: &GrammarProfile) -> Result<()> {
-        let Some(ScannedParts { target, partition, .. }) = self.description.scanned_parts() else {
+        let Some(ReadNames { target, partition, .. }) = self.description.names_mut() else {
             return Err(CollectionStop::InvalidPage.error());
         };
         redact_target(target);
@@ -161,7 +163,7 @@ where
         if !self.is_valid() || self.is_captured() {
             return Err(CollectionStop::InvalidPage.error());
         }
-        let Some(ScannedParts { target, partition, source, sources }) = self.description.scanned_parts() else {
+        let Some(ReadNames { target, partition, source, sources }) = self.description.names_mut() else {
             return Err(CollectionStop::InvalidPage.error());
         };
         redact_target(target);

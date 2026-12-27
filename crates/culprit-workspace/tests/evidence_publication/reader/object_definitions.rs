@@ -4,7 +4,15 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, plan::digest};
 use culprit_mssql::plan_cache::definitions::scope::{cached_relational_inputs_match, retained_relational_inputs_match};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{TelemetryStream, own_cached_statements::OwnCachedStatements as _};
+
+/// Whether the proofs that a statement was saved with belong to this read.
+fn proofs_match(fact: &ObjectDefinitionFact, source: &CollectionDescription) -> bool {
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(own)) = fact else {
+        panic!("a statement of SQL Server")
+    };
+    own.cached_statement(source).is_ok()
+}
 
 #[tokio::test]
 async fn object_definitions_reconstruct_exact_native_versions_contexts_and_payload_availability() {
@@ -153,7 +161,7 @@ async fn current_table_type_context_survives_shared_projection_and_recovery_with
             }
             _ => panic!("controlled cached or retained definition"),
         };
-        assert!(original.fact.native_plan_proofs_match(&manifest.source));
+        assert!(proofs_match(&original.fact, &manifest.source));
         assert_eq!(current.observed_at, "2020-01-01T12:00:00.7500000Z");
         assert_ne!(current.observed_at, context.identity.created_without_offset);
         let data_type = &current.types[0];
@@ -192,10 +200,7 @@ async fn current_table_type_context_survives_shared_projection_and_recovery_with
         };
         changed_current.types[0].columns[0].max_length = 64;
         let changed = ObjectDefinitionRecord::new(original.source.clone(), changed_fact).unwrap();
-        assert!(
-            changed.fact.native_plan_proofs_match(&manifest.source),
-            "current metadata cannot rebind old kind proof"
-        );
+        assert!(proofs_match(&changed.fact, &manifest.source), "current metadata cannot rebind old kind proof");
         assert_ne!(changed.version, original.version, "the immutable definition includes the independent metadata");
         let changed_row = ExportedRecord::new_in(
             &manifest.source,

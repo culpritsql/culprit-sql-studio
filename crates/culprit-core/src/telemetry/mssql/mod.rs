@@ -6,8 +6,17 @@ mod azure_replica_state;
 mod backup_history {
     pub(crate) mod tests;
 }
-mod cached_definitions;
-mod cached_runtime_read;
+#[cfg(test)]
+mod cached_definitions {
+    mod parameter_context;
+    mod relational_inputs;
+    mod retained_tests;
+    mod type_schema;
+}
+#[cfg(test)]
+mod cached_runtime_read {
+    mod tests;
+}
 #[cfg(test)]
 mod change_capture;
 mod cleanup;
@@ -58,7 +67,6 @@ mod worker_starvation {
     mod tests;
 }
 
-pub use cached_runtime_read::CachedRuntimeRead;
 pub use cleanup::CleanupSnapshot;
 pub use compilation::CompilationSnapshot;
 pub use compiler_admission::{CompilerAdmissionSnapshot, CompilerWaiterObservation};
@@ -78,6 +86,8 @@ mod wait_counter_snapshot {
     mod tests;
 }
 
+pub type CachedRuntimeRead =
+    culprit_mssql::plan_cache::runtime::read::CachedRuntimeRead<super::CollectionDescription, crate::Observation>;
 pub type RecordedChangeCaptureHistories =
     culprit_mssql::operations::change_capture::history::RecordedChangeCaptureHistories<super::CapturedOperationalRead>;
 pub type MssqlWorkerRequest = culprit_mssql::request_work::workers::MssqlWorkerRequest<super::ActivityObservation>;

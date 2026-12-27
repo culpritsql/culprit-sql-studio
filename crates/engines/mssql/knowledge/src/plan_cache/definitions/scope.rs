@@ -6,73 +6,70 @@ use super::{
     MssqlRetainedPlanDefinition, invalid, parameter_context::MSSQL_PARAMETER_CONTEXT_SCOPE_DOMAIN as PARAMETER_SCOPE,
     relational_input::MSSQL_RELATIONAL_INPUT_SCOPE_DOMAIN as INPUT_SCOPE,
 };
-use crate::facts::MssqlFact;
+use crate::{
+    facts::MssqlFact,
+    plan_capture::cache::{CacheRead, CacheSource},
+};
 use culprit_model::{ObservationBounds, Result, locate_error, plan::facts::PlanParameterContext};
-use culprit_mssql_portable::{
-    capture::{MssqlDataset, MssqlQuestion},
-    plan::MssqlCurrentTypeSchema,
-};
+use culprit_mssql_portable::{capture::MssqlQuestion, plan::MssqlCurrentTypeSchema};
 use culprit_protocol::{
-    CollectionTarget, DatasetFields, LocalResourceReadScope, NativeReadContext, SourcePartition,
-    query_definitions::DefinitionSource,
+    LocalResourceReadScope, NativeReadContext, SourcePartition, own_followups::AnswersQuestion,
+    query_definitions::DefinitionSource, source_observation::ReadSays,
 };
 
-type Dataset = DatasetFields<MssqlDataset>;
-pub(crate) const CACHED: Dataset = crate::plan_capture::cache::CacheRead::Definitions.dataset();
-pub(crate) const RETAINED: Dataset = crate::plan_capture::cache::CacheRead::RetainedPlans.dataset();
+pub(crate) const CACHED: CacheRead = CacheRead::Definitions;
+pub(crate) const RETAINED: CacheRead = CacheRead::RetainedPlans;
 
-/// An open page has no end clock yet. The same proof is checked again after EOF.
-pub struct DefinitionCapture<'a> {
-    pub dataset: DatasetFields<MssqlDataset>,
-    pub target: &'a CollectionTarget,
-    pub partition: &'a SourcePartition,
-    pub observed_from: &'a str,
-    pub observed_until: Option<&'a str>,
-    pub focus: Option<(MssqlQuestion, &'a NativeReadContext)>,
+/// The host's capture, as the rules about a statement with its plan take it.
+pub trait OriginalDefinitions: CacheSource + DefinitionSource + AnswersQuestion<MssqlQuestion> {}
+
+impl<Source: CacheSource + DefinitionSource + AnswersQuestion<MssqlQuestion>> OriginalDefinitions for Source {}
+
+/// A capture that was admitted as the read of all statements, or of those that a question named.
+struct DefinitionCapture<'a, Source> {
+    source: &'a Source,
+    observed_from: &'a str,
+    /// An open page has no end clock yet. The same proof is checked again after EOF.
+    observed_until: Option<&'a str>,
+    /// Where the read ran, if it answered a question.
+    execution: Option<&'a NativeReadContext>,
 }
 
-pub trait OriginalDefinitions: DefinitionSource {
-    fn definition_capture(&self) -> Option<DefinitionCapture<'_>>;
-}
-
-impl DefinitionCapture<'_> {
-    fn admits(&self, expected: Dataset) -> bool {
-        self.dataset == expected
-            && matches!(expected, CACHED | RETAINED)
-            && self.target.engine() == crate::ID
-            && self.target.database().is_some()
-            && self.partition.is_valid_for(self.target)
-            && match self.focus {
-                None => true,
-                Some((question, execution)) => {
-                    expected
-                        == match question {
-                            MssqlQuestion::RelationalInputContext => RETAINED,
-                            MssqlQuestion::StatementDefinitions => CACHED,
-                            _ => return false,
-                        }
-                        && self.partition == &SourcePartition::Target
-                        && execution.target == *self.target
-                        && LocalResourceReadScope::from_context(execution).is_ok()
-                }
+impl<'a, Source: OriginalDefinitions> DefinitionCapture<'a, Source> {
+    fn admit(source: &'a Source, expected: CacheRead) -> Option<Self> {
+        let read = source.state_read()?;
+        let (target, partition) = source.target_partition();
+        let execution = match read.says {
+            ReadSays::Nothing => None,
+            ReadSays::Question(execution) => {
+                let answered = expected.asked_as().is_some_and(|question| source.was_asked(question))
+                    && source.partition_is_consistent()
+                    && partition == &SourcePartition::Target
+                    && execution.target == *target
+                    && LocalResourceReadScope::from_context(execution).is_ok();
+                Some(answered.then_some(execution)?)
             }
+            ReadSays::DatabaseRole | ReadSays::More => return None,
+        };
+        let admitted = expected.reads(read.dataset)
+            && target.engine() == crate::ID
+            && target.database().is_some()
+            && partition.is_valid_for(target);
+        admitted.then_some(Self {
+            source,
+            observed_from: read.observed_from,
+            observed_until: read.observed_until,
+            execution,
+        })
     }
 
-    fn has_original_member(&self) -> bool {
-        let partition = self.focus.map_or(self.partition, |(_, execution)| &execution.partition);
-        matches!(partition, SourcePartition::InstanceLocal { .. }) && partition.is_qualified_for(self.target)
-    }
-
-    fn proof_scope(
-        &self,
-        source: &impl OriginalDefinitions,
-        expected: Dataset,
-        domain: &'static str,
-    ) -> Result<String> {
-        if !self.admits(expected) || !self.has_original_member() {
+    fn proof_scope(&self, domain: &'static str) -> Result<String> {
+        let (target, partition) = self.source.target_partition();
+        let partition = self.execution.map_or(partition, |execution| &execution.partition);
+        if !matches!(partition, SourcePartition::InstanceLocal { .. }) || !partition.is_qualified_for(target) {
             return Err(locate_error!(invalid()));
         }
-        source.scoped_definition(domain, &())
+        self.source.scoped_definition(domain, &())
     }
 
     fn covers_schema(&self, schema: &MssqlCurrentTypeSchema) -> bool {
@@ -85,20 +82,18 @@ impl DefinitionCapture<'_> {
     }
 }
 
-pub(crate) fn require_source(source: &impl OriginalDefinitions, dataset: Dataset) -> Result<()> {
-    source
-        .definition_capture()
-        .filter(|capture| capture.admits(dataset))
+pub(crate) fn require_source(source: &impl OriginalDefinitions, expected: CacheRead) -> Result<()> {
+    DefinitionCapture::admit(source, expected)
         .map(|_| ())
         .ok_or_else(|| culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")))
 }
 
-fn proof_scope(source: &impl OriginalDefinitions, expected: Dataset, domain: &'static str) -> Result<String> {
-    source.definition_capture().ok_or_else(|| locate_error!(invalid()))?.proof_scope(source, expected, domain)
+fn proof_scope(source: &impl OriginalDefinitions, expected: CacheRead, domain: &'static str) -> Result<String> {
+    DefinitionCapture::admit(source, expected).ok_or_else(|| locate_error!(invalid()))?.proof_scope(domain)
 }
 
 pub fn source_supports_relational_inputs(source: &impl OriginalDefinitions) -> bool {
-    source.definition_capture().is_some_and(|capture| capture.proof_scope(source, capture.dataset, INPUT_SCOPE).is_ok())
+    [CACHED, RETAINED].into_iter().any(|expected| proof_scope(source, expected, INPUT_SCOPE).is_ok())
 }
 
 pub fn source_supports_parameter_context(source: &impl OriginalDefinitions) -> bool {
@@ -193,11 +188,10 @@ pub fn retained_plan_proofs_match(value: &MssqlRetainedPlanDefinition, source: &
 fn current_schema_matches_source(
     source: &impl OriginalDefinitions,
     schema: Option<&MssqlCurrentTypeSchema>,
-    expected: Dataset,
+    expected: CacheRead,
 ) -> bool {
     schema.is_none_or(|schema| {
-        source.definition_capture().is_some_and(|capture| {
-            capture.covers_schema(schema) && capture.proof_scope(source, expected, INPUT_SCOPE).is_ok()
-        })
+        DefinitionCapture::admit(source, expected)
+            .is_some_and(|capture| capture.covers_schema(schema) && capture.proof_scope(INPUT_SCOPE).is_ok())
     })
 }

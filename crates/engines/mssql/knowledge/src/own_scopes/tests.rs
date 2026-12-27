@@ -17,7 +17,7 @@ pub(crate) type Read = SavedRead<MssqlDataset>;
 const DATABASE: &str = "11111111-1111-1111-1111-111111111111";
 pub(crate) const REPLICA: &str = "33333333-3333-3333-3333-333333333333";
 
-fn saved(
+pub(crate) fn saved(
     dataset: DatasetFields<MssqlDataset>,
     partition: SourcePartition,
     source: &str,
@@ -58,17 +58,21 @@ fn pool_settings() -> (Own, Read) {
     (Own::MssqlPoolSettingsScope { membership: Box::new(membership(None, None)) }, read)
 }
 
-/// One replica of a Hyperscale database tells what it sees of the others.
-pub(crate) fn replication() -> (Own, Read) {
+/// One replica of a Hyperscale database.
+pub(crate) fn member() -> SourcePartition {
     let member = SharedResourceIdentity {
         engine: crate::ID,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new(DATABASE).qualified("kind", LOGICAL_DATABASE),
         native: NativeIdentity::new(REPLICA).qualified("kind", HYPERSCALE_REPLICA),
     };
-    let partition = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("started".into()) };
+    SourcePartition::InstanceLocal { member: Some(member), epoch: Some("started".into()) }
+}
+
+/// It tells what it sees of the others.
+pub(crate) fn replication() -> (Own, Read) {
     let source = StateSourceCoverage::observed(MSSQL_HYPERSCALE_REPLICAS_SOURCE.into(), 0, false);
-    let read = saved(DatasetFields::Replication, partition, "replication", vec![source]);
+    let read = saved(DatasetFields::Replication, member(), "replication", vec![source]);
     let scope = MssqlReplicationScope { database_id: 5, replica_id: REPLICA.into() };
     (Own::MssqlReplicationScope { scope: Box::new(scope), database_writable: true }, read)
 }
