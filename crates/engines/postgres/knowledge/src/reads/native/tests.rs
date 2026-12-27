@@ -45,6 +45,15 @@ fn a_table_keeps_its_own_storage_options_through_the_table_read() {
     assert_eq!(options(None), None);
 }
 
+/// It is -1 for a partitioned table that somebody analyzed. No size is negative, so this one table made the collector
+/// refuse the whole read, and the database had no tables in its archive.
+#[test]
+fn a_size_from_the_catalog_never_takes_the_page_count_of_a_table_as_it_is() {
+    let sql = table_query(180_000, SizeRead::CatalogEstimate, None);
+    assert_eq!(sql.matches("c.relpages").count(), 3, "{sql}");
+    assert_eq!(sql.matches("greatest(c.relpages, 0)").count(), 3, "{sql}");
+}
+
 #[test]
 fn native_json_oid_preserves_exact_positive_32_bit_string_identity() {
     for oid in ["1", "42", "4294967295"] {

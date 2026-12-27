@@ -218,7 +218,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
        CREATE TABLE culprit_native.partition_zero PARTITION OF culprit_native.partitioned FOR VALUES FROM (0) TO (10);
        CREATE FUNCTION culprit_native.reject_writes() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''collector must never invoke a trigger''; END';
        CREATE TRIGGER reject_writes BEFORE INSERT ON culprit_native.child FOR EACH ROW EXECUTE FUNCTION culprit_native.reject_writes();
-       ANALYZE culprit_native.child; ANALYZE culprit_native.parent;
+       ANALYZE culprit_native.child; ANALYZE culprit_native.parent; ANALYZE culprit_native.partitioned;
        SELECT pg_catalog.pg_create_physical_replication_slot('culprit_native_slot',false);")).await.unwrap();
     let mut read = BorrowedQuery(&admin);
     let (columns, more) = culprit_postgres_provider::native_test_support::inspection::columns(&mut read, 180_000)

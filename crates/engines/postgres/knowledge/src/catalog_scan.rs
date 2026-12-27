@@ -168,22 +168,27 @@ pub fn all_rows(row: &impl NativeRow) -> Result<u64> {
     integer(row, "all_rows")
 }
 
+/// The pages of the table itself. A partitioned table has none, and PostgreSQL writes -1 for it once somebody analyzes it.
+const OWN_PAGES: &str = "greatest(c.relpages, 0)::bigint";
+
 pub fn table_query(version_num: u32, sizes: SizeRead, part: Option<ListPart>) -> String {
     let exact = "pg_total_relation_size(s.relid) AS total_bytes, pg_table_size(s.relid) AS data_bytes, pg_indexes_size(s.relid) AS index_bytes,
                  pg_relation_size(s.relid) AS in_row_bytes,
                  CASE WHEN c.reltoastrelid = 0 THEN 0 ELSE pg_total_relation_size(c.reltoastrelid) END AS lob_bytes";
-    let estimated = "(c.relpages::bigint + coalesce((SELECT sum(i.relpages) FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid WHERE x.indrelid = s.relid), 0)) * current_setting('block_size')::bigint AS total_bytes,
-                     (c.relpages::bigint + coalesce((SELECT t.relpages FROM pg_class t WHERE t.oid = c.reltoastrelid), 0)) * current_setting('block_size')::bigint AS data_bytes,
+    let estimated = format!(
+        "({OWN_PAGES} + coalesce((SELECT sum(i.relpages) FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid WHERE x.indrelid = s.relid), 0)) * current_setting('block_size')::bigint AS total_bytes,
+                     ({OWN_PAGES} + coalesce((SELECT t.relpages FROM pg_class t WHERE t.oid = c.reltoastrelid), 0)) * current_setting('block_size')::bigint AS data_bytes,
                      coalesce((SELECT sum(i.relpages) FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid WHERE x.indrelid = s.relid), 0) * current_setting('block_size')::bigint AS index_bytes,
-                     c.relpages::bigint * current_setting('block_size')::bigint AS in_row_bytes,
-                     coalesce((SELECT t.relpages FROM pg_class t WHERE t.oid = c.reltoastrelid), 0)::bigint * current_setting('block_size')::bigint AS lob_bytes";
+                     {OWN_PAGES} * current_setting('block_size')::bigint AS in_row_bytes,
+                     coalesce((SELECT t.relpages FROM pg_class t WHERE t.oid = c.reltoastrelid), 0)::bigint * current_setting('block_size')::bigint AS lob_bytes"
+    );
     let size_basis = match sizes {
         SizeRead::Physical => "physical",
         SizeRead::CatalogEstimate => "catalog-estimate",
     };
     let sizes = match sizes {
         SizeRead::Physical => exact,
-        SizeRead::CatalogEstimate => estimated,
+        SizeRead::CatalogEstimate => &estimated,
     };
     let schemas = if part.is_some() { LASTING } else { "ns.nspname !~ '^pg_toast'" };
     let details = format!(
