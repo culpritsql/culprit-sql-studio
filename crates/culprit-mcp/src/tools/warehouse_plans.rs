@@ -266,7 +266,7 @@ mod tests {
         fn incident<'a>(
             &'a self,
             _: &'a culprit_protocol::PublishedResourceSelector,
-            _: &'a str,
+            _: culprit_workspace::IncidentTime<'a>,
             _: &'a CancellationToken,
         ) -> WarehouseIncidentTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })

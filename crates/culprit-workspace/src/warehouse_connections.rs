@@ -181,7 +181,9 @@ impl Workspace {
             reference,
             cancellation,
             crate::evidence::IncidentRequest::default_budget(),
-            |service, budget| async move { service.resource_incident(resource, around, budget, cancellation).await },
+            |service, budget| async move {
+                service.resource_incident(resource, crate::IncidentTime::Around(around), budget, cancellation).await
+            },
         )
         .await
     }

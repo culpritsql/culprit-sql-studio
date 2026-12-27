@@ -1311,7 +1311,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
     fn incident<'a>(
         &'a self,
         _: &'a culprit_protocol::PublishedResourceSelector,
-        _: &'a str,
+        _: culprit_workspace::IncidentTime<'a>,
         _: &'a tokio_util::sync::CancellationToken,
     ) -> culprit_workspace::WarehouseIncidentTask<'a> {
         let out = self.incident.clone();

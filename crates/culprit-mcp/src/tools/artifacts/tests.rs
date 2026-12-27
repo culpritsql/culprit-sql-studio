@@ -63,7 +63,7 @@ impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Rea
     fn incident<'a>(
         &'a self,
         _: &'a PublishedResourceSelector,
-        _: &'a str,
+        _: culprit_workspace::IncidentTime<'a>,
         _: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })

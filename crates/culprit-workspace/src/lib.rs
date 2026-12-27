@@ -818,8 +818,8 @@ pub use provider_reads::{ProbeTask, ProjectedRead, ScanRequest, present_probe_at
 pub mod evidence;
 #[cfg(feature = "evidence")]
 pub use crate::evidence::{
-    BuiltinWarehouseReplies, WarehouseArtifactsTask, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader,
-    WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
+    BuiltinWarehouseReplies, IncidentTime, WarehouseArtifactsTask, WarehouseFleetReader, WarehouseFleetTask,
+    WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
 };
 pub use culprit_admission::recovery_config;
 #[cfg(feature = "evidence")]

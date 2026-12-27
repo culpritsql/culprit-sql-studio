@@ -498,7 +498,12 @@ async fn published_selector_rechecks_actual_namespace_before_incident_candidates
     foreign.namespace_id = digest(b"another actual warehouse namespace");
     let error = archive
         .service
-        .resource_incident(&foreign, "2026-11-22T10:00:00Z", EvidenceReadBudget::default(), &archive.store.cancellation)
+        .resource_incident(
+            &foreign,
+            culprit_workspace::IncidentTime::Around("2026-11-22T10:00:00Z"),
+            EvidenceReadBudget::default(),
+            &archive.store.cancellation,
+        )
         .await
         .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::DestinationChanged)));
@@ -507,7 +512,7 @@ async fn published_selector_rechecks_actual_namespace_before_incident_candidates
         .service
         .resource_incident(
             &resource.selector,
-            "2026-11-22T10:00:00Z",
+            culprit_workspace::IncidentTime::Around("2026-11-22T10:00:00Z"),
             EvidenceReadBudget::default(),
             &archive.store.cancellation,
         )

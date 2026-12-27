@@ -12,7 +12,7 @@ use culprit_evidence::{
     },
     original_projection::references,
     reader_contract::{
-        WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask,
+        IncidentTime, WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask,
         WarehouseWindowTask,
         archive::{AnalysisContext, ArchivedIncident, ArchivedRow, EvidenceRelationship, IncidentReport, WindowReport},
     },
@@ -64,17 +64,34 @@ impl IncidentRequest {
 
     /// A configured route selects candidates without opening a database or borrowing its present identity.
     pub fn around(database: &DatabaseIdentity, at: &str, budget: EvidenceReadBudget) -> Result<Self> {
-        Self::around_selector(IncidentDatabaseSelector::from_route(database)?, at, budget)
+        Self::for_selector(IncidentDatabaseSelector::from_route(database)?, IncidentTime::Around(at), budget)
     }
-    fn around_selector(database: IncidentDatabaseSelector, at: &str, budget: EvidenceReadBudget) -> Result<Self> {
-        let at = around_clock(at)?;
-        let radius = chrono::Duration::seconds(INCIDENT_AROUND_SECONDS);
-        let request = Self {
-            database,
-            from: at.checked_sub_signed(radius).ok_or_else(invalid)?.to_rfc3339(),
-            until: at.checked_add_signed(radius).ok_or_else(invalid)?.to_rfc3339(),
-            recorded_before: chrono::Utc::now().to_rfc3339(),
-            budget,
+    fn in_window(
+        database: IncidentDatabaseSelector,
+        window: &PublishedResourceWindow,
+        as_of: &str,
+        budget: EvidenceReadBudget,
+    ) -> Self {
+        Self { database, from: window.from.clone(), until: window.until.clone(), recorded_before: as_of.into(), budget }
+    }
+    fn for_selector(
+        database: IncidentDatabaseSelector,
+        time: IncidentTime<'_>,
+        budget: EvidenceReadBudget,
+    ) -> Result<Self> {
+        let request = match time {
+            IncidentTime::Around(at) => {
+                let at = around_clock(at)?;
+                let radius = chrono::Duration::seconds(INCIDENT_AROUND_SECONDS);
+                Self {
+                    database,
+                    from: at.checked_sub_signed(radius).ok_or_else(invalid)?.to_rfc3339(),
+                    until: at.checked_add_signed(radius).ok_or_else(invalid)?.to_rfc3339(),
+                    recorded_before: chrono::Utc::now().to_rfc3339(),
+                    budget,
+                }
+            }
+            IncidentTime::Window { window, as_of } => Self::in_window(database, window, as_of, budget),
         };
         request.discovery(None, None).within_budget(budget)?;
         Ok(request)
@@ -110,12 +127,12 @@ impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn resource_incident(
         &self,
         selector: &PublishedResourceSelector,
-        around: &str,
+        time: IncidentTime<'_>,
         budget: EvidenceReadBudget,
         cancellation: &CancellationToken,
     ) -> Result<IncidentReport<D>> {
         selector.validate()?;
-        let request = IncidentRequest::around_selector(selector.database.clone(), around, budget)?;
+        let request = IncidentRequest::for_selector(selector.database.clone(), time, budget)?;
         complete_resource(self.session(budget, cancellation)?, &self.contract, selector, request).await
     }
 
@@ -663,9 +680,9 @@ impl<D: ArchiveDomain> WarehouseIncidentReader<D::Replies> for EvidenceService<D
     fn incident<'a>(
         &'a self,
         resource: &'a PublishedResourceSelector,
-        around: &'a str,
+        time: IncidentTime<'a>,
         cancellation: &'a CancellationToken,
     ) -> WarehouseIncidentTask<'a, IncidentReport<D>> {
-        Box::pin(self.resource_incident(resource, around, IncidentRequest::default_budget(), cancellation))
+        Box::pin(self.resource_incident(resource, time, IncidentRequest::default_budget(), cancellation))
     }
 }
