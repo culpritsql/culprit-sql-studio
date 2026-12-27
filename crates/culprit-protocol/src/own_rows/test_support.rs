@@ -5,7 +5,7 @@ use crate::{
     ActivitySnapshotDescription, CaptureExport, CollectionTarget, DatasetFields, ExportedRecord, NativeReadContext,
     NativeRecordIdentity, ObservedSample, ObservedSourceId, RetainedRecord, SourcePartition, StateSnapshotDescription,
     TelemetryStream,
-    activity::{ActivityFocusSource, OriginalActivity},
+    activity::{ActivityFocusSource, OriginalActivity, RequestSession},
     captured_snapshot::{CapturedPopulation, CapturedSource, CapturedStreamRows, HeaderSource, OperationalSource},
     redact::ShareRows,
     source_observation::{CollectionSource, ReadSays, StateRead},
@@ -16,6 +16,16 @@ use culprit_model::{
 };
 use serde::{Serialize, Serializer};
 use std::{convert::Infallible, marker::PhantomData};
+
+/// A capture that carries no sessions.
+impl RequestSession for Infallible {
+    fn profile_for_engine(_: &EngineId) -> Option<&'static culprit_model::Profile> {
+        None
+    }
+    fn waits_between_statements(_: &EngineId) -> bool {
+        false
+    }
+}
 
 /// What a read recorded about itself.
 #[derive(Clone)]

@@ -3,7 +3,6 @@
 use super::*;
 use crate::{
     DiagnosticCaptureRef, ObservedSample, ObservedSourceId, SourcePartition, StateSnapshotDescription,
-    activity::RequestSession,
     own_rows::{
         EngineRow, HostRow, KeptFact, Lends, MemberReads, SharedBody, StoredRow,
         test_support::{SavedRead as SavedCapture, SavedRow},
@@ -644,15 +643,6 @@ impl StoredRow for KeptRow {
     }
     fn shared_body(&self) -> Option<SharedBody<'_>> {
         None
-    }
-}
-
-impl RequestSession for Infallible {
-    fn profile_for_engine(_: &EngineId) -> Option<&'static culprit_model::Profile> {
-        None
-    }
-    fn waits_between_statements(_: &EngineId) -> bool {
-        false
     }
 }
 
