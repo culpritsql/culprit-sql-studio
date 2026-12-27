@@ -298,6 +298,38 @@ mod tests {
     }
 
     #[test]
+    fn only_a_ready_index_on_the_target_can_explain_a_partial_match() {
+        let grammar = crate::test_support::profile::engine().grammar();
+        let shape = IndexShape {
+            schema: "dbo",
+            table: "invoice",
+            equality: &["tenant".into(), "region".into()],
+            inequality: &["day".into()],
+            include: &[],
+        };
+        let matches = |table: &str, state| {
+            let index = |filter| {
+                let mut index = crate::index_remedy::test_index("by_region", &["tenant", "region"], filter);
+                index.state = state;
+                index.table = table.into();
+                index
+            };
+            let regular = index(None);
+            let filtered = index(Some("active = 1"));
+            let indexes = [
+                CatalogIndex::from_observation(0, &regular, true, grammar, &[]),
+                CatalogIndex::from_observation(1, &filtered, true, grammar, &[]),
+            ];
+            let usable = lacks_only_the_range(&indexes, shape).map(|(index, _)| index.row);
+            let passed_over = filtered_bystander(&indexes, shape).map(|(index, _)| index.row);
+            (usable, passed_over)
+        };
+        assert_eq!(matches("invoice", None), (Some(0), Some(1)));
+        assert_eq!(matches("other", None), (None, None));
+        assert_eq!(matches("invoice", Some(IndexState::Building)), (None, None));
+    }
+
+    #[test]
     fn a_filtered_index_can_prevent_new_sql_only_with_matching_statement_evidence() {
         let shape = IndexShape {
             schema: "dbo",
