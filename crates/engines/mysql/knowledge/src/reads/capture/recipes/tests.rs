@@ -504,21 +504,21 @@ fn verified(unchanged: Result<bool>) -> Result<()> {
 /// The number of bound values, of questions about a lock and the row limit follow the budget and the rows that came before,
 /// and so do the amounts of work that a digest has to pass.
 fn shape(sql: &str) -> String {
-    let mut parts = sql.split('>');
-    let mut text = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        let after = part.trim_start_matches(|digit: char| digit.is_ascii_digit());
-        text += if after.len() < part.len() { ">n" } else { ">" };
-        text += after;
+    let mut text = sql.to_owned();
+    // The limit of an answer about one session also stands in the lists inside.
+    for before in [">", " LIMIT "] {
+        let mut parts = text.split(before);
+        let first = parts.next().unwrap_or_default().to_owned();
+        text = parts.fold(first, |text, part| {
+            let after = part.trim_start_matches(|digit: char| digit.is_ascii_digit());
+            let number = if after.len() < part.len() { "n" } else { "" };
+            format!("{text}{before}{number}{after}")
+        });
     }
     while text.contains("?,?") {
         text = text.replace("?,?", "?");
     }
-    text = text.replace(&format!(" UNION ALL {}", crate::application_locks::QUESTION), "");
-    match text.rsplit_once(" LIMIT ") {
-        Some((query, limit)) if limit.bytes().all(|digit| digit.is_ascii_digit()) => format!("{query} LIMIT n"),
-        _ => text,
-    }
+    text.replace(&format!(" UNION ALL {}", crate::application_locks::QUESTION), "")
 }
 
 #[test]
