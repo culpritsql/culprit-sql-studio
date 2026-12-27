@@ -149,7 +149,9 @@ impl Node {
                 row(&[&statement[..], &block, &counted, &docdb, &on_disk, &epoch].concat())
             }
             sql if sql.contains("AS row_estimate") => table(),
-            sql if sql.contains("AS native_values") && sql.contains("a.attnum") => columns(),
+            // The foreign key read also joins pg_attribute. This schema has no foreign keys.
+            sql if sql.contains("c.contype='f'") => Reply::Empty,
+            sql if sql.contains("AS native_values") && sql.contains("'column_name'") => columns(),
             sql if sql.contains("AS key_opclasses") => {
                 let has_index = self.plan == USES_AN_INDEX;
                 let total = if has_index { "2" } else { "1" };
@@ -252,6 +254,7 @@ async fn a_heavy_statement_is_judged_by_the_plan_that_its_node_used_last() {
             (counters, node("12:00", 424, 800_750.0)),
         ];
         let report = report(&reads).await;
+        assert!(!report.description.context_issues.contains(&DerivedContextIssue::PartialCatalog));
         let checked = &report.description.finding_evaluations;
         let found = report.findings.iter().find(|row| row.finding.check == "filtered-scan");
         assert_eq!(found.is_some(), is_reported, "{:?} {checked:#?}", report.findings);
