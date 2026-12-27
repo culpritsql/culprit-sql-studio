@@ -47,6 +47,7 @@ const OF_ALL: &[&str] = &[
     "pg_stat_get_db_stat_reset_time",
     "pg_stat_get_last_",
     "pg_stat_get_lastscan",
+    "pg_stat_get_numscans",
     "pg_stat_io",
     "pg_stat_replication_slots",
     "pg_stat_slru",
