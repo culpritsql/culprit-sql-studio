@@ -169,6 +169,35 @@ mod tests {
     use culprit_check_kit::test_support::ScanFixture;
     use culprit_model::{SourceState, coverage::source_outcome};
 
+    #[tokio::test]
+    async fn a_database_state_grant_proves_index_usage_only_when_the_server_returns_it() {
+        use crate::catalog::reads::{
+            indexes::fixture,
+            settings::fixture::{identity, options},
+        };
+        use crate::session::scripted::refusal;
+        use culprit_model::ErrorCode;
+
+        let database_reader = identity(Some("16"), "16.0", crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE);
+        let mut metadata = FakeRead::new(vec![Ok(vec![database_reader]), Ok(vec![]), Ok(vec![options()])]);
+        let probe = crate::probe::reads::run(&mut metadata).await.unwrap();
+        for visible in [true, false] {
+            let mut replies = Vec::new();
+            if !visible {
+                replies.push(Err(refusal(ErrorCode::PermissionDenied, 229)));
+            }
+            replies.push(Ok(vec![fixture::row()]));
+            let mut reader = FakeRead::new(replies);
+            let mut coverage = Coverage::default();
+            let indexes = collect_indexes(&mut reader, &probe, &mut coverage).await.unwrap();
+            assert_eq!(indexes.retained_index_rows, 1);
+            let index = &indexes.table_indexes[0].row;
+            assert_eq!(index.reads.is_some(), visible);
+            assert_eq!(index.counters_since.is_some(), visible);
+            assert_eq!(coverage.has(Capability::IndexUsage), visible);
+        }
+    }
+
     #[test]
     fn a_right_counts_only_if_the_login_had_it_from_the_first_row_to_the_last() {
         for (before, sees_all, held) in [

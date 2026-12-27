@@ -208,3 +208,24 @@ fn a_list_ends_in_order_before_the_file_has_no_room_for_a_row_or_a_page() {
         assert_eq!(kept_rows(&CollectionBudget { max_pages, ..budget.clone() }), rows);
     }
 }
+
+#[test]
+fn only_indexes_need_a_statement_for_usage_visibility_before_listing_rows() {
+    let without_probe = AUTHORITY_AND_RECHECK + 4 * QUERIES_OF_A_STATEMENT;
+    for (read, queries, first_part_fits) in [
+        (CatalogRead::Tables, without_probe, true),
+        (CatalogRead::Indexes, without_probe, false),
+        (CatalogRead::Indexes, without_probe + 1, true),
+    ] {
+        let mut list = list(read, |budget| budget.max_queries = queries);
+        let tables = known_objects(read, &rows(read, 1..=120)).unwrap();
+        answer(&mut list, &tables);
+        assert_eq!(list.complete(QUICK).is_some(), first_part_fits, "{read:?} with {queries} queries");
+        if !first_part_fits {
+            assert!(matches!(
+                list.part(),
+                Some(SourcePart::Tables(ListedTables::First { read: 0, of: 120, stopped: CollectionStop::QueryLimit }))
+            ));
+        }
+    }
+}

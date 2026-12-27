@@ -28,3 +28,42 @@ impl CatalogRecipe for Indexes {
         Ok(CatalogRow::Index(Box::new(indexes::decode_in(row, layout, engine.grammar())?.snapshot)))
     }
 }
+
+#[test]
+fn only_retained_indexes_with_withheld_usage_report_the_pool_right() {
+    use super::{Authority, CatalogCapture, ObjectList, ObservedCatalog, Statements, fixture::known_objects};
+    use crate::session::{StreamDeclaration, StreamTime};
+    use culprit_model::{DatabaseIdentity, coverage::UnreadAnswer, error::SourceRefusal};
+    use indexes::IndexState;
+    use std::time::Duration;
+
+    let read = CatalogRead::Indexes;
+    let budget = CollectionBudget::upper_limits();
+    let row = indexes::fixture::row();
+    let objects = known_objects(read, [&row]).unwrap();
+    let timing = StreamTime { statement: Duration::from_millis(1), capture: Duration::from_millis(10) };
+    let missing = UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(crate::rights::POOL_STATE)));
+    for (state, expected) in [(IndexState::Use, None), (IndexState::Size, Some(missing))] {
+        let mut capture = CatalogCapture::new(Indexes, budget.clone(), "fixture.invalid".into(), 1433);
+        capture.observed = Some(ObservedCatalog {
+            authority: Authority::Azure {
+                database: DatabaseIdentity::server(crate::ID, "db", "fixture.invalid", 1433, None),
+                physical: "first".into(),
+                observed_from: "2026-11-10T07:01:00Z".into(),
+            },
+            layout: (
+                indexes::Layout { state, expression_limit: MAX_CATALOG_EXPRESSION_BYTES },
+                crate::test_support::engine(),
+            ),
+            statements: Statements::List(Box::new(ObjectList::new(read, &budget).unwrap())),
+            unread_counts: Vec::new(),
+            unread_use: None,
+        });
+        assert!(capture.decode(&objects).unwrap().is_empty());
+        assert_eq!(capture.original().unwrap().unread_use, None);
+        capture.advance(timing).unwrap();
+        let kept = capture.decode(std::slice::from_ref(&row)).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(capture.original().unwrap().unread_use, expected);
+    }
+}

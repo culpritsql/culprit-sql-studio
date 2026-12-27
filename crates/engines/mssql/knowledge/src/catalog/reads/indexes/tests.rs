@@ -108,6 +108,9 @@ async fn an_index_keeps_everything_that_the_server_does_not_refuse() {
     assert!(read.table_indexes[0].row.reads.is_none());
     let [first, second] = &reader.calls[..] else { panic!("{}", reader.calls.len()) };
     assert!(first.sql.contains(usage) && first.sql.contains(sizes));
+    assert!(first.sql.contains("us.user_seeks"));
+    assert!(second.sql.contains("CAST(NULL AS bigint) AS user_seeks"));
+    assert!(!second.sql.contains("us.user_seeks"));
     assert!(!second.sql.contains(usage) && second.sql.contains(sizes) && !columnstore(&second.sql));
     // One without any of them still sees the catalog.
     let mut reader = FakeRead::new(vec![denied(), denied(), Ok(vec![cold()])]);
