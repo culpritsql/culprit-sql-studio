@@ -373,6 +373,11 @@ mod tests {
         let mut twins = Twins::default();
         read.iter_mut().for_each(|statement| twins.number(statement).unwrap());
         RowName::each_once(&names(&read)).unwrap();
+        let shared = for_any_reader(|| serde_json::to_value(&read).unwrap());
+        assert!(shared[0].get("twin").is_none());
+        assert_eq!(shared[1]["twin"], 1);
+        let reopened: [CachedStatementIdentity; 2] = serde_json::from_value(shared).unwrap();
+        RowName::each_once(&names(&reopened)).unwrap();
         let second = names(&read).pop().unwrap().into_text();
         assert!(!read[1].row_name_as_the_first().unwrap().is_key(&second));
         assert!(read[1].row_name_as_the_first().unwrap().is_key(&names(&read)[0].clone().into_text()));
