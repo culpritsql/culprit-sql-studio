@@ -635,12 +635,7 @@ impl EvidenceReader {
         copies: &mut ArchivedCopies<D::PublicCopy>,
     ) -> Result<Decoded<ExportedRecord<D::Row>>> {
         let values = self.store.logical_values(batch.stream, row)?;
-        let expansion = crate::analytical::payloads::expanded_bytes(batch.stream, &values)?;
-        if expansion > 0 {
-            state.reserve_expansion(expansion)?;
-            // A small page can expand into many large plans. Recheck cancellation between bodies.
-            tokio::task::yield_now().await;
-        }
+        state.reserve_expansion(batch.stream, &values).await?;
         let record = decode::record::<D>(range, batch.stream, &values, receipt)?;
         let is_shown = copies.read(range, batch, &values, receipt)?;
         Ok(if is_shown { record } else { Decoded::Unavailable(EvidenceGapReason::TooLargeForArchive) })
@@ -702,13 +697,18 @@ impl<'a> ReadState<'a> {
     fn new(budget: EvidenceReadBudget, metrics: &'a mut CollectedEvidenceMetrics) -> Self {
         Self { budget, metrics }
     }
-    fn reserve_expansion(&mut self, bytes: u64) -> Result<()> {
-        self.metrics.expanded_bytes = self
-            .metrics
-            .expanded_bytes
-            .checked_add(bytes)
-            .filter(|total| *total <= self.budget.max_bytes)
-            .ok_or_else(|| locate_error!(capacity()))?;
+    async fn reserve_expansion(&mut self, stream: TelemetryStream, values: &Map<String, Value>) -> Result<()> {
+        let expansion = crate::analytical::payloads::expanded_bytes(stream, values)?;
+        if expansion > 0 {
+            self.metrics.expanded_bytes = self
+                .metrics
+                .expanded_bytes
+                .checked_add(expansion)
+                .filter(|total| *total <= self.budget.max_bytes)
+                .ok_or_else(|| locate_error!(capacity()))?;
+            // A small page can expand into many large plans. Recheck cancellation between bodies.
+            tokio::task::yield_now().await;
+        }
         Ok(())
     }
     fn query(&mut self) -> Result<()> {

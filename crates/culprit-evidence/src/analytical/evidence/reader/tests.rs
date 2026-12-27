@@ -95,3 +95,49 @@ async fn an_altered_sample_on_the_right_page_does_not_invalidate_the_other_sampl
     let capture = after_change(0, "SampleAt", json!("2024-01-01T10:00:01.000567Z")).await;
     assert_isolated(&capture, 1);
 }
+
+fn plan_inventory(text: &str) -> Map<String, Value> {
+    use crate::analytical::{
+        payloads::{PayloadRetention, PreparedPayloads},
+        schema::ProjectedRow,
+    };
+    use culprit_model::plan::DefinitionPayload;
+    use culprit_protocol::{DefinitionContentKind, DefinitionReference, query_definitions::PlanDefinition};
+
+    let payload = DefinitionPayload::from_redacted_text(text.into());
+    let field = DefinitionReference {
+        kind: DefinitionContentKind::Plan,
+        pointer: PlanDefinition::PAYLOAD_POINTER.into(),
+        payload: &payload,
+    };
+    let mut row = ProjectedRow::default();
+    PreparedPayloads::prepare(&mut Value::Null, std::iter::once(field), PayloadRetention::VersionedPlan)
+        .unwrap()
+        .append_to(&mut row)
+        .unwrap();
+    let Value::Object(values) = serde_json::to_value(row).unwrap() else { panic!() };
+    values
+}
+
+#[tokio::test]
+async fn compressed_plans_share_the_read_limit_and_inline_text_needs_no_expansion() {
+    let text = "計画".repeat(1024);
+    let bytes = text.len() as u64;
+    let compressed = plan_inventory(&text);
+    let inline = plan_inventory("Index Scan");
+    let stream = TelemetryStream::PlanDefinitions;
+    let budget = EvidenceReadBudget { page_bytes: 4096, max_bytes: bytes * 2, ..Default::default() };
+    budget.validate().unwrap();
+    let mut metrics = CollectedEvidenceMetrics::default();
+    let mut state = ReadState::new(budget, &mut metrics);
+
+    state.reserve_expansion(stream, &compressed).await.unwrap();
+    assert_eq!(state.metrics.expanded_bytes, bytes);
+    state.reserve_expansion(stream, &compressed).await.unwrap();
+    state.reserve_expansion(stream, &inline).await.unwrap();
+    assert_eq!(state.metrics.expanded_bytes, budget.max_bytes);
+
+    let refused = state.reserve_expansion(stream, &compressed).await.unwrap_err();
+    assert_eq!(refused.detail, DeliveryProblem::Capacity.error().detail);
+    assert_eq!(state.metrics.expanded_bytes, budget.max_bytes);
+}
