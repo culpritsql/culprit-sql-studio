@@ -29,7 +29,7 @@ DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts
 DiagnosticOriginalCondition.ts
 DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
-ElapsedTimeExplanation.ts EngineCondition.ts EngineConditionSource.ts EngineDiagnosis.ts EngineFact.ts EngineFocus.ts EngineIncident.ts EngineReport.ts EngineReportKind.ts EngineRunDiagnostics.ts EngineRunTime.ts EngineSignal.ts
+ElapsedTimeExplanation.ts EngineCondition.ts EngineConditionSource.ts EngineDiagnosis.ts EngineFact.ts EngineFocus.ts EngineIncident.ts EngineInterval.ts EngineReport.ts EngineReportKind.ts EngineRunDiagnostics.ts EngineRunTime.ts EngineSignal.ts
 FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
@@ -104,9 +104,8 @@ TuningAdvice.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
 WaitMechanism.ts
-WindowMemoryClerkPoint.ts
 WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts WindowRecordedCapture.ts
 WindowResourceCapture.ts WindowSchemaCatalog.ts
-WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts
+WindowSpillPoint.ts WindowTelemetry.ts
 Workload.ts WorkloadDependency.ts
 source-ids.json
