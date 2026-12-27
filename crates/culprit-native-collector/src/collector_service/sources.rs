@@ -17,7 +17,7 @@ use culprit_protocol::FleetHealthInventory;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The folder of the fleet's journal inside the state directory.
-const FLEET_STATE: &str = "fleet";
+pub(super) const FLEET_STATE: &str = "fleet";
 
 /// Give each connection its own credentials. The ones that can't be used are returned with the reason.
 pub(super) fn bind<H: SourceHost>(

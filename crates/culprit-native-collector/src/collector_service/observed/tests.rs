@@ -99,7 +99,7 @@ async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_h
         assert!(health.readiness().unwrap().1.contains(&"columns-missing: Published.Purpose\n".to_owned()));
         stop.cancel();
     };
-    tokio::join!(sources.refresh(&observed, &stop), watch).0.unwrap();
+    tokio::join!(sources.refresh(&observed, root.path(), &stop), watch).0.unwrap();
     assert_eq!(*told.unusable.lock().unwrap(), ["oversized-item"]);
     // Whoever asks beside the collector gets the same list.
     let unread = outbox.status(1, None).await.unwrap().unread;

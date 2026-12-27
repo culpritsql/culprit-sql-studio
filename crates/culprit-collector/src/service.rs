@@ -93,6 +93,11 @@ impl ArchiveOutage {
 }
 
 pub trait ServiceReporter: Sync {
+    /// One bounded snapshot for long-running services, even when delivery has stalled.
+    fn periodic(&self, _status: &crate::health::ServiceStatus) -> Result<()> {
+        Ok(())
+    }
+
     /// Told when a piece fails for the first time and when it is given up.
     fn work_failed(&self, _work: &FailedWork) -> Result<()> {
         Ok(())

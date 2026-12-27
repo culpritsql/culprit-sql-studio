@@ -1,3 +1,4 @@
+mod delivery;
 use crate::outbox_cmd::{
     capture_quarantine_line, discarded_line, omitted_quarantine_line, quarantine_counts_lines, rule_text,
 };
@@ -6,6 +7,7 @@ use clap::Subcommand;
 use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::error::{Error, ErrorDetail, Result};
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_native_collector::collector::health::ServiceStatus;
 use culprit_native_collector::collector::outbox::is_only_copy;
 use culprit_native_collector::collector::service::{
     ArchiveOutage, DatabaseChange, DeliveryJournalRole, FailedWork, GroupWait, ServiceReporter, SourceNotice,
@@ -19,6 +21,7 @@ use culprit_protocol::{
     QuarantinedCapture,
 };
 use culprit_workspace::CollectorRuntime;
+use delivery::DeliveryChanges;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -110,11 +113,14 @@ async fn run_service(
 ) -> Result<FleetSummary> {
     let config = CollectorConfig::from_file(path)?;
     let cancellation = CancellationToken::new();
-    crate::collection_shutdown::run(
-        &cancellation,
-        runtime.run(&config, mode, &cancellation, max_work, &Reporter::new(out)),
-    )
-    .await
+    let reporter = Reporter::new(out);
+    let result =
+        crate::collection_shutdown::run(&cancellation, runtime.run(&config, mode, &cancellation, max_work, &reporter))
+            .await;
+    let flushed = reporter.flush(None);
+    let summary = result?;
+    flushed?;
+    Ok(summary)
 }
 
 fn finish_service_run(result: Result<FleetSummary>) -> Result<u8> {
@@ -130,68 +136,16 @@ impl<'a> Reporter<'a> {
     pub(crate) fn new(out: &'a Out) -> Self {
         Self { out, delivery_changes: Mutex::default() }
     }
-}
 
-// Two delivery journals can each admit 100,000 pending ranges, plus a worker-wide failure.
-const MAX_REMEMBERED_DELIVERY_FAILURES: usize = 200_001;
-
-#[derive(Default)]
-struct DeliveryChanges {
-    diagnosed: BTreeMap<(Option<String>, bool), DeliveryDiagnosis>,
-}
-
-#[derive(PartialEq, Eq)]
-struct DeliveryDiagnosis {
-    code: culprit_model::error::ErrorCode,
-    detail: Option<culprit_model::error::ErrorDetail>,
-    locator: Option<String>,
-    class: Option<&'static str>,
-    storage_code: Option<culprit_model::error::StorageCode>,
-}
-
-impl DeliveryChanges {
-    fn changed(&mut self, previous: Option<&DeliveryEntry>, result: &Result<DeliveryEntry>) -> bool {
-        // Different lanes can report the same range while archival is still in progress.
-        let key = previous
-            .map_or((None, false), |entry| (Some(entry.range_id.clone()), entry.phase == DeliveryPhase::Captured));
-        match result {
-            Ok(now) => {
-                if now.problem.is_none() {
-                    self.diagnosed.remove(&key);
-                }
-                previous.is_none_or(|before| {
-                    before.phase != now.phase
-                        || before.attempt != now.attempt
-                        || before.problem != now.problem
-                        || before.quarantine_rule != now.quarantine_rule
-                })
-            }
-            Err(error) => {
-                let Some(diagnostic) = error.diagnostic() else {
-                    return self.diagnosed.remove(&key).is_some()
-                        || !previous.is_some_and(|before| {
-                            matches!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(problem))
-                                if before.problem == Some(problem))
-                        });
-                };
-                let diagnosis = DeliveryDiagnosis {
-                    code: error.code,
-                    detail: error.detail,
-                    locator: diagnostic.locator().map(|place| place.to_string()),
-                    class: diagnostic.class.map(|class| class.label()),
-                    storage_code: diagnostic.class.and_then(culprit_model::error::FailureClass::storage_code),
-                };
-                if self.diagnosed.get(&key) == Some(&diagnosis) {
-                    return false;
-                }
-                // A failed step can end a range without a final successful report. Bound retained history.
-                if self.diagnosed.len() == MAX_REMEMBERED_DELIVERY_FAILURES && !self.diagnosed.contains_key(&key) {
-                    self.diagnosed.pop_first();
-                }
-                self.diagnosed.insert(key, diagnosis);
-                true
-            }
+    fn flush(&self, status: Option<&ServiceStatus>) -> Result<()> {
+        if self.out.format() != Format::Json {
+            return Ok(());
         }
+        let delivery = self.delivery_changes.lock().map_err(|_| output_failed())?.take();
+        if status.is_none() && delivery.is_empty() {
+            return Ok(());
+        }
+        self.out.event(serde_json::json!({"kind":"service-status","delivery":delivery,"health":status}))
     }
 }
 
@@ -348,6 +302,10 @@ fn print_incomplete(wait: &GroupWait, out: &Out) -> Result<()> {
 }
 
 impl ServiceReporter for Reporter<'_> {
+    fn periodic(&self, status: &ServiceStatus) -> Result<()> {
+        self.flush(Some(status))
+    }
+
     fn discarded_quarantines(&self, discarded: &[DiscardedQuarantine]) -> Result<()> {
         if self.out.format() == Format::Json {
             return self.out.event(serde_json::json!({"kind":"outbox-discarded","entries":discarded}));
@@ -890,6 +848,74 @@ mod tests {
                 .is_ok()
         );
     }
+    #[test]
+    fn normal_deliveries_are_counted_once_per_phase_and_flushed_on_shutdown() {
+        use super::*;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let reporter = Reporter::new(&out);
+        let mut entry = DeliveryEntry {
+            range_id: "range".into(),
+            phase: DeliveryPhase::AwaitingPublication,
+            attempt: 1,
+            retry_at_ms: "0".into(),
+            problem: None,
+            quarantine_rule: None,
+            times: Default::default(),
+        };
+        for index in 0..1_000 {
+            entry.range_id = format!("range-{index}");
+            let mut published = entry.clone();
+            published.phase = DeliveryPhase::Published;
+            reporter.delivery(Some(&entry), Ok(published.clone())).unwrap();
+            reporter.delivery(Some(&published), Ok(published.clone())).unwrap();
+        }
+        let health = culprit_native_collector::collector::health::tests::health();
+        reporter.periodic(&health.status(Default::default(), true).unwrap()).unwrap();
+        let mut archived = entry.clone();
+        archived.phase = DeliveryPhase::Committed;
+        reporter.delivery(Some(&entry), Ok(archived)).unwrap();
+        reporter.flush(None).unwrap();
+        reporter.flush(None).unwrap();
+        let events = read_events(output);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["kind"], "service-status");
+        assert_eq!(events[0]["delivery"]["published"], 1_000);
+        assert_eq!(events[0]["delivery"]["phase_changes"], 1_000);
+        assert!(events[0]["health"]["uptime_seconds"].is_number());
+        assert_eq!(events[1]["delivery"]["committed"], 1);
+        assert_eq!(events[1]["delivery"]["published"], 0);
+        assert!(events[1]["health"].is_null());
+        assert!(!events[0].to_string().contains("range-"));
+    }
+
+    #[test]
+    fn quarantine_and_recovery_are_visible_without_waiting_for_a_periodic_report() {
+        use super::*;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let reporter = Reporter::new(&out);
+        let entry = DeliveryEntry {
+            range_id: "test-range".into(),
+            phase: DeliveryPhase::DispatchPending,
+            attempt: 1,
+            retry_at_ms: "0".into(),
+            problem: None,
+            quarantine_rule: None,
+            times: Default::default(),
+        };
+        let mut stopped = entry.clone();
+        stopped.phase = DeliveryPhase::Quarantined;
+        stopped.problem = Some(DeliveryProblem::Integrity);
+        reporter.delivery(Some(&entry), Ok(stopped.clone())).unwrap();
+        reporter.delivery(Some(&stopped), Ok(stopped.clone())).unwrap();
+        reporter.delivery(Some(&stopped), Ok(entry)).unwrap();
+        let events = read_events(output);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["event"]["phase"], "quarantined");
+        assert_eq!(events[1]["event"]["phase"], "dispatch-pending");
+    }
+
     #[test]
     fn daemon_logs_keep_phase_changes_errors_and_recovery_without_repeating_deferred_or_identical_retry_events() {
         use super::*;

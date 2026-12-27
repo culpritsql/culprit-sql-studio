@@ -21,6 +21,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+const REPORT_INTERVAL: Duration = Duration::from_secs(300);
 const REMINDER: Duration = Duration::from_secs(600);
 
 /// Tells the operator when the archive stops answering, once more every ten minutes, and when it answers. Whether it
@@ -129,12 +130,21 @@ impl HealthSources {
     pub async fn refresh(
         &self,
         observed: &ObservedReporter<'_>,
+        state: &std::path::Path,
         cancellation: &CancellationToken,
     ) -> Result<(), Ended> {
         let mut told = Told::default();
+        let mut next_report = tokio::time::Instant::now();
         while !cancellation.is_cancelled() {
             let looked = self.look(observed, &mut told).await;
-            self.outbox.records().turn(Stage::Health, true, looked).await?;
+            let report = if tokio::time::Instant::now() >= next_report {
+                next_report = tokio::time::Instant::now() + REPORT_INTERVAL;
+                let sample = super::resources::sample(state).await;
+                observed.health.status(sample, looked.is_ok()).and_then(|status| observed.delegate.periodic(&status))
+            } else {
+                Ok(())
+            };
+            self.outbox.records().turn(Stage::Health, true, looked.and(report)).await?;
             // Last, so that it also says why the look failed.
             let failing =
                 [self.outbox.records().failing(), self.backlogs.archive.failing(), self.backlogs.analytical.failing()];
