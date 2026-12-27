@@ -14,12 +14,14 @@ use culprit_check_kit::{
     own_checks::{BoundCheck, CheckPlace, DigestIndexes, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::OwnHistory,
+    plan_warnings::{NativeWarnings, WarnedPlan},
 };
 use culprit_checks::views::dashboard::family_in;
 use culprit_model::{
-    CheckPlans, EngineId, Result, catalog::IndexStat, i18n::CatalogKey, reports::advice::IndexCandidate,
+    CheckPlans, EngineId, PlanRelationName, Result, SqlIdent, catalog::IndexStat, i18n::CatalogKey,
+    reports::advice::IndexCandidate,
 };
-use culprit_portable_roster::AnyNativePlan;
+use culprit_portable_roster::{AnyNativePlan, BuiltinPlan};
 use std::sync::LazyLock;
 
 pub(crate) mod history;
@@ -63,6 +65,10 @@ pub(crate) trait EnginePlace: EngineHistory + Send + Sync {
     ) -> Result<Vec<BoundCheck<'s>>>;
     /// The indexes that the engine itself recommends, for a digest.
     fn digest_indexes(&self, snapshot: &SnapshotDraft, indexes: &[IndexStat], findings: &[Finding]) -> DigestIndexes;
+    /// The statistics that this plan says it was compiled with.
+    fn compiled_statistics<'a>(&self, plan: &'a BuiltinPlan) -> Vec<(&'a PlanRelationName, &'a SqlIdent)>;
+    /// What the engine itself warns about in a plan.
+    fn plan_warnings(&self, plan: &WarnedPlan<'_>) -> NativeWarnings;
     /// What the engine adds to the advice to keep a query on one plan.
     fn pinning_note(&self, snapshot: &SnapshotDraft) -> Option<CatalogKey<'static>>;
     /// Whether the engine's tuning advice is about the statements that the scan measured.
@@ -149,6 +155,15 @@ where
 
     fn digest_indexes(&self, snapshot: &SnapshotDraft, indexes: &[IndexStat], findings: &[Finding]) -> DigestIndexes {
         Own::digest_indexes(&self.facts(snapshot), indexes, findings.iter().map(|finding| &finding.base))
+    }
+
+    fn compiled_statistics<'a>(&self, plan: &'a BuiltinPlan) -> Vec<(&'a PlanRelationName, &'a SqlIdent)> {
+        let read = Own::PLAN_NOTES.zip(plan.native().and_then(self.planned));
+        read.map_or_else(Vec::new, |(notes, planned)| (notes.statistics)(planned))
+    }
+
+    fn plan_warnings(&self, plan: &WarnedPlan<'_>) -> NativeWarnings {
+        Own::PLAN_NOTES.map_or_else(NativeWarnings::default, |notes| (notes.warnings)(plan))
     }
 
     fn pinning_note(&self, snapshot: &SnapshotDraft) -> Option<CatalogKey<'static>> {

@@ -2,14 +2,14 @@
 
 use culprit_check_kit::{
     MetricEvidence, MetricValue, Wording, Words,
-    plan_warnings::{NativeWarning, NativeWarnings, WarningAuthority},
+    plan_warnings::{NativeWarning, NativeWarnings, WarnedPlan, WarningAuthority},
 };
 use culprit_model::{
     Digest, Fix, MetricKey,
     catalog::{StatisticsInfo, TableStat},
     finding::Confidence,
     format, key,
-    plan::{PlanInsight, PlanWarning, PortablePlan},
+    plan::{PlanInsight, PlanWarning},
     t,
 };
 use culprit_mssql_portable::{
@@ -21,14 +21,8 @@ use culprit_mssql_portable::{
 };
 use std::sync::Arc;
 
-pub fn read(
-    plan: &PortablePlan,
-    query_id: &str,
-    parameters: Option<&str>,
-    insights: &[PlanInsight],
-    statistics: &[StatisticsInfo],
-    tables: &[TableStat],
-) -> NativeWarnings {
+pub fn read(warned: &WarnedPlan<'_>) -> NativeWarnings {
+    let WarnedPlan { plan, statement, parameters, insights, statistics, tables } = *warned;
     let conversion =
         conversion_evidence(plan, &PLAN_POLICY).filter(ConversionEvidence::has_native_warning).map(|evidence| {
             let conversion = Conversion {
@@ -40,7 +34,7 @@ pub fn read(
                 parameters: parameters.map(str::to_owned),
                 advice: MismatchAdvice::from_evidence(&evidence),
             };
-            let subject_key = conversion.subject_key(query_id);
+            let subject_key = conversion.subject_key(statement);
             let warning: Arc<dyn NativeWarning> = Arc::new(ConvertedColumn { conversion, subject_key });
             (evidence.node().map(|node| node.id), warning)
         });

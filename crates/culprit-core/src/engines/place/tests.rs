@@ -1,6 +1,6 @@
 pub(crate) mod shop;
 
-use super::Place;
+use super::{Place, engine_of};
 use crate::{
     Observation, QueryCosts,
     analysis::{
@@ -8,13 +8,14 @@ use crate::{
             own::{engine_advice_covers_workload, engine_beside, engine_pinning_note},
             test_context,
         },
+        mssql_plan_capture::parse_native_statement,
         postgres_settings_fixture::set_multixacts,
         waits::snapshot_with,
     },
 };
 use culprit_check_kit::{SharedCheck, settings::CONFIGURATION};
 use culprit_model::{Counter, MeasurementScope, SourceOutcome, SourceState};
-use culprit_portable_roster::engine_ids::{SQLITE, YUGABYTE};
+use culprit_portable_roster::engine_ids::{MSSQL, SQLITE, YUGABYTE};
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_sqlite_knowledge::{evidence::SqliteFact, file::SqliteFileHealth};
 use culprit_yugabyte_knowledge::{catalog_scan::DocdbIndex, statement_metrics::DocdbStatementMetrics};
@@ -61,6 +62,21 @@ fn a_check_reads_what_its_engine_keeps_on_this_one_index() {
     assert_eq!(shop.on_index(&snapshot, 2), None, "The scan has no third index");
     let stranger = Place { on_index: |_| None, ..shop };
     assert_eq!(stranger.on_index(&snapshot, 1), None, "Another engine's figures aren't its own");
+}
+
+#[test]
+fn only_the_engine_that_wrote_a_plan_reads_the_notes_in_it() {
+    let used = r#"<StatisticsInfo Statistics="[st_products]" Table="[products]" Schema="[shop]" Database="[demo]" />"#;
+    let xml = format!(
+        r#"<ShowPlanXML><StmtSimple QueryHash="0x01" StatementText="SELECT 1"><QueryPlan>
+        <OptimizerStatsUsage>{used}</OptimizerStatsUsage>
+        <RelOp NodeId="1" PhysicalOp="Constant Scan" LogicalOp="Constant Scan" EstimateRows="1" />
+        </QueryPlan></StmtSimple></ShowPlanXML>"#
+    );
+    let plan = parse_native_statement(&xml, Some("0x01")).unwrap();
+    let used_by = |engine| engine_of(&engine).unwrap().compiled_statistics(&plan).len();
+    assert_eq!(used_by(MSSQL), 1);
+    assert_eq!(used_by(YUGABYTE), 0);
 }
 
 #[test]

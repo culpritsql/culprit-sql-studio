@@ -21,7 +21,7 @@ use culprit_check_kit::{
     index_findings::links::CatalogLinks,
     own_checks::{
         BesideShared, CatalogRead, CheckPlace, DigestIndexes, NothingShared, OwnCheck, OwnChecks, OwnEvidence,
-        OwnFacts, OwnIndexAdvice,
+        OwnFacts, OwnIndexAdvice, PlanNotes,
     },
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{ComparedScan, Comparison, CountedFinding, CounterStart, NewestStart, OwnHistory, PlanRecovery},
@@ -111,6 +111,7 @@ where
     ];
     const BESIDE: &'static [BesideShared<Self>] =
         &[BesideShared { check: SharedCheck::UnusedIndex, bind: beside_unused }];
+    const PLAN_NOTES: Option<PlanNotes<Self>> = None;
 
     /// The scan itself reads all of them. The read of the settings also names its target, and the advice says so when
     /// that is another database.

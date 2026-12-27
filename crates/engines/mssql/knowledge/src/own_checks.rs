@@ -20,6 +20,7 @@ use crate::{
     optimizer_index_check::{self, OptimizerIndexes, advisor},
     optimizer_requests::{observations::OptimizerInputs, permits_table_advice},
     plan_cache::{PlanCacheCheck, runtime::read::StatementSource},
+    plan_warnings,
     pressure_checks::{
         allocation::AllocationReading,
         compilation_policy::{self, CompilationPolicyDiagnosis},
@@ -47,7 +48,7 @@ use culprit_check_kit::{
     index_findings::links::CatalogLinks,
     own_checks::{
         BesideShared, CatalogRead, CheckPlace, DigestIndexes, OwnCheck, OwnChecks, OwnEvidence, OwnFacts,
-        OwnIndexAdvice,
+        OwnIndexAdvice, PlanNotes,
     },
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
 };
@@ -253,6 +254,10 @@ impl<Row: OwnRow<Source: StatementSource> + 'static> OwnChecks for FactIn<Row> {
             Ok(bound.map(|check| Box::new(check) as Box<dyn Check>))
         },
     }];
+    const PLAN_NOTES: Option<PlanNotes<Self>> = Some(PlanNotes {
+        statistics: |plan| plan.statistics.iter().map(|used| (&used.relation, &used.name)).collect(),
+        warnings: plan_warnings::read,
+    });
 
     fn is_about(&self, server: &ServerInfo, scanned: Option<&DatabaseIdentity>) -> bool {
         match self {

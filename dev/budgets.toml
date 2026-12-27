@@ -42,9 +42,9 @@ one-engine-code = 41
 # - NativeSourceScope, NativeDiagnosticInputs, NativeOperationalPublication, NativeIncidentReports:
 #   whether a stored row may be used and what it adds. The default refuses the row or adds nothing. One default lets a
 #   row through, and an engine with incident rows of its own has to answer it: validate_dataset.
-# - NativeChecks, NativeCheckEvidence, NativePressure, NativeCommitPipeline, NativeRequests: a reading that only one
-#   engine offers today, such as SQL Server's worker queue or its plan cache. Without it the report has one part less.
-one-engine-questions = 16
+# - NativePressure, NativeCommitPipeline, NativeRequests: a reading that only one engine offers today, such as SQL
+#   Server's worker queue or its plan cache. Without it the report has one part less.
+one-engine-questions = 14
 # This one doesn't have to reach 0. About 170 are values that an engine states about itself, such as its quote
 # characters, and a shared rule reads them without knowing the engine. About ten switch on code that only one engine
 # needs. That code moves to its engine.

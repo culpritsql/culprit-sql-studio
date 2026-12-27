@@ -50,7 +50,6 @@ impl NativeEngineSpec for Seventh {
     crate::engines::provide_policies! { requests: NativeRequests }
 
     decline_policies! {
-        checks: NativeChecks,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         incidents: NativeIncidentReports,

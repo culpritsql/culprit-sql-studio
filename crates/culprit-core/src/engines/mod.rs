@@ -44,9 +44,8 @@ pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub(crate) use native::native_spec_for_id;
 pub use native::{
-    CommitLogIncreases, NativeChecks, NativeCommitPipeline, NativeDiagnosticInputs, NativeEngineSpec,
-    NativeIncidentReports, NativeOperationalPublication, NativePressure, NativeRequests, NativeScan, NativeSourceScope,
-    native_spec,
+    CommitLogIncreases, NativeCommitPipeline, NativeDiagnosticInputs, NativeEngineSpec, NativeIncidentReports,
+    NativeOperationalPublication, NativePressure, NativeRequests, NativeScan, NativeSourceScope, native_spec,
 };
 pub use own_policies::own_policies;
 pub(crate) use own_policies::{every_engine, owns_generic_section, permits_generic_section};

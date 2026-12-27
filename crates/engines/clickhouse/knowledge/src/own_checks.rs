@@ -11,7 +11,7 @@ use culprit_check_kit::{
     index_findings::links::CatalogLinks,
     own_checks::{
         BesideShared, CatalogRead, CheckPlace, DigestIndexes, NothingShared, OwnCheck, OwnChecks, OwnEvidence,
-        OwnFacts, OwnIndexAdvice,
+        OwnFacts, OwnIndexAdvice, PlanNotes,
     },
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{ComparedScan, Comparison, CountedFinding, CounterStart, NewestStart, OwnHistory, PlanRecovery},
@@ -63,6 +63,7 @@ impl OwnChecks for ClickhouseFact {
         },
     ];
     const BESIDE: &'static [BesideShared<Self>] = &[];
+    const PLAN_NOTES: Option<PlanNotes<Self>> = None;
 
     /// The scan itself reads all of them.
     fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {

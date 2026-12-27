@@ -4,11 +4,16 @@
 //! recorded itself. Core goes through the engine's list and never asks for one certain check.
 
 use crate::{
-    Check, CheckDecl, ListedCheck, Scan, SharedCheck, counter_period::CounterWindow, engine_policy::AnalysisPolicies,
-    index_findings::links::CatalogLinks, index_remedy::IndexCatalog, statement_handle::AppStatement,
+    Check, CheckDecl, ListedCheck, Scan, SharedCheck,
+    counter_period::CounterWindow,
+    engine_policy::AnalysisPolicies,
+    index_findings::links::CatalogLinks,
+    index_remedy::IndexCatalog,
+    plan_warnings::{NativeWarnings, WarnedPlan},
+    statement_handle::AppStatement,
 };
 use culprit_model::{
-    DatabaseIdentity, ResolvedServer, Result, SectionProvenance, ServerInfo, SourceOutcome,
+    DatabaseIdentity, PlanRelationName, ResolvedServer, Result, SectionProvenance, ServerInfo, SourceOutcome, SqlIdent,
     catalog::IndexStat,
     finding::Finding,
     i18n::CatalogKey,
@@ -130,6 +135,14 @@ pub struct BesideShared<Own: OwnChecks> {
     pub bind: for<'s> fn(&'static CheckDecl, &dyn OwnEvidence<'s, Own>) -> Result<Option<BoundCheck<'s>>>,
 }
 
+/// What an engine itself writes into its plans for whoever reads them.
+pub struct PlanNotes<Own: OwnChecks> {
+    /// The statistics that the plan was compiled with, each by its relation and its name.
+    pub statistics: fn(&Own::Planned) -> Vec<(&PlanRelationName, &SqlIdent)>,
+    /// What it warns about, beside what the shared rules see in any plan.
+    pub warnings: fn(&WarnedPlan<'_>) -> NativeWarnings,
+}
+
 /// An engine's facts, and every check that only this engine has.
 pub trait OwnChecks: Sized + 'static {
     /// The engine's list of its checks. Each of them has to run.
@@ -145,6 +158,8 @@ pub trait OwnChecks: Sized + 'static {
     const CHECKS: &'static [OwnCheck<Self>];
     /// What it adds to checks that every engine shares. The host runs each entry behind its check.
     const BESIDE: &'static [BesideShared<Self>];
+    /// `None` is an engine whose plans have no such notes.
+    const PLAN_NOTES: Option<PlanNotes<Self>>;
     /// Whether this fact is about the scanned database. A capture that was attached to a scan names its own target, and
     /// [`culprit_protocol::CollectionTarget`] compares the two. What the scan read itself is always about it.
     fn is_about(&self, server: &ServerInfo, scanned: Option<&DatabaseIdentity>) -> bool;

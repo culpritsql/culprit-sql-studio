@@ -7,7 +7,7 @@ use culprit_check_kit::{
     index_findings::links::CatalogLinks,
     own_checks::{
         BesideShared, CatalogRead, DigestIndexes, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts,
-        OwnIndexAdvice,
+        OwnIndexAdvice, PlanNotes,
     },
     workload_family,
 };
@@ -46,6 +46,7 @@ impl OwnChecks for Shop {
             bind: |_, _| Ok(Some(Box::new(Prices(&workload_family::DECLARATION)))),
         },
     ];
+    const PLAN_NOTES: Option<PlanNotes<Self>> = None;
 
     fn is_about(&self, server: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
         server.database == self.database

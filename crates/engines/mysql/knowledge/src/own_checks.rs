@@ -15,7 +15,7 @@ use culprit_check_kit::{
     index_findings::links::CatalogLinks,
     own_checks::{
         BesideShared, CatalogRead, CheckPlace, DigestIndexes, NothingShared, OwnCheck, OwnChecks, OwnEvidence,
-        OwnFacts, OwnIndexAdvice,
+        OwnFacts, OwnIndexAdvice, PlanNotes,
     },
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{ComparedScan, Comparison, CountedFinding, CounterStart, NewestStart, OwnHistory, PlanRecovery},
@@ -72,6 +72,7 @@ impl<Row: 'static, Read: 'static, Focus: 'static> OwnChecks for MysqlFact<Row, R
         },
     ];
     const BESIDE: &'static [BesideShared<Self>] = &[];
+    const PLAN_NOTES: Option<PlanNotes<Self>> = None;
 
     /// A scan reads the health of its cluster itself. No check reads another fact, and a capture that was attached to the scan
     /// can be about another server.

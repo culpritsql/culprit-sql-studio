@@ -1,7 +1,7 @@
 //! Scan inputs, checks and evidence for the native analysis pipeline.
 
 use super::Mssql;
-use crate::engines::{NativeChecks, NativeCommitPipeline, NativePressure, NativeScan};
+use crate::engines::{NativeCommitPipeline, NativePressure, NativeScan};
 use culprit_mssql::{facts::scan, own_reports::labels, read_sources::resources::MEMORY_CLERKS};
 use culprit_mssql_portable::capture::LabelledSection;
 
@@ -12,37 +12,6 @@ impl NativeScan for Mssql {
         scan::instance_resources(snapshot).is_some_and(|read| answers(&read.source.source) && read.is_valid())
             || answers(MEMORY_CLERKS.id)
                 && matches!(labels::explain_carried(snapshot, LabelledSection::MemoryClerks), Ok(Some(_)))
-    }
-}
-
-impl NativeChecks for Mssql {
-    fn compiled_plan_statistics<'a>(
-        &self,
-        plan: &'a culprit_portable_roster::BuiltinPlan,
-        out: &mut Vec<(&'a culprit_model::PlanRelationName, &'a culprit_model::SqlIdent)>,
-    ) {
-        use culprit_portable_roster::BuiltinPlanExt;
-        if let Some(facts) = plan.mssql_facts() {
-            out.extend(facts.statistics.iter().map(|s| (&s.relation, &s.name)));
-        }
-    }
-
-    fn plan_warnings(
-        &self,
-        plan: culprit_plans::insights::PlanInput<'_>,
-        query: &crate::QueryStat,
-        insights: &[culprit_model::plan::PlanInsight],
-        statistics: &[culprit_model::catalog::StatisticsInfo],
-        tables: &[culprit_model::catalog::TableStat],
-    ) -> culprit_check_kit::plan_warnings::NativeWarnings {
-        culprit_mssql::plan_warnings::read(
-            plan.wire(),
-            &query.id,
-            query.parameters.as_deref(),
-            insights,
-            statistics,
-            tables,
-        )
     }
 }
 
