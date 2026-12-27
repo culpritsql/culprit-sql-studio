@@ -290,7 +290,20 @@ fn nullable_topology_fields_are_required_and_never_repaired_to_known_absence() {
         assert!(serde_json::from_value::<MssqlHyperscaleReplica>(value).is_err(), "{field}");
     }
     let read = ReplicationSnapshot::from_source(&source(), vec![row(point())]).unwrap();
-    let mut value = serde_json::to_value(read).unwrap();
-    assert!(value["context"].as_object_mut().unwrap().remove("scope").is_some());
-    assert!(serde_json::from_value::<ReplicationSnapshot>(value).is_err());
+    let saved = serde_json::to_value(read).unwrap();
+    assert!(serde_json::from_value::<ReplicationSnapshot>(saved.clone()).is_ok());
+    let member = "/context/member/fact/data";
+    let scope = &format!("{member}/scope");
+    for (object, field) in [
+        ("/context", "member"),
+        (member, "scope"),
+        (member, "database_writable"),
+        (scope, "database_id"),
+        (scope, "replica_id"),
+    ] {
+        let mut value = saved.clone();
+        let removed = value.pointer_mut(object).and_then(|object| object.as_object_mut()?.remove(field));
+        assert!(removed.is_some(), "{object} {field}");
+        assert!(serde_json::from_value::<ReplicationSnapshot>(value).is_err(), "{object} {field}");
+    }
 }
