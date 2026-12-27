@@ -23,6 +23,7 @@ pub(super) fn all() -> Vec<(&'static str, SnapshotDraft)> {
     vec![
         ("mssql-unattended", mssql::unattended()),
         ("mssql-query-store", mssql::recorded_statements()),
+        ("mssql-one-statement", mssql::one_statement()),
         ("postgres-managed", postgres::managed()),
         ("postgres-aging", postgres::aging()),
         ("postgres-busy", postgres::busy(true)),

@@ -1,6 +1,11 @@
 //! What is known of one case. An incident and a finding save it in the same form, so whoever reads one of them gets the
 //! same kind of answer. `culprit-checks` decides everything in it.
-use super::{DerivedParticipants, valid_derived_utc, validation::valid_prose};
+use super::{
+    DerivedParticipants,
+    participants::{DerivedParticipantStatement, DerivedStatementIdentity},
+    valid_derived_utc,
+    validation::valid_prose,
+};
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_model::{
     Counter, LocalizedText, NativeQueryIdentity,
@@ -12,7 +17,7 @@ use culprit_model::{
     plan::DefinitionPayload,
     redact::{public, redact_argument_values, redact_message_with},
     sql::{ProseSource, redact_prose_for_grammar},
-    workload::share::RecordedShare,
+    workload::{family::StatementId, share::RecordedShare},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -179,6 +184,15 @@ impl DerivedCase {
     pub fn first_queries(&self) -> Vec<&NativeQueryIdentity> {
         let known = self.first_statement().and_then(|(_, statement)| statement.history.as_ref());
         known.map(|history| history.found().0).unwrap_or_default()
+    }
+
+    /// The statement whose recorded work the case is about. Its source says that all its queries are one statement.
+    pub fn recorded_statement(&self) -> Option<&StatementId> {
+        let known = self.participants.entries.iter().flat_map(|participant| &participant.statements);
+        known.map(DerivedParticipantStatement::statement).find_map(|statement| match &statement.identity {
+            Some(DerivedStatementIdentity::Recorded(id)) => Some(id),
+            _ => None,
+        })
     }
 
     pub fn is_valid(&self) -> bool {

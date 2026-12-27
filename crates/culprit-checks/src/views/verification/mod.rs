@@ -84,8 +84,8 @@ impl<Facts: PortableFacts> Scan<'_, Facts> {
 
     /// Several checks say how much of the recorded work a statement did, and one of them speaks for it in each report.
     fn about_the_same_work(&self, finding: &Finding<Facts>) -> Option<&Finding<Facts>> {
-        let statement = recorded_work(finding.facts.portable())?;
-        self.findings.iter().copied().find(|other| recorded_work(other.facts.portable()) == Some(statement))
+        let statement = recorded_work(&finding.facts)?;
+        self.findings.iter().copied().find(|other| recorded_work(&other.facts) == Some(statement))
     }
 
     fn still_present_note(&self, was: &Finding<Facts>, now: &Finding<Facts>) -> Option<String> {

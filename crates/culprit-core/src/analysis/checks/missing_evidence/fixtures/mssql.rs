@@ -3,7 +3,7 @@ use culprit_model::{
     coverage::sources,
     posture::{POSTURE_SOURCE, PostureSnapshot},
     resources::{FileScope, SpaceUsage},
-    workload::{PlanVariant, QueryFamily},
+    workload::{PlanVariant, QueryFamily, family::RecordedWork},
 };
 use culprit_mssql::{
     plan_cache::PlanCacheUse,
@@ -68,6 +68,20 @@ pub(super) fn unattended() -> SnapshotDraft {
     });
     scan.native = Some(MssqlSnapshotFacts { suspect_pages: Some(damaged), ..Default::default() }.into());
     scan
+}
+
+/// One statement that Query Store has as two queries. Together they did 7% of the work.
+pub(super) fn one_statement() -> SnapshotDraft {
+    const READ: &str = "SELECT total FROM app.orders WHERE customer_id = @P1";
+    let work =
+        |calls: f64, elapsed_ms: f64| RecordedWork { calls, elapsed_ms: Some(elapsed_ms), ..RecordedWork::nothing() };
+    let fixture = fixture(&culprit_mssql_portable::PROFILE)
+        .query("61", READ, |query| (query.total_time_ms, query.mean_time_ms) = (30_000.0, 30.0))
+        .query("62", READ, |query| (query.total_time_ms, query.mean_time_ms) = (40_000.0, 40.0))
+        .other_work(930_000.0)
+        .recorded_statement("0A", &[("61", work(1_000.0, 30_000.0)), ("62", work(1_000.0, 40_000.0))])
+        .recorded_elsewhere(&work(10_000.0, 930_000.0));
+    draft(fixture, &[])
 }
 
 /// What Query Store and the plan cache remember about statements.

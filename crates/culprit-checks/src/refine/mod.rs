@@ -39,6 +39,7 @@ use culprit_model::waits::WaitStat;
 use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, Workload};
 use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
 use culprit_plans::insights::PlanInput;
+use culprit_protocol::derived_diagnosis::DerivedCase;
 
 use crate::regression::PlanVariantTiming;
 use culprit_check_kit::sql_lint::{
@@ -67,6 +68,9 @@ pub enum RefineLimitation {
 pub trait PortableFacts: culprit_model::finding::RecordedFindingMessages {
     fn portable(&self) -> &FindingFacts;
     fn portable_mut(&mut self) -> &mut FindingFacts;
+
+    /// Who or what is responsible, once a report says it. The case then has the statement that a check gave with the facts.
+    fn case(&self) -> Option<&DerivedCase>;
 }
 
 impl PortableFacts for FindingFacts {
@@ -76,6 +80,10 @@ impl PortableFacts for FindingFacts {
 
     fn portable_mut(&mut self) -> &mut FindingFacts {
         self
+    }
+
+    fn case(&self) -> Option<&DerivedCase> {
+        None
     }
 }
 

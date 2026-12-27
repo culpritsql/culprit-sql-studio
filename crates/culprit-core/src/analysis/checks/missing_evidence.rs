@@ -15,6 +15,7 @@ use std::{
 };
 
 use culprit_check_kit::test_support::{Places, claims_more, is_blanked, is_measured, places};
+use culprit_checks::cause::recorded_work;
 use culprit_clickhouse_knowledge::evidence::OBSERVATION_SOURCES;
 use culprit_model::{
     check_evidence::{CheckAssessment, CheckStatus},
@@ -337,6 +338,14 @@ fn queries_of(finding: &Finding) -> Vec<&str> {
     finding.queries.iter().map(|query| query.id.as_str()).collect()
 }
 
+/// Whether the report has this finding. A statement can have several queries, and the slowest of them names its finding.
+/// The readers of two reports know it by the work that was recorded for it, whichever query that is.
+fn reports(report: &Report, finding: &Finding) -> bool {
+    let statement = recorded_work(&finding.facts);
+    let is_same = |now: &&Finding| statement.is_some() && recorded_work(&now.facts) == statement;
+    report.findings.iter().any(|now| now.id == finding.id || is_same(&now))
+}
+
 /// What the report says with less evidence that it didn't say with more.
 fn unfounded(more: &Report, less: &Report, loss: &Loss, used: &mut BTreeSet<&'static str>) -> Vec<String> {
     let mut problems = Vec::new();
@@ -363,7 +372,7 @@ fn unfounded(more: &Report, less: &Report, loss: &Loss, used: &mut BTreeSet<&'st
     }
     for finding in &more.findings {
         let queries = queries_of(finding);
-        if !less.findings.iter().any(|now| now.id == finding.id)
+        if !reports(less, finding)
             && less.finding_absence_problem(finding.id.as_str(), finding.check.as_str(), &queries).is_none()
         {
             problems.push(format!("{} counts as fixed", finding.id));
@@ -450,21 +459,63 @@ fn a_value_with_a_source_of_its_own_is_missed_by_nobody_else() {
     }
 }
 
+/// One of the small scans, of a database that has a name. Only scans that say which database they read are compared.
+fn of_a_known_database(name: &str) -> Value {
+    let (_, scan) = fixtures::all().into_iter().find(|(small, _)| *small == name).unwrap();
+    let mut scan = serde_json::to_value(scan).unwrap();
+    let (engine, database) = (scan["server"]["engine"].clone(), scan["server"]["database"].clone());
+    let location = json!({ "kind": "server", "host": "db.example.test", "port": 1433, "instance": null });
+    scan["identity"] = json!({ "engine": engine, "database": database, "location": location, "incarnation": null });
+    scan
+}
+
+/// The scan that came after this one.
+fn a_later_one(mut scan: Value) -> Value {
+    scan["id"] = json!("20301224T120000.000Z");
+    scan["taken_at"] = json!("2030-12-24T12:00:00Z");
+    scan
+}
+
+/// What the digest says about two scans: which findings are fixed, and which are new.
+fn changes(before: &Report, after: &Report) -> [Vec<String>; 2] {
+    let roster = culprit_portable_roster::builtin_roster();
+    let resolve = |report| crate::ResolvedReport::resolve(report, &roster).unwrap();
+    let digest = crate::analysis::digest_in(&resolve(after), Some(&resolve(before)), 50, 5).unwrap();
+    let since = digest.since.unwrap();
+    [since.fixed, since.new].map(|findings| findings.into_iter().map(|finding| finding.id).collect())
+}
+
+/// Its server has the statement as two queries, and the finding has the name of the slower one. In the second scan that is
+/// the other query.
+#[test]
+fn a_statement_stays_one_finding_when_another_of_its_queries_becomes_the_slowest() {
+    let scan = of_a_known_database("mssql-one-statement");
+    let before = analyze(scan.clone()).unwrap();
+    let mut scan = a_later_one(scan);
+    let queries = scan["workload"]["queries"].as_array_mut().unwrap();
+    let faster = queries.iter_mut().find(|query| query["id"] == "61").unwrap();
+    (faster["total_time_ms"], faster["mean_time_ms"]) = (json!(60_000.0), json!(60.0));
+    let after = analyze(scan).unwrap();
+    let heavy = |report: &Report| -> Vec<String> {
+        let found = report.findings.iter().filter(|finding| finding.check == "heavy-query");
+        found.map(|finding| finding.id.to_string()).collect()
+    };
+    assert_eq!((heavy(&before), heavy(&after)), (vec!["heavy-query:62".into()], vec!["heavy-query:61".into()]));
+
+    let verified = crate::compare_reports(&before, &after, &heavy(&before));
+    assert_eq!(verified.findings[0].status, VerifyStatus::StillPresent);
+    assert!(verified.new_findings.is_empty(), "{:?}", verified.new_findings);
+    assert_eq!(changes(&before, &after), [Vec::<String>::new(), Vec::new()]);
+}
+
 /// The totals of a plan cache with too many plans aren't read. That leaves only the finding about the whole cache open.
 #[test]
 fn a_family_that_is_gone_is_fixed_although_the_plan_cache_was_too_large_to_add_up() {
     const FAMILY: &str = "query-family:0x0123456789ABCDEF";
     const PLAN_CACHE: &str = "query-family:plan-cache";
-    let (_, scan) = fixtures::all().into_iter().find(|(name, _)| *name == "mssql-query-store").unwrap();
-    let mut scan = serde_json::to_value(scan).unwrap();
-    // Only scans that say which database they read are compared.
-    let (engine, database) = (scan["server"]["engine"].clone(), scan["server"]["database"].clone());
-    let location = json!({ "kind": "server", "host": "db.example.test", "port": 1433, "instance": null });
-    scan["identity"] = json!({ "engine": engine, "database": database, "location": location, "incarnation": null });
-    let demo = Demo::of("mssql-query-store", scan);
-    let mut scan = demo.without(&Loss::Source(culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id.into()));
-    scan["id"] = json!("20301224T120000.000Z");
-    scan["taken_at"] = json!("2030-12-24T12:00:00Z");
+    let demo = Demo::of("mssql-query-store", of_a_known_database("mssql-query-store"));
+    let unread = Loss::Source(culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id.into());
+    let mut scan = a_later_one(demo.without(&unread));
     scan["query_families"] = json!([]);
     let after = analyze(scan).unwrap();
     let ids = [FAMILY, PLAN_CACHE].map(str::to_owned);
@@ -479,12 +530,9 @@ fn a_family_that_is_gone_is_fixed_although_the_plan_cache_was_too_large_to_add_u
     let states: Vec<_> = verified.findings.iter().map(|finding| (finding.id.as_str(), finding.status)).collect();
     assert_eq!(states, [(FAMILY, VerifyStatus::Fixed), (PLAN_CACHE, VerifyStatus::Unknown)]);
 
-    let roster = culprit_portable_roster::builtin_roster();
-    let resolve = |report| crate::ResolvedReport::resolve(report, &roster).unwrap();
-    let digest = crate::analysis::digest_in(&resolve(&after), Some(&resolve(&demo.report)), 50, 5).unwrap();
-    let fixed = digest.since.unwrap().fixed;
-    let fixed = fixed.iter().map(|finding| finding.id.as_str()).filter(|id| id.starts_with("query-family:"));
-    assert_eq!(fixed.collect::<Vec<_>>(), [FAMILY]);
+    let [mut fixed, _] = changes(&demo.report, &after);
+    fixed.retain(|id| id.starts_with("query-family:"));
+    assert_eq!(fixed, [FAMILY]);
 }
 
 /// No demo has slow storage or many processors. With these numbers every file that a check judges is slow, and a query
@@ -597,15 +645,14 @@ fn harmless_changes_fix_nothing() {
                     continue;
                 };
                 analyzed += 1;
-                let has = |report: &Report, id: &str| report.findings.iter().any(|finding| finding.id == id);
-                let gone = demo.report.findings.iter().filter(|finding| !has(&after, finding.id.as_str()));
+                let gone = demo.report.findings.iter().filter(|finding| !reports(&after, finding));
                 for finding in gone.filter(|finding| {
                     let queries = queries_of(finding);
                     after.finding_absence_problem(finding.id.as_str(), finding.check.as_str(), &queries).is_none()
                 }) {
                     problems.insert(format!("{}: {} is fixed by {place}, one more: {one_more}", demo.name, finding.id));
                 }
-                for finding in after.findings.iter().filter(|f| !one_more && !has(&demo.report, f.id.as_str())) {
+                for finding in after.findings.iter().filter(|finding| !one_more && !reports(&demo.report, finding)) {
                     problems.insert(format!("{}: {} is new by {place} in reverse", demo.name, finding.id));
                 }
             }

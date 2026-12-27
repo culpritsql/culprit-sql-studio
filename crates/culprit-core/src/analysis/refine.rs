@@ -40,6 +40,10 @@ impl PortableFacts for FindingFacts {
     fn portable_mut(&mut self) -> &mut culprit_model::finding::FindingFacts {
         &mut self.base
     }
+
+    fn case(&self) -> Option<&culprit_protocol::derived_diagnosis::DerivedCase> {
+        self.case.as_deref()
+    }
 }
 
 impl RefinableFinding for Finding {

@@ -10,7 +10,7 @@ use crate::refine::PortableFacts;
 use culprit_model::{
     Result,
     cause::{CauseId, CauseIdentity, CauseSubject, SubjectId},
-    finding::{CatalogObjectRef, Finding, FindingFacts, SubjectKind},
+    finding::{CatalogObjectRef, Finding, SubjectKind},
     identity::NativeQueryIdentity,
     outlook::Outlook,
     workload::{QueryStat, family::StatementId},
@@ -60,13 +60,15 @@ pub fn identify<'q, Facts: PortableFacts>(
 }
 
 /// The statement, if all that a finding says is how much of the recorded work it did. Two reports of one database compare
-/// such findings by it, because another check can speak for the statement in the second one.
-pub fn recorded_work(facts: &FindingFacts) -> Option<&StatementId> {
-    facts.recorded_statement.as_ref().map(|recorded| &recorded.statement.id)
+/// such findings by it, because another check can speak for the statement in the second one. A check gives the statement
+/// with the facts, and the finding of a report has it in its case.
+pub fn recorded_work<Facts: PortableFacts>(facts: &Facts) -> Option<&StatementId> {
+    let given = facts.portable().recorded_statement.as_ref().map(|recorded| &recorded.statement.id);
+    given.or_else(|| facts.case()?.recorded_statement())
 }
 
 fn subject<Facts: PortableFacts>(finding: &Finding<Facts>, query: Option<QueryNames<'_>>) -> CauseSubject {
-    if let Some(id) = recorded_work(finding.facts.portable()) {
+    if let Some(id) = recorded_work(&finding.facts) {
         return CauseSubject::Statement { id: id.clone() };
     }
     let named = &finding.facts.portable().catalog_refs;
@@ -101,7 +103,7 @@ fn subject<Facts: PortableFacts>(finding: &Finding<Facts>, query: Option<QueryNa
 
 /// The finding's ID, with the query's place in it instead of the query's ID in this report.
 fn trouble<Facts: PortableFacts>(finding: &Finding<Facts>, query: Option<QueryNames<'_>>) -> Result<String> {
-    if recorded_work(finding.facts.portable()).is_some() {
+    if recorded_work(&finding.facts).is_some() {
         return Ok("recorded-work".to_owned());
     }
     let id = finding.id.as_str().to_owned();

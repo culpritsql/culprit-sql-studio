@@ -6,7 +6,6 @@ use crate::{
     Finding, Report, ResolvedReport,
     engines::place::{EnginePlace, engine_of},
 };
-use culprit_checks::refine::PortableFacts;
 use culprit_checks::views::digest::{
     self as portable, DigestBaseline, DigestComposeInput, DigestFindingInput, DigestWorkload,
 };
@@ -106,7 +105,7 @@ impl<'a> DigestView<'a> {
             display_impact: &display.impact.label,
             event_count: owner.and_then(|owner| owner.event_count(&raw.base)),
             plan_baseline: raw.facts.plan_baseline.as_ref(),
-            recorded_work: culprit_checks::cause::recorded_work(raw.facts.portable()),
+            recorded_work: culprit_checks::cause::recorded_work(&raw.facts),
         })
     }
 
