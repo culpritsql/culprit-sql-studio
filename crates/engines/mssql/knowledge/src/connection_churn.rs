@@ -15,8 +15,8 @@ pub static RULE: ConnectionChurnRule = ConnectionChurnRule {
 };
 
 fn accepted(connections: &AcceptedConnections<'_>) -> String {
-    let AcceptedConnections { product, ago, rate } = *connections;
-    t!("check.connection_churn.accepted.mssql", engine = product, ago = ago, rate = rate)
+    let AcceptedConnections { period, rate } = *connections;
+    t!("check.connection_churn.accepted.mssql", period = period, rate = rate)
 }
 
 fn explain(evidence: &ConnectionEvidence<'_>) -> String {

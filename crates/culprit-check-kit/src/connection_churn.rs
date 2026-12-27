@@ -1,7 +1,7 @@
 //! What an engine knows about its own connections, for the check that reports how many are opened.
 
 use culprit_model::{
-    Fix, MetricKey, ServerPolicyInput,
+    Fix, MetricKey, ServerPolicyInput, UtcInstant,
     catalog::Setting,
     resources::{Pressure, signal_id},
 };
@@ -21,18 +21,18 @@ pub struct ConnectionChurnRule {
     pub fix: fn(&ConnectionEvidence<'_>, &Wording<'_>) -> Fix,
 }
 
-/// The average since the server started or its statistics were reset, as a sentence shows it.
+/// The average of a counter's whole period, as a sentence shows it.
 pub struct AcceptedConnections<'a> {
-    pub product: &'a str,
-    pub ago: &'a str,
+    /// Such as "in the 7 hours since its statistics were last reset".
+    pub period: &'a str,
     pub rate: &'a str,
 }
 
 pub struct ConnectionEvidence<'a> {
     pub pressure: &'a Pressure,
     pub settings: &'a [Setting],
-    /// The rate covers a period that the engine recorded, so averages since startup don't describe it.
-    pub native_period: bool,
+    /// When the counter of new connections began.
+    pub counted_since: UtcInstant,
 }
 
 impl ConnectionEvidence<'_> {
@@ -42,6 +42,8 @@ impl ConnectionEvidence<'_> {
 
     /// The seconds a session lasts on average, when the average covers the same time as the rate.
     pub fn session_length(&self) -> Option<f64> {
-        if self.native_period { None } else { self.signal(signal_id::SESSION_LENGTH) }
+        let length = self.pressure.signal(&MetricKey::from_static(signal_id::SESSION_LENGTH))?;
+        let has_same_start = length.counted_from.as_ref().is_some_and(|from| from.at == self.counted_since);
+        has_same_start.then_some(length.value)
     }
 }

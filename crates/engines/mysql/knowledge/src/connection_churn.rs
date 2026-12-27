@@ -13,8 +13,8 @@ pub static RULE: ConnectionChurnRule =
     ConnectionChurnRule { reported_from: |_| Some(10.0), kept_open: |_| false, accepted, explain, fix };
 
 fn accepted(connections: &AcceptedConnections<'_>) -> String {
-    let AcceptedConnections { product, ago, rate } = *connections;
-    t!("check.connection_churn.accepted.mysql", engine = product, ago = ago, rate = rate)
+    let AcceptedConnections { period, rate } = *connections;
+    t!("check.connection_churn.accepted.mysql", period = period, rate = rate)
 }
 
 fn explain(evidence: &ConnectionEvidence<'_>) -> String {

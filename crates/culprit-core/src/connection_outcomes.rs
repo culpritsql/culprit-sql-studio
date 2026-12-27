@@ -1,10 +1,10 @@
 //! Native connection and session counters retain their source meaning, population and independent reset proof.
 
 use crate::telemetry::*;
-use culprit_model::error::Result;
 #[cfg(test)]
-use culprit_model::{MeasurementScope, time::ResetMarker};
+use culprit_model::MeasurementScope;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_model::{error::Result, time::ResetMarker};
 use culprit_protocol::{CollectionTarget, ObservationReadContext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -100,6 +100,22 @@ impl ConnectionOutcomeSnapshot {
             return None;
         }
         self.rate(kind)
+    }
+
+    /// Whether this is a whole read of this engine whose counter names no reset. The engine's reader then found out by
+    /// itself since when the total of the same row counts, and the total says so.
+    pub fn is_undated(&self, kind: ConnectionOutcomeMetricKind, engine: culprit_model::Engine) -> bool {
+        let owner = self.target.engine();
+        let population = self.originals().population(false, profiles(owner.clone()), 1);
+        let Some(population) = population.filter(|found| owner == engine.id() && found.mapped_rows == 1) else {
+            return false;
+        };
+        let [(row, profile)] = population.rows.as_slice() else { return false };
+        let metric = profile.metrics.iter().find(|metric| metric.kind == kind);
+        let counter =
+            metric.and_then(|metric| row.counters.counters.iter().find(|counter| counter.key == metric.native_key));
+        profile.observed_at(&row.counters).is_some()
+            && counter.is_some_and(|counter| matches!(counter.reset, ResetMarker::Unknown))
     }
 
     /// Duplicate populations never select a first representative or pool their totals.

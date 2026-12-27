@@ -6,11 +6,12 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
     Scan, SharedCheck, Verdict, Wording, Words,
     connection_churn::{AcceptedConnections, ConnectionChurnRule, ConnectionEvidence},
+    counter_period::CounterPeriod,
     evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
-use culprit_model::resources::{ConnectionOutcomeRate, signal_id};
-use culprit_model::{MeasurementScope, MetricKey, Result, Severity, Unit, format, key, t};
+use culprit_model::resources::{ConnectionOutcomeRate, Pressure, signal_id};
+use culprit_model::{MeasurementScope, MetricKey, Result, Severity, Unit, UtcInstant, format, key, t};
 
 const RATE: &str = key!("check.connection_churn.metric.rate");
 
@@ -55,9 +56,11 @@ impl Diagnosis for ConnectionChurnDiagnosis {
         else {
             return Ok(Vec::new());
         };
-        let evidence =
-            ConnectionEvidence { pressure, settings: &fields.settings, native_period: matches!(period, Some(Some(_))) };
-        Ok(churn_case(scan, rule, evidence, period).into_iter().map(decision).collect())
+        let accepted = match period {
+            Some(native) => native.and_then(Accepted::of_native),
+            None => Accepted::of_signal(pressure, fields.taken_at.as_str()),
+        };
+        Ok(accepted.and_then(|accepted| churn_case(scan, rule, accepted)).into_iter().map(decision).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -71,16 +74,43 @@ impl Diagnosis for ConnectionChurnDiagnosis {
 
 culprit_check_kit::diagnose!(ConnectionChurnDiagnosis);
 
-/// New connections a second since the server started, above the engine's bar, and what the engine says about them.
+/// New connections a second, and the time that they were counted in.
+struct Accepted {
+    per_second: f64,
+    since: UtcInstant,
+    over: Over,
+}
+
+enum Over {
+    /// Between two moments that the counter's own row names.
+    Native(ConnectionOutcomeRate),
+    /// What the reader of this total found out about its start.
+    Total(CounterPeriod),
+}
+
+impl Accepted {
+    fn of_native(rate: ConnectionOutcomeRate) -> Option<Self> {
+        let since = UtcInstant::parse(&rate.reset_at).ok()?;
+        Some(Self { per_second: rate.per_second, since, over: Over::Native(rate) })
+    }
+
+    fn of_signal(pressure: &Pressure, taken_at: &str) -> Option<Self> {
+        let opened = pressure.signal(&MetricKey::from_static(signal_id::NEW_CONNECTIONS))?;
+        let from = opened.counted_from.as_ref()?;
+        from.hours_until(taken_at).filter(|hours| *hours >= 1.0)?;
+        let period = CounterPeriod::since(from, taken_at)?;
+        Some(Self { per_second: opened.value, since: from.at.clone(), over: Over::Total(period) })
+    }
+}
+
+/// New connections a second above the engine's bar, and what the engine says about them.
 pub struct ConnectionChurn<'s> {
     database: String,
     product_label: &'static str,
     rule: &'static ConnectionChurnRule,
     evidence: ConnectionEvidence<'s>,
     rate: f64,
-    /// How long these connections were counted.
-    hours: f64,
-    native_period: Option<ConnectionOutcomeRate>,
+    over: Over,
     /// A count of the whole server's connections: said, but not graded on this database.
     shared: bool,
     severity: Severity,
@@ -89,18 +119,12 @@ pub struct ConnectionChurn<'s> {
 fn churn_case<'s>(
     scan: &Scan<'s>,
     rule: &'static ConnectionChurnRule,
-    evidence: ConnectionEvidence<'s>,
-    period: Option<Option<ConnectionOutcomeRate>>,
+    accepted: Accepted,
 ) -> Option<ConnectionChurn<'s>> {
-    let (server, engine) = (scan.server(), scan.engine());
-    let (rate, hours, native_period) = if let Some(native) = period {
-        let rate = native?;
-        (rate.per_second, rate.seconds / 3600.0, Some(rate))
-    } else {
-        let opened = evidence.pressure.signal(&MetricKey::from_static(signal_id::NEW_CONNECTIONS))?;
-        let hours = opened.hours_at_most(scan.base().fields().taken_at.as_str()).filter(|hours| *hours >= 1.0)?;
-        (opened.value, hours, None)
-    };
+    let (server, engine, fields) = (scan.server(), scan.engine(), scan.base().fields());
+    let Accepted { per_second: rate, since: counted_since, over } = accepted;
+    let evidence =
+        ConnectionEvidence { pressure: fields.pressure.as_ref()?, settings: &fields.settings, counted_since };
     let profile = engine.spec();
     let policy = profile.server_policy(server).ok()?;
     let limit = (rule.reported_from)(policy)?;
@@ -123,8 +147,7 @@ fn churn_case<'s>(
         rule,
         evidence,
         rate,
-        hours,
-        native_period,
+        over,
         shared,
         severity,
     })
@@ -166,19 +189,14 @@ fn words(churn: &ConnectionChurn<'_>, wording: &Wording<'_>) -> Words {
     } else {
         t!("check.connection_churn.title.server", n = churn.rate, rate = &rate)
     };
-    let mut summary = vec![if let Some(period) = &churn.native_period {
-        t!(
+    let mut summary = vec![match &churn.over {
+        Over::Native(period) => t!(
             "view.connection_outcomes.churn_period",
             rate = &rate,
             reset = format::moment(&period.reset_at),
             at = format::moment(&period.observed_at)
-        )
-    } else {
-        (churn.rule.accepted)(&AcceptedConnections {
-            product: churn.product_label,
-            ago: &format::duration(churn.hours * 3_600_000.0),
-            rate: &rate,
-        })
+        ),
+        Over::Total(period) => (churn.rule.accepted)(&AcceptedConnections { period: &period.say(), rate: &rate }),
     }];
     summary.push((churn.rule.explain)(&churn.evidence));
     summary.push(t!("check.connection_churn.summary.not_proof"));
@@ -190,10 +208,9 @@ fn words(churn: &ConnectionChurn<'_>, wording: &Wording<'_>) -> Words {
     words.metric_labels = vec![t!("check.connection_churn.metric.rate")];
     words.fix = Some((churn.rule.fix)(&churn.evidence, wording));
     words.verify = vec![t!("check.connection_churn.verify")];
-    words.caveats.push(if churn.native_period.is_some() {
-        t!("view.connection_outcomes.limit.current")
-    } else {
-        t!("check.connection_churn.caveat.since_startup")
+    words.caveats.push(match churn.over {
+        Over::Native(_) => t!("view.connection_outcomes.limit.current"),
+        Over::Total(_) => t!("check.connection_churn.caveat.average"),
     });
     words
 }

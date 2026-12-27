@@ -1129,21 +1129,21 @@ fn connection_churn_on_postgres() {
         &findings,
         r#"id: connection-churn:server
 title: This database recorded 12 new connections a second on average
-summary: Since PostgreSQL started or its statistics were reset, 3.0 days ago the server accepted 12 new connections a second on average to this database. Each new PostgreSQL connection starts a server process and pays for TLS and authentication: milliseconds of CPU and a few MB of memory before the first query. Sessions here last 500 ms on average. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 12 new connections a second on average to this database in the 3 days since its statistics were last reset. Each new PostgreSQL connection starts a server process and pays for TLS and authentication: milliseconds of CPU and a few MB of memory before the first query. Sessions here last 500 ms on average. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 12/s new connections
 metric: New connections per second
 fix: Pool connections in the application (every mainstream driver has a pool), or put PgBouncer in front in transaction mode so thousands of clients share a few dozen server connections.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period.
+caveat: This is an average, so one busy reconnect storm counts for the whole time.
 
 id: connection-churn:server
 title: This database recorded 3 new connections a second on average
-summary: Since PostgreSQL started or its statistics were reset, 3.0 days ago the server accepted 3 new connections a second on average to this database. Each new PostgreSQL connection starts a server process and pays for TLS and authentication: milliseconds of CPU and a few MB of memory before the first query. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 3 new connections a second on average to this database in the 3 days since its statistics were last reset. Each new PostgreSQL connection starts a server process and pays for TLS and authentication: milliseconds of CPU and a few MB of memory before the first query. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 3/s new connections
 metric: New connections per second
 fix: Pool connections in the application (every mainstream driver has a pool), or put PgBouncer in front in transaction mode so thousands of clients share a few dozen server connections.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
+caveat: This is an average, so one busy reconnect storm counts for the whole time."#,
     );
 }
 
@@ -1155,23 +1155,23 @@ fn connection_churn_on_sql_server() {
         &findings,
         r#"id: connection-churn:server
 title: The whole server recorded 20 new connections a second on average
-summary: Since SQL Server started or its statistics were reset, 3.0 days ago the server accepted 20 new connections a second on average, counting every database on the instance. SQL Server recorded 40% resets compared with resets plus new logins; pools can also reuse connections without a reset, so this does not identify all pool use. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 20 new connections a second on average in the 3 days since the server last restarted, counting every database on the instance. SQL Server recorded 40% resets compared with resets plus new logins; pools can also reuse connections without a reset, so this does not identify all pool use. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 20/s new connections
 metric: New connections per second
 fix: Keep connection pooling on (it is by default in ADO.NET and Microsoft.Data.SqlClient; JDBC needs a pool such as HikariCP) and close or dispose connections promptly so they go back to the pool. Every distinct connection string gets its own pool.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: SQL Server counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period.
+caveat: This is an average, so one busy reconnect storm counts for the whole time.
 
 id: connection-churn:server
 title: The whole server recorded 20 new connections a second on average
-summary: Since SQL Server started or its statistics were reset, 3.0 days ago the server accepted 20 new connections a second on average, counting every database on the instance. Every login pays for TLS, authentication and session setup. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 20 new connections a second on average in the 3 days since the server last restarted, counting every database on the instance. Every login pays for TLS, authentication and session setup. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 20/s new connections
 metric: New connections per second
 fix: Keep connection pooling on (it is by default in ADO.NET and Microsoft.Data.SqlClient; JDBC needs a pool such as HikariCP) and close or dispose connections promptly so they go back to the pool. Every distinct connection string gets its own pool.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: SQL Server counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
+caveat: This is an average, so one busy reconnect storm counts for the whole time."#,
     );
 }
 
@@ -1183,24 +1183,24 @@ fn connection_churn_on_mysql() {
         &findings,
         r#"id: connection-churn:server
 title: The whole server recorded 15 new connections a second on average
-summary: Since MySQL started or its statistics were reset, 3.0 days ago the server accepted 15 new connections a second on average, counting every schema and application on it (failed attempts left out). 30% of them needed a new thread because the thread cache was empty. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 15 new connections a second on average in the 3 days since the server last restarted, counting every schema and application on it (failed attempts left out). 30% of them needed a new thread because the thread cache was empty. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 15/s new connections
 metric: New connections per second
 fix: Pool connections in the application. Until then, a larger thread cache lets new connections reuse threads: Set thread_cache_size to 64; SET PERSIST keeps it across restarts.
 sql: SET PERSIST thread_cache_size = 64;
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: MySQL counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period.
+caveat: This is an average, so one busy reconnect storm counts for the whole time.
 
 id: connection-churn:server
 title: The whole server recorded 15 new connections a second on average
-summary: Since MySQL started or its statistics were reset, 3.0 days ago the server accepted 15 new connections a second on average, counting every schema and application on it (failed attempts left out). Every connection pays for TLS, authentication and a thread. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
+summary: The server accepted 15 new connections a second on average in the 3 days since the server last restarted, counting every schema and application on it (failed attempts left out). Every connection pays for TLS, authentication and a thread. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
 impact: 15/s new connections
 metric: New connections per second
 fix: Pool connections in the application: the thread cache already keeps 100 threads, so each connection still pays for TLS and authentication.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: MySQL counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
+caveat: This is an average, so one busy reconnect storm counts for the whole time."#,
     );
 }
 

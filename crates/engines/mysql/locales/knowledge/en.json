@@ -86,7 +86,7 @@
   "check.config.statements_digest.fix": "Enable the consumer (and persist it in my.cnf).",
   "check.config.statements_digest.summary": "The statements_digest consumer is disabled, so performance_schema doesn't aggregate statements: the workload view stays empty.",
   "check.config.statements_digest.title": "Statement digests aren't being collected",
-  "check.connection_churn.accepted.mysql": "Since {engine} started or its statistics were reset, {ago} ago the server accepted {rate} new connections a second on average, counting every schema and application on it (failed attempts left out).",
+  "check.connection_churn.accepted.mysql": "The server accepted {rate} new connections a second on average {period}, counting every schema and application on it (failed attempts left out).",
   "check.connection_churn.detail.mysql": "Every connection pays for TLS, authentication and a thread.",
   "check.connection_churn.detail.thread_cache_misses": "{percent}% of them needed a new thread because the thread cache was empty.",
   "check.connection_churn.fix.mysql_cache_kept": "Pool connections in the application: the thread cache already keeps {threads} threads, so each connection still pays for TLS and authentication.",

@@ -37,8 +37,8 @@ const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 static CHURN: ConnectionChurnRule = ConnectionChurnRule {
     reported_from: |_| Some(10.0),
     kept_open: |evidence| evidence.session_length().is_some_and(|seconds| seconds >= 60.0),
-    accepted: |&AcceptedConnections { product, ago, rate }| {
-        t!("check.connection_churn.accepted.postgres", engine = product, ago = ago, rate = rate)
+    accepted: |&AcceptedConnections { period, rate }| {
+        t!("check.connection_churn.accepted.postgres", period = period, rate = rate)
     },
     explain: |_| t!("check.connection_churn.detail.postgres"),
     fix: |_, _| Fix { summary: t!("check.connection_churn.fix.postgres"), sql: None, cost: None },
@@ -50,7 +50,7 @@ static OWNER: EngineAnalysisPolicy =
 fn connections(rate: f64, seconds: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .total(signal_id::NEW_CONNECTIONS, rate, SignalUnit::PerSecond)
-        .signal(signal_id::SESSION_LENGTH, seconds, SignalUnit::Seconds)
+        .total(signal_id::SESSION_LENGTH, seconds, SignalUnit::Seconds)
         .admit()
         .with_policies(AnalysisPolicies::new([&OWNER]).unwrap());
     findings(&fixture, &ConnectionChurnDiagnosis::bind(None))
