@@ -223,7 +223,6 @@ async fn a_full_directory_bucket_preserves_earlier_locations_and_finds_new_bodie
 }
 
 #[tokio::test]
-#[ignore = "archive volume and recovery exercise"]
 async fn replay_many_closed_intervals_without_repeating_plan_bodies() {
     const VERSIONS: usize = 1808;
     const APPEARANCES: usize = 38118;
