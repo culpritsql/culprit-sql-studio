@@ -9,7 +9,7 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy::DEFAUL
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &culprit_clickhouse_portable::ID,
-    opt_in_checks: &[SharedCheck::ChattyQuery],
+    opt_in_checks: &[SharedCheck::ChattyQuery, SharedCheck::NetworkWait, SharedCheck::SlowStorage],
     connection_churn: None,
     statements: StatementPolicy::EMPTY,
     recorded_statements: None,

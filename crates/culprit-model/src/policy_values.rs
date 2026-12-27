@@ -278,6 +278,8 @@ pub enum StorageFileGrouping {
     DatabaseFiles,
     ClusterFiles,
     NamedFiles,
+    /// The server adds up what it reads from all its local disks.
+    LocalDisks,
 }
 
 /// Online/non-blocking index DDL mechanism supported by an engine's SQL grammar.

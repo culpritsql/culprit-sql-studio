@@ -1,7 +1,8 @@
 use super::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{
-    Period, WorkloadKind,
+    Period, WaitClass, WorkloadKind,
+    waits::{QueryWaitCoverage, WaitStat},
     workload::{QueryCosts, QueryStat, Workload},
 };
 use culprit_protocol::saved_scan::MeasuredWorkload;
@@ -71,8 +72,29 @@ impl ClickHousePopulation {
         }
     }
 }
+/// A complete profile without a send event measured zero. A missing profile cannot establish that.
+fn network_wait(microseconds: Option<u64>) -> (Vec<WaitStat>, Option<QueryWaitCoverage>) {
+    let Some(microseconds) = microseconds else { return (Vec::new(), None) };
+    let class = WaitClass::Network;
+    let coverage = QueryWaitCoverage { classes: vec![class], complete: true };
+    let waits = if microseconds == 0 {
+        Vec::new()
+    } else {
+        vec![WaitStat {
+            mechanism: None,
+            category: Some(class),
+            wait_type: Some("system.query_log.NetworkSendElapsedMicroseconds".into()),
+            wait_ms: Some(microseconds as f64 / 1000.0),
+            tasks: None,
+        }]
+    };
+    (waits, Some(coverage))
+}
+
 impl ClickHouseQueryFamily {
     pub fn statement(&self, text: String) -> QueryStat {
+        let resources = self.resources.as_deref();
+        let (waits, waits_coverage) = network_wait(resources.and_then(|sample| sample.network_send_us));
         QueryStat {
             recompile_on_execution: None,
             text_is_cut: false,
@@ -95,15 +117,15 @@ impl ClickHouseQueryFamily {
             resolved_write_target: None,
             parameters: None,
             object_name: None,
-            stddev_time_ms: None,
-            cpu_time_ms: self.resources.as_ref().and_then(|r| r.cpu_ms(self.executions)),
+            stddev_time_ms: resources.map(|sample| sample.stddev_ms),
+            cpu_time_ms: resources.and_then(|sample| sample.cpu_ms(self.executions)),
             physical_reads: None,
             temporary_work: None,
             plans: vec![],
             variant_family: None,
             plan: None,
-            waits: vec![],
-            waits_coverage: None,
+            waits,
+            waits_coverage,
             trend: None,
             spread: None,
             rows_affected: None,
@@ -117,6 +139,13 @@ impl ClickHouseQueryFamily {
 }
 
 impl ClickHouseObservation {
+    pub fn activity(&self) -> Option<&ClickHouseActivityMinute> {
+        match self {
+            Self::ActivityMinute(minute) => Some(minute),
+            _ => None,
+        }
+    }
+
     pub fn project_captured_workload(points: &[ClickHouseObservation]) -> Result<Option<CapturedWorkload>> {
         let mut families = points
             .iter()

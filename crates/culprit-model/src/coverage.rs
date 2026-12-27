@@ -339,6 +339,13 @@ impl Coverage {
         merge_outcome(&mut self.sources, outcome);
     }
 
+    /// The checks know a part of what this read measured by another name, and that part ended as the read did.
+    pub fn known_as(&mut self, read: &Source, part: &Source) {
+        if let Some(SourceOutcome { state, reason, .. }) = source_outcome(&self.sources, read.name).cloned() {
+            self.record_named(part.name, state, reason);
+        }
+    }
+
     /// Some objects or measurements could not be read, though the source delivered useful data.
     pub fn partial(&mut self, source: &Source, reason: impl Into<crate::i18n::Message>) {
         let reason = reason.into();

@@ -58,7 +58,7 @@ test("resource ranking opens a successful execution from the saved scan", async 
   const query = snapshot.workload.queries[0]!;
   const resources = {
     bytes_read: 8000000, max_memory_bytes: 36612254, cpu_samples: query.executions, total_cpu_us: 26336,
-    latency_samples: 1, p95_ms: 26, examples: [{focus:{node:"node-a",database:"orders",query_id:"successful-example",started_us:1735732800000000,ended_us:1735732800026000},
+    latency_samples: 1, p95_ms: 26, stddev_ms: 0, network_send_us: null, examples: [{focus:{node:"node-a",database:"orders",query_id:"successful-example",started_us:1735732800000000,ended_us:1735732800026000},
       family:query.id, outcome:"QueryFinish",exception_code:0,query_duration_ms:26,read_rows:1000000,read_bytes:8000000,
       written_rows:0,written_bytes:0,memory_usage:36612254,profile:{SelectedMarks:25}}],
   };

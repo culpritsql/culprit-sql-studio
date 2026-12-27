@@ -136,10 +136,12 @@ fn a_question_about_one_query_fits_between_two_polls() {
 #[test]
 fn inventory_and_recipes_are_derived_from_the_same_reads() {
     let all: Vec<_> = SOURCES.iter().map(|source| source.name).collect();
-    assert_eq!(all.len(), 29);
+    assert_eq!(READS.len(), 29);
+    assert_eq!(all.len(), READS.len() + 1);
+    assert_eq!(DISK_TIMINGS.needs, ActivityMinutes::READ.source.needs);
     assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     assert_eq!(&all[..4], ["tables", "columns", "workload", "system.query_log.timeline"]);
-    assert_eq!(all.last(), Some(&"system.query_log.families"));
+    assert_eq!(&all[READS.len() - 1..], ["system.query_log.families", culprit_model::coverage::sources::FILE_LATENCY]);
     assert_eq!(OBSERVATION_SOURCES.len(), 25);
     assert!(OBSERVATION_SOURCES.iter().all(|(_, source)| all.contains(source)));
     assert!(READS.iter().all(|read| read.source_id().is_ok() && read.budget().validate().is_ok()));

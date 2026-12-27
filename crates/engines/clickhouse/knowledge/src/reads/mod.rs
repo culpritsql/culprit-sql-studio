@@ -181,6 +181,14 @@ pub fn decode_response<T: DeserializeOwned>(bytes: &[u8]) -> Result<Vec<T>> {
     Ok(response.data)
 }
 
+/// The name by which the checks know the timings of the disks. They come with the minutes of the node's activity.
+pub const DISK_TIMINGS: Source = Source {
+    name: culprit_model::coverage::sources::FILE_LATENCY,
+    reads: catalog_key!("provider.clickhouse.source.disk_timings"),
+    delivers: &[],
+    needs: ActivityMinutes::READ.source.needs,
+};
+
 async fn query_rows<D: DeclaredRead>(
     session: &impl Session,
     statement: &'static str,
@@ -247,7 +255,8 @@ macro_rules! reads {
         )+
 
         pub const READS: &[Read] = &[$($marker::READ),+];
-        pub const SOURCES: &[Source] = &[$($marker::READ.source),+];
+        // The minute read also supplies the shared storage-latency source. It needs no additional query.
+        pub const SOURCES: &[Source] = &[$($marker::READ.source),+, DISK_TIMINGS];
     };
 }
 

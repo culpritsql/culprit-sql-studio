@@ -2,7 +2,7 @@
 WITH (
     SELECT (groupArray(hash),
         groupArray((executions, failures, elapsed_ms, max_ms, rows_read, bytes_read, rows_returned, max_memory_bytes, cpu_samples,
-            total_cpu_us, latency_samples, p95_ms, first_started, last_started)),
+            total_cpu_us, latency_samples, p95_ms, first_started, last_started, stddev_ms, network_send_us)),
         groupArray(slowest), groupArray(largest), any(population),
         arrayDistinct(arrayConcat(groupArray(slowest), groupArray(largest), groupArray(newest)))) FROM (
         SELECT *, if(latency_samples > 0, p95, NULL) AS p95_ms,
@@ -15,6 +15,9 @@ WITH (
                 sum(read_rows) AS rows_read, sum(read_bytes) AS bytes_read, sum(result_rows) AS rows_returned,
                 max(memory_usage) AS max_memory_bytes, countIf(cpu_us > 0) AS cpu_samples, sum(cpu_us) AS total_cpu_us,
                 countIf(successful) AS latency_samples, quantileTDigestIf(0.95)(query_duration_ms, successful) AS p95,
+                stddevPop(query_duration_ms) AS stddev_ms,
+                if(countIf(notEmpty(ProfileEvents)) = count(),
+                    sum(ProfileEvents['NetworkSendElapsedMicroseconds']), NULL) AS network_send_us,
                 argMaxIf(run, query_duration_ms, successful) AS slowest, argMaxIf(run, memory_usage, successful) AS largest,
                 argMax(run, event_time_microseconds) AS newest,
                 toString(min(query_start_time_microseconds), 'UTC') AS first_started,
@@ -44,6 +47,7 @@ SELECT hostName() AS node, toString(normalized_query_hash) AS family, counted.1 
     counted.3 AS elapsed_ms, counted.4 AS max_ms, counted.5 AS rows_read, counted.6 AS bytes_read, counted.7 AS rows_returned,
     counted.8 AS max_memory_bytes, counted.9 AS cpu_samples, counted.10 AS total_cpu_us, counted.11 AS latency_samples,
     counted.12 AS p95_ms, counted.13 AS first_started, counted.14 AS last_started,
+    counted.15 AS stddev_ms, counted.16 AS network_send_us,
     arrayDistinct(arrayConcat(groupArrayIf(1)(example, is_theirs AND run = shown.3[nth]),
         groupArrayIf(1)(example, is_theirs AND run = shown.4[nth]))) AS examples,
     argMaxIf(substring(query, 1, {text_bytes:UInt32}), event_time_microseconds, is_theirs) AS sample_sql,

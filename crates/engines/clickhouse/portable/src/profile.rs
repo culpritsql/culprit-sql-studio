@@ -15,7 +15,7 @@ use culprit_model::profile::{
 #[cfg(feature = "native-profile")]
 use culprit_model::profile::{
     WaitPolicyPeriod, default_missing_connection_signal_reason, default_missing_unfinished_runs_reason,
-    no_storage_latency_samples, storage_file_name,
+    no_storage_latency_samples,
 };
 use culprit_model::{
     Capability, CleanupEvidence, ConstraintValidation, DateCastIndexUse, EngineAbilities, Fix, IndexState,
@@ -484,7 +484,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         signal_rules: &[],
         constraints: None,
         scoped_signal_label: |_, _| None,
-        storage_file_label: storage_file_name,
+        storage_file_label: local_disks,
         wait_report_scope_and_source,
         missing_storage_latency_reason: no_storage_latency_samples,
         missing_connection_signal_reason: default_missing_connection_signal_reason,
@@ -513,7 +513,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     },
     replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
     replica_table_write_counters_unavailable: false,
-    storage_file_grouping: StorageFileGrouping::NamedFiles,
+    storage_file_grouping: StorageFileGrouping::LocalDisks,
     connection_slot_uses_processes: None,
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: TextSpec {
@@ -591,6 +591,12 @@ fn lock_history(_server: ServerPolicyInput<'_>) -> LockHistory {
 
 fn wait_not_per_statement(_: ServerPolicyInput<'_>, _: &str) -> String {
     t!("core.engines.clickhouse.waits")
+}
+
+/// The server gives one time for all its local disks.
+#[cfg(feature = "native-profile")]
+fn local_disks(_: culprit_model::FileKind, _: Option<&str>, _: &str) -> String {
+    t!("view.dashboard.storage.file.local_disks")
 }
 
 #[cfg(feature = "native-profile")]

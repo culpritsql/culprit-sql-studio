@@ -120,6 +120,8 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
             cpu_samples: 3,
             latency_samples: 2,
             p95_ms: Some(50.),
+            stddev_ms: 845_000.0_f64.sqrt(),
+            network_send_us: None,
             examples: vec![ClickHouseExecution {
                 tables: vec!["sales.orders".into()],
                 endpoint: Some("checkout".into()),

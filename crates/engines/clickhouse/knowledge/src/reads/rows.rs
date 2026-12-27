@@ -181,6 +181,8 @@ pub struct FamilyRow {
     pub total_cpu_us: u64,
     pub latency_samples: u64,
     pub p95_ms: Option<f64>,
+    pub stddev_ms: f64,
+    pub network_send_us: Option<u64>,
     pub examples: Vec<ExampleRow>,
 }
 impl FamilyRow {
@@ -192,7 +194,7 @@ impl FamilyRow {
         }
     }
     pub fn fact(&self, owner: &Identity, window: &Window, sample: DefinitionPayload) -> Result<ClickHouseQueryFamily> {
-        if self.node != owner.node || self.executions == 0 {
+        if self.node != owner.node || self.executions == 0 || !self.stddev_ms.is_finite() || self.stddev_ms < 0.0 {
             return Err(invalid_response());
         }
         Ok(ClickHouseQueryFamily {
@@ -203,6 +205,8 @@ impl FamilyRow {
                 total_cpu_us: self.total_cpu_us,
                 latency_samples: self.latency_samples,
                 p95_ms: self.p95_ms,
+                stddev_ms: self.stddev_ms,
+                network_send_us: self.network_send_us,
                 examples: self.examples.iter().map(|e| e.execution(owner, &self.family)).collect(),
             })),
             node: self.node.clone(),

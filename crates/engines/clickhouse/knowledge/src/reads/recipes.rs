@@ -165,11 +165,16 @@ impl Availability {
     }
 }
 
-/// Ordinary reads supply only the catalog and workload archive placeholders.
+/// The archive can recover storage latency from node minutes alongside the catalog and workload.
 const ARCHIVE: ArchiveSources = ArchiveSources {
     scan: &[],
     independent: &[],
-    additional: &[super::source_id::TABLES, super::source_id::COLUMNS, super::source_id::WORKLOAD],
+    additional: &[
+        super::source_id::TABLES,
+        super::source_id::COLUMNS,
+        super::source_id::WORKLOAD,
+        super::DISK_TIMINGS.name,
+    ],
 };
 
 /// Node health is not a shared-resource opt-in.

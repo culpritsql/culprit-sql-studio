@@ -1,8 +1,15 @@
+use culprit_check_kit::test_support::ScanFixture;
 use culprit_clickhouse_knowledge::{
-    evidence::{ClickHouseDiskSpace, ClickHouseObservation, ClickhouseFact, SCAN_OBSERVATION_SOURCE},
+    evidence::{
+        ClickHouseDiskSpace, ClickHouseObservation, ClickHousePopulation, ClickHouseQueryFamily,
+        ClickHouseQueryResources, ClickhouseFact, SCAN_OBSERVATION_SOURCE,
+    },
     reads::{DeclaredRead, Effort, Identity, Parameters, PartLimits, Reach, Session, Window},
 };
-use culprit_model::Result;
+use culprit_model::{
+    Result,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
 use culprit_protocol::SourceShutdown;
 
 use super::{draft, fixture};
@@ -47,6 +54,44 @@ pub(super) fn with_a_crowded_partition() -> SnapshotDraft {
     let capture = capture.unwrap();
     assert!(capture.complete);
     scan_of(capture.rows)
+}
+
+/// A client that takes the rows of an export so slowly that the statement mostly waits for it.
+pub(super) fn with_a_slow_client() -> SnapshotDraft {
+    let (executions, elapsed_ms, max_ms) = (4, 40_000, 10_500);
+    let resources = ClickHouseQueryResources {
+        latency_samples: executions,
+        p95_ms: Some(10_500.0),
+        stddev_ms: 500.0,
+        network_send_us: Some(30_000_000),
+        ..Default::default()
+    };
+    let family = ClickHouseQueryFamily {
+        resources: Some(Box::new(resources)),
+        node: "node-a".into(),
+        database: DATABASE.into(),
+        family: "4211".into(),
+        from: ScanFixture::WINDOW_START.into(),
+        until: ScanFixture::TAKEN_AT.into(),
+        population: ClickHousePopulation { executions, elapsed_ms, families: 1 },
+        first_seen: ScanFixture::WINDOW_START.into(),
+        last_seen: ScanFixture::TAKEN_AT.into(),
+        sample: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        executions,
+        failures: 0,
+        elapsed_ms,
+        max_ms,
+        rows_read: 1_000_000,
+        bytes_read: 0,
+        rows_returned: 1_000_000,
+    };
+    let statement = family.statement("SELECT id, body FROM documents".into());
+    // The query log has a statement's waits in the same row as its times, so no read of its own speaks for them.
+    let node = fixture(&culprit_clickhouse_portable::PROFILE)
+        .unread(culprit_model::coverage::sources::QUERY_WAITS)
+        .with(|fields| (fields.server.started_at, fields.pressure) = (None, None))
+        .query(&statement.id.clone(), &statement.text.clone(), |query| *query = statement);
+    draft(node, &[])
 }
 
 fn scan_of(rows: Vec<ClickHouseObservation>) -> SnapshotDraft {

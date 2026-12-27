@@ -67,6 +67,7 @@ GRANT SELECT ON system.query_metric_log TO culprit_reader;
 | Capability | ClickHouse source and behavior |
 |---|---|
 | Statement workload | Groups completed initial requests in `system.query_log` by `normalized_query_hash` where the query's native `databases` list names the selected database |
+| Variation and network waits | The elapsed-time deviation covers the same terminal requests as the total. The network wait measures thread time sending results and is available only when every request recorded its profile. |
 | Distributed queries | Counted once at the initiating node; `read_rows` counts ClickHouse rows read and elapsed duration can include remote shard work |
 | Timelines & comparison | Time-bucketed execution and latency series plus two-period comparisons across logged initial requests |
 | SQL sample redaction | Bounded SQL samples pass through Culprit's SQL literal redactor before export; oversized statements retain their exact counters with an explicit truncation note |
@@ -98,6 +99,7 @@ Schema inspection reads `system.databases`, `system.tables` and `system.columns`
 | `system.replicas` & `system.replication_queue` | Read-only replicas and replicas whose Keeper/ZooKeeper session expired, queues delayed `>= 5` minutes, and tasks failing with retry exceptions |
 | `system.distribution_queue` | Blocked `Distributed` table send queues with pending on-disk batch files (exported with an opaque queue identity) |
 | `system.disks` | Local disks that are 80% full. From 95% on somebody has to act. With saved days before it, also a disk that will be full within a month at the speed of these days. Inserts fail on a full disk, and large merges stop earlier |
+| `system.metric_log` | What the node did in each closed minute of the last hour, and how long its local disks took to answer the reads that the operating system's cache couldn't. From 1,000 such reads and 20 ms each on, `slow-storage` says that the storage is slow. A server that is short of CPU can make these reads look longer. Reads from object storage aren't in it |
 | `system.asynchronous_insert_log` | Parsing and flush errors (`FlushError`) for asynchronous inserts |
 | `system.query_views_log` | Failed materialized-view writes and successful writes taking at least one second, with the view, destination, and originating query ID |
 | `system.query_log` on each configured node | Secondary executions linked by database, coordinator query ID and exact start time. Distributed family regressions compare mean coordinator duration over two adjacent windows of 15 minutes, or of 5 or 1 on a busy server, with at least five successful executions in each, a doubling of duration, and at least one additional second |

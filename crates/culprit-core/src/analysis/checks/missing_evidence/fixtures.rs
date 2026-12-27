@@ -42,6 +42,7 @@ pub(super) fn all() -> Vec<(&'static str, SnapshotDraft)> {
         ("sqlite-request-log", sqlite::with_repeated_requests()),
         ("clickhouse-full-disk", clickhouse::on_a_full_disk()),
         ("clickhouse-crowded-partition", clickhouse::with_a_crowded_partition()),
+        ("clickhouse-slow-client", clickhouse::with_a_slow_client()),
     ]
 }
 

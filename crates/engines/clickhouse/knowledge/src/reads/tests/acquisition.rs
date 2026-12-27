@@ -633,6 +633,8 @@ fn family() -> FamilyRow {
         total_cpu_us: 3000,
         latency_samples: 2,
         p95_ms: Some(35.0),
+        stddev_ms: 5.0,
+        network_send_us: Some(21_500),
         examples: vec![],
     }
 }
@@ -679,6 +681,9 @@ fn scan_and_retained_workload_share_the_read_with_distinct_sql_custody() {
     assert_eq!(scan.workload.queries[0].text, SQL);
     assert_eq!(scan.resources["42"].bytes_read, 8192);
     complete(LogTimeline::attach(&script, &owner, &window, &mut scan.workload)).unwrap();
+    let query = &scan.workload.queries[0];
+    assert_eq!(query.stddev_time_ms, Some(5.0));
+    assert_eq!(query.measured_wait_ms(culprit_model::WaitClass::Network), Some(21.5));
     let timeline = scan.workload.timeline.as_ref().unwrap();
     assert_eq!(timeline.executions, vec![Some(2.0)]);
     assert_eq!(timeline.time_ms, vec![Some(60.0)]);
@@ -691,6 +696,10 @@ fn scan_and_retained_workload_share_the_read_with_distinct_sql_custody() {
     };
     assert_eq!(row.family, "42");
     assert_eq!(row.population.executions, 2);
+    let saved_statement = row.statement(SQL.into());
+    assert_eq!(saved_statement.stddev_time_ms, query.stddev_time_ms);
+    assert_eq!(saved_statement.waits, query.waits);
+    assert_eq!(saved_statement.waits_coverage, query.waits_coverage);
     let DefinitionPayload::Available { text, .. } = &row.sample else { panic!("redacted sample") };
     assert!(!text.contains("private-one"));
     assert!(row.sample.is_valid());
@@ -705,6 +714,22 @@ fn scan_and_retained_workload_share_the_read_with_distinct_sql_custody() {
     );
     assert!(check_operational(&replay, &replay.description.target, &replay.description.partition, &roster()).is_ok());
     script.assert_drained();
+}
+
+#[test]
+fn a_missing_request_profile_is_distinct_from_a_network_wait_of_zero() {
+    use culprit_model::WaitClass;
+    let owner = fixture();
+    let window = Window::ending(owner.clock().unwrap(), 1).unwrap();
+    for (network_send_us, observed) in [(None, None), (Some(0), Some(0.0))] {
+        let row = FamilyRow { network_send_us, ..family() };
+        let statement = row.archive(&owner, &window).unwrap().statement(SQL.into());
+        assert_eq!(statement.measured_wait_ms(WaitClass::Network), observed);
+        assert_eq!(statement.measured_wait_ms(WaitClass::Lock), None);
+    }
+    for stddev_ms in [f64::NAN, f64::INFINITY, -1.0] {
+        assert!(FamilyRow { stddev_ms, ..family() }.archive(&owner, &window).is_err());
+    }
 }
 
 #[test]

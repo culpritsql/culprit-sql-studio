@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
-    SharedCheck, Tense, Verdict, Wording, Words, WorstCases,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words, WorstCases,
     evidence::{
         RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -22,7 +22,7 @@ const WAITED: &str = key!("check.network_wait.metric.recorded");
 const ROWS: &str = key!("check.network_wait.metric.rows");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    CheckDecl::new(
+    let mut declaration = CheckDecl::new(
         SharedCheck::NetworkWait,
         Category::Queries,
         culprit_check_kit::who::CLIENT,
@@ -31,7 +31,9 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             title: culprit_model::t!("check.network_wait.info.title"),
             description: culprit_model::t!("check.network_wait.info.description"),
         },
-    )
+    );
+    declaration.applicability = Applicability::OptIn;
+    declaration
 });
 
 pub struct NetworkWaitDiagnosis;

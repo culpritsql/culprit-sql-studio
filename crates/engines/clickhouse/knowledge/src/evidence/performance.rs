@@ -11,6 +11,10 @@ pub struct ClickHouseQueryResources {
     pub cpu_samples: u64,
     pub latency_samples: u64,
     pub p95_ms: Option<f64>,
+    /// Population deviation over the same terminal requests as elapsed time and execution count.
+    pub stddev_ms: f64,
+    /// Sum over all threads, available only when every request recorded its profile.
+    pub network_send_us: Option<u64>,
     pub examples: Vec<ClickHouseExecution>,
 }
 
@@ -29,6 +33,8 @@ impl ClickHouseQueryResources {
             && self.latency_samples == family.executions.saturating_sub(family.failures)
             && self.p95_ms.is_some() == (self.latency_samples > 0)
             && self.p95_ms.is_none_or(|v| v.is_finite() && v >= 0.0)
+            && self.stddev_ms.is_finite()
+            && self.stddev_ms >= 0.0
             && self.examples.len() <= 2
             && self.examples.iter().all(|e| {
                 e.is_valid()

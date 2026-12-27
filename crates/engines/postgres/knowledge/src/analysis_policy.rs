@@ -14,6 +14,7 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &portable::ID,
+    // pg_stat_statements records durations without per-statement network wait times.
     opt_in_checks: &[
         SharedCheck::AuditDisabled,
         SharedCheck::BackupRetentionShort,
@@ -41,6 +42,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::ReplicaLag,
         SharedCheck::ScanHeavy,
         SharedCheck::SequenceCapacity,
+        SharedCheck::SlowStorage,
         SharedCheck::StaleStatistics,
         SharedCheck::UnencryptedConnections,
         SharedCheck::UnindexedForeignKey,

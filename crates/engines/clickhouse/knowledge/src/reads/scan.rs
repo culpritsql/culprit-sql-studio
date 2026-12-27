@@ -1,8 +1,9 @@
 //! One database-scoped observation bounded by the identity of the held session.
 use super::{
-    DeclaredRead, Effort, Identity, LogTimeline, Session, Window, WorkloadLog, instant, scan_health_reads, shown,
+    ActivityMinutes, DISK_TIMINGS, DeclaredRead, Effort, Identity, LogTimeline, Session, Window, WorkloadLog, instant,
+    scan_health_reads, shown,
 };
-use crate::evidence::{ClickHouseAcquisition, ClickHouseNodePressure};
+use crate::evidence::{ClickHouseAcquisition, ClickHouseActivityMinute, ClickHouseNodePressure, ClickHouseObservation};
 use culprit_model::{
     Coverage, Result, UtcInstant, message,
     snapshot::{SnapshotBase, SnapshotBaseFields},
@@ -57,6 +58,8 @@ pub async fn acquire(
         }
         culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
     }
+    coverage.known_as(&ActivityMinutes::READ.source, &DISK_TIMINGS);
+    let pressure = ClickHouseActivityMinute::disk_reads(points.iter().filter_map(ClickHouseObservation::activity))?;
     points.extend(ClickHouseNodePressure::latest(&points, taken.timestamp(), owner.uptime_s));
     let sees_tables = shown::held(client, &owner, shown::SHOW_TABLES).await;
     let sees_columns = shown::held(client, &owner, shown::SHOW_COLUMNS).await;
@@ -92,7 +95,7 @@ pub async fn acquire(
             settings: vec![],
             waits: vec![],
             resources: vec![],
-            pressure: None,
+            pressure,
             deadlocks: None,
             evictions_before: None,
             sizes_before: None,

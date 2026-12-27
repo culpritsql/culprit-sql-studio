@@ -3,8 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, Judges, MetricEvidence, MetricValue, Scan, SharedCheck, Verdict, Wording,
-    Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, Judges, MetricEvidence, MetricValue, Scan, SharedCheck,
+    Verdict, Wording, Words,
     evidence::{MEDIUM_MS_A_DAY, requirements::Requirement},
     settings::counter_rate_per_day_since,
     storage::{STORAGE_MIN_OPERATIONS, storage_subject, timed_storage_operation},
@@ -28,6 +28,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.slow_storage.info.description"),
         },
     );
+    declaration.applicability = Applicability::OptIn;
     declaration.dashboard_slot = Some(DashboardSignalSlot::SlowStorage);
     declaration.judges = Judges::WholeServerToo;
     declaration
@@ -187,6 +188,8 @@ enum FileLabel {
     TempTables,
     /// PostgreSQL's table and index files.
     TableFiles,
+    /// All disks of the server together.
+    LocalDisks,
     /// The one file, by its name.
     File(String),
     /// Temporary files, log files or data files, by kind.
@@ -208,6 +211,7 @@ fn file_label(grouping: StorageFileGrouping, group: &FileGroup<'_>) -> FileLabel
         (StorageFileGrouping::ClusterFiles, FileKind::Log, _) => FileLabel::Wal,
         (StorageFileGrouping::ClusterFiles, FileKind::Temp, _) => FileLabel::TempTables,
         (StorageFileGrouping::ClusterFiles, _, _) => FileLabel::TableFiles,
+        (StorageFileGrouping::LocalDisks, _, _) => FileLabel::LocalDisks,
         (StorageFileGrouping::DatabaseFiles | StorageFileGrouping::NamedFiles, kind, _) => match one {
             Some(name) => FileLabel::File(name),
             None => FileLabel::Files(kind),
@@ -225,6 +229,7 @@ fn label_name(label: &FileLabel) -> String {
         FileLabel::Wal => t!("check.slow_storage.name.wal"),
         FileLabel::TempTables => t!("check.slow_storage.name.temp_tables"),
         FileLabel::TableFiles => t!("check.slow_storage.name.table_files"),
+        FileLabel::LocalDisks => t!("check.slow_storage.name.local_disks"),
         FileLabel::File(name) => name.clone(),
         FileLabel::Files(FileKind::Temp) => t!("check.slow_storage.name.temp_files"),
         FileLabel::Files(FileKind::Log) => t!("check.slow_storage.name.log_files"),
@@ -242,6 +247,7 @@ fn label_words(label: &FileLabel) -> String {
         FileLabel::Wal => t!("check.slow_storage.label.wal"),
         FileLabel::TempTables => t!("check.slow_storage.label.temp_tables"),
         FileLabel::TableFiles => t!("check.slow_storage.label.table_files"),
+        FileLabel::LocalDisks => t!("check.slow_storage.label.local_disks"),
         FileLabel::File(name) => name.clone(),
         FileLabel::Files(FileKind::Temp) => t!("check.slow_storage.label.temp_files"),
         FileLabel::Files(FileKind::Log) => t!("check.slow_storage.label.log_files"),

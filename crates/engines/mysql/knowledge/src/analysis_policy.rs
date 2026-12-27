@@ -12,6 +12,7 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &culprit_mysql_portable::ID,
+    // Digest and slow-log summaries lack per-statement network wait time.
     opt_in_checks: &[
         SharedCheck::AuditDisabled,
         SharedCheck::BackupRetentionShort,
@@ -39,6 +40,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::ReplicaLag,
         SharedCheck::ScanHeavy,
         SharedCheck::SequenceCapacity,
+        SharedCheck::SlowStorage,
         SharedCheck::UnencryptedConnections,
         SharedCheck::UnindexedForeignKey,
         SharedCheck::UnusedIndex,

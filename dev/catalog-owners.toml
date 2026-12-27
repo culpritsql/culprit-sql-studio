@@ -69,6 +69,7 @@ keys = [
   "provider.clickhouse.batch",
   "provider.clickhouse.history",
   "provider.clickhouse.plan",
+  "view.dashboard.storage.file.local_disks",
 ]
 
 [owners."engine.clickhouse.provider"]

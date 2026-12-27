@@ -48,6 +48,7 @@ pub use worker_pool::{
 mod incident;
 mod performance;
 mod plan_comparison;
+mod storage;
 use health::closed_minute;
 pub(crate) use health::minute_precedes_capture;
 pub use health::{

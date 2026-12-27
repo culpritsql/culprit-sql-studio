@@ -11,6 +11,7 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy =
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &portable::ID,
+    // The application log lacks network wait time and storage latency.
     opt_in_checks: &[
         SharedCheck::Config,
         SharedCheck::DuplicateIndex,

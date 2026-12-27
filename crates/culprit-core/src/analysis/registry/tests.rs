@@ -395,7 +395,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     sync-stats-refresh         mssql
     worker-pressure            mssql postgres mysql
     held-cleanup               mssql postgres mysql
-    network-wait               mssql postgres yugabyte mysql sqlite clickhouse
+    network-wait               mssql clickhouse
     tier-limit                 mssql
     checkpoint-pressure        postgres
     row-lock-waits             mysql
@@ -425,7 +425,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     hot-updates                postgres
     table-bloat                postgres
     large-rows                 mssql postgres
-    slow-storage               mssql postgres yugabyte mysql sqlite clickhouse
+    slow-storage               mssql postgres mysql clickhouse
     connection-churn           mssql postgres mysql
     replica-lag                mssql postgres mysql
     last-actual-plans          mssql

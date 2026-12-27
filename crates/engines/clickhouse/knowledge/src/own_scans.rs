@@ -1,7 +1,9 @@
 //! What the checks do with each saved capture of ClickHouse, for a scan that runs without a server.
 
+use culprit_check_kit::{SharedCheck, storage::storage_rows};
 use culprit_model::{
-    Capability, MeasurementScope, NativeQueryIdentity, Result, Source as DeclaredSource, derived_diagnosis::EvidenceUse,
+    Capability, MeasurementScope, NativeQueryIdentity, Result, Source as DeclaredSource, SourceOutcome,
+    StateSourceCoverage, coverage::read_outcome, derived_diagnosis::EvidenceUse,
 };
 use culprit_protocol::{
     DatasetFields::{self, *},
@@ -18,11 +20,13 @@ use crate::{
     ClickhouseCheck,
     disk_space::measured_disk,
     evidence::{
-        CapturedWorkload, ClickHouseObservation, ClickHouseQueryResources, ClickhouseFact, SCAN_OBSERVATION_SOURCE,
+        CapturedWorkload, ClickHouseActivityMinute, ClickHouseObservation, ClickHouseQueryResources, ClickhouseFact,
+        SCAN_OBSERVATION_SOURCE,
     },
     own_rows::described,
     reads::{
-        DeclaredRead, Operational as SystemTables, RecipeKind, WorkloadLog, qualify_operational, recipes, source_id::*,
+        DISK_TIMINGS, DeclaredRead, Operational as SystemTables, RecipeKind, WorkloadLog, qualify_operational, recipes,
+        source_id::*,
     },
 };
 
@@ -30,7 +34,10 @@ use crate::{
 const HEALTH: RowUse = RowUse::Judged(&[ClickhouseCheck::ClickhouseHealth.name()]);
 
 const DECIDED: &[(&str, RowUse)] = &[
-    (CLICKHOUSE_ACTIVITY_MINUTES, HEALTH),
+    (
+        CLICKHOUSE_ACTIVITY_MINUTES,
+        RowUse::Judged(&[ClickhouseCheck::ClickhouseHealth.name(), SharedCheck::SlowStorage.name()]),
+    ),
     (CLICKHOUSE_ASYNC_INSERTS, HEALTH),
     (CLICKHOUSE_DISK_SPACE, RowUse::Judged(&[ClickhouseCheck::DiskSpace.name()])),
     (CLICKHOUSE_DISTRIBUTED_REGRESSIONS, HEALTH),
@@ -110,7 +117,7 @@ where
 
     fn supplies(source: SavedSource<Infallible>) -> &'static [DeclaredSource] {
         match source {
-            SavedSource::Snapshot(Operational) => &[WorkloadLog::READ.source],
+            SavedSource::Snapshot(Operational) => &[WorkloadLog::READ.source, DISK_TIMINGS],
             _ => &[],
         }
     }
@@ -162,7 +169,8 @@ fn system_tables<Source: RowSource<Row>, Row: StoredRow + Lends<ClickhouseFact>>
     capture: &SavedCapture<'_, ClickhouseFact, Source, Row>,
 ) -> Result<ScanParts<ClickhouseFact, ClickhouseParts>> {
     let points = checked_points(capture.source, capture.scope, capture.rows(), capture.complete)?;
-    let mut parts = ScanParts::new(ScanSources::AsRead);
+    let mut parts = ScanParts::new(ScanSources::AsReadAnd(disk_timings(capture)?.into_iter().collect()));
+    parts.pressure = ClickHouseActivityMinute::disk_reads(points.iter().filter_map(ClickHouseObservation::activity))?;
     let workload = ClickHouseObservation::project_captured_workload(&points)?;
     parts.workload = workload.map(CapturedWorkload::into_positioned).transpose()?;
     for (point, &(row, _)) in points.iter().zip(&capture.rows) {
@@ -175,6 +183,11 @@ fn system_tables<Source: RowSource<Row>, Row: StoredRow + Lends<ClickhouseFact>>
             parts.statements.push(StatementRow { id, identity, sql: family.sample.clone(), row });
         }
     }
+    // Every minute is a part of the average, so a finding about the disks rests on all of them.
+    let disks = parts.pressure.iter().flat_map(|pressure| &pressure.files).collect::<Vec<_>>();
+    let minutes = points.iter().zip(&capture.rows).filter(|(point, _)| point.activity().is_some());
+    let minutes = minutes.flat_map(|(_, &(row, _))| disks.iter().map(move |&file| (row, file)));
+    parts.about.extend(storage_rows("", minutes));
     let observed = points.into_iter().map(|point| ObservedFact {
         source: SCAN_OBSERVATION_SOURCE,
         scope: MeasurementScope::Server,
@@ -182,6 +195,19 @@ fn system_tables<Source: RowSource<Row>, Row: StoredRow + Lends<ClickhouseFact>>
     });
     parts.observed = observed.collect();
     Ok(parts)
+}
+
+/// How the read of the minutes ended, by the name that the checks know their disk timings by.
+fn disk_timings<Source: RowSource<Row>, Row: StoredRow>(
+    capture: &SavedCapture<'_, ClickhouseFact, Source, Row>,
+) -> Result<Option<SourceOutcome>> {
+    let Some(header) = capture.source.operational_header() else { return Ok(None) };
+    let Some(read) = header.sources.iter().find(|read| read.source.as_str() == CLICKHOUSE_ACTIVITY_MINUTES) else {
+        return Ok(None);
+    };
+    let rows = capture.rows().filter(|row| row.sample().source.as_str() == CLICKHOUSE_ACTIVITY_MINUTES).count();
+    let timings = StateSourceCoverage { source: DISK_TIMINGS.name.into(), ..read.clone() };
+    read_outcome(&timings, rows, capture.complete).map(Some)
 }
 
 #[cfg(test)]

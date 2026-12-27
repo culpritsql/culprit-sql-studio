@@ -29,6 +29,10 @@ pub struct ClickHouseActivityMinute {
     pub merges: u64,
     pub mutations: u64,
     pub replica_fetches: u64,
+    /// Reads that waited for a local disk, because the page cache of the operating system didn't have the data.
+    pub disk_reads: u64,
+    pub disk_read_us: u64,
+    pub disk_read_bytes: u64,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]

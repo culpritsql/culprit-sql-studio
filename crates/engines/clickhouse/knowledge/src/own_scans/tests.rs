@@ -4,7 +4,7 @@ use crate::evidence::{
     ClickHouseQueryResources,
 };
 use culprit_model::{
-    CaptureIdentity, DatabaseIdentity, SourceContinuity, StateSourceCoverage, plan::DefinitionPayload,
+    CaptureIdentity, DatabaseIdentity, SourceContinuity, SourceState, StateSourceCoverage, plan::DefinitionPayload,
 };
 use culprit_protocol::{
     ObservedSample, ObservedSourceId, SourcePartition, StateSnapshotDescription,
@@ -149,6 +149,43 @@ fn a_saved_read_of_the_system_tables_gives_its_statements_and_its_troubles_to_th
     assert_eq!(parts.about, about);
     let observed: Vec<_> = parts.observed.iter().map(|one| (one.source, one.fact.observation().unwrap())).collect();
     assert_eq!(observed, points.into_iter().map(|point| (SCAN_OBSERVATION_SOURCE, point)).collect::<Vec<_>>());
+}
+
+/// The checks ask for the timings of files, whatever the engine calls its read.
+#[test]
+fn the_minutes_of_a_node_say_how_long_its_local_disks_took_to_answer() {
+    let minute = |at: &str, disk_reads, disk_read_us| {
+        ClickHouseObservation::ActivityMinute(ClickHouseActivityMinute {
+            node: "node".into(),
+            database: "demo".into(),
+            minute: moment(at) / 1_000_000,
+            running_queries: 1,
+            merges: 0,
+            mutations: 0,
+            replica_fetches: 0,
+            disk_reads,
+            disk_read_us,
+            disk_read_bytes: disk_reads * 65_536,
+        })
+    };
+    let rows = [
+        row(full_disk()),
+        row(minute("2026-01-02T03:02:00Z", 900, 27_000_000)),
+        row(minute("2026-01-02T03:03:00Z", 600, 18_000_000)),
+    ];
+    let parts = scan(&rows).unwrap();
+    let ScanSources::AsReadAnd(outcomes) = &parts.sources else { panic!("the checks know the timings by their name") };
+    let [timings] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+    assert_eq!((timings.source.as_str(), timings.state), (DISK_TIMINGS.name, SourceState::Collected));
+    let [disks] = parts.pressure.as_ref().unwrap().files.as_slice() else { panic!("{:?}", parts.pressure) };
+    assert_eq!((disks.reads, disks.avg_read_ms()), (1_500.0, Some(30.0)));
+    // The finding rests on every minute.
+    let subject = culprit_check_kit::storage::storage_rows("", [(0, disks)]).remove(0).0;
+    let rows: Vec<_> = parts.about.iter().filter(|(about, _)| *about == subject).map(|(_, row)| *row).collect();
+    assert_eq!(rows, [1, 2]);
+
+    let without = scan(&[row(full_disk())]).unwrap();
+    assert!(without.pressure.is_none() && matches!(&without.sources, ScanSources::AsReadAnd(more) if more.is_empty()));
 }
 
 #[test]

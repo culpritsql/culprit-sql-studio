@@ -11,6 +11,7 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy::DEFAUL
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &portable::ID,
+    // Statement statistics omit network wait times. YSQL exposes no measured disk latency.
     opt_in_checks: &[
         SharedCheck::BackupRetentionShort,
         SharedCheck::BigResult,

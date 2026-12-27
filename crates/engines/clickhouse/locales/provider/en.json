@@ -19,6 +19,7 @@
   "provider.clickhouse.source.async_inserts": "asynchronous insert results (system.asynchronous_insert_log)",
   "provider.clickhouse.source.columns": "column definitions (system.columns)",
   "provider.clickhouse.source.disk_space": "local disk capacity and free space (system.disks)",
+  "provider.clickhouse.source.disk_timings": "timings of the local disks (system.metric_log)",
   "provider.clickhouse.source.distributed_regressions": "distributed query regressions (system.query_log)",
   "provider.clickhouse.source.distribution_queue": "distributed table send queues (system.distribution_queue)",
   "provider.clickhouse.source.execution": "individual query executions (system.query_log)",
