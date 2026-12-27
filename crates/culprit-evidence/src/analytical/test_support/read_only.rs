@@ -105,9 +105,7 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
             .await
             .err()
             .expect("a current reader must reject the historical original");
-        EvidenceCapture::rejected_original(&range, families, &refusal, expected, |object| {
-            fixture.objects.objects.lock().unwrap()[object].clone()
-        })
+        EvidenceCapture::rejected_original(&range, families, &refusal, expected, &recovery).await
     }
 
     /// Seal one second of observations and read the selected families through normal recovery.

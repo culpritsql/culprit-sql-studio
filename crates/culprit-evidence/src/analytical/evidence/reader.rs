@@ -63,24 +63,24 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
     /// The current reader must reject the historical capture first. Keep its sealed input
     /// available to exercise independent rejection at the report and synthesis boundaries.
     #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::analytical) fn rejected_original(
+    pub(in crate::analytical) async fn rejected_original(
         range: &CommittedRange<D>,
         families: &[EvidenceFamily],
         refusal: &culprit_model::Error,
         expected: crate::analytical::test_support::retained::OriginalRefusal,
-        payload: impl Fn(&str) -> Vec<u8>,
+        recovery: &dyn RecoveryRead<D>,
     ) -> Self {
+        use crate::delivery::object::TypedRecoveryRecords;
+
         expected.check(refusal);
         let mut capture = Self::selection(range, families).unwrap();
         for batch in &range.manifest().batches {
             if !families.iter().any(|family| family.stream() == batch.stream) {
                 continue;
             }
-            let bytes = payload(&batch.object);
-            assert_eq!(culprit_model::plan::digest(&bytes), batch.sha256);
-            let mut rows = serde_json::Deserializer::from_slice(&bytes).into_iter::<ExportedRecord<D::Row>>();
+            let mut rows = TypedRecoveryRecords::<ExportedRecord<D::Row>>::open(recovery, batch).await.unwrap();
             for expected in &batch.rows {
-                let row = rows.next().unwrap().unwrap();
+                let row = rows.next().await.unwrap().unwrap();
                 let ordinal = expected.key.row_ordinal;
                 assert_eq!(row.capture, capture.capture);
                 assert_eq!(RowReceipt::from_export(&row, ordinal).unwrap(), *expected);
@@ -91,7 +91,7 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
                     row,
                 });
             }
-            assert!(rows.next().is_none());
+            assert!(rows.next().await.unwrap().is_none());
         }
         capture
     }
