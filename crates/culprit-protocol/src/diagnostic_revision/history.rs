@@ -379,16 +379,9 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
     where
         Signal: RevisionSignal,
     {
-        self.has_valid_ids()
+        self.holds_together()
             && self.signal.original_span().is_none_or(|span| span.accepts(self))
-            && self.investigation_event.as_deref().is_none_or(valid_digest)
-            && self.recurrence.as_ref().is_none_or(Recurrence::is_valid)
-            && self.queue.as_ref().is_none_or(SeenQueue::is_valid)
-            && self.following_is_consistent()
             && self.moments_are_consistent()
-            && kept_answers::are_valid(&self.answers)
-            && self.first_seen_at <= self.last_seen_at
-            && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
             && self.scope.accepts_receipt(&origin.source_scope_id)
             && self.expected_id().is_ok_and(|expected| expected == self.id)
             && matches_signal(&self.first)
@@ -474,6 +467,18 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
 }
 
 impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    /// Whether none of its parts contradicts another one. The public copy has all of these too, so it's asked the same.
+    pub(super) fn holds_together(&self) -> bool {
+        self.has_valid_ids()
+            && self.investigation_event.as_deref().is_none_or(valid_digest)
+            && self.recurrence.as_ref().is_none_or(Recurrence::is_valid)
+            && self.queue.as_ref().is_none_or(SeenQueue::is_valid)
+            && self.following_is_consistent()
+            && kept_answers::are_valid(&self.answers)
+            && self.first_seen_at <= self.last_seen_at
+            && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
+    }
+
     /// Its own, and that of the incident that it goes on in.
     pub(super) fn has_valid_ids(&self) -> bool {
         valid_digest(&self.id) && self.goes_on_in.as_ref().is_none_or(|case| case.can_follow(&self.id))

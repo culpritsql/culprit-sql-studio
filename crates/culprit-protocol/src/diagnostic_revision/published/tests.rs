@@ -120,10 +120,12 @@ fn a_reader_can_have_any_earlier_revision_and_no_later_one() {
 fn a_public_copy_whose_parts_contradict_each_other_is_refused() {
     let good = public(&original());
     let result = evidence("answer").capture_ref();
-    let changes: [(&str, &dyn Fn(&mut Public)); 13] = [
+    let changes: [(&str, &dyn Fn(&mut Public)); 15] = [
         ("no controller", &|copy| copy.controller_version = 0),
         ("no revision ID", &|copy| copy.id = "one".into()),
         ("no incident ID", &|copy| copy.episode.id = "one".into()),
+        ("first seen after it was last seen", &|copy| copy.episode.first_seen_at = at(9)),
+        ("two times of one row", &|copy| copy.episode.latest = copy.episode.first.clone()),
         ("a report without its row", &|copy| copy.inputs.retain(|input| *input != evidence("report"))),
         ("the same row twice", &|copy| copy.inputs.push(copy.inputs[0].clone())),
         ("a question about a row that isn't there", &|copy| {

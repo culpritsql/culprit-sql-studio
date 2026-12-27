@@ -139,7 +139,7 @@ fn a_saved_entry_belongs_to_one_revision() {
 fn a_public_copy_that_differs_has_no_analysis_of_its_original() {
     let revision = investigated(captured());
     let (original, entry) = (receipt(&revision.id), saved(&revision));
-    let changes: [(&str, &dyn Fn(&mut Published)); 14] = [
+    let changes: [(&str, &dyn Fn(&mut Published)); 15] = [
         ("controller", &|copy| copy.controller_version += 1),
         ("revision ID", &|copy| copy.id = digest(b"other")),
         ("revision", &|copy| copy.episode.revision = copy.episode.revision.checked_next().unwrap()),
@@ -150,8 +150,13 @@ fn a_public_copy_that_differs_has_no_analysis_of_its_original() {
         ("issue", &|copy| copy.episode.issue = Some(DiagnosticAnalysisIssue::Capacity)),
         ("first seen", &|copy| copy.episode.first_seen_at = at(9)),
         ("last seen", &|copy| copy.episode.last_seen_at = at(9)),
+        ("both times", &|copy| (copy.episode.first_seen_at, copy.episode.last_seen_at) = (at(9), at(9))),
         ("analysis time", &|copy| copy.analyzed_at = at(9)),
-        ("evidence", &|copy| copy.episode.latest = copy.episode.first.clone()),
+        ("evidence", &|copy| {
+            let (known, other) = (copy.episode.first.clone(), waiting_in("another"));
+            let named = copy.inputs.iter_mut().chain([&mut copy.episode.first, &mut copy.episode.latest]);
+            named.filter(|one| **one == known).for_each(|one| one.clone_from(&other));
+        }),
         ("recipe", &|copy| copy.investigation.as_mut().unwrap().lineage.recipe_id = "another".into()),
         ("recipe version", &|copy| copy.investigation.as_mut().unwrap().lineage.recipe_version += 1),
     ];
@@ -188,11 +193,11 @@ fn a_history_from_the_archive_keeps_the_saved_words_and_knows_which_revisions_ar
 #[test]
 fn a_history_says_what_proves_it() {
     let entries = [saved(&opened())];
-    let proof = |provenance| recorded(entries.iter(), provenance, true).unwrap().limitations.remove(0);
-    let public = proof(PublishedRow);
-    assert_eq!(public, t!("view.incident_history.limit.published"));
-    assert!(!public.contains("authenticated"), "{public}");
-    assert_eq!(proof(AuthenticatedCapture), t!("view.incident_history.limit.authenticated"));
+    let limits = |provenance| recorded(entries.iter(), provenance, true).unwrap().limitations;
+    let public = limits(PublishedRow);
+    assert!(public.contains(&t!("view.incident_history.limit.published")), "{public:?}");
+    assert!(!public.iter().any(|limit| limit.contains("authenticated")), "{public:?}");
+    assert!(limits(AuthenticatedCapture).contains(&t!("view.incident_history.limit.authenticated")));
 }
 
 /// The receipt has to name this very revision in the collector's own source.

@@ -222,7 +222,7 @@ impl<Source, Signal, Report, Question, Selector> PublishedRevision<Source, Signa
         let episode = &self.episode;
         self.controller_version != 0
             && valid_digest(&self.id)
-            && episode.has_valid_ids()
+            && episode.holds_together()
             && self.inputs.len() <= MAX_DIAGNOSTIC_INPUTS
             && self.previous_revision == episode.revision.previous()
             && episode.told.is_valid(episode.revision)
