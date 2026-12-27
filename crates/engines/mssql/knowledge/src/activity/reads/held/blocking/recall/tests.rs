@@ -168,3 +168,37 @@ async fn a_text_that_takes_too_long_costs_the_read_only_if_nobody_confirms_the_s
         }
     }
 }
+
+#[tokio::test]
+async fn a_full_followup_can_verify_the_wait_without_repeating_a_saved_lookup() {
+    let mut lookup = asking_about(vec![waiter(), owner()]).await;
+    for recorded in &mut lookup.recorded {
+        recorded.known = true;
+    }
+    let mut current = reader(replies(vec![waiter(), owner()], true, false), CollectionBudget::default());
+    let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
+    assert_eq!(read.outcome.membership, FocusedRequestMembership::Observed);
+    assert_eq!(read.frame.rows.len(), 2);
+    assert!(read.answers.is_empty());
+    assert!(current.session().calls.iter().all(|call| !call.sql.contains("dm_exec_sql_text(")));
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_saved_answer_does_not_hide_new_work_of_the_same_session() {
+    let mut lookup = asking_about(vec![waiter()]).await;
+    let known = &mut lookup.recorded[0];
+    known.known = true;
+    let mut record = crate::activity::reads::held::rows::record(&waiter()).unwrap().unwrap();
+    assert!(known.already_known(&record));
+    let original = record.facts.clone();
+    record.facts.query_hash = Some("not-the-same-query".into());
+    assert!(!known.already_known(&record));
+    record.facts = original.clone();
+    record.facts.statement_identity = None;
+    assert!(!known.already_known(&record));
+    record.facts = original;
+    record.facts.key.session.generation = "another-session".into();
+    assert!(!known.already_known(&record));
+}
