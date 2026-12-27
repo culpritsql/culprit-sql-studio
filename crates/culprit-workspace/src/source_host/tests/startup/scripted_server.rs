@@ -8,6 +8,7 @@ use super::shard::{self, Archive, Samples, Warehouse, schedule};
 use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
+use culprit_core::WarehouseWindowReport;
 use culprit_core::evidence::{NativeRange, RangeManifest};
 use culprit_core::telemetry::{ExportedRecord, RecipeSelector};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope};
@@ -724,6 +725,11 @@ impl Collector {
     /// The captures that are still on the collector's own disk.
     pub(super) async fn local_copies(&self) -> BTreeSet<String> {
         self.queue().await.entries.into_iter().map(|entry| entry.capture.observation_id).collect()
+    }
+
+    /// Every page about the last hours, in order, as the product reads them.
+    pub(super) async fn told_about(&self, database: &str, hours: i64) -> Vec<WarehouseWindowReport> {
+        product_read::told_about(&self.local.recovery, Arc::new(self.archive.clone()), database, hours).await
     }
 
     /// The same captures as the archive has them. It has all of them, so it refused none.

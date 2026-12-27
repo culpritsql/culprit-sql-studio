@@ -3,15 +3,15 @@
 //! The rows are the ones that the collector delivered. The read finds the analyses of a window, proves each of them
 //! against the archive and puts the answers in order, as the app, the command line and an assistant get them.
 
-use super::scripted_server::Collector;
-use crate::evidence::{EvidenceService, NamedWindowQuery};
+use crate::evidence::{EvidenceService, IncidentRequest, NamedWindowQuery};
 use culprit_collector::clock;
 use culprit_core::{WarehouseWindowReport, evidence::NativeRange};
 use culprit_evidence::{
-    analytical::{evidence::EvidenceReadBudget, test_support::delivered::DeliveredRows},
-    delivery::recovery::reopen,
+    analytical::test_support::delivered::DeliveredRows,
+    delivery::{object_store::transport::ObjectReadTransport, recovery::reopen},
 };
 use culprit_model::derived_diagnosis::AnsweredStatementKind;
+use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
 use culprit_protocol::{
     PublishedResourceWindow, WarehouseWindowView,
     derived_diagnosis::{
@@ -25,45 +25,44 @@ use tokio_util::sync::CancellationToken;
 /// The most analyses that one page has.
 const PAGE: u32 = 8;
 
-impl Collector {
-    /// Every page about the last hours, in order.
-    pub(super) async fn told_about(&self, database: &str, hours: i64) -> Vec<WarehouseWindowReport> {
-        let archive = &*self.local.recovery;
-        let ranges = archive.committed_ranges().await.unwrap();
-        let contract = ranges.first().expect("the collector delivered nothing").contract.clone();
-        let mut warehouse = DeliveredRows::new(&contract);
-        for range in ranges {
-            let range = reopen::<NativeRange>(archive, &range.range_id).await.unwrap();
-            warehouse.add(&range, archive).await;
-        }
-        let roster = Arc::new(culprit_portable_roster::builtin_roster());
-        let service = EvidenceService::from_test_reader(
-            roster,
-            contract,
-            Arc::new(self.archive.clone()),
-            warehouse.into_reader(),
-        );
+/// Every page about the last hours of a connection, in order, from what an archive has.
+pub(super) async fn told_about(
+    archive: &ObjectRecoveryStore,
+    objects: Arc<dyn ObjectReadTransport>,
+    connection: &str,
+    hours: i64,
+) -> Vec<WarehouseWindowReport> {
+    let ranges = archive.committed_ranges().await.unwrap();
+    let contract = ranges.first().expect("nothing was archived").contract.clone();
+    let mut warehouse = DeliveredRows::new(&contract);
+    for range in ranges {
+        let range = reopen::<NativeRange>(archive, &range.range_id).await.unwrap();
+        warehouse.add(&range, archive).await;
+    }
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let service = EvidenceService::from_test_reader(roster, contract, objects, warehouse.into_reader());
 
-        let as_of = clock::now();
-        let window = PublishedResourceWindow {
-            from: (as_of - chrono::TimeDelta::hours(hours)).to_rfc3339(),
-            until: as_of.to_rfc3339(),
+    let as_of = clock::now();
+    let window = PublishedResourceWindow {
+        from: (as_of - chrono::TimeDelta::hours(hours)).to_rfc3339(),
+        until: as_of.to_rfc3339(),
+    };
+    let mut pages: Vec<WarehouseWindowReport> = vec![];
+    loop {
+        let request = NamedWindowQuery {
+            resource_name: connection,
+            window: &window,
+            as_of: &window.until,
+            view: WarehouseWindowView::PublishedAnswers,
+            page_rows: PAGE,
+            after: pages.last().and_then(|page| page.next.as_ref()),
         };
-        let mut pages: Vec<WarehouseWindowReport> = vec![];
-        loop {
-            let request = NamedWindowQuery {
-                resource_name: database,
-                window: &window,
-                as_of: &window.until,
-                view: WarehouseWindowView::PublishedAnswers,
-                page_rows: PAGE,
-                after: pages.last().and_then(|page| page.next.as_ref()),
-            };
-            let page = service.window_named(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await;
-            pages.push(page.unwrap());
-            if pages.last().unwrap().next.is_none() {
-                return pages;
-            }
+        // Every view of the product reads with this allowance.
+        let budget = IncidentRequest::default_budget();
+        let page = service.window_named(&request, budget, &CancellationToken::new()).await;
+        pages.push(page.unwrap());
+        if pages.last().unwrap().next.is_none() {
+            return pages;
         }
     }
 }
@@ -125,7 +124,7 @@ pub(super) fn only_case(pages: &[WarehouseWindowReport]) -> (&RankedAnswer, &Der
 pub(super) fn only_incident(pages: &[WarehouseWindowReport]) -> (&RankedAnswer, &DerivedIncident) {
     let mut incidents = answers(pages);
     incidents.retain(|answer| answer.kind == DerivedAnswerKind::Incident);
-    let [answer] = incidents[..] else { panic!("one incident:\n{}", list(pages)) };
+    let [answer] = incidents[..] else { panic!("one incident:\n{}\n\n{}", list(pages), printed(pages)) };
     (answer, opened(pages, answer))
 }
 

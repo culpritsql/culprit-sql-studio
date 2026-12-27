@@ -736,6 +736,11 @@ fn offline_validation_accepts_readonly_workspace_without_writing_sidecars_or_sta
 
 mod file_feeds;
 mod monitoring;
+#[cfg(any(
+    all(feature = "mssql", debug_assertions),
+    feature = "postgres-native-tests",
+    feature = "mysql-native-tests"
+))]
 mod product_read;
 mod profile_resolution;
 #[cfg(all(feature = "mssql", debug_assertions))]
