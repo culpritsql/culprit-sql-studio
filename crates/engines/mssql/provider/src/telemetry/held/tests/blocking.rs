@@ -68,7 +68,7 @@ fn the_follow_up_may_send_every_query_that_a_chain_can_need_and_keeps_every_tigh
     let budget = bounded_budget(&CollectionBudget::default());
     assert_eq!(budget.max_queries, 17);
     let poll = bounded("mssql.activity", &CollectionBudget::default()).max_queries;
-    assert_eq!(poll, 9);
+    assert_eq!(poll, 10, "the last one asks for the queues for query memory, and no follow-up about a lock does");
     assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 16);
     assert_eq!(budget.statement_timeout_ms, 1_000);
     assert_eq!(budget.total_timeout_ms, 15_000);
