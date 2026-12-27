@@ -143,7 +143,7 @@ fn a_shortage_on_any_page_keeps_its_own_scope_without_claiming_room() {
     measured.record(ReadLoads { passed: Vec::new(), high: vec![high.clone(), high.clone()] });
     measured.record(ReadLoads::passed(vec![database, pool]));
     assert_eq!(measured.passed, [pool]);
-    assert_eq!(measured.high, [high.clone()]);
+    assert_eq!(measured.high.as_slice(), std::slice::from_ref(&high));
     assert!(measured.is_valid());
     measured.passed.push(database);
     assert!(!measured.is_valid());
