@@ -677,7 +677,9 @@ def tempdb_kb(server, templates):
     """The most tempdb that one of these statements ever used, as Query Store saw it."""
     if not templates:
         return None
-    named = " OR ".join(f"t.text LIKE N'%culprit:template:{template}%'" for template in templates)
+    # The names stand apart from the word before them. Else this text would look like the statement that it asks about, and the memory
+    # that it sorts in would count as Culprit's.
+    named = f"SUBSTRING(t.text, CHARINDEX(N'culprit:template:', t.text) + 17, 64) IN ({', '.join(f"N'{template}'" for template in templates)})"
     most = server.value(f"""{FLUSH} SELECT MAX(r.max_tempdb_space_used) * 8 FROM sys.query_store_query q
 JOIN sys.query_store_plan p ON p.query_id = q.query_id JOIN sys.query_store_runtime_stats r ON r.plan_id = p.plan_id
 WHERE q.query_hash IN (SELECT s.query_hash FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t WHERE {named})""",
