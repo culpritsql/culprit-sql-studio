@@ -329,6 +329,20 @@ mod tests {
     use culprit_model::plan::deadlock::DeadlockPattern;
 
     #[test]
+    fn the_saved_identity_marks_only_the_transaction_in_the_rollback_line() {
+        let transactions = [
+            Txn { id: "(1)".into(), trx: Some("2321".into()), ..Default::default() },
+            Txn { id: "(2)".into(), trx: Some("2322".into()), ..Default::default() },
+        ];
+        let victims = |victim| {
+            let saved = identity(STATUS, &transactions, victim, vec![]);
+            saved.participants.into_iter().filter(|one| one.victim).map(|one| one.numbers).collect::<Vec<_>>()
+        };
+        assert_eq!(victims(Some("(2)")), [vec![("transaction", "2322".to_owned())]]);
+        assert!(victims(None).is_empty());
+    }
+
+    #[test]
     fn registration_uses_the_supplied_clock_without_guessing_a_time_zone() {
         let clock: ClockWitness = "+02:00".parse().unwrap();
         let found = InnodbStatus.parse(STATUS, Some(clock)).unwrap();

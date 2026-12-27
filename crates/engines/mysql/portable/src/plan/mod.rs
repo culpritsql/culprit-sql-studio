@@ -4,6 +4,8 @@ use culprit_model::plan::{
 };
 use culprit_model::{Result, catalog_key};
 
+#[cfg(all(test, feature = "plan-codecs"))]
+mod access_tests;
 #[cfg(feature = "plan-codecs")]
 pub mod deadlocks;
 #[cfg(feature = "plan-codecs")]
