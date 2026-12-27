@@ -142,7 +142,10 @@ fn request(selection: CollectionSelection) -> Result<CollectionRequest> {
     let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.accepts(&request));
     let recipe = recipe.expect("MySQL has a recipe for this read");
     if matches!(&request.selection, CollectionSelection::SourceRead { .. }) {
-        assert_eq!((recipe.id, recipe.budget.max_queries), ("mysql.metadata-lock-context", METADATA_MAX_QUERIES));
+        assert_eq!(
+            (recipe.id.as_str(), recipe.budget.max_queries),
+            ("mysql.metadata-lock-context", METADATA_MAX_QUERIES)
+        );
         assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     }
     request.budget = request.budget.intersection(&recipe.budget);
@@ -370,7 +373,8 @@ fn verify_gold(
         assert!(incident.others().is_empty(), "nobody else is known: {:?}", incident.taking_part());
     }
     let why = culprit_model::t!("view.metadata_queue.issue.pending_native");
-    assert!(incident.entry.reasons.contains(&why), "{:?}", incident.entry.reasons);
+    let reasons = &incident.entry.reasons;
+    assert!(reasons.iter().any(|reason| *reason == why), "{reasons:?}");
     Ok(())
 }
 fn active(cancellation: &CancellationToken) -> Result<()> {
