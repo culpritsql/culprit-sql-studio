@@ -24,15 +24,23 @@ use culprit_model::{
     EngineRefusal, Fix, IndexState, MissingIndexParts, Result, Severity, SnapshotBase, Unit, format, key, t,
 };
 
+#[cfg(test)]
+mod tests;
+
+fn supports_invalid_indexes(scan: &Scan<'_>) -> bool {
+    let profile = scan.engine().spec();
+    profile
+        .server_policy(&scan.base().fields().server)
+        .is_ok_and(|policy| profile.inactive_index_state(policy) == IndexState::Invalid)
+}
+
 /// The family's part of the check for unused indexes. `None` on a server that has no invalid indexes.
 pub fn beside_unused<'s, Own: OwnChecks>(
     shared: &'static CheckDecl,
     evidence: &dyn OwnEvidence<'s, Own>,
 ) -> Result<Option<Box<dyn Check + 's>>> {
     let scan = evidence.scan();
-    let profile = scan.engine().spec();
-    let policy = profile.server_policy(&scan.base().fields().server);
-    if !policy.is_ok_and(|policy| profile.inactive_index_state(policy) == IndexState::Invalid) {
+    if !supports_invalid_indexes(scan) {
         return Ok(None);
     }
     let known = Contributed::new(evidence.origin(), evidence.index_use()?);
@@ -65,10 +73,7 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
         let facts = scan.contribution(&self.facts)?;
         let profile = scan.engine().spec();
         let fields = self.base.fields();
-        let Ok(policy) = profile.server_policy(&fields.server) else {
-            return Err(EngineRefusal::InvalidSource.into());
-        };
-        if profile.inactive_index_state(policy) != IndexState::Invalid {
+        if !supports_invalid_indexes(scan) {
             return Err(EngineRefusal::InvalidSource.into());
         }
         if !facts.catalog_available {
