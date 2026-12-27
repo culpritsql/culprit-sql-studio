@@ -205,7 +205,7 @@ impl ArchiveApi {
                 let fallback_engines = disclosure::collect_claimed_engines(&(&report.originals, &report.published))?;
                 disclosure::incident_report(&mut report.incidents, database, &self.roster, &fallback_engines)?;
                 if let Some(schema) = report.telemetry.as_mut().and_then(|telemetry| telemetry.schema.as_mut()) {
-                    disclosure::schema(schema);
+                    disclosure::schema(schema, &self.roster, &fallback_engines)?;
                 }
                 json_ok(&culprit_model::present_json_for_owners(
                     &report,
@@ -2095,7 +2095,15 @@ mod tests {
                 schema: Some(WindowSchemaCatalog {
                     observed_at: Some(culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap()),
                     tables: vec![],
-                    indexes: vec![],
+                    indexes: vec![
+                        serde_json::from_value(json!({
+                            "schema": "dbo", "table": "orders", "name": "ix_state", "kind": "btree",
+                            "columns": ["(state = 'CANARY_INDEX_KEY')"], "include": [],
+                            "filter": "(state = 'CANARY_INDEX_FILTER')",
+                            "is_unique": false, "is_primary_key": false, "is_clustered": false, "is_disabled": false
+                        }))
+                        .unwrap(),
+                    ],
                     columns: vec![ColumnInfo {
                         schema: "dbo".into(),
                         table: "orders".into(),
@@ -2128,9 +2136,14 @@ mod tests {
             window_app.dispatch(peer, "POST", "/api/archive/window", &headers, &win_body, &cancellation).await;
         assert_eq!(win_resp.status, 200, "{}", String::from_utf8_lossy(&win_resp.body));
         let win_wire = String::from_utf8(win_resp.body).unwrap();
-        for forbidden in
-            ["CANARY_DEADLOCK_SECRET", disclosure_probe::PASSWORD, "CANARY_SCHEMA_DEFAULT", "CANARY_INCIDENT_SECRET"]
-        {
+        for forbidden in [
+            "CANARY_DEADLOCK_SECRET",
+            disclosure_probe::PASSWORD,
+            "CANARY_SCHEMA_DEFAULT",
+            "CANARY_INDEX_KEY",
+            "CANARY_INDEX_FILTER",
+            "CANARY_INCIDENT_SECRET",
+        ] {
             assert!(!win_wire.contains(forbidden), "/api/archive/window leaked `{forbidden}`: {win_wire}");
         }
         let win_json: serde_json::Value = serde_json::from_str(&win_wire).unwrap();
@@ -2148,7 +2161,10 @@ mod tests {
             .as_str()
             .expect("AdviceSql must be presented as a rendered string under AdviceDisclosure::Redacted");
         assert!(presented_fix_sql.contains("[dbo].[orders]"), "unexpected presented fix SQL: {presented_fix_sql}");
-        assert_eq!(win_json["telemetry"]["schema"]["columns"][0]["default"], "?");
+        let schema = &win_json["telemetry"]["schema"];
+        assert_eq!(schema["columns"][0]["default"], "'?'");
+        assert_eq!(schema["indexes"][0]["columns"], json!(["(state = '?')"]));
+        assert_eq!(schema["indexes"][0]["filter"], "(state = '?')");
     }
 }
 

@@ -1,9 +1,13 @@
 //! One archive resource/window action. Native sections, published interpretations and missing history remain distinct.
 use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, IncidentAnalysisContext, IncidentReadReport,
-    telemetry::TelemetryCollection,
+    redact::catalog, telemetry::TelemetryCollection,
 };
-use culprit_model::{EngineId, LocalizedText, StateSourceCoverage, UtcInstant};
+use culprit_model::{
+    EngineId, GrammarProfile, LocalizedText, StateSourceCoverage, UtcInstant,
+    redact::{HiddenValues, public},
+    sql::redact_sql_for_grammar,
+};
 use culprit_protocol::{
     DiagnosticCaptureRef, WarehouseAnalysisLimitations, WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock,
     WindowPublishedRules, WindowReplicationPoint, WindowRowPlacement, WindowWaitInterval,
@@ -158,17 +162,20 @@ impl WindowSchemaCatalog {
             && self.missing_indexes.is_empty()
     }
 
-    /// Mask SQL expressions on an unauthenticated projected schema catalog that no longer carries a verified grammar.
-    pub fn redact_unauthenticated(&mut self) {
-        for table in &mut self.tables {
-            table.definition = table.definition.as_ref().map(|_| "?".into());
+    /// The rows as a shared scan shows them. A window has no statements to compare the filter of an index with.
+    pub fn redact_for_sharing(&mut self, grammar: &GrammarProfile) {
+        let Self { observed_at, tables, indexes, columns, foreign_keys, missing_indexes } = self;
+        public(observed_at);
+        let mut hidden = HiddenValues::default();
+        for table in tables {
+            catalog::table(table, grammar, |text| redact_sql_for_grammar(text, grammar));
         }
-        for column in &mut self.columns {
-            column.default = column.default.as_ref().map(|_| "?".into());
+        for index in indexes {
+            catalog::index(index, Vec::new, grammar, &mut hidden);
         }
-        for index in &mut self.indexes {
-            index.filter = index.filter.as_ref().map(|_| "?".into());
-        }
+        columns.iter_mut().for_each(|column| catalog::column(column, grammar));
+        foreign_keys.iter_mut().for_each(catalog::foreign_key);
+        missing_indexes.iter_mut().for_each(catalog::missing_index);
     }
 }
 

@@ -10,6 +10,7 @@ use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::redact::{is_state_word, public};
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
+pub(crate) mod catalog;
 mod connection_outcomes;
 #[cfg(test)]
 mod page_server_reads;

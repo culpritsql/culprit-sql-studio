@@ -2,18 +2,16 @@
 
 use super::{Snapshot, SnapshotShare};
 use crate::ObservationBody;
-use crate::model::{IndexStat, TableStat};
-use culprit_model::catalog::{ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, MissingIndex, StatisticsInfo};
+use crate::redact::catalog;
+use culprit_model::catalog::{ColumnHistogram, ConstraintIssue, StatisticsInfo};
 use culprit_model::identity::ScanReference;
 use culprit_model::own_facts::ShareOwn;
 use culprit_model::redact::{
-    public, redact_catalog_settings, redact_identity, redact_measurement, redact_native_identity,
-    redact_partition_parent, redact_reference, redact_space_usage, redact_table_storage_partitions,
-    sanitize_partition_expiry,
+    public, redact_catalog_settings, redact_identity, redact_measurement, redact_native_identity, redact_reference,
+    redact_space_usage, sanitize_partition_expiry,
 };
 use culprit_model::resources::{CountBaseline, OperationalCounter, SizeBaseline};
 use culprit_model::snapshot_options::SnapshotOptions;
-use culprit_model::sql::redact_expression_for_grammar;
 use culprit_model::workload::{LoggedFailure, QueryFamily};
 use culprit_model::{MissingCapability, ServerInfo, hide_secrets};
 
@@ -71,41 +69,21 @@ impl SnapshotShare<'_> {
         }
 
         for table in &mut *tables {
-            self.table(table);
+            catalog::table(table, grammar, |text| self.statement(text));
         }
         for (table, facts) in expiring {
             if let Some(storage) = tables.get_mut(table).and_then(|table| table.storage.as_mut()) {
                 storage.partition_expiry = sanitize_partition_expiry(&facts, grammar);
             }
         }
+        let original = self.original;
         for index in indexes {
-            self.index(index);
+            let queries = || original.queries().iter().map(|q| (q.id.as_str(), q.text.as_str())).collect::<Vec<_>>();
+            catalog::index(index, queries, grammar, &mut self.hidden);
         }
-        for ColumnInfo { schema, table, name, data_type, nullable, default, generated, ordinal } in columns {
-            public((schema, table, name, data_type, nullable, generated, ordinal));
-            *default = default.as_deref().map(|expr| redact_expression_for_grammar(expr, grammar));
-        }
-        for ForeignKey { name, schema, table, columns, ref_schema, ref_table, ref_columns, delete_rule } in foreign_keys
-        {
-            public((name, schema, table, columns, ref_schema, ref_table, ref_columns, delete_rule));
-        }
-        for missing in missing_indexes {
-            let MissingIndex {
-                schema,
-                table,
-                equality,
-                inequality,
-                include,
-                seeks,
-                scans,
-                avg_query_cost,
-                avg_impact_pct,
-                last_used,
-                query_hashes,
-            } = missing;
-            public((table, equality, inequality, include, seeks, scans, avg_query_cost, avg_impact_pct));
-            public((schema, last_used, query_hashes));
-        }
+        columns.iter_mut().for_each(|column| catalog::column(column, grammar));
+        foreign_keys.iter_mut().for_each(catalog::foreign_key);
+        missing_indexes.iter_mut().for_each(catalog::missing_index);
         for row in statistics {
             let StatisticsInfo { schema, table, name, last_updated, rows, rows_sampled, modifications, auto_created } =
                 row;
@@ -249,70 +227,5 @@ impl SnapshotShare<'_> {
         if let Some(population) = workload_population {
             redact_native_identity(population);
         }
-    }
-
-    fn table(&self, table: &mut TableStat) {
-        let grammar = self.profile.grammar();
-        let TableStat { base, native } = table;
-        let culprit_model::catalog::TableStat {
-            schema,
-            name,
-            rows,
-            total_bytes,
-            data_bytes,
-            index_bytes,
-            has_primary_key,
-            is_heap,
-            seq_scans,
-            seq_rows_read,
-            index_scans,
-            inserts,
-            updates,
-            deletes,
-            dead_rows,
-            modifications_since_analyze,
-            last_vacuum,
-            last_analyze,
-            forwarded_records,
-            xid_age,
-            forwarded_fetches,
-            storage,
-            in_row_bytes,
-            lob_bytes,
-            overflow_bytes,
-            partition_of,
-            counters_since,
-            counted_from,
-            kind,
-            definition,
-            unfinished_index_operation,
-        } = base;
-        masked(schema);
-        public((name, rows, total_bytes, data_bytes, index_bytes, in_row_bytes, lob_bytes, overflow_bytes));
-        public((has_primary_key, is_heap, seq_scans, seq_rows_read, index_scans, inserts, updates, deletes, dead_rows));
-        public((modifications_since_analyze, last_vacuum, last_analyze, xid_age, counters_since, kind));
-        public((forwarded_records, forwarded_fetches, counted_from, unfinished_index_operation));
-        redact_partition_parent(partition_of, grammar);
-        *definition = definition.as_deref().map(|text| self.statement(text));
-        if let Some(storage) = storage {
-            // Only facts recomputed from the original tables survive, never a stored `partition_expiry`.
-            redact_table_storage_partitions(storage, grammar);
-        }
-        if let Some(own) = native {
-            own.share(grammar);
-        }
-    }
-
-    fn index(&mut self, index: &mut IndexStat) {
-        let IndexStat { base, native } = index;
-        if let Some(own) = native {
-            own.share(self.profile.grammar());
-        }
-        culprit_check_kit::index_filter::redact_index_stat(
-            base,
-            || self.original.queries().iter().map(|q| (q.id.as_str(), q.text.as_str())).collect(),
-            self.profile.grammar(),
-            &mut self.hidden,
-        );
     }
 }
