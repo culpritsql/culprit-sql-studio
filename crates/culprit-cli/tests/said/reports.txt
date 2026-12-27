@@ -264,7 +264,7 @@ Information and history (4)
  16  ○  A call to pg_sleep takes 20.0 s of database time over the 5 hours since statistics were reset (12%), sleeping
        heavy-query:-8886085649470066503
 
-Check coverage: 4 assessed without a finding; 36 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 4 assessed without a finding; 35 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -436,7 +436,7 @@ Information and history (1)
  14  ○  A read from orders: Recorded internal temporary-table work
        temp-spill:04cd7be9c366fadc
 
-Check coverage: 4 assessed without a finding; 30 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 3 assessed without a finding; 30 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -580,7 +580,7 @@ $ culprit --format text findings x --report fixtures/sqlite-demo.report.json
   5  ●  47.0 MB of the file is free pages (71% of it)  · 47.0 MB free
        config:sqlite-free-pages
 
-Check coverage: 1 assessed without a finding; 10 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 1 assessed without a finding; 8 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 Next: culprit show fixtures/sqlite-demo.report.json 'unindexed-fk:main.orders(customer_id)'
 $ culprit --format text top x --report <repo>/fixtures/sqlite-demo.report.json
@@ -682,7 +682,7 @@ Information and history (5)
   9  ○  The query with the ID -1021371266374328930 keeps reaching the limit for temporary files
        terminated-queries:temp-file-limit:-1021371266374328930
 
-Check coverage: 4 assessed without a finding; 17 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 4 assessed without a finding; 15 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 3 checks are locked (Unused indexes, Overlapping indexes and Repeated statements within logged requests).
 
