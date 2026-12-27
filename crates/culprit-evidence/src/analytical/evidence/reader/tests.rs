@@ -141,3 +141,65 @@ async fn compressed_plans_share_the_read_limit_and_inline_text_needs_no_expansio
     assert_eq!(refused.detail, DeliveryProblem::Capacity.error().detail);
     assert_eq!(state.metrics.expanded_bytes, budget.max_bytes);
 }
+
+fn reference(store: &crate::analytical::test_support::FixtureRecovery) -> DiagnosticEvidenceRef {
+    DiagnosticEvidenceRef::from_export(&store.manifest.source, &store.manifest.capture_manifest_sha256, &store.row, 0)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_same_original_with_and_without_its_digests_is_one_selected_row() {
+    use crate::analytical::evidence::hydration::Originals;
+    let store = captured(1, 2);
+    let range = committed(&store).await;
+    let mut archive = DeliveredRows::new(&store.manifest.contract);
+    archive.add(&range, &store).await;
+    let original = reference(&store);
+    let public = original.without_digests();
+    let asked = [public.clone(), original.clone()];
+    let selected = archive
+        .into_reader()
+        .read_records(&range, &asked, Originals::WithinRoom, EvidenceReadBudget::default(), None)
+        .await
+        .unwrap();
+    assert!(selected.metadata().is_published());
+    assert_eq!(selected.metrics().selected_rows, 1);
+    assert_eq!(selected.references().collect::<Vec<_>>(), [&original]);
+    assert!(selected.contains_reference(&public).unwrap());
+    assert_eq!(selected.original(&public).unwrap(), Some(&original));
+    let unrequested = DiagnosticEvidenceRef { row_ordinal: 1, ..public };
+    assert!(!selected.contains_reference(&unrequested).unwrap());
+    assert!(selected.public_copy(&unrequested).is_err());
+}
+
+#[tokio::test]
+async fn a_request_cannot_supply_a_different_capture_native_key_or_payload_for_the_same_position() {
+    use crate::analytical::evidence::hydration::Originals;
+    let store = captured(1, 1);
+    let range = committed(&store).await;
+    let reader = DeliveredRows::new(&store.manifest.contract).into_reader();
+    let original = reference(&store);
+    let budget = EvidenceReadBudget::default();
+    let first = reader
+        .read_records(&range, std::slice::from_ref(&original), Originals::WithinRoom, budget, None)
+        .await
+        .unwrap();
+    assert!(!first.metadata().is_published());
+    assert_eq!(first.gaps().len(), 1);
+    assert_eq!(first.gaps()[0].reason, EvidenceGapReason::NotPublished);
+    assert!(first.records().is_empty());
+    let foreign = DiagnosticEvidenceRef { source_scope_id: "c".repeat(64), ..original.clone() };
+    let adjacent = DiagnosticEvidenceRef {
+        native_key: culprit_protocol::NativeRecordIdentity::ResourceSample {
+            at: "2026-11-22T11:00:00Z".into(),
+            replica_id: None,
+        },
+        ..original.clone()
+    };
+    let other_payload = DiagnosticEvidenceRef { payload_sha256: "d".repeat(64).into(), ..original };
+    for changed in [foreign, adjacent, other_payload] {
+        assert!(changed.can_be_opened());
+        let refusal = reader.read_records(&range, &[changed], Originals::WithinRoom, budget, None).await.err().unwrap();
+        assert_eq!(refusal.detail, DeliveryProblem::Integrity.error().detail);
+    }
+}
