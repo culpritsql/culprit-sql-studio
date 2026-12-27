@@ -1,5 +1,7 @@
 //! Composed SQL Server focused blocking, metadata-lock queue and output-context tests routed through `MssqlBinding`.
 
+mod statements;
+
 use super::*;
 use culprit_core::blocking::{OutputBlockingDependency, output_blocking};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};

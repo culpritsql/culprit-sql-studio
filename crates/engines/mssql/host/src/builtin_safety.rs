@@ -33,6 +33,7 @@ pub(crate) fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
 pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
     "mssql.activity",
     "mssql.blocking",
+    "mssql.blocking-statements",
     "mssql.cache-entry-memory",
     "mssql.check-constraints",
     "mssql.cleanup",
