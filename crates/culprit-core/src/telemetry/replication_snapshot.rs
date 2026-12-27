@@ -6,16 +6,16 @@ use super::{
     CollectionDescription, Deserialize, Error, ReplicationObservation, Result, Serialize, SnapshotDataset,
     SourceObservation, TS,
 };
+use crate::facts::EngineFact;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
-use culprit_mssql::replication::hyperscale::MssqlReplicationScope;
 use culprit_protocol::{NativeReadContext, ObservationReadContext, replication_membership::Membership};
 
-/// A held SQL Server topology reader binds its database and replica to the native acquisition clock.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+/// Where and when a read of the replicas ran, and which member of the server answered it if the read recorded that.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ReplicationReadContext {
     Observation { context: ObservationReadContext },
-    Hyperscale { context: Box<NativeReadContext>, scope: Box<MssqlReplicationScope> },
+    Member { context: Box<NativeReadContext>, member: Box<EngineFact> },
 }
 
 impl From<ObservationReadContext> for ReplicationReadContext {
@@ -32,8 +32,8 @@ impl ReplicationReadContext {
             .filter(|header| header.dataset == SnapshotDataset::Replication)
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let context = Box::new(source.snapshot_read_context()?);
-        let authority = match source.replication_topology_scope()? {
-            Some(scope) => Self::Hyperscale { context, scope: Box::new(scope.clone()) },
+        let authority = match source.answering_member()? {
+            Some(member) => Self::Member { context, member: Box::new(member.clone()) },
             None => ObservationReadContext::Native { context }.into(),
         };
         Ok((authority, &header.sources))
@@ -42,35 +42,35 @@ impl ReplicationReadContext {
     pub fn native(&self) -> Option<&NativeReadContext> {
         match self {
             Self::Observation { context } => context.native(),
-            Self::Hyperscale { context, .. } => Some(context),
+            Self::Member { context, .. } => Some(context),
         }
     }
 
     pub fn bounds(&self) -> (&str, &str) {
         match self {
             Self::Observation { context } => context.bounds(),
-            Self::Hyperscale { context, .. } => (&context.observed_from, &context.observed_until),
+            Self::Member { context, .. } => (&context.observed_from, &context.observed_until),
         }
     }
 
     pub fn into_observation(self) -> ObservationReadContext {
         match self {
             Self::Observation { context } => context,
-            Self::Hyperscale { context, .. } => ObservationReadContext::Native { context },
+            Self::Member { context, .. } => ObservationReadContext::Native { context },
         }
     }
 
-    pub fn topology_scope(&self) -> Option<&MssqlReplicationScope> {
+    pub fn member(&self) -> Option<&EngineFact> {
         match self {
             Self::Observation { .. } => None,
-            Self::Hyperscale { scope, .. } => Some(scope),
+            Self::Member { member, .. } => Some(member),
         }
     }
 
     fn is_valid(&self) -> bool {
         match self {
             Self::Observation { context } => context.is_valid(),
-            Self::Hyperscale { context, scope } => scope.is_valid_for(context),
+            Self::Member { context, member } => member.names_member_at(context),
         }
     }
 }
@@ -112,7 +112,7 @@ impl ReplicationReadContext {
         }
         let native = self.native();
         let owner = native.map(|context| context.target.engine());
-        let topology = self.topology_scope();
+        let member = self.member();
         culprit_protocol::replication_membership::admit(
             sources,
             observations,
@@ -122,14 +122,13 @@ impl ReplicationReadContext {
                     && crate::engines::replication::view_owner(&source.source).is_ok_and(|claim| {
                         owner.as_ref().zip(claim.as_ref()).is_none_or(|(engine, declared)| declared == engine)
                     })
-                    && crate::engines::replication::coverage_fits_topology(owner.as_ref(), source, topology.is_some())
+                    && crate::engines::replication::coverage_fits_topology(owner.as_ref(), source, member.is_some())
             },
             |row| {
-                let topology_fits = row.topology_sample().is_none_or(|sample| {
-                    topology.zip(native).is_some_and(|(scope, context)| sample.matches_topology_read(scope, context))
-                });
+                let member_fits = !row.needs_member()
+                    || member.zip(native).is_some_and(|(member, context)| row.was_given_by(member, context));
                 (row.is_valid()
-                    && topology_fits
+                    && member_fits
                     && owner
                         .as_ref()
                         .is_none_or(|engine| culprit_protocol::require_capture_owner(&row.fact, engine).is_ok()))
@@ -139,17 +138,17 @@ impl ReplicationReadContext {
     }
 }
 
-/// Validate the specialized header without reconstructing authority from any body or recursive source lookup.
 impl CollectionDescription {
-    pub(crate) fn replication_topology_scope(&self) -> Result<Option<&MssqlReplicationScope>> {
+    /// What the read of the replicas recorded about the member that answered. An error if another read recorded it.
+    pub(crate) fn answering_member(&self) -> Result<Option<&EngineFact>> {
         let SourceObservation::Snapshot { snapshot, header: None, scope: Some(fact) } = &self.observation else {
             return Ok(None);
         };
-        let Some((scope, database_writable)) = fact.replication_topology_header() else { return Ok(None) };
-        if !scope.fits_capture(self, snapshot, database_writable) {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        match fact.names_member_of(self, snapshot) {
+            Some(true) => Ok(Some(fact)),
+            Some(false) => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
+            None => Ok(None),
         }
-        Ok(Some(scope))
     }
 }
 

@@ -1,5 +1,5 @@
 //! Attach what a SQL Server scan read about pressure: counters, memory grants, waiting requests and replication.
-use crate::captures::bind_execution_grant;
+use crate::captures::{bind_execution_grant, bind_replica};
 use culprit_core::{
     Pressure,
     telemetry::{
@@ -24,7 +24,7 @@ pub(super) fn bind_pressure(readings: PressureReadings) -> Pressure {
                 Box::new(ReplicationSnapshot {
                     context: read.context.into(),
                     sources: read.sources,
-                    observations: read.observations.into_iter().map(Into::into).collect(),
+                    observations: read.observations.into_iter().map(bind_replica).collect(),
                 })
             }),
             ..Default::default()

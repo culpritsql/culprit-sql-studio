@@ -67,7 +67,7 @@ use crate::operations::queues::QueueSample;
 use crate::operations::table_memory::{MssqlTableMemory, MssqlTableMemoryMetadata};
 use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
-use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState, Sample};
+use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState};
 use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
 use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead};
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
@@ -876,18 +876,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
     }
 
-    pub fn redact_replication_for_sharing(&mut self) -> culprit_model::Result<()> {
-        match self {
-            Self::AvailabilityGroup(sample) => crate::redact::redact_availability_replica(sample),
-            Self::GeoLink(sample) => crate::redact::redact_geo_link(sample),
-            Self::HyperscaleReplica(replica) => crate::redact::redact_hyperscale_replica(replica),
-            // Its IDs, clocks and counts hold nothing to hide.
-            Self::AzureReplicaState(_) => {}
-            _ => return Err(culprit_protocol::CollectionStop::InvalidPage.error()),
-        }
-        Ok(())
-    }
-
     pub fn redact_sample(&mut self, grammar: &culprit_model::GrammarProfile) {
         match self {
             Self::ReadableSecondaryRecovery(point) => point.focus.redact_original(grammar),
@@ -1185,16 +1173,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
 
     pub fn is_jobs_scope(&self) -> bool {
         matches!(self, Self::MssqlAgentJobsScope { .. })
-    }
-
-    pub fn replication_sample(&self) -> Option<Sample<'_>> {
-        Some(match self {
-            Self::AvailabilityGroup(row) => Sample::Availability(row),
-            Self::GeoLink(row) => Sample::Geo(row),
-            Self::HyperscaleReplica(row) => Sample::Hyperscale(row),
-            Self::AzureReplicaState(row) => Sample::AzureLocal(row),
-            _ => return None,
-        })
     }
 
     pub fn agent_row(&self) -> Option<AgentRowRef<'_>> {

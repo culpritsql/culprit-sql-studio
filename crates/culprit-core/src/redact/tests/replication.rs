@@ -188,6 +188,16 @@ fn geo() -> GeoReplicationSample {
     }
 }
 
+/// The same read, with the replica of Azure SQL that it recorded.
+fn answered_by(read: &ReplicationSnapshot, replica_id: &str) -> ReplicationReadContext {
+    let context = read.context.native().unwrap().clone();
+    let member = crate::facts::MssqlFact::MssqlReplicationScope {
+        scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: replica_id.into() }),
+        database_writable: context.database_writable.unwrap(),
+    };
+    ReplicationReadContext::Member { context: Box::new(context), member: Box::new(member.into()) }
+}
+
 fn shared_read(snapshot: &SnapshotDraft) -> &ReplicationSnapshot {
     snapshot.pressure.as_ref().unwrap().native.replication.as_ref().unwrap()
 }
@@ -603,10 +613,7 @@ fn a_shared_scan_keeps_the_hyperscale_replicas_and_the_read_they_come_from() {
             },
         ],
     );
-    read.context = ReplicationReadContext::Hyperscale {
-        context: Box::new(read.context.native().unwrap().clone()),
-        scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: local.into() }),
-    };
+    read.context = answered_by(&read, local);
     assert!(read.is_valid());
     let original = snapshot(culprit_portable_roster::engine_ids::MSSQL, read);
     let shared = crate::test_support::shared(&original);
@@ -646,10 +653,7 @@ fn a_shared_scan_keeps_the_progress_of_the_local_replica() {
             ))),
         }],
     );
-    read.context = ReplicationReadContext::Hyperscale {
-        context: Box::new(read.context.native().unwrap().clone()),
-        scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: replica_id.into() }),
-    };
+    read.context = answered_by(&read, replica_id);
     assert!(read.is_valid());
     let original = snapshot(culprit_portable_roster::engine_ids::MSSQL, read);
     let shared = crate::test_support::shared(&original);

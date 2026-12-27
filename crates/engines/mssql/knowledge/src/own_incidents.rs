@@ -13,6 +13,7 @@ use crate::{
 use culprit_check_kit::{
     incident_limit::Extent,
     own_incidents::{CaptureContext, IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
+    own_replication::OwnReplication,
 };
 use culprit_model::i18n::Message;
 use culprit_protocol::{
@@ -59,7 +60,7 @@ where
     ) -> Option<MssqlDiagnosticIncident> {
         match (family, row) {
             (Family::AvailabilityGroups, IncidentRow::Replica { source, sample: ReplicaSample::Own(own) }) => {
-                MssqlDiagnosticIncident::from_movement(own.replication_sample()?, source)
+                MssqlDiagnosticIncident::from_movement(own.replication_row()?, source)
             }
             (Family::AgentJobs, IncidentRow::Operational(row)) => {
                 Some(MssqlDiagnosticIncident::from_run(&agent_jobs(read)?.failed_run(row.row)?))
@@ -108,7 +109,7 @@ where
     fn is_over(family: Family, _: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {
         match (family, row) {
             (Family::AvailabilityGroups, IncidentRow::Replica { source, sample: ReplicaSample::Own(own) }) => {
-                own.replication_sample().is_some_and(|sample| sample.is_running_availability_movement(source))
+                own.replication_row().is_some_and(|sample| sample.is_running_availability_movement(source))
             }
             // A failed run stays failed. The next good one only says that a failure after it is news.
             (Family::AvailabilityGroups | Family::AgentJobs, _) => false,

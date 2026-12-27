@@ -74,7 +74,7 @@ pub(crate) use page::bind_page_wait_snapshot;
 pub(crate) use qualification::assess_recipe_qualification;
 pub(crate) use query_store_source::QueryStoreHistoryBinding;
 #[cfg(test)]
-pub(crate) use replication::bind_replication_frame;
+pub(crate) use replication::{bind_replica, bind_replication_frame};
 pub(crate) use resource_history::{bind_resource_discovery, bind_resource_measurement};
 pub(crate) use retained_history_source::{DeadlockHistoryBinding, ResourceHistoryBinding, deadlock_record_size};
 pub(crate) use task::bind_task_space_snapshot;

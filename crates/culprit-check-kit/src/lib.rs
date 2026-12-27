@@ -53,6 +53,7 @@ pub mod own_history;
 pub mod own_incidents;
 pub mod own_machines;
 pub mod own_policies;
+pub mod own_replication;
 pub mod own_reports;
 pub mod own_schedule;
 pub mod own_session;

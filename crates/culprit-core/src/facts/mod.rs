@@ -299,15 +299,6 @@ impl EngineFact {
         ))
     }
 
-    pub(crate) fn redact_replication_for_sharing(&mut self) -> culprit_model::error::Result<()> {
-        ask!(
-            replication,
-            self,
-            |fact| fact.redact_replication_for_sharing(),
-            Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-        )
-    }
-
     pub fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload> {
         ask!(request_work, self, |fact| fact.current_request_work().map(|point| &point.statement), None)
     }

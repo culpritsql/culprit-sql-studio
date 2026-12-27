@@ -11,7 +11,6 @@ mod investigations;
 mod kept;
 #[cfg(test)]
 mod reader_work;
-mod replication;
 pub use investigations::focused_request_memory;
 mod telemetry;
 

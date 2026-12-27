@@ -130,7 +130,7 @@ fn topology_preserves_remote_database_ids_nullable_edges_unknown_codes_and_origi
         let read = ReplicationSnapshot::from_source(&original, vec![row.clone()]).unwrap();
         assert!(read.is_valid());
         assert!(!read.sources[0].complete_scope);
-        assert_eq!(read.context.topology_scope(), original.replication_topology_scope().unwrap());
+        assert_eq!(read.context.member(), original.answering_member().unwrap());
         assert_eq!(serde_json::from_value::<ReplicationSnapshot>(serde_json::to_value(&read).unwrap()).unwrap(), read);
         let capture = CaptureIdentity { observation_id: "original-capture".into(), revision: None };
         assert_eq!(
@@ -270,7 +270,7 @@ fn partial_missing_and_unavailable_topology_keep_original_counts_without_empty_h
         let input = ReplicationSnapshot::from_source(&original, vec![]).unwrap();
         assert!(input.is_valid());
         assert_eq!(input.sources[0].state, state);
-        assert!(input.context.topology_scope().is_some());
+        assert!(input.context.member().is_some());
         assert!(input.observations.is_empty());
     }
 }

@@ -11,11 +11,11 @@ use culprit_model::{
 };
 use culprit_protocol::{SourcePartition, own_rows::test_support::SavedRead};
 
-type Own = MssqlFact<MssqlActivityPoint, Read, ()>;
-type Read = SavedRead<MssqlDataset>;
+pub(crate) type Own = MssqlFact<MssqlActivityPoint, Read, ()>;
+pub(crate) type Read = SavedRead<MssqlDataset>;
 
 const DATABASE: &str = "11111111-1111-1111-1111-111111111111";
-const REPLICA: &str = "33333333-3333-3333-3333-333333333333";
+pub(crate) const REPLICA: &str = "33333333-3333-3333-3333-333333333333";
 
 fn saved(
     dataset: DatasetFields<MssqlDataset>,
@@ -59,7 +59,7 @@ fn pool_settings() -> (Own, Read) {
 }
 
 /// One replica of a Hyperscale database tells what it sees of the others.
-fn replication() -> (Own, Read) {
+pub(crate) fn replication() -> (Own, Read) {
     let member = SharedResourceIdentity {
         engine: crate::ID,
         kind: SharedResourceKind::Node,

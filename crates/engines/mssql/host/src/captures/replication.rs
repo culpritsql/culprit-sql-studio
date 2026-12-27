@@ -6,10 +6,21 @@ use culprit_mssql::replication::reads::capture::ReplicationRequest;
 
 use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_mssql::{replication::ReplicationFrame, row::invalid_data};
+use culprit_mssql::{
+    replication::{ReplicationFrame, samples::ReplicationPoint},
+    row::invalid_data,
+};
+
+pub(crate) fn bind_replica(point: ReplicationPoint) -> ReplicationObservation {
+    ReplicationObservation {
+        source: point.source,
+        fact: ReplicationFact::Engine(super::MssqlFact::from(point.fact).into()),
+    }
+}
+
 pub(crate) fn bind_replication_frame(frame: ReplicationFrame) -> Result<FrozenObservation> {
     let context = frame.context;
-    let records = frame.rows.into_iter().map(|row| TelemetryRecord::Replication(row.into())).collect::<Vec<_>>();
+    let records = frame.rows.into_iter().map(|row| TelemetryRecord::Replication(bind_replica(row))).collect::<Vec<_>>();
     let snapshot = StateSnapshotDescription::of_rows(
         SnapshotDataset::Replication,
         [context.observed_from, context.observed_until],
