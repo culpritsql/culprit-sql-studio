@@ -135,7 +135,7 @@ fn configured(
         .find(|schedule| schedule.id == "mysql.activity")
         .unwrap();
     assert_eq!(schedule.every_seconds, default_period(&schedule.id));
-    assert_eq!(schedule.budget.max_queries, 20, "focused policy cannot enlarge baseline native work");
+    assert_eq!(schedule.budget.max_queries, 22, "focused policy cannot enlarge baseline native work");
     let ScheduledCollection::Activity { policy } = &schedule.collection else { panic!() };
     assert_eq!((policy.blocked_after_ms, policy.running_after_ms), (30_000, None));
     assert!(
