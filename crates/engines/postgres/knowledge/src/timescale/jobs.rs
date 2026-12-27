@@ -19,6 +19,8 @@ pub mod discovery;
 pub mod evidence;
 pub mod recorded;
 mod schedule_view;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 use evidence::TimescaleRelationLabel;
 

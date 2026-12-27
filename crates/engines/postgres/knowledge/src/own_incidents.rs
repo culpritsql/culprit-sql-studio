@@ -234,3 +234,6 @@ where
         Some(Box::new(jobs(read)?.policy_catalog(complete, rows)))
     }
 }
+
+#[cfg(test)]
+mod tests;

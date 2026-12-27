@@ -1,32 +1,14 @@
-use crate::{
-    fixtures::job_rows,
-    reads::native::jobs::capture_with_objectives,
-    timescale::jobs::{
-        JOBS_SECTION,
-        acquisition::{JobRead, JobRow, JobValue},
-        evidence::{
-            TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate,
-            TimescaleJobViewKind, TimescaleJobViewState, TimescaleOriginal, TimescaleRelationLabel,
-        },
-        present,
-    },
+use crate::timescale::jobs::{
+    JOBS_SECTION,
+    acquisition::{JobRead, JobRow, JobValue},
+    evidence::{TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleOriginal},
+    present,
+    test_support::{add_aggregate, captured},
 };
 use culprit_check_kit::own_schedule::{ReportScope, ScheduleRead};
-use culprit_model::{Roster, StateSourceCoverage};
+use culprit_model::Roster;
 use culprit_postgres_portable::PROFILE;
-use culprit_protocol::{CollectionBudget, diagnostic_revision::GoodRun, scheduler::SchedulerOriginal};
-
-async fn captured() -> JobRead {
-    capture_with_objectives(
-        &mut job_rows::reader(),
-        "fixture.invalid",
-        9,
-        &CollectionBudget::default(),
-        &Default::default(),
-    )
-    .await
-    .unwrap()
-}
+use culprit_protocol::{diagnostic_revision::GoodRun, scheduler::SchedulerOriginal};
 
 fn original(read: &JobRead) -> TimescaleOriginal<'_> {
     let source = SchedulerOriginal {
@@ -39,33 +21,6 @@ fn original(read: &JobRead) -> TimescaleOriginal<'_> {
         coverage: &read.sources,
     };
     read.metadata.original(source).unwrap()
-}
-
-fn add_aggregate(read: &mut JobRead) {
-    let kind = TimescaleJobViewKind::ContinuousAggregates;
-    let mut identity = read.metadata.view(TimescaleJobViewKind::Jobs).unwrap().identity.clone().unwrap();
-    identity.id = "19000".into();
-    identity.qualifiers.insert("view".into(), kind.native_name().into());
-    let view = read.metadata.views.iter_mut().find(|view| view.kind == kind).unwrap();
-    view.state = TimescaleJobViewState::Available;
-    view.identity = Some(identity);
-    let relation = |name: &str| TimescaleRelationLabel { schema: "app".into(), name: name.into() };
-    let aggregate = TimescaleContinuousAggregate {
-        position: 1,
-        observed_at: job_rows::AT.into(),
-        view: relation("daily"),
-        source_hypertable: relation("orders"),
-        materialization_hypertable: relation("daily_data"),
-        owner: "owner".into(),
-        materialized_only: false,
-        compression_enabled: false,
-        granular_refresh_enabled: None,
-        materialization: None,
-    };
-    read.observations.push(JobRow::new(JobValue::Aggregate(Box::new(aggregate))).unwrap());
-    let source = TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE;
-    *read.sources.iter_mut().find(|s| s.source == source).unwrap() = StateSourceCoverage::collected(source.into(), 1);
-    assert!(read.is_valid());
 }
 
 #[tokio::test]
