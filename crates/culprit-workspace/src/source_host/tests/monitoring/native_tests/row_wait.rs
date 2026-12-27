@@ -62,9 +62,15 @@ async fn normal_builtin_pg_row_wait_names_a_holder_that_the_login_may_not_see() 
             fixture.hold_idle().await;
             let pages = told(fixture, "row-wait-hidden-holder", false).await;
             let ((_, case), printed) = (only_incident(&pages), printed(&pages));
-            let head = case.only(Role::HeadBlocker);
-            assert_eq!(head.session_id().as_deref(), Some(fixture.holder()), "{printed}");
-            assert!(head.statements.iter().all(|known| !known.statement().sql.is_available()), "{head:#?}");
+            // The PID is visible in both samples, but this login cannot verify the session's
+            // generation or whether the holder was itself waiting on somebody else.
+            assert!(case.with(Role::HeadBlocker).is_empty(), "{printed}");
+            let holders = case.with(Role::LastKnownBlocker);
+            assert!(!holders.is_empty(), "{printed}");
+            for holder in holders {
+                assert_eq!(holder.session_id().as_deref(), Some(fixture.holder()), "{printed}");
+                assert!(holder.statements.iter().all(|known| !known.statement().sql.is_available()), "{holder:#?}");
+            }
             assert!(!printed.contains("idle"), "nobody read what it does:\n{printed}");
             let login = format!("login {}, but the collector's login may not see", fixture.hidden_login().unwrap());
             for said in [login.as_str(), "a role with pg_read_all_stats"] {
