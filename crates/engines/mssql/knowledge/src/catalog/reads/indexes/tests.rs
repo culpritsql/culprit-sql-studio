@@ -139,7 +139,7 @@ async fn mixed_native_parent_rows_never_project_indexed_views_into_table_advice(
     assert_eq!(reader.calls.len(), 1);
     let sql = &reader.calls[0].sql;
     assert!(sql.contains("JOIN sys.objects o ON o.object_id=i.object_id"));
-    assert!(sql.contains("LEFT JOIN sys.tables native_table ON native_table.object_id=o.object_id AND o.type=''U''"));
+    assert!(sql.contains("LEFT MERGE JOIN sys.tables native_table ON native_table.object_id=i.object_id"));
     assert!(sql.contains("o.type IN(''U'',''V'')") && sql.contains("ORDER BY i.object_id,i.index_id"));
     assert!(!sql.contains("sys.sql_modules") && !sql.contains("OBJECT_DEFINITION"));
 }

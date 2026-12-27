@@ -202,9 +202,7 @@ async fn an_approved_page_describes_the_node_that_its_approval_was_bound_to() {
 
         let description = YugabytePageBinding.description(&header).unwrap();
         assert!(description.partition_is_consistent(), "{}", recipe.id);
-        let bound = guard.checked_binding().unwrap();
-        let context = SourceObservation::investigation_read_context(&description, Some(bound)).unwrap();
-        guard.verify_final(&context, Some(1)).unwrap();
+        guard.verify_final(header.execution().unwrap(), Some(1)).unwrap();
         described.push(recipe.id);
     }
     assert_eq!(described, ["yugabyte.statement-counters", "yugabyte.tables", "yugabyte.indexes"]);
