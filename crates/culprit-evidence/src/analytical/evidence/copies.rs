@@ -93,3 +93,6 @@ fn original_of<D: EvidenceDomain>(
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
+
+#[cfg(test)]
+mod tests;

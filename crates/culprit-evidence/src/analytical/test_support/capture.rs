@@ -14,7 +14,7 @@ use crate::{
     },
 };
 use async_trait::async_trait;
-use culprit_model::time::SourceContinuity;
+use culprit_model::time::{SourceContinuity, canonical_time};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, Engine, EngineId, Result, error_detail::DeliveryProblem, plan::digest,
 };
@@ -155,7 +155,7 @@ impl RangeDomain for FixtureDomain {
 impl EvidenceDomain for FixtureDomain {
     type Row = FixtureRow;
     type DefinitionBinding = ();
-    /// Its rows have no private part.
+    /// The public copy contains just the sample time, regardless of timestamp precision in the store.
     type PublicCopy = String;
     type MetricsSummary = ();
 
@@ -227,11 +227,16 @@ impl EvidenceDomain for FixtureDomain {
         Ok(DecodedProjection::Record(Box::new(row)))
     }
 
-    fn archived_copy(_: &FixtureSource, _: TelemetryStream, _: &Map<String, Value>) -> Result<ArchivedCopy<String>> {
-        Ok(ArchivedCopy::None)
+    fn archived_copy(
+        _: &FixtureSource,
+        _: TelemetryStream,
+        fields: &Map<String, Value>,
+    ) -> Result<ArchivedCopy<String>> {
+        let at = fields.get("SampleAt").and_then(Value::as_str).ok_or_else(invalid)?;
+        Ok(ArchivedCopy::Whole(canonical_time(at)?))
     }
-    fn public_copy(_: &FixtureRow) -> Result<Option<String>> {
-        Ok(None)
+    fn public_copy(row: &FixtureRow) -> Result<Option<String>> {
+        Ok(Some(canonical_time(&row.data.at)?))
     }
 }
 
