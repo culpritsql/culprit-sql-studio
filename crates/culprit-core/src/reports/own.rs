@@ -15,7 +15,7 @@ export_bindings!(EngineReport, EngineReportKind,);
 culprit_knowledge_roster::engine_reports! {
     /// One finished report, under the engine that made it.
     #[derive(Clone, Debug, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
-    #[serde(tag = "engine", content = "report", rename_all = "lowercase")]
+    #[serde(tag = "engine", content = "report", rename_all = "lowercase", deny_unknown_fields)]
     pub enum EngineReport of EngineFact on NativeDataset, kept in SnapshotDraft as CapturedOperationalRead,
     /// Which report it is. Whoever names one doesn't see whose it is.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

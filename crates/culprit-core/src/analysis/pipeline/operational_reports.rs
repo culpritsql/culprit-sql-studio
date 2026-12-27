@@ -290,9 +290,20 @@ mod tests {
         let mut missing = wire.clone();
         missing.as_object_mut().unwrap().remove("sections");
         assert!(serde_json::from_value::<crate::Report>(missing).is_err());
-        let mut unknown = wire;
-        unknown["sections"][index]["detail"]["kind"] = serde_json::json!("unknown-native-detail");
-        assert!(serde_json::from_value::<crate::Report>(unknown).is_err());
+        for (field, unknown) in [
+            ("/detail/engine", serde_json::json!("another")),
+            ("/detail/report/kind", serde_json::json!("another_report")),
+        ] {
+            let mut altered = wire.clone();
+            *altered["sections"][index].pointer_mut(field).unwrap() = unknown;
+            assert!(serde_json::from_value::<crate::Report>(altered).is_err(), "{field}");
+        }
+        for place in ["/detail", "/detail/report"] {
+            let mut altered = wire.clone();
+            let place_of = altered["sections"][index].pointer_mut(place).unwrap();
+            place_of["another_field"] = serde_json::json!(true);
+            assert!(serde_json::from_value::<crate::Report>(altered).is_err(), "a field that nobody knows in {place}");
+        }
     }
 
     #[test]
