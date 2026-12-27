@@ -6,6 +6,7 @@ use culprit_protocol::{CollectionBudget, collector_fleet::MonitoringPolicy, conn
 use std::{path::Path, sync::Arc, time::Duration};
 pub(super) mod archive;
 pub(super) mod history;
+pub(super) mod idle_holder;
 pub(super) mod synthesis;
 pub(super) mod told;
 pub(super) mod watch;

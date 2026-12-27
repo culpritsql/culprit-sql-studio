@@ -1,13 +1,11 @@
 //! Observe the installed default pure analyzer, then verify its actual queued output through the raw archive.
 
 use super::archive::{ArchivedCapture, NativeArchive};
+use super::idle_holder::IdleHolder;
 use super::*;
 use crate::checks_synthesis::case_reading::{Claimed, TakingPart};
 use culprit_model::{
-    CaptureIdentity, NativeActivityIdentity,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedParticipantRole as Role},
-    error::Result,
-    error_detail::DeliveryProblem,
+    CaptureIdentity, derived_diagnosis::DerivedParticipantRole as Role, error::Result, error_detail::DeliveryProblem,
     plan::digest,
 };
 use culprit_model::{ComponentVersion, serialization::json_size};
@@ -254,7 +252,7 @@ pub(in crate::source_host::tests::monitoring) fn verify_incident(
     episode: &DiagnosticEpisode,
     revision: &DiagnosticEvidenceRef,
     victim: &ActivityObservation,
-    owner: &NativeActivityIdentity,
+    holder: &IdleHolder<'_>,
     focused: &CaptureIdentity,
 ) {
     assert_eq!(incident.entry.episode_id, episode.id);
@@ -267,11 +265,8 @@ pub(in crate::source_host::tests::monitoring) fn verify_incident(
     let affected = incident.only(Role::Affected);
     assert!(ran(affected, victim));
     assert!(affected.receipts().any(|receipt| *receipt == episode.first));
-    assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
-    let blocker = incident.only(Role::HeadBlocker);
-    assert_eq!(blocker.actor.as_ref().and_then(DerivedActor::session).as_ref(), Some(owner));
-    assert!(incident.blames_no_statement(), "an idle owner's previous SQL never becomes acquiring-query proof");
-    assert!(blocker.receipts().any(|receipt| receipt.capture == *focused));
+    holder.is_named_in(incident);
+    assert!(incident.only(Role::HeadBlocker).receipts().any(|receipt| receipt.capture == *focused));
     assert!(!incident.victim_summary.is_empty());
     assert!(!incident.claimed().is_empty());
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());

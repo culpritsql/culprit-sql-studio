@@ -37,7 +37,11 @@ fn most_queries(schedule: &str) -> u32 {
     }
 }
 
-use super::native_support::{archive, configured_workspace, default_period, history, synthesis, told};
+use super::native_support::{
+    archive, configured_workspace, default_period, history,
+    idle_holder::{IdleHolder, KnownOfHolder},
+    synthesis, told,
+};
 mod counted_work;
 mod readable_secondary;
 mod releases;
@@ -267,9 +271,11 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     let incident = stored_incidents.iter().find(|incident| incident.revision_reference == *expected_revision).unwrap();
     let expected_phase = culprit_model::t!("view.maintenance_progress.wait.writers_before_build");
     assert!(incident.claimed().contains(&expected_phase));
-    synthesis::verify_incident(incident, &history.latest, expected_revision, &victim, &owner, focused_capture);
+    // It sent `BEGIN` and the change in one request and nothing after that.
+    let idle = IdleHolder { session: &owner, last: "items SET value=value+", known: KnownOfHolder::ItsLastRequest };
+    synthesis::verify_incident(incident, &history.latest, expected_revision, &victim, &idle, focused_capture);
     let pages = Box::pin(archive.told_about(NATIVE_CONNECTION)).await;
-    told::names_the_session_and_no_statement(&pages, incident, &owner, &victim, "items SET value=value+");
+    told::names_who_has_the_lock(&pages, incident, &idle, &victim);
     history.has_an_analysis_of_each_news_and_of_nothing_else(&stored_incidents);
     let stored_summary = stored_incidents
         .iter()

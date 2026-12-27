@@ -1,6 +1,10 @@
 //! Same normal enrollment/controller/Gold path, supplied by nonce-owned native MySQL/MariaDB actors.
 
-use super::native_support::{archive, configured_workspace, default_period, history, synthesis, told};
+use super::native_support::{
+    archive, configured_workspace, default_period, history,
+    idle_holder::{IdleHolder, KnownOfHolder},
+    synthesis, told,
+};
 use super::*;
 use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -270,9 +274,10 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     let incidents = Box::pin(synthesis.drain(&mut outbox, &mut archive, &fixture.cancellation)).await.unwrap();
     let reference = history.references.last().unwrap();
     let incident = incidents.iter().find(|row| row.revision_reference == *reference).unwrap();
-    synthesis::verify_incident(incident, &history.latest, reference, &victim, &owner, &focused_capture);
+    let idle = IdleHolder { session: &owner, last, known: KnownOfHolder::OnlyTheSession };
+    synthesis::verify_incident(incident, &history.latest, reference, &victim, &idle, &focused_capture);
     let pages = Box::pin(archive.told_about(CONNECTION)).await;
-    told::names_the_session_and_no_statement(&pages, incident, &owner, &victim, last);
+    told::names_who_has_the_lock(&pages, incident, &idle, &victim);
     history.has_an_analysis_of_each_news_and_of_nothing_else(&incidents);
     Box::pin(write_receipt(
         &mut outbox,
