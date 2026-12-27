@@ -101,7 +101,7 @@ fn wrong(shortage: &Shortage, answer: &Answer, edition: i64, is_measured: bool) 
 #[test]
 fn cold_costs_gate_data_reads_and_the_full_lock_and_worker_queries_also_wait_for_the_log() {
     let measured: super::Measured = serde_json::from_str(super::MEASURED).unwrap();
-    for (id, read) in measured.reads.iter().filter(|(_, read)| !read.sizes.is_empty()) {
+    for (id, _) in measured.reads.iter().filter(|(_, read)| !read.sizes.is_empty()) {
         assert!(question(id).uses.added().waits_for(DataReads), "{id}");
     }
     assert!(question("mssql.blocking").uses.added().waits_for(LogWrites));
