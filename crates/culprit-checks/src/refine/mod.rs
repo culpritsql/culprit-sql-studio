@@ -573,6 +573,7 @@ pub const BUILTIN_POLICIES: &[RefinePolicy] = &[
     RefinePolicy::Coverage(coverage::Policy::Regression),
     RefinePolicy::Queries(queries::Policy::PlanStory),
     RefinePolicy::Queries(queries::Policy::ScanRegression),
+    RefinePolicy::Queries(queries::Policy::RunSpread),
     RefinePolicy::Writes(writes::Policy::DeadRows),
     RefinePolicy::Writes(writes::Policy::ColdUpdates),
     RefinePolicy::Writes(writes::Policy::LargeValues),

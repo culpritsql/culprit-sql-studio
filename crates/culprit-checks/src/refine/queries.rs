@@ -2,10 +2,11 @@
 
 use culprit_check_kit::statement_handle::app_queries_with_profile;
 use culprit_check_kit::workload_finding::slow_log_only;
-use culprit_model::finding::{FindingPlanChange, FindingRole};
+use culprit_model::WorkloadKind;
+use culprit_model::finding::{FindingPlanChange, FindingRole, FindingRuntimeVariation};
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::refinement::RefinementDecision;
-use culprit_model::workload::QueryStat;
+use culprit_model::workload::{DistributionPopulation, QueryStat, Spread};
 
 use crate::regression::regression_timeline_message_with;
 
@@ -18,6 +19,7 @@ use super::{
 pub enum Policy {
     PlanStory,
     ScanRegression,
+    RunSpread,
 }
 
 impl Policy {
@@ -25,6 +27,7 @@ impl Policy {
         match self {
             Self::PlanStory => "one-plan-story",
             Self::ScanRegression => "scan-carries-regression",
+            Self::RunSpread => "one-run-spread",
         }
     }
 
@@ -32,6 +35,7 @@ impl Policy {
         match self {
             Self::PlanStory => "one plan story per query",
             Self::ScanRegression => "a scan that came with a plan change carries the regression",
+            Self::RunSpread => "one finding for a statement whose runs swing",
         }
     }
 }
@@ -39,6 +43,8 @@ impl Policy {
 enum Action {
     Timeline,
     Scan(ReadChange),
+    /// The percentiles of the same runs.
+    Percentiles,
 }
 
 struct Decision {
@@ -89,12 +95,23 @@ fn single<F: RefinableFinding>(f: &F) -> Option<&str> {
     }
 }
 
+/// Native histograms can have a different reset or sampling period even when their counts coincide.
+/// Only a single distribution over the runs in the log can explain the same deviation.
+fn same_recorded_runs<P, C, V, W>(source: Option<WorkloadKind>, query: &QueryStat<P, C, V, W>) -> bool {
+    if !matches!(source, Some(WorkloadKind::SlowLog | WorkloadKind::QueryLog)) {
+        return false;
+    }
+    let Some([distribution]) = query.spread.as_ref().and_then(Spread::bounded_distributions) else { return false };
+    let DistributionPopulation::CapturedSamples { sample_count } = &distribution.population else { return false };
+    distribution.is_usable() && sample_count.get() as f64 == query.executions
+}
+
 fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: RefineTable>(
     policy: Policy,
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
 ) -> Option<Decision> {
-    cx.snapshot.statements.workload?;
+    let workload = cx.snapshot.statements.workload?;
     // Timeline evidence joins the engine's recommendation before that recommendation joins a sensitivity finding.
     if matches!(policy, Policy::PlanStory) {
         if !cx.inputs.matched_tuning_population {
@@ -130,6 +147,18 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: Re
                         && g.finding().queries.iter().any(|r| r.id == q.id && r.plan_node.is_some())
                 }) {
                     return Some(Decision { from, into, action: Action::Scan(reads) });
+                }
+            }
+            // The deviation says what the slow executions cost. Give it the percentiles from the same executions.
+            Policy::RunSpread
+                if f_facts.refine_role == Some(FindingRole::ParameterSensitive)
+                    && f_facts.runtime_variation == Some(FindingRuntimeVariation::RuntimeTail)
+                    && same_recorded_runs(workload.kind(), q) =>
+            {
+                if let Some(into) = findings.iter().position(|g| {
+                    g.facts().refine_role == Some(FindingRole::UnstableQuery) && single(g) == Some(q.id.as_str())
+                }) {
+                    return Some(Decision { from, into, action: Action::Percentiles });
                 }
             }
             _ => {}
@@ -208,7 +237,10 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb:
             let src = source.finding();
             let target = findings[d.into].finding_mut();
             target.severity = target.severity.max(src.severity);
-            target.impact.score = target.impact.score.max(src.impact.score);
+            // The two measures of the same runs don't make them cost more.
+            if !matches!(d.action, Action::Percentiles) {
+                target.impact.score = target.impact.score.max(src.impact.score);
+            }
             if matches!(d.action, Action::Timeline) {
                 target.impact.time_ms_per_day = target.impact.time_ms_per_day.or(src.impact.time_ms_per_day);
             }
@@ -231,6 +263,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb:
                     }
                 }
             }
+            Action::Percentiles => add_metrics(&mut findings[d.into], &source),
             Action::Scan(reads) => {
                 let Some(q) = source.finding().queries.first().and_then(|r| s.statements.query(&r.id)) else {
                     continue;

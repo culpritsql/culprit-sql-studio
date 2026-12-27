@@ -119,7 +119,7 @@ type CompilationParameters<'a> = dyn Fn(usize) -> Result<Option<String>> + Send 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     // It declares no work: its runs differ, and something else than the statement can be the reason, such as a wait or the
     // plan that was kept for other values.
-    CheckDecl::new(
+    let mut declaration = CheckDecl::new(
         SharedCheck::ParameterSensitive,
         Category::Queries,
         culprit_check_kit::who::MEASURED_STATEMENT,
@@ -128,7 +128,9 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             title: culprit_model::t!("check.parameter_sensitive.info.title"),
             description: culprit_model::t!("check.parameter_sensitive.info.description"),
         },
-    )
+    );
+    declaration.refine_role = Some(culprit_model::finding::FindingRole::ParameterSensitive);
+    declaration
 });
 
 pub struct ParameterSensitiveDiagnosis<'a> {

@@ -17,7 +17,7 @@ use culprit_model::{
     t,
     waits::{WaitClass, WaitStat},
     workload::{
-        PlanVariant, QueryFamily, QueryTrend, RequestEvidence, RuntimeDistribution, RuntimeDuration,
+        PlanVariant, QueryFamily, QueryStat, QueryTrend, RequestEvidence, RuntimeDistribution, RuntimeDuration,
         RuntimeHistogramBucket, Spread, Timeline, TimelineSource,
     },
 };
@@ -134,7 +134,7 @@ fn two_plans_in(runs: f64, slow_ms: f64, slow_runs: f64) -> Vec<Finding> {
     parameter_sensitive(&fixture)
 }
 
-fn parameter_sensitive(fixture: &FixtureScan) -> Vec<Finding> {
+pub(crate) fn parameter_sensitive(fixture: &FixtureScan) -> Vec<Finding> {
     findings_prepared(fixture, |fixture| {
         run(fixture, &ParameterSensitiveDiagnosis::bind(fixture.base(), fixture.policies(), |_| Ok(None)))
     })
@@ -218,21 +218,31 @@ fn slow_runs(slow: f64) -> Vec<Finding> {
 }
 
 fn slow_runs_of(text: &str, plan: Option<PortablePlan>, slow: f64) -> Vec<Finding> {
-    let (runs, slow_ms) = (100_000.0, 2_000.0);
-    let owners = plan.iter().map(|plan| (0, plan.engine.clone())).collect();
-    let fixture = ScanFixture::healthy()
+    let scan = ScanFixture::healthy()
         .table("orders", |_| {})
         .query("report", text, |query| {
             query.plan = plan;
-            query.executions = runs;
-            query.total_time_ms = (runs - slow) + slow * slow_ms;
-            query.mean_time_ms = query.total_time_ms / runs;
-            query.max_time_ms = Some(slow_ms);
-            let mean = query.mean_time_ms;
-            let squares = (runs - slow) * (1.0 - mean).powi(2) + slow * (slow_ms - mean).powi(2);
-            query.stddev_time_ms = Some((squares / runs).sqrt());
+            recorded_durations(query, 100_000.0, slow);
         })
         .admit();
+    unstable(&scan)
+}
+
+/// Every execution finished in one millisecond except the `slow` executions that took two seconds.
+pub(crate) fn recorded_durations(query: &mut QueryStat, runs: f64, slow: f64) {
+    let slow_ms = 2_000.0;
+    query.executions = runs;
+    query.total_time_ms = (runs - slow) + slow * slow_ms;
+    query.mean_time_ms = query.total_time_ms / runs;
+    query.max_time_ms = Some(slow_ms);
+    let mean = query.mean_time_ms;
+    let squares = (runs - slow) * (1.0 - mean).powi(2) + slow * (slow_ms - mean).powi(2);
+    query.stddev_time_ms = Some((squares / runs).sqrt());
+}
+
+pub(crate) fn unstable(fixture: &FixtureScan) -> Vec<Finding> {
+    let plans = fixture.base().queries().iter().enumerate();
+    let owners = plans.filter_map(|(position, query)| Some((position, query.plan.as_ref()?.engine.clone()))).collect();
     // The source kept what each interval waited for, so slow runs too rare to catch can be looked up.
     let history = IntervalHistoryPolicy {
         prefers_interval_waits_fix: true,
@@ -245,7 +255,7 @@ fn slow_runs_of(text: &str, plan: Option<PortablePlan>, slow: f64) -> Vec<Findin
         None,
         history,
     );
-    findings(&fixture, &check)
+    findings(fixture, &check)
 }
 
 fn documents() -> Vec<Finding> {
