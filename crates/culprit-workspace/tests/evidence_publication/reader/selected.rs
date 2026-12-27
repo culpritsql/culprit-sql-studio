@@ -356,10 +356,12 @@ async fn only_explicit_recovery_restores_a_selected_native_body_and_still_authen
         let batch = fixture.range.manifest().batches.iter().find(|batch| batch.stream == reference.stream).unwrap();
         fixture.original.objects.objects.lock().unwrap().get_mut(&batch.object).unwrap().push(b' ');
     }
-    assert!(
-        fixture.read(&[reference], budget).await.is_err(),
-        "late EOF failure cannot install an authenticated prefix"
-    );
+    // Only the last byte is wrong. Then the whole object proves nothing, so the row stays out and the answer says why.
+    let changed = fixture.read(std::slice::from_ref(&reference), budget).await.unwrap();
+    assert!(!changed.is_selection_complete());
+    assert!(changed.selected(&reference).unwrap().is_none());
+    assert_eq!(changed.gaps().iter().map(|gap| gap.reason).collect::<Vec<_>>(), [EvidenceGapReason::Damaged]);
+    assert_eq!(changed.metrics().recovery_objects, 1);
 }
 
 /// Nobody selects all deadlocks of a capture, but a finding and an incident rest on one of them. Without its row, the
