@@ -179,9 +179,7 @@ pub fn check_operational_header(description: &Description) -> Result<()> {
     if description.source.as_str() != source.name()
         || coverage.iter().any(|item| {
             !super::READS.iter().any(|read| {
-                read.source.name == item.source
-                    && item.records <= read.row_limit
-                    && operational_accepts(read, &description.scope)
+                read.accepts_operational(&item.source, &description.scope) && item.records <= read.row_limit
             })
         })
     {
@@ -266,11 +264,16 @@ pub fn operational_row_matches(
 
 /// Whether one of the reads behind this description can return the row.
 pub fn operational_point_fits(description: &Description, row: &ClickHouseObservation) -> bool {
-    let accepts = |read: &Read| read.source.name == row.source_name() && operational_accepts(read, &description.scope);
-    super::READS.iter().any(accepts) && row.fits(description)
+    super::READS.iter().any(|read| read.accepts_operational(row.source_name(), &description.scope))
+        && row.fits(description)
 }
 
 impl Read {
+    /// A coverage receipt and a row from it must name the same read at the same scope.
+    fn accepts_operational(&self, source: &str, scope: &ReadScope) -> bool {
+        self.source.name == source && operational_accepts(self, scope)
+    }
+
     fn matches_scope(&self, scope: &ReadScope) -> bool {
         matches!(
             (self.target, scope),

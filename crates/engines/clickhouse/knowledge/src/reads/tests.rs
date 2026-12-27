@@ -670,3 +670,21 @@ fn a_read_waits_for_a_lock_to_the_end_where_giving_up_would_let_a_change_in() {
         assert!(can_give_up_a_lock(version), "{version}");
     }
 }
+
+#[test]
+fn the_operational_header_must_name_a_source_of_the_database_read() {
+    let accepted = |name: &str| {
+        let read = saved(
+            fixture().target("db.example.test", 8443).into(),
+            SourcePartition::Target,
+            ReadScope::Database,
+            CLICKHOUSE_OPERATIONAL_SOURCE,
+            vec![],
+            vec![StateSourceCoverage::collected(name.into(), 0)],
+        );
+        check_operational_header(&read.description).is_ok()
+    };
+    assert!(accepted(Replicas::READ.source.name));
+    assert!(!accepted("system.other"));
+    assert!(!accepted(RecordedExecution::READ.source.name));
+}
