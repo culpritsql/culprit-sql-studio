@@ -75,14 +75,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_row_that_claims_the_place_of_another_refuses_the_report() {
-        let (source, rows) = captures::instance_resources();
+        let (source, rows) = captures::storage();
         let at = source.observation.snapshot().unwrap().observed_from.clone();
         let family = [EvidenceFamily::OperationalSamples];
         let capture = ReadOnlyFixture::capture_selected(source, rows, 479, &at, &family).await;
         let original = capture.verified_original().unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let access = RetainedAccess::resolve(&roster, MSSQL).unwrap();
-        let kind = EngineReportKind::Mssql(MssqlReportKind::InstanceResources);
+        let kind = EngineReportKind::Mssql(MssqlReportKind::Storage);
         assert!(explain_original(kind, &original, access).is_ok());
         let mut repeated = original.clone();
         let (first, second) = (&original.rows[0], &original.rows[1]);
