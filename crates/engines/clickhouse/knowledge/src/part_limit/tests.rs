@@ -59,6 +59,25 @@ fn runs(tables: &[&str], written_rows: u64) -> ClickHouseQueryResources {
 }
 
 #[test]
+fn an_observation_needs_its_time_active_parts_and_refusal_threshold() {
+    let measured = partition("orders", 1_000);
+    let valid = |row| ClickHouseObservation::PartLimit(row).is_valid();
+    assert!(valid(measured.clone()));
+    assert!(!valid(ClickHousePartLimit { observed_us: 0, ..measured.clone() }));
+    assert!(!valid(ClickHousePartLimit { active_parts: 0, ..measured.clone() }));
+    assert!(!valid(ClickHousePartLimit { refuses_from: 0, ..measured }));
+}
+
+#[test]
+fn only_the_twenty_tables_nearest_their_limit_are_reported() {
+    let partitions: Vec<_> = (0..21).map(|id| partition(&format!("t{id}"), 1_000 + id * 50)).collect();
+    let reports = judged(&partitions);
+    assert_eq!(reports.len(), 20);
+    assert_eq!(reports[0].id.as_str(), "part-limit:n1:t20");
+    assert_eq!(reports[19].id.as_str(), "part-limit:n1:t1");
+}
+
+#[test]
 fn a_table_whose_merges_keep_up_is_never_reported() {
     assert!(judged(&[partition("orders", 50), partition("events", 999)]).is_empty());
 }
