@@ -7,12 +7,15 @@ use crate::{
     maintenance::Checkpoints,
     replication::ReplicationRead,
     retention::{CleanupHorizon, RetentionSnapshot, read as cleanup_read},
-    row_helpers::{invalid, number},
+    row_helpers::{invalid, number, opt_text},
 };
 use culprit_model::{
-    Counter, Coverage, Result, Source, SourceState,
-    native_counters::{CounterNature, NativeCounterSet, counter_number},
-    resources::{CleanupHolder, ConnectionOutcomeMetricKind, Signal, SignalThresholds, SignalUnit, signal_id},
+    CountedFrom, Counter, CounterStart, Coverage, Result, Source, SourceState, UtcInstant,
+    counter_rates::AdmittedCounterRate,
+    i18n::Message,
+    message,
+    native_counters::{NativeCounterSet, counter_number},
+    resources::{CleanupHolder, Signal, SignalThresholds, SignalUnit, signal_id},
     t,
     waits::{SignalScope, WaitClass, WaitSample, WaitStat, compare_wait_duration},
 };
@@ -60,103 +63,67 @@ pub fn statements_io_column(version_num: u32) -> &'static str {
     }
 }
 
-pub fn database_signals(read: &DatabaseOutcomes, p: &mut ScanPressure) {
-    let Some(row) = read.observation.as_ref() else { return };
-    let value = |key: &str| counter_number(&row.counters, key);
-    let hours = database_profile(row)
-        .and_then(|profile| profile.observed_at(&row.counters))
-        .and_then(|at| {
-            row.counters
-                .counters
-                .iter()
-                .find(|counter| counter.nature == CounterNature::Cumulative)
-                .and_then(|counter| culprit_model::counter_rates::counter_span_seconds(&counter.reset, at))
-        })
-        .map(|seconds| seconds / 3600.0);
-    if let (Some(hit), Some(misses)) = (value("blks_hit"), value("blks_read"))
-        && hit + misses > 0.0
-    {
-        p.base.signals.push(Signal::new(
-            signal_id::CACHE_HIT,
-            culprit_model::message!("provider.postgres.signal.cache_hit"),
-            hit / (hit + misses) * 100.0,
-            SignalUnit::Percent,
-            SignalScope::Cumulative,
-        ));
-    }
-    if let Some(temp) = value("temp_bytes") {
-        let rate = hours.and_then(|hours| culprit_model::counter_rates::AdmittedCounterRate::new(temp, hours * 3600.0));
-        let (val, label) = match (rate, hours) {
-            (Some(rate), _) => {
-                (rate.per_second() * 3600.0, culprit_model::message!("provider.postgres.signal.temp_per_hour"))
-            }
-            (None, Some(_)) => (temp, culprit_model::message!("provider.postgres.signal.temp_since_reset")),
-            (None, None) => (temp, culprit_model::message!("provider.postgres.signal.temp_since_began")),
-        };
-        p.base.signals.push(Signal::new(signal_id::TEMP_BYTES, label, val, SignalUnit::Bytes, SignalScope::Cumulative));
-    }
-    if let (Some(commits), Some(hours)) = (value("xact_commit"), hours)
-        && let Some(rate) = culprit_model::counter_rates::AdmittedCounterRate::new(commits, hours * 3600.0)
-    {
-        p.base.signals.push(Signal::new(
-            "commits",
-            culprit_model::message!("provider.postgres.signal.commits"),
-            rate.per_second(),
-            SignalUnit::PerSecond,
-            SignalScope::Cumulative,
-        ));
-    }
-    if let (Some(commits), Some(rollbacks)) = (value("xact_commit"), value("xact_rollback"))
-        && commits + rollbacks > 0.0
-    {
-        p.base.signals.push(Signal::new(
-            "rollbacks",
-            culprit_model::message!("provider.postgres.signal.rollbacks"),
-            rollbacks / (commits + rollbacks) * 100.0,
-            SignalUnit::Percent,
-            SignalScope::Cumulative,
-        ));
-    }
-    if let Some(deadlocks) = value("deadlocks") {
-        p.base.signals.push(Signal::new(
-            "deadlocks",
-            culprit_model::message!("provider.postgres.signal.deadlocks"),
-            deadlocks,
-            SignalUnit::Count,
-            SignalScope::Cumulative,
-        ));
+impl ScanPressure {
+    /// Adds the totals of the database, which began to count at `start` at the earliest.
+    pub fn record_database(&mut self, start: Option<&CountedFrom>) {
+        let Some(read) = &mut self.native.connection_outcomes else { return };
+        read.keep_reset_at(start.map(|from| &from.at));
+        self.base.signals.splice(0..0, database_signals(read, start));
     }
 }
 
-/// Only a same-read native reset and clock qualify the rate. Raw session time is not completed-session latency.
-pub fn session_signals(read: &DatabaseOutcomes) -> Vec<Signal> {
-    let mut out = Vec::new();
-    if let Some(rate) = read.originals().rates(database_profile).get(&ConnectionOutcomeMetricKind::SessionsEstablished)
-    {
-        out.push(Signal::new(
-            signal_id::NEW_CONNECTIONS,
-            culprit_model::message!("provider.postgres.signal.new_connections"),
-            rate.per_second,
-            SignalUnit::PerSecond,
-            SignalScope::Cumulative,
-        ));
-    }
-    let Some(row) = read.observation.as_ref() else { return out };
-    let integer = |key: &str| {
-        row.counters.counters.iter().find(|counter| counter.key == key).and_then(|counter| counter.value.integer())
+/// The totals of this database. A rate needs their start. The reset that the database names isn't it if somebody reset a
+/// single table: that moves the reset, and leaves these totals.
+fn database_signals(read: &DatabaseOutcomes, start: Option<&CountedFrom>) -> Vec<Signal> {
+    let Some(row) = read.observation.as_ref() else { return Vec::new() };
+    let value = |key: &str| counter_number(&row.counters, key);
+    let hours = database_profile(row)
+        .and_then(|profile| profile.observed_at(&row.counters))
+        .and_then(|at| start?.hours_until(at));
+    let per_second = |total: f64| {
+        hours.and_then(|hours| AdmittedCounterRate::new(total, hours * 3600.0)).map(AdmittedCounterRate::per_second)
     };
-    if let (Some(sessions), Some(abandoned)) =
-        (integer("sessions").filter(|value| *value > 0), integer("sessions_abandoned"))
-    {
-        out.push(Signal::new(
-            signal_id::SESSIONS_ABANDONED,
-            culprit_model::message!("view.connection_outcomes.metric.sessions_lost_client"),
-            abandoned as f64 / sessions as f64 * 100.0,
-            SignalUnit::Percent,
-            SignalScope::Cumulative,
-        ));
-    }
-    out
+    let share = |part: f64, of: f64| (of > 0.0).then_some(part / of * 100.0);
+    let total = |key: &str, label: Message, value: f64, unit: SignalUnit| Signal {
+        counted_from: start.cloned(),
+        ..Signal::new(key, label, value, unit, SignalScope::Cumulative)
+    };
+    let written = value("temp_bytes").map(|bytes| match (per_second(bytes), start.map(|from| from.proof)) {
+        (Some(rate), _) => (rate * 3600.0, message!("provider.postgres.signal.temp_per_hour")),
+        (None, Some(CounterStart::StatisticsReset)) => (bytes, message!("provider.postgres.signal.temp_since_reset")),
+        (None, _) => (bytes, message!("provider.postgres.signal.temp_since_began")),
+    });
+    let hits = value("blks_hit").zip(value("blks_read")).and_then(|(hit, missed)| share(hit, hit + missed));
+    let (commits, rollbacks) = (value("xact_commit"), value("xact_rollback"));
+    let rolled_back = commits.zip(rollbacks).and_then(|(commits, back)| share(back, commits + back));
+    let sessions = value("sessions");
+    let lost = sessions.zip(value("sessions_abandoned")).and_then(|(sessions, lost)| share(lost, sessions));
+    [
+        hits.map(|hits| {
+            total(signal_id::CACHE_HIT, message!("provider.postgres.signal.cache_hit"), hits, SignalUnit::Percent)
+        }),
+        written.map(|(bytes, label)| total(signal_id::TEMP_BYTES, label, bytes, SignalUnit::Bytes)),
+        commits
+            .and_then(per_second)
+            .map(|rate| total("commits", message!("provider.postgres.signal.commits"), rate, SignalUnit::PerSecond)),
+        rolled_back.map(|share| {
+            total("rollbacks", message!("provider.postgres.signal.rollbacks"), share, SignalUnit::Percent)
+        }),
+        value("deadlocks").map(|deadlocks| {
+            total("deadlocks", message!("provider.postgres.signal.deadlocks"), deadlocks, SignalUnit::Count)
+        }),
+        sessions.and_then(per_second).map(|rate| {
+            let label = message!("provider.postgres.signal.new_connections");
+            total(signal_id::NEW_CONNECTIONS, label, rate, SignalUnit::PerSecond)
+        }),
+        lost.map(|share| {
+            let label = message!("view.connection_outcomes.metric.sessions_lost_client");
+            total(signal_id::SESSIONS_ABANDONED, label, share, SignalUnit::Percent)
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 pub fn checkpoint_counts(row: &impl NativeRow) -> Result<Checkpoints> {
@@ -164,11 +131,17 @@ pub fn checkpoint_counts(row: &impl NativeRow) -> Result<Checkpoints> {
     Ok(Checkpoints {
         timed: count("timed")?,
         requested: count("requested")?,
-        counted_hours: number(row, "counted_hours"),
+        reset: opt_text(row, "stats_reset").as_deref().map(UtcInstant::parse).transpose()?,
     })
 }
 
-pub fn push_checkpoint_signals(counts: &Checkpoints, p: &mut ScanPressure) {
+/// The view was reset then, or began to count. Nothing else moves this moment.
+fn since_reset(reset: &UtcInstant) -> CountedFrom {
+    CountedFrom { at: reset.clone(), proof: CounterStart::StatisticsReset }
+}
+
+pub fn push_checkpoint_signals(counts: &Checkpoints, taken_at: &str, p: &mut ScanPressure) {
+    let since = counts.reset.as_ref().map(since_reset);
     if let (Some(timed), Some(requested)) = (counts.timed, counts.requested) {
         let (timed, requested) = (timed.get() as f64, requested.get() as f64);
         if timed + requested > 0.0 {
@@ -180,7 +153,7 @@ pub fn push_checkpoint_signals(counts: &Checkpoints, p: &mut ScanPressure) {
                     SignalUnit::Count,
                     SignalScope::SinceStartup,
                 )
-                .counted_for(counts.counted_hours),
+                .counted_since(since.clone(), taken_at),
             );
             p.base.signals.push(
                 Signal::new(
@@ -194,14 +167,15 @@ pub fn push_checkpoint_signals(counts: &Checkpoints, p: &mut ScanPressure) {
                     culprit_model::message!("provider.postgres.signal.checkpoints_requested_healthy"),
                     SignalThresholds::AtLeast { watch: 10.0, bad: 30.0 },
                 )
-                .counted_for(counts.counted_hours),
+                .counted_since(since, taken_at),
             );
         }
     }
 }
 
-pub fn push_wal_buffers_full_signal(row: &impl NativeRow, p: &mut ScanPressure) {
+pub fn push_wal_buffers_full_signal(row: &impl NativeRow, taken_at: &str, p: &mut ScanPressure) {
     if let Some(full) = number(row, "wal_buffers_full").filter(|n| *n > 0.0) {
+        let reset = opt_text(row, "stats_reset").and_then(|at| UtcInstant::parse(&at).ok());
         p.base.signals.push(
             Signal::new(
                 signal_id::WAL_BUFFERS_FULL,
@@ -210,7 +184,7 @@ pub fn push_wal_buffers_full_signal(row: &impl NativeRow, p: &mut ScanPressure) 
                 SignalUnit::Count,
                 SignalScope::SinceStartup,
             )
-            .counted_for(number(row, "counted_hours")),
+            .counted_since(reset.as_ref().map(since_reset), taken_at),
         );
     }
 }
@@ -377,12 +351,13 @@ mod tests {
     #[test]
     fn saved_checkpoint_threshold_requires_both_counters_and_follows_the_reader_language() {
         let mut pressure = ScanPressure::default();
-        let mut counts = Checkpoints { timed: Some(Counter::new(4)), requested: None, counted_hours: Some(30.0) };
-        push_checkpoint_signals(&counts, &mut pressure);
+        let reset = UtcInstant::parse("2026-10-10T06:00:00Z").ok();
+        let mut counts = Checkpoints { timed: Some(Counter::new(4)), requested: None, reset: reset.clone() };
+        push_checkpoint_signals(&counts, "2026-10-11T12:00:00Z", &mut pressure);
         assert!(pressure.base.signals.is_empty());
 
         counts.requested = Some(Counter::new(1));
-        push_checkpoint_signals(&counts, &mut pressure);
+        push_checkpoint_signals(&counts, "2026-10-11T12:00:00Z", &mut pressure);
         let requested =
             pressure.base.signals.iter().find(|signal| signal.key == signal_id::CHECKPOINTS_REQUESTED).unwrap();
         let mut signal: Signal = serde_json::from_value(serde_json::to_value(requested).unwrap()).unwrap();
@@ -393,6 +368,7 @@ mod tests {
                 Some(culprit_model::message!("provider.postgres.signal.checkpoints_requested_healthy").into())
             );
             assert_eq!((signal.value, signal.counted_hours), (20.0, Some(30.0)));
+            assert_eq!(signal.counted_from.map(|from| from.at), reset);
         });
     }
 

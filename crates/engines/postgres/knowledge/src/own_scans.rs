@@ -19,9 +19,10 @@ use crate::{
     },
     scan_sources::{CHECKPOINTS, FILE_LATENCY, MULTIXACTS, SESSIONS},
 };
-use culprit_check_kit::{SharedCheck, settings::counter_days_since, storage::storage_rows};
+use culprit_check_kit::{SharedCheck, storage::storage_rows};
 use culprit_model::{
     Capability, Error, MeasurementScope, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage,
+    UtcInstant,
     catalog::Setting,
     coverage::{read_outcome, sources::DEADLOCKS},
     derived_diagnosis::EvidenceUse,
@@ -290,13 +291,12 @@ fn checkpoints<Own, Source: OperationalSource<Row>, Row: SavedRow>(
         MeasurementValue::Integer(count) => Some(count),
         MeasurementValue::Real(_) => None,
     };
-    let days = counter(counts.requested).and_then(|counter| counter_days_since(&counter.reset, &read.observed_from));
     let checkpoints = Checkpoints {
         timed: count(counts.timed),
         requested: count(counts.requested),
-        counted_hours: days.map(|days| days * 24.0),
+        reset: counter(counts.requested).and_then(|counter| UtcInstant::parse(counter.reset.at()?).ok()),
     };
-    push_checkpoint_signals(&checkpoints, pressure);
+    push_checkpoint_signals(&checkpoints, &read.observed_from, pressure);
     Ok(usize::from(row.is_some()))
 }
 

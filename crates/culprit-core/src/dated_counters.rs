@@ -13,13 +13,8 @@ pub fn counted_for(s: &mut Snapshot, hours: f64) {
     let outlive_a_restart = [engine_ids::POSTGRES, engine_ids::YUGABYTE].contains(engine);
     let proof = if outlive_a_restart { CounterStart::StatisticsReset } else { CounterStart::ServerStart };
     let from = Some(CountedFrom { at: UtcInstant::parse(&start).expect("the start"), proof });
-    // The totals of a database bring their start only on SQL Server.
-    let database_totals = *engine == engine_ids::MSSQL;
-    let totals = s.pressure.iter_mut().flat_map(|pressure| &mut pressure.signals).filter(|signal| match signal.scope {
-        SignalScope::SinceStartup => true,
-        SignalScope::Now => false,
-        _ => database_totals,
-    });
+    let signals = s.pressure.iter_mut().flat_map(|pressure| &mut pressure.signals);
+    let totals = signals.filter(|signal| matches!(signal.scope, SignalScope::SinceStartup | SignalScope::Cumulative));
     totals.for_each(|signal| signal.counted_from.clone_from(&from));
     s.tables.iter_mut().for_each(|table| table.counted_from.clone_from(&from));
     for index in s.indexes.iter_mut().filter(|index| index.reads.is_some()) {

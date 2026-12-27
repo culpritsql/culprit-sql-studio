@@ -1,7 +1,8 @@
 //! Driver execution for PostgreSQL secondary scan signals; SQL and decoders live in Knowledge.
 use std::collections::HashMap;
 
-use crate::maintenance;
+use crate::connection_outcomes::DatabaseOutcomes;
+use crate::maintenance::{self, CounterTraces};
 use crate::probe::{Probe, StatementsAccess};
 use crate::reads::sources;
 use crate::scan::pressure::ScanPressure as Pressure;
@@ -35,10 +36,16 @@ pub async fn collect(
             }
         }
     }
+    let pressure = pressure.get_or_insert_with(Pressure::default);
     let stored = storage(client, probe).await;
+    let mut counted_from = None;
     if let Some(stored) = coverage.read(&crate::PostgresRead::HeapStorage.source(), stored) {
-        let set_up = set_up(client, probe, &stored, &mut coverage).await;
-        let details = stored.into_iter().map(|table| maintenance::project_table_storage(table, set_up.as_ref()));
+        let named = pressure.native.connection_outcomes.as_ref().and_then(DatabaseOutcomes::reset);
+        let traces = stored
+            .first()
+            .map_or_else(|| CounterTraces { reset: named, oldest_use: None }, maintenance::HeapStorage::traces);
+        counted_from = counters_start(client, probe, &traces, &mut coverage).await;
+        let details = stored.into_iter().map(|table| maintenance::project_table_storage(table, counted_from.as_ref()));
         let mut by_table: HashMap<_, _> = details.collect();
         // Without the estimate, the updates that didn't fit on their page still stand.
         for (table, bytes) in coverage.read(&sources::BLOAT_ESTIMATE, bloat(client).await).unwrap_or_default() {
@@ -52,6 +59,7 @@ pub async fn collect(
             }
         }
     }
+    pressure.record_database(counted_from.as_ref());
     if let Some(list) = coverage.read_bounded(&sources::CONSTRAINTS, constraints(client).await) {
         catalog.constraints = list;
     }
@@ -60,7 +68,6 @@ pub async fn collect(
             settings.push(setting);
         }
     }
-    let pressure = pressure.get_or_insert_with(Pressure::default);
     if let Some(files) = coverage.read(&sources::FILE_LATENCY, files(client, probe.version_num).await) {
         pressure.base.keep_files(files);
     }
@@ -119,25 +126,27 @@ async fn storage(client: &mut impl QueryRead, probe: &Probe) -> culprit_model::R
     query(client, &sql).await?.iter().map(maintenance::decode_heap_storage).collect()
 }
 
-/// When the server's data was set up. It is asked for only if the last reset doesn't date the counters. Aurora has no
-/// such data of its own.
-async fn set_up(
+/// Since when the database's counters can have run at the most. If the last reset doesn't say it, this asks when the
+/// server's data was set up. Aurora has no such data of its own.
+async fn counters_start(
     client: &mut impl QueryRead,
     probe: &Probe,
-    tables: &[maintenance::HeapStorage],
+    traces: &CounterTraces,
     coverage: &mut Coverage,
-) -> Option<culprit_model::UtcInstant> {
-    let unasked = probe.version_num < crate::instance::MIN_INSTANCE_VERSION
+) -> Option<culprit_model::CountedFrom> {
+    if let Some(reset) = traces.start(None) {
+        return Some(reset);
+    }
+    if probe.version_num < crate::instance::MIN_INSTANCE_VERSION
         || probe.platform == Some(culprit_model::Platform::AmazonAurora)
-        || tables.iter().all(|table| table.counted_from(None).is_some());
-    if unasked {
+    {
         return None;
     }
     let answer = query(client, maintenance::SET_UP_SQL).await.and_then(|rows| {
         let row = rows.first().ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())?;
         maintenance::decode_set_up(row)
     });
-    coverage.read(&sources::SET_UP, answer)
+    traces.start(coverage.read(&sources::SET_UP, answer).as_ref())
 }
 
 /// The estimated bloat of every table. A list that was cut would leave out columns, and so estimate too much. It asks for
@@ -196,10 +205,10 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_model::
 #[cfg(test)]
 mod tests {
     use crate::reads::sources;
-    use crate::scan::pressure::session_signals;
     use culprit_model::{
+        CountedFrom, CounterStart,
         coverage::{SourceState, source_outcome},
-        waits::SignalScope,
+        resources::signal_id,
     };
     use culprit_protocol::{
         CollectionStop,
@@ -230,26 +239,30 @@ mod tests {
         let row = |fields: &[(&str, Option<&str>)]| {
             Row::from_fields(fields.iter().map(|(name, value)| ((*name).to_owned(), value.map(str::to_owned))))
         };
-        let table = |reset| {
-            let empty = ["hot", "new_page", "planner_rows", "fillfactor", "oldest_use"].map(|name| (name, None));
+        let table = |reset, used| {
+            let empty = ["hot", "new_page", "planner_rows", "fillfactor"].map(|name| (name, None));
             let named = [("relation_oid", Some("7")), ("schema_name", Some("app")), ("table_name", Some("orders"))];
-            row(&[&empty[..], &named, &[("stats_reset", reset)]].concat())
+            row(&[&empty[..], &named, &[("stats_reset", reset), ("oldest_use", used)]].concat())
         };
         let set_up = || row(&[("set_up_seconds", Some("1790000000"))]);
-        for (reset, platform, asked) in [
-            (None, None, true),
-            (Some("2026-10-01T00:00:00Z"), None, false),
-            (None, Some(culprit_model::Platform::AmazonAurora), false),
+        let reset_at = "2026-10-01T00:00:00Z";
+        let since_set_up = Some(("2026-09-21T14:13:20Z", CounterStart::ServerSetUp));
+        for (reset, used, platform, expected, asked) in [
+            (None, None, None, since_set_up, true),
+            (Some(reset_at), None, None, Some((reset_at, CounterStart::StatisticsReset)), false),
+            // Somebody reset a single table then.
+            (Some(reset_at), Some("2026-09-25T00:00:00Z"), None, since_set_up, true),
+            (None, None, Some(culprit_model::Platform::AmazonAurora), None, false),
         ] {
             let mut probe =
                 crate::probe::decode_probe(&Row::from_fields([]), "db.invalid", crate::reads::fixture_owner()).probe;
             (probe.version_num, probe.platform) = (170_000, platform);
             let mut reader =
-                Reader { replies: [Ok(vec![table(reset)]), Ok(vec![set_up()])].into(), ..Reader::default() };
+                Reader { replies: [Ok(vec![table(reset, used)]), Ok(vec![set_up()])].into(), ..Reader::default() };
             let mut coverage = culprit_model::Coverage::default();
             let stored = super::storage(&mut reader, &probe).await.unwrap();
-            let from = super::set_up(&mut reader, &probe, &stored, &mut coverage).await;
-            assert_eq!(from.map(|at| at.as_str().to_owned()), asked.then(|| "2026-09-21T14:13:20Z".to_owned()));
+            let from = super::counters_start(&mut reader, &probe, &stored[0].traces(), &mut coverage).await;
+            assert_eq!(from.as_ref().map(|from| (from.at.as_str(), from.proof)), expected);
             assert_eq!(reader.calls.len(), if asked { 2 } else { 1 }, "{reset:?} {platform:?}");
         }
     }
@@ -266,32 +279,18 @@ mod tests {
         assert!(reader.calls[0].ends_with(&format!(" LIMIT {limit}")), "{}", reader.calls[0]);
     }
 
-    // Without stats_reset (PostgreSQL 15+ until the first reset) how long the counts ran is unknown: no rate, but the
-    // shares that need no time stay.
-    #[test]
-    fn sessions_without_a_known_age_have_no_rate() {
-        let mut values = crate::reads::native::sessions::tests::values();
-        values["stats_reset"] = serde_json::Value::Null;
-        let unknown = session_signals(&crate::reads::native::sessions::tests::snapshot(values));
-        assert!(unknown.iter().all(|s| s.key != "new-connections"));
-        assert!(unknown.iter().any(|s| s.key == "sessions-abandoned"));
-        assert!(unknown.iter().all(|s| s.key != "session-length" && s.scope == SignalScope::Cumulative));
-        let known = session_signals(&crate::reads::native::sessions::tests::snapshot(
-            crate::reads::native::sessions::tests::values(),
-        ));
-        assert_eq!(known[0].value, 9007199254740993u64 as f64 / 86400.0);
-    }
-
     // What the session signals are called and what healthy looks like, word for word.
     #[test]
     fn session_signals_in_english() {
-        let said: Vec<(String, Option<String>)> = session_signals(&crate::reads::native::sessions::tests::snapshot(
-            crate::reads::native::sessions::tests::values(),
-        ))
-        .into_iter()
-        .map(|s| (s.label, s.healthy.map(|text| text.to_string())))
-        .collect();
-        assert_eq!(said, [("New connections".into(), None), ("Sessions with a lost client connection".into(), None),]);
+        let mut pressure = super::Pressure::default();
+        let read = crate::reads::native::sessions::tests::snapshot(crate::reads::native::sessions::tests::values());
+        let start = read.reset().map(|at| CountedFrom { at, proof: CounterStart::StatisticsReset });
+        pressure.native.connection_outcomes = Some(read);
+        pressure.record_database(start.as_ref());
+        let of_sessions =
+            pressure.base.signals.into_iter().skip_while(|signal| signal.key != signal_id::NEW_CONNECTIONS);
+        let said: Vec<_> = of_sessions.map(|s| (s.label, s.healthy.map(|text| text.to_string()))).collect();
+        assert_eq!(said, [("New connections".into(), None), ("Sessions with a lost client connection".into(), None)]);
     }
 }
 

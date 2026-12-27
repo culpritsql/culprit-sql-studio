@@ -505,6 +505,12 @@ impl Signal {
         Self { counted_hours: hours.filter(|hours| hours.is_finite() && *hours >= 0.0), ..self }
     }
 
+    /// For a source that says exactly when its totals began: the longest time that they can have run is the sure one, too.
+    pub fn counted_since(self, from: Option<crate::CountedFrom>, taken_at: &str) -> Self {
+        let hours = from.as_ref().and_then(|from| from.hours_until(taken_at));
+        Self { counted_from: from, ..self }.counted_for(hours)
+    }
+
     /// The hours that the server can have counted this value at the most.
     pub fn hours_at_most(&self, taken_at: &str) -> Option<f64> {
         self.counted_from.as_ref()?.hours_until(taken_at)

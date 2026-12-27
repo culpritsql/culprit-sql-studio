@@ -50,8 +50,8 @@ impl FreezeAge {
 pub struct Checkpoints {
     pub timed: Option<Counter>,
     pub requested: Option<Counter>,
-    /// Since somebody reset these two last.
-    pub counted_hours: Option<f64>,
+    /// When these two began to count: with the server's data, after a crash or when somebody reset them.
+    pub reset: Option<UtcInstant>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
@@ -111,12 +111,13 @@ pub const FREEZE_SQL: &str = "SELECT current_database() AS subject, mxid_age(dat
  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_temp_%'";
 
-pub fn wal_sql(version: u32) -> Option<&'static str> {
-    (version >= 140_000).then_some(
-        "SELECT wal_buffers_full::text AS wal_buffers_full,
-                (extract(epoch FROM now() - stats_reset) / 3600)::float8 AS counted_hours
-           FROM pg_catalog.pg_stat_wal",
-    )
+pub fn wal_sql(version: u32) -> Option<String> {
+    (version >= 140_000).then(|| {
+        format!(
+            "SELECT wal_buffers_full::text AS wal_buffers_full, {} AS stats_reset FROM pg_catalog.pg_stat_wal",
+            iso_micros("stats_reset")
+        )
+    })
 }
 
 /// Before PostgreSQL 18 the WAL flush counts and time are still in pg_stat_wal.
@@ -148,16 +149,16 @@ pub fn file_io_sql(version_num: u32) -> String {
     )
 }
 
-pub fn checkpoints_sql(version: u32) -> &'static str {
-    if version >= 170_000 {
-        "SELECT num_timed::text AS timed,num_requested::text AS requested,
-                (extract(epoch FROM now() - stats_reset) / 3600)::float8 AS counted_hours
-           FROM pg_catalog.pg_stat_checkpointer"
+pub fn checkpoints_sql(version: u32) -> String {
+    let (timed, requested, view) = if version >= 170_000 {
+        ("num_timed", "num_requested", "pg_stat_checkpointer")
     } else {
-        "SELECT checkpoints_timed::text AS timed,checkpoints_req::text AS requested,
-                (extract(epoch FROM now() - stats_reset) / 3600)::float8 AS counted_hours
-           FROM pg_catalog.pg_stat_bgwriter"
-    }
+        ("checkpoints_timed", "checkpoints_req", "pg_stat_bgwriter")
+    };
+    format!(
+        "SELECT {timed}::text AS timed, {requested}::text AS requested, {} AS stats_reset FROM pg_catalog.{view}",
+        iso_micros("stats_reset")
+    )
 }
 
 pub const ARCHIVER_SQL: &str = "SELECT archived_count::text,failed_count::text,last_archived_time,last_failed_time,stats_reset FROM pg_catalog.pg_stat_archiver";
@@ -300,20 +301,37 @@ pub fn decode_set_up(row: &impl culprit_protocol::NativeRow) -> culprit_model::R
     UtcInstant::from_millis(millis.ok_or_else(crate::row_helpers::invalid)?)
 }
 
-impl HeapStorage {
+/// What a database says about when it began to count. Each of its tables repeats this.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CounterTraces {
+    /// Its last statistics reset. That of a single table moves it, too.
+    pub reset: Option<UtcInstant>,
+    /// The oldest use that any of its tables still knows.
+    pub oldest_use: Option<UtcInstant>,
+}
+
+impl CounterTraces {
     /// Since when its counters can have run at the most. PostgreSQL 15 and later has no reset until the first one, and
     /// the counters outlive a clean restart, so the server's uptime says nothing. If any table still knows an older use,
     /// only a single table was reset. Then, and without a reset, they are never older than the server's data.
-    pub fn counted_from(&self, set_up: Option<&UtcInstant>) -> Option<CountedFrom> {
-        [(self.stats_reset.as_ref(), CounterStart::StatisticsReset), (set_up, CounterStart::ServerSetUp)]
+    pub fn start(&self, set_up: Option<&UtcInstant>) -> Option<CountedFrom> {
+        [(self.reset.as_ref(), CounterStart::StatisticsReset), (set_up, CounterStart::ServerSetUp)]
             .into_iter()
             .filter_map(|(at, proof)| Some(CountedFrom { at: at?.clone(), proof }))
             .find(|from| self.oldest_use.as_ref().is_none_or(|used| from.at <= *used))
     }
 }
 
-pub fn project_table_storage(native: HeapStorage, set_up: Option<&UtcInstant>) -> ((String, String), TableDetails) {
-    let counted_from = native.counted_from(set_up);
+impl HeapStorage {
+    pub fn traces(&self) -> CounterTraces {
+        CounterTraces { reset: self.stats_reset.clone(), oldest_use: self.oldest_use.clone() }
+    }
+}
+
+pub fn project_table_storage(
+    native: HeapStorage,
+    counted_from: Option<&CountedFrom>,
+) -> ((String, String), TableDetails) {
     let mut options = native.options;
     if let Some(bound) = native.partition_bound {
         options.push(options::partition_bound(bound));
@@ -328,7 +346,7 @@ pub fn project_table_storage(native: HeapStorage, set_up: Option<&UtcInstant>) -
         options,
         partition_expiry: None,
     };
-    ((native.schema_name, native.table_name), TableDetails { storage, counted_from })
+    ((native.schema_name, native.table_name), TableDetails { storage, counted_from: counted_from.cloned() })
 }
 
 /// One table's pages, rows, block size, fillfactor and column layouts, keyed by relation name.
@@ -530,23 +548,6 @@ mod tests {
     fn a_table_counts_from_the_reset_of_all_or_from_the_day_the_server_was_set_up() {
         use CounterStart::{ServerSetUp, StatisticsReset};
         let at = |day: u32| UtcInstant::parse(&format!("2026-10-{day:02}T12:00:00Z")).unwrap();
-        let row = |reset: Option<u32>, used: Option<u32>| HeapStorage {
-            relation_oid: 1,
-            schema_name: "app".into(),
-            table_name: "orders".into(),
-            hot_updates: None,
-            new_page_updates: None,
-            dead_rows: None,
-            planner_rows: None,
-            fillfactor: None,
-            stats_reset: reset.map(at),
-            oldest_use: used.map(at),
-            options: Vec::new(),
-            partition_bound: None,
-            triggers: Vec::new(),
-            last_autovacuum: None,
-            bloat_bytes: None,
-        };
         for (reset, used, set_up, expected) in [
             (Some(9), Some(10), Some(1), Some((9, StatisticsReset))),
             (Some(9), None, None, Some((9, StatisticsReset))),
@@ -556,7 +557,8 @@ mod tests {
             (None, Some(4), Some(5), None),
             (None, None, None, None),
         ] {
-            let from = row(reset, used).counted_from(set_up.map(at).as_ref());
+            let traces = CounterTraces { reset: reset.map(at), oldest_use: used.map(at) };
+            let from = traces.start(set_up.map(at).as_ref());
             assert_eq!(from, expected.map(|(day, proof)| CountedFrom { at: at(day), proof }), "{reset:?} {used:?}");
         }
     }
