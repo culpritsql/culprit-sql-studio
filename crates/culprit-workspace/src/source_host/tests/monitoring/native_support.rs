@@ -18,7 +18,7 @@ pub(super) fn configured_workspace(
     directory: &Path,
     connection: &str,
 ) -> (CollectorConfig, Workspace) {
-    let mut config = super::super::config(directory);
+    let mut config = super::super::config_without_connection(directory);
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let target = &mut config.inventory.targets[0];

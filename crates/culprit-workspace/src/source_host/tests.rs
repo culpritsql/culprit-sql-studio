@@ -24,8 +24,8 @@ use culprit_store_adx::write::{AdxDeliveryConfig, AdxDeliveryTransport};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn config(root: &Path) -> CollectorConfig {
-    let workspace = root.join("workspace");
-    Workspace::open_in(&workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+    let config = config_without_connection(root);
+    Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .connections()
         .add(NewConnection {
             name: "fixture".into(),
@@ -41,10 +41,14 @@ fn config(root: &Path) -> CollectorConfig {
             ssh: None,
         })
         .unwrap();
+    config
+}
+
+fn config_without_connection(root: &Path) -> CollectorConfig {
     CollectorConfig {
         pipeline: "test-pipeline".into(),
         shard: "alpha".into(),
-        workspace,
+        workspace: root.join("workspace"),
         state: root.join("runtime"),
         inventory: FleetInventory {
             targets: vec![FleetTarget {
