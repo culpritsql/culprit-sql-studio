@@ -14,11 +14,7 @@ import type { WaitCounterSnapshot } from "./WaitCounterSnapshot";
 /**
  * Pressure signals from cheap counters, collected with every scan.
  */
-export type Pressure = { 
-/**
- * How long the "since startup" signals cover.
- */
-uptime_hours: number | null, signals: Array<Signal>, oldest_transaction: OpenTransaction | null, 
+export type Pressure = { signals: Array<Signal>, oldest_transaction: OpenTransaction | null, 
 /**
  * Read and write latency per database file (or kind of I/O), since startup. Of many files, those that took longest.
  */

@@ -12,6 +12,10 @@ export type BackendSample = { database_oid: string | null, database_name: string
  */
 transaction?: string, 
 /**
+ * The transaction began with the query that the session runs or ran last, so nothing else ran in it before.
+ */
+began_with_query?: boolean, 
+/**
  * How many wait for the session, if the server was asked for everybody who waits.
  */
 waiters?: CountedWaiters, 

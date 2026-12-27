@@ -8,7 +8,6 @@ import type { ReadWorkMetrics } from "./ReadWorkMetrics";
 import type { RecipeCostScope } from "./RecipeCostScope";
 import type { RecipeExecutionAdmission } from "./RecipeExecutionAdmission";
 import type { RecipeSelector } from "./RecipeSelector";
-import type { SharedResourceReadScope } from "./SharedResourceReadScope";
 
 /**
  * One immutable focused question for an episode. Route/admission ownership stays with the scheduler.
@@ -18,4 +17,4 @@ export type DiagnosticInvestigationIntent = { episode_id: string, episode_revisi
 /**
  * Only a shared resource needs a second original beyond the participant's receipt.
  */
-shared_owner?: DiagnosticEvidenceRef, qualification: RecipeExecutionAdmission<RecipeSelector, RecipeCostScope<DiagnosticSourceKind, SharedResourceReadScope>, ReadWorkMetrics<NativeSessionReadWork>>, };
+shared_owner?: DiagnosticEvidenceRef, qualification: RecipeExecutionAdmission<RecipeSelector, RecipeCostScope<DiagnosticSourceKind>, ReadWorkMetrics<NativeSessionReadWork>>, };

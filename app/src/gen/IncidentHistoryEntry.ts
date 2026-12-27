@@ -18,7 +18,11 @@ target_id: string, target_scope: MeasurementScope, scope_id: string, source: str
 /**
  * Controller revision order remains an exact decimal; JavaScript numbers cannot replace it.
  */
-revision: EpisodeRevision, previous_revision: EpisodeRevision | null, predecessor_selected: boolean, lifecycle: DiagnosticLifecycle, analysis: DiagnosticAnalysisStatus, title: ReportText, phase: ReportText, 
+revision: EpisodeRevision, 
+/**
+ * The published one before it. The steps between them said nothing new.
+ */
+previous_revision: EpisodeRevision | null, predecessor_selected: boolean, lifecycle: DiagnosticLifecycle, analysis: DiagnosticAnalysisStatus, title: ReportText, phase: ReportText, 
 /**
  * When the trouble happened, if it was over at once. A list shows this time. `None` for everything that lasts.
  */

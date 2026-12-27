@@ -2,6 +2,7 @@
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { DerivedEarlierText } from "./DerivedEarlierText";
 import type { DerivedHistoryMatch } from "./DerivedHistoryMatch";
+import type { DerivedInnerLock } from "./DerivedInnerLock";
 import type { DerivedStatementIdentity } from "./DerivedStatementIdentity";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { RequestCode } from "./RequestCode";
@@ -33,4 +34,8 @@ history: DerivedHistoryMatch | null,
  * The read that has the text, if it was before this case. The server gave both statements the same name and the
  * same hash. `None` if the text was read for this case, or if there is none.
  */
-text_from?: DerivedEarlierText, };
+text_from?: DerivedEarlierText, 
+/**
+ * Without it, the text would seem to contradict that the statement took the lock.
+ */
+inner_lock?: DerivedInnerLock, };

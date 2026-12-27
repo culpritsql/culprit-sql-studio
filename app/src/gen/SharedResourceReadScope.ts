@@ -3,7 +3,7 @@ import type { SharedResourceIdentity } from "./SharedResourceIdentity";
 import type { SourcePartition } from "./SourcePartition";
 
 /**
- * Shared worker resources have no database updateability role. Their exact native member/process must
- * match the original shared observation; neither a database name nor a local route establishes this owner.
+ * A whole server or a pool that a read is about. The server that answers has to be the one of the original row, in the
+ * same run since its start. Neither the name of a database nor a route says that.
  */
 export type SharedResourceReadScope = { target: SharedResourceIdentity, partition: SourcePartition, };

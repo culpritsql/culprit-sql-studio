@@ -59,6 +59,10 @@ last_integrity_check_days?: number,
  */
 days_without_integrity_check?: number, 
 /**
+ * Whether the server writes a checksum with each page, so that it notices when the disk gives a damaged one back.
+ */
+page_checksums?: boolean, 
+/**
  * Non-secret coverage notes describing partial control-plane or catalog visibility.
  */
 coverage_notes?: Array<LocalizedText>, };

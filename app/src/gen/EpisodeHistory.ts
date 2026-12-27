@@ -14,6 +14,7 @@ import type { KeptAnswer } from "./KeptAnswer";
 import type { Moments } from "./Moments";
 import type { NotFollowed } from "./NotFollowed";
 import type { Recurrence } from "./Recurrence";
+import type { Told } from "./Told";
 import type { UnseenEnd } from "./UnseenEnd";
 import type { UtcInstant } from "./UtcInstant";
 
@@ -25,7 +26,11 @@ export type EpisodeHistory<Source, Signal, Report, Stages> = { id: string, scope
 /**
  * Exact decimal revision. A state transition cannot silently overwrite a previous revision.
  */
-revision: EpisodeRevision, lifecycle: DiagnosticLifecycle, analysis: DiagnosticAnalysisStatus, report: Report | null, 
+revision: EpisodeRevision, 
+/**
+ * Which revisions a reader has.
+ */
+told: Told, lifecycle: DiagnosticLifecycle, analysis: DiagnosticAnalysisStatus, report: Report | null, 
 /**
  * Finite independently owed questions never replace the completed waiter/gateway answer.
  */
