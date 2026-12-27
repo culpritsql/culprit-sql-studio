@@ -1,9 +1,9 @@
 import type { Signal } from "../gen/Signal";
 import { t } from "../lib/i18n";
-import { SIGNAL_SCOPE, signalValue } from "../lib/waits";
+import { signalCovers, signalValue } from "../lib/waits";
 
 /** Show the measurement with its scope and a plain-language description of a healthy value. */
-export function SignalTile({ signal }: { signal: Signal }) {
+export function SignalTile({ signal, takenAt }: { signal: Signal; takenAt: string }) {
   return (
     <div className={`signal-tile ${signal.status}`}>
       <div className="signal-head">
@@ -12,7 +12,7 @@ export function SignalTile({ signal }: { signal: Signal }) {
       </div>
       <div className="signal-value">{signalValue(signal)}</div>
       <div className="signal-meta">
-        <span className="scope">{SIGNAL_SCOPE[signal.scope]}</span>
+        <span className="scope">{signalCovers(signal, takenAt)}</span>
         {signal.healthy && <span className="healthy" title={signal.healthy.text}>{signal.healthy.text}</span>}
       </div>
     </div>

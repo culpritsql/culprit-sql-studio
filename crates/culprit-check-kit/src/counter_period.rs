@@ -112,8 +112,22 @@ impl CounterPeriod {
         (age < watched_days?).then_some(Self { start: key!("support.since.own"), days: Some(age) })
     }
 
+    /// What the counters began with, without how long ago that was.
+    pub fn since_words(self) -> String {
+        Message::catalog(self.start, &[]).render()
+    }
+
+    /// For a number that stands beside it, not within a sentence.
+    pub fn label(self) -> String {
+        let since = self.since_words();
+        match self.days {
+            Some(days) => t!("support.since.span", since = since, span = format::duration(days * 86_400_000.0)),
+            None => since,
+        }
+    }
+
     pub fn say(self) -> String {
-        let since = Message::catalog(self.start, &[]).render();
+        let since = self.since_words();
         match self.days {
             Some(days) if days >= 2.0 => t!("support.since.days", days = format::days_counted(days), since = since),
             Some(days) if days * 24.0 < 1.0 => {
@@ -179,6 +193,7 @@ mod tests {
         };
         let own = |hours, proof| dated(window, hours, proof);
         assert_eq!(own(11.0, StatisticsReset).period.say(), "in the 11 hours since its statistics were last reset");
+        assert_eq!(own(11.0, StatisticsReset).period.label(), "since its statistics were last reset (11 h)");
         assert_eq!(own(5.0, ServerStart).period.say(), "in the 5 hours since the server last restarted");
         assert_eq!(own(48.0, ServerSetUp).period.start, key!("support.since.set_up"));
         assert_eq!((own(0.5, ServerStart).days, own(5.0, ServerStart).say_per_day), (None, false));

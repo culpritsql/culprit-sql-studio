@@ -1504,6 +1504,8 @@
       "support.since.performance_schema": "a559ebe80b8642bab7b9e4c65cc1ea1af4904b67743d6edfcc2572de9690726e",
       "support.since.reset": "572c539057f7f2c7931afe2229b099f392b6a1c3b4c0541a7efac1719c1d236e",
       "support.since.restart": "001f15f93eab56c1726d966520b81cc422fa2999d56a8dcb95040717a93abbda",
+      "support.since.set_up": "eca09a9c55c6c464e6e944adc020b8af683c316d2f1481421d108183aa076d0d",
+      "support.since.span": "c6f1151db9bbfc0fc6c07e2ec074beeb1c2a9e5d92b46a8a944d1e2a6af76162",
       "support.since.unknown": "b50229ee773c3ac9c264af71847ba4098ee5b12a69530ce1155aeeacd873554d",
       "support.times": "e301332bee22da017cc76a865dd5a40ed8b39e5923dfb25e0595cc877735c5cc"
     }
@@ -3011,6 +3013,8 @@
   "support.since.performance_schema": "seit dem Start des Servers oder dem letzten Zurücksetzen der performance_schema-Zähler",
   "support.since.reset": "seit dem letzten Zurücksetzen der Statistiken",
   "support.since.restart": "seit dem letzten Neustart des Servers",
+  "support.since.set_up": "seit der Einrichtung der Serverdaten",
+  "support.since.span": "{since} ({span})",
   "support.since.unknown": "in den aufgezeichneten Zählern",
   "support.times": "{n, plural, =1 {einmal} other {{count}-mal}}"
 }

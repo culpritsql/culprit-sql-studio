@@ -13,7 +13,7 @@ import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
 import { sectionBody } from "../lib/report-sections";
 import { svgSeries } from "../lib/svg";
-import { isHistoricalSignalScope, sharedStart } from "../lib/waits";
+import { isHistoricalSignalScope } from "../lib/waits";
 import { Replication, StorageLatency } from "./BeyondTime";
 import { HealthEvidence, type HealthPresentation, hasSharedEvidence, hasSharedReadIssue, readSharedHealth } from "./HealthEvidence";
 import { IncidentHistoryImport } from "./IncidentHistory";
@@ -93,7 +93,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, cl
   }
   return (
     <div className="health-tab">
-      {signals.length > 0 && <HealthSignals signals={signals} takenAt={report.snapshot.taken_at} engineLabel={engineLabel} />}
+      {signals.length > 0 && <HealthSignals signals={signals} takenAt={report.snapshot.taken_at} />}
       {report.snapshot.server?.platform === "azure-sql-database" && !signals.some((s) => s.key === "cpu-use") && (
         <p className="muted health-note">{t("ui.health.cpu_unmeasured")}</p>
       )}
@@ -110,28 +110,23 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, cl
 }
 
 /** The signal grid, worst first, under one short line; how they were measured is in the ⓘ, past totals in a fold. */
-function HealthSignals({ signals, takenAt, engineLabel }: { signals: Signal[]; takenAt: string; engineLabel: string }) {
+function HealthSignals({ signals, takenAt }: { signals: Signal[]; takenAt: string }) {
   const current = signals.filter((s) => !isHistoricalSignalScope(s.scope));
   const historical = signals.filter((s) => isHistoricalSignalScope(s.scope));
-  const start = signals.some((s) => s.scope === "cumulative") ? undefined : sharedStart(signals);
-  const method = [
-    t("ui.health.intro"),
-    start ? t("ui.health.since_start", { duration: duration(Date.parse(takenAt) - Date.parse(start.at)), engine: engineLabel }) : null,
-    t("ui.health.coverage"),
-  ].filter(Boolean).join(" ");
+  const method = `${t("ui.health.intro")} ${t("ui.health.coverage")}`;
   return (
     <section className="health-signals" aria-label={t("ui.health.signals")}>
       <div className="health-lead">
         {t("ui.health.lead")} <InfoTip text={method} label={t("ui.common.how_measured")} />
       </div>
       <div className="signal-grid">
-        {current.map((s) => <SignalTile key={s.key} signal={s} />)}
+        {current.map((s) => <SignalTile key={s.key} signal={s} takenAt={takenAt} />)}
       </div>
       {historical.length > 0 && (
         <details className="historical-signals">
           <summary title={t("ui.health.historical_note")}>{t("ui.health.historical")}</summary>
           <div className="signal-grid">
-            {historical.map((s) => <SignalTile key={s.key} signal={s} />)}
+            {historical.map((s) => <SignalTile key={s.key} signal={s} takenAt={takenAt} />)}
           </div>
         </details>
       )}

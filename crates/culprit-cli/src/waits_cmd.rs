@@ -14,8 +14,8 @@ use culprit_model::{
     t,
     waits::{SignalScope, WaitsReport},
 };
-use culprit_workspace::presentation::records;
 use culprit_workspace::presentation::waits::overview::RetainedOverview;
+use culprit_workspace::presentation::{CounterPeriod, records};
 use culprit_workspace::{Workspace, presentation::waits::wire};
 
 use crate::output::{Format, Out};
@@ -233,9 +233,7 @@ fn report_text(
     }
     body.push_str(overview.endings_text());
     if let Some(p) = pressure {
-        let one_period = !p.signals.iter().any(|signal| signal.scope == SignalScope::Cumulative);
-        let hours = p.counted_from().filter(|_| one_period).and_then(|from| from.hours_until(taken_at));
-        write_signals(&mut body, &t!("cli.waits.health"), hours, &p.signals);
+        write_signals(&mut body, &t!("cli.waits.health"), taken_at, &p.signals);
         write_storage(&mut body, p);
         write_replicas(&mut body, &p.replicas);
     }
@@ -267,7 +265,7 @@ fn sample_text(name: &str, s: &wire::PublishedSample) -> String {
         let _ = writeln!(body, "{}", t!("cli.waits.busy_sessions", count = format::count(a)));
     }
     if !s.signals.is_empty() {
-        write_signals(&mut body, &t!("cli.waits.during_sample"), None, &s.signals);
+        write_signals(&mut body, &t!("cli.waits.during_sample"), &s.taken_at, &s.signals);
     }
     for note in &s.notes {
         let _ = writeln!(body, "{}", t!("cli.note", note = note));
@@ -275,18 +273,26 @@ fn sample_text(name: &str, s: &wire::PublishedSample) -> String {
     body
 }
 
-/// `hours_up` is how long the totals since the server's start count.
-fn write_signals(body: &mut String, title: &str, hours_up: Option<f64>, signals: &[Signal]) {
+/// What a value covers. A total says what it began with and how long ago that was, if its source knows it.
+fn covers(signal: &Signal, taken_at: &str) -> String {
+    if let Some(period) = signal.counted_from.as_ref().and_then(|from| CounterPeriod::since(from, taken_at)) {
+        return period.label();
+    }
+    match signal.scope {
+        SignalScope::Now => t!("cli.waits.signal_scope.now"),
+        SignalScope::SinceStartup | SignalScope::Cumulative => t!("common.signal_scope.cumulative"),
+        SignalScope::Sampled => t!("cli.waits.signal_scope.sampled"),
+        SignalScope::LastHour => t!("cli.waits.signal_scope.last_hour"),
+        SignalScope::QueryHistory => t!("cli.waits.signal_scope.query_history"),
+        SignalScope::Window => t!("cli.waits.signal_scope.window"),
+    }
+}
+
+fn write_signals(body: &mut String, title: &str, taken_at: &str, signals: &[Signal]) {
     if signals.is_empty() {
         return;
     }
-    body.push('\n');
-    let _ = match hours_up {
-        Some(h) => {
-            writeln!(body, "{}", t!("cli.waits.signals_since", title = title, span = format::duration(h * 3_600_000.0)))
-        }
-        None => writeln!(body, "{title}"),
-    };
+    let _ = writeln!(body, "\n{title}");
     for s in signals {
         let mark = match s.status {
             SignalStatus::Bad => "●",
@@ -294,15 +300,7 @@ fn write_signals(body: &mut String, title: &str, hours_up: Option<f64>, signals:
             SignalStatus::Good => "○",
             SignalStatus::Info => " ",
         };
-        let scope = match s.scope {
-            SignalScope::Now => t!("cli.waits.signal_scope.now"),
-            SignalScope::SinceStartup => t!("cli.waits.signal_scope.since_start"),
-            SignalScope::Cumulative => t!("common.signal_scope.cumulative"),
-            SignalScope::Sampled => t!("cli.waits.signal_scope.sampled"),
-            SignalScope::LastHour => t!("cli.waits.signal_scope.last_hour"),
-            SignalScope::QueryHistory => t!("cli.waits.signal_scope.query_history"),
-            SignalScope::Window => t!("cli.waits.signal_scope.window"),
-        };
+        let scope = covers(s, taken_at);
         let line =
             format!("  {mark} {:<36} {:>10}  {:<11} {}", s.label, value(s), scope, s.healthy.as_deref().unwrap_or(""));
         let _ = writeln!(body, "{}", line.trim_end());

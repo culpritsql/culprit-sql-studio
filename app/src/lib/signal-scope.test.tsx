@@ -11,9 +11,10 @@ import { healthReportFixture } from "../test/health-report";
 
 const TAKEN_AT = "2026-10-11T12:00:00Z";
 
-function signal(scope: Signal["scope"], startedAt = "2026-10-09T12:00:00Z"): Signal {
-  const counted_from = scope === "now" ? undefined : { at: startedAt, proof: "server-start" as const };
-  return partial<Signal>({ key: scope + startedAt, label: `native-${scope}`, value: 123, unit: "count", scope, healthy: null, status: "info", counted_from });
+type Start = NonNullable<Signal["counted_from"]>;
+
+function signal(scope: Signal["scope"], counted_from?: Start): Signal {
+  return partial<Signal>({ key: `${scope}-${counted_from?.proof}`, label: `native-${scope}`, value: 123, unit: "count", scope, healthy: null, status: "info", counted_from });
 }
 
 function health(signals: Signal[]): string {
@@ -24,39 +25,36 @@ function health(signals: Signal[]): string {
   return renderToStaticMarkup(<HealthTab report={report} pressure={pressure} resources={[]} engineLabel="SQL Server" />);
 }
 
-function startupLifetime(): string {
-  return t("ui.health.since_start", { duration: duration(48 * 3_600_000), engine: "SQL Server" });
+function since(proof: Start["proof"], hours: number): Start {
+  return { proof, at: new Date(Date.parse(TAKEN_AT) - hours * 3_600_000).toISOString() };
 }
 
-test("unknown-period cumulative counters render their recorded scope rather than now or since start", () => {
-  const html = renderToStaticMarkup(<SignalTile signal={signal("cumulative")} />);
-  expect(html).toContain(t("common.signal_scope.cumulative"));
-  expect(html).not.toContain(t("ui.waits.scope.now"));
-  expect(html).not.toContain(t("ui.waits.scope.since_startup"));
-});
-
-test("cumulative counters remain in historical details without borrowing an unrelated server uptime", () => {
-  for (const signals of [[signal("cumulative")], [signal("cumulative"), signal("since-startup")]]) {
-    const html = health(signals);
-    const historical = html.indexOf('<details class="historical-signals">');
-    const counter = html.indexOf("native-cumulative");
-    expect(historical).toBeGreaterThan(-1);
-    expect(counter).toBeGreaterThan(historical);
-    expect(counter).toBeLessThan(html.indexOf("</details>", historical));
+test("a total without a known start is a recorded counter, whatever its scope", () => {
+  for (const scope of ["cumulative", "since-startup"] as const) {
+    const html = renderToStaticMarkup(<SignalTile signal={signal(scope)} takenAt={TAKEN_AT} />);
     expect(html).toContain(t("common.signal_scope.cumulative"));
-    expect(html).not.toContain(startupLifetime());
     expect(html).not.toContain(t("ui.waits.scope.now"));
   }
+  const later = renderToStaticMarkup(<SignalTile signal={signal("cumulative", since("statistics-reset", -1))} takenAt={TAKEN_AT} />);
+  expect(later).toContain(t("common.signal_scope.cumulative"));
 });
 
-test("explicit startup counters keep their own lifetime while current observations stay outside historical details", () => {
-  const html = health([signal("since-startup"), signal("now")]);
+test("each total names what it began with and how long ago that was", () => {
+  const html = health([
+    signal("since-startup", since("server-start", 48)),
+    signal("since-startup", since("statistics-reset", 7)),
+    signal("cumulative", since("server-set-up", 960)),
+    signal("now"),
+  ]);
   const historical = html.indexOf('<details class="historical-signals">');
-  expect(html).toContain("native-now");
   expect(html.indexOf("native-now")).toBeLessThan(historical);
-  expect(html.indexOf("native-since-startup")).toBeGreaterThan(historical);
-  expect(html).toContain(t("ui.waits.scope.since_startup"));
-  expect(html).toContain(startupLifetime());
-  const younger = signal("since-startup", "2026-10-10T12:00:00Z");
-  expect(health([signal("since-startup"), younger])).not.toContain(startupLifetime());
+  for (const [scope, says, hours] of [
+    ["since-startup", "support.since.restart", 48],
+    ["since-startup", "support.since.reset", 7],
+    ["cumulative", "support.since.set_up", 960],
+  ] as const) {
+    expect(html.indexOf(`native-${scope}`)).toBeGreaterThan(historical);
+    expect(html).toContain(t("support.since.span", { since: t(says), span: duration(hours * 3_600_000) }).replace("'", "&#x27;"));
+  }
+  expect(html).not.toContain(t("common.signal_scope.cumulative"));
 });

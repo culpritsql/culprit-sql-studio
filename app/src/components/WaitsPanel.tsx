@@ -454,7 +454,7 @@ function SampleView({ sample, history }: { sample: WaitSample; history: WaitsRep
       {sample.signals.length > 0 && (
         <div className="signal-grid compact">
           {sample.signals.map((s) => (
-            <SignalTile key={s.key} signal={s} />
+            <SignalTile key={s.key} signal={s} takenAt={sample.taken_at} />
           ))}
         </div>
       )}

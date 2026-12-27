@@ -1922,6 +1922,7 @@ keys = [
   "support.since.reset",
   "support.since.restart",
   "support.since.set_up",
+  "support.since.span",
   "support.since.unknown",
   "support.times",
 ]
@@ -3329,7 +3330,6 @@ keys = [
   "ui.health.recorded_peak",
   "ui.health.see_finding",
   "ui.health.signals",
-  "ui.health.since_start",
   "ui.health.slot_holds",
   "ui.health.slot_holds_unknown",
   "ui.health.version_store",

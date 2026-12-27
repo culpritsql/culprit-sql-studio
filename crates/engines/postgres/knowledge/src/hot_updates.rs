@@ -4,6 +4,7 @@ use crate::PostgresCheck;
 use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
 use std::sync::LazyLock;
 
+use culprit_check_kit::counter_period::CounterPeriod;
 use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words, WorstCases,
@@ -80,7 +81,7 @@ pub struct ColdUpdates<'s> {
     severity: Severity,
     /// Without a rate high enough to grade, the caveat on how long the counts have run: `Some(None)` when that isn't
     /// known.
-    counted_for: Option<Option<f64>>,
+    counted_for: Option<Option<CounterPeriod>>,
     /// Leaving room on the page is the fix (the pages are full, or the cause isn't known and fillfactor is 100).
     room: bool,
 }
@@ -115,11 +116,10 @@ fn cold_updates_from<'s>(
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            // The counts run from the database's last statistics reset, which PostgreSQL 15+ leaves empty until the first
-            // one: then their age is unknown (the counters outlive restarts), and so is any rate. A one-time backfill
-            // keeps the share low long after it ran, so only a measured rate raises it.
-            let hours = settings::table_counter_hours(t, taken_at);
-            let per_day = settings::counter_rate_per_day(hours, cold);
+            // Without the start of the counts there is no rate. A one-time backfill keeps the share low long after it
+            // ran, so only a measured rate raises it.
+            let period = t.counted_from.as_ref().and_then(|from| CounterPeriod::since(from, taken_at));
+            let per_day = settings::counter_rate_per_day(settings::table_counter_hours(t, taken_at), cold);
             let medium_threshold =
                 if !referencing.is_empty() { COLD_UPDATES_MEDIUM_PER_DAY / 10.0 } else { COLD_UPDATES_MEDIUM_PER_DAY };
             ColdUpdates {
@@ -136,7 +136,7 @@ fn cold_updates_from<'s>(
                     Some(rate) if rate >= medium_threshold => Severity::Medium,
                     _ => Severity::Low,
                 },
-                counted_for: per_day.is_none_or(|d| d < medium_threshold).then_some(hours),
+                counted_for: per_day.is_none_or(|d| d < medium_threshold).then_some(period),
                 room: moved.is_none_or(|m| m >= 0.5) && fillfactor >= 100.0,
             }
         })
@@ -225,9 +225,11 @@ fn words(cold: &ColdUpdates<'_>) -> Words {
     }
     words.summary = summary.join(" ");
     match cold.counted_for {
-        Some(Some(hours)) => words
-            .caveats
-            .push(t!("check.hot_updates.caveat.counted_for", span = culprit_model::span::span_words(hours))),
+        Some(Some(period)) => words.caveats.push(t!(
+            "check.hot_updates.caveat.counted_for",
+            span = culprit_model::span::span_words(period.days.unwrap_or_default() * 24.0),
+            since = period.since_words()
+        )),
         Some(None) => words.caveats.push(t!("check.hot_updates.caveat.unknown_start")),
         None => {}
     }

@@ -241,7 +241,7 @@ export function SignalEvidence({ report, finding, nativeEvidence }: FindingEvide
           <h3>{t("ui.beyond_time.evidence")}</h3>
           <div className="signal-grid compact">
             {signals.map((s) => (
-              <SignalTile key={s.key} signal={s} />
+              <SignalTile key={s.key} signal={s} takenAt={snapshot.taken_at} />
             ))}
           </div>
         </section>
