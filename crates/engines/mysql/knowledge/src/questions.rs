@@ -49,8 +49,6 @@ pub const QUESTIONS: Questions = Questions {
         (
             "Only a scan compares the schema.",
             &[
-                "mysql.tables",
-                "mysql.indexes",
                 "mysql.columns",
                 "mysql.foreign-keys",
                 "mysql.check-constraints",
