@@ -287,20 +287,28 @@ fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
     assert_eq!(errors[0], errors[1]);
 }
 
-#[tokio::test]
-async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
-    let first = crate::fixture_admission::parse_plan_fixture(include_str!("../plans/mssql-seek.sqlplan")).unwrap();
-    let second = crate::fixture_admission::parse_plan_fixture(include_str!("../plans/mssql-scan.sqlplan")).unwrap();
-    let request = ChangeRequest { cloud: Some(false), ..Default::default() };
-    let input = "mssql://reader@sample.invalid/culprit_demo";
+/// What the timeline says about a statement whose plan changed from `first` to `second`, if the host has these engines.
+async fn plan_change(roster: Roster, first: Plan, second: Option<Plan>) -> Result<culprit_core::Changes> {
     let dir = tempfile::tempdir().unwrap();
-    let full = workspace(
-        dir.path(),
-        culprit_portable_roster::builtin_roster(),
-        PlanSource { first: first.clone(), second: Some(second.clone()) },
-        input,
-    );
-    let result = full.timeline().changes(&full.connections().select("sample").unwrap(), &request).await.unwrap();
+    let input = "mssql://reader@sample.invalid/culprit_demo";
+    let workspace = workspace(dir.path(), roster, PlanSource { first, second }, input);
+    let connection = workspace.connections().select("sample").unwrap();
+    let request = ChangeRequest { cloud: Some(false), ..Default::default() };
+    Box::pin(workspace.timeline().changes(&connection, &request)).await
+}
+fn seek() -> Plan {
+    crate::fixture_admission::parse_plan_fixture(include_str!("../plans/mssql-seek.sqlplan")).unwrap()
+}
+fn only_sql_server() -> Roster {
+    culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap()
+}
+
+#[tokio::test]
+async fn query_store_says_what_changed_between_two_plans() {
+    let first = seek();
+    let second = crate::fixture_admission::parse_plan_fixture(include_str!("../plans/mssql-scan.sqlplan")).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let result = plan_change(roster, first.clone(), Some(second.clone())).await.unwrap();
     let switch = result.queries[0].plan_switch.as_ref().unwrap();
     assert_eq!((switch.from.as_str(), switch.to.as_str()), ("101", "102"));
     assert_eq!(switch.from_label.as_deref(), first.hottest().map(|node| node.op.as_str()));
@@ -309,23 +317,24 @@ async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
         switch.what.as_deref(),
         Some("customers: Index Seek (ix_customers_email) → Index Scan (ix_customers_email)")
     );
+}
 
-    let root_only = || culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
-    let dir = tempfile::tempdir().unwrap();
+#[tokio::test]
+async fn query_store_refuses_a_pair_with_a_plan_of_an_engine_that_the_host_lacks() {
     let foreign = crate::fixture_admission::parse_native_plan_fixture(
         r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"customers","Plan Rows":1,"Total Cost":3}}]"#,
         engine_ids::YUGABYTE,
     )
     .unwrap();
-    let scoped = workspace(dir.path(), root_only(), PlanSource { first: first.clone(), second: Some(foreign) }, input);
-    let expected = culprit_model::error::Error::from(root_only().resolve(&engine_ids::YUGABYTE).unwrap_err());
-    let refused =
-        scoped.timeline().changes(&scoped.connections().select("sample").unwrap(), &request).await.unwrap_err();
+    let expected = culprit_model::error::Error::from(only_sql_server().resolve(&engine_ids::YUGABYTE).unwrap_err());
+    let refused = plan_change(only_sql_server(), seek(), Some(foreign)).await.unwrap_err();
     assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(expected).unwrap());
+}
 
-    let dir = tempfile::tempdir().unwrap();
-    let no_pair = workspace(dir.path(), root_only(), PlanSource { first, second: None }, input);
-    let missing = no_pair.timeline().changes(&no_pair.connections().select("sample").unwrap(), &request).await.unwrap();
+/// Nobody has the second plan, which isn't the same as a pair that was refused.
+#[tokio::test]
+async fn query_store_names_the_switch_also_if_a_plan_is_missing() {
+    let missing = plan_change(only_sql_server(), seek(), None).await.unwrap();
     let switch = missing.queries[0].plan_switch.as_ref().unwrap();
     assert_eq!((switch.from_label.as_ref(), switch.to_label.as_ref(), switch.what.as_ref()), (None, None, None));
 }
