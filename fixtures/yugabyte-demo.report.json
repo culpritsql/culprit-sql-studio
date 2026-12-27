@@ -325,26 +325,18 @@
               {
                 "source": {
                   "arguments": {},
-                  "key": "view.case.status.candidates_only",
+                  "key": "view.case.status.work_confirmed",
                   "kind": "catalog"
                 },
-                "text": "Statements that may be responsible are known. None of them is confirmed."
+                "text": "The statement that did this work is known. It is responsible for this work, which the server measured."
               },
               {
                 "source": {
                   "arguments": {},
-                  "key": "view.case.statement.supported",
+                  "key": "view.case.limit.only_its_work",
                   "kind": "catalog"
                 },
-                "text": "This statement may be responsible."
-              },
-              {
-                "source": {
-                  "arguments": {},
-                  "key": "view.case.support.found_by_check",
-                  "kind": "catalog"
-                },
-                "text": "The check found the problem in this statement."
+                "text": "That doesn't say that others had to wait because of it."
               },
               {
                 "source": {
@@ -360,7 +352,25 @@
           "impact": {
             "over_day": [],
             "score": 68.65162870138695,
-            "shares": [],
+            "shares": [
+              {
+                "also_in_callers": false,
+                "calls": 30.0,
+                "earlier": null,
+                "expected_periods": 1,
+                "from": "2026-10-24T06:52:43.828903Z",
+                "measure": {
+                  "kind": "elapsed"
+                },
+                "of": "recorded-statements",
+                "own": 252.867974,
+                "own_extent": "exact",
+                "periods": 1,
+                "until": "2026-10-24T06:52:49.190547Z",
+                "whole": 536.527688,
+                "whole_extent": "exact"
+              }
+            ],
             "waiting": null
           },
           "participants": {
@@ -411,47 +421,67 @@
                 "sightings": [],
                 "statements": [
                   {
-                    "kind": "supported",
+                    "kind": "responsible",
                     "statement": {
-                      "code": null,
-                      "history": null,
-                      "history_name": null,
-                      "identity": {
-                        "data": {
-                          "qualifiers": {},
-                          "query_id": "8345917977273313509"
-                        },
-                        "kind": "statement-counters"
+                      "evidence": [
+                        {
+                          "batch_id": "06d04121fc16d660c30702bb6639e8dc5275cb977370dccae27e80ab7d55a5e1",
+                          "capture": {
+                            "observation_id": "20261024T065249.190547Z",
+                            "revision": null
+                          },
+                          "native_key": {
+                            "data": {
+                              "id": "8345917977273313509",
+                              "qualifiers": {}
+                            },
+                            "kind": "runtime"
+                          },
+                          "origin": "scan",
+                          "record_id": "f820ab7ba39de21c66efbeff6d67db01f5aec2b07a10e9df8a61c11ec74c73a6",
+                          "representation_version": 8,
+                          "row_ordinal": 0,
+                          "source_scope_id": "a710aae5b037e7990c8023af932cb6cdf5e299092cd3f07d779bed42b9cc5c99",
+                          "stream": "query-runtime"
+                        }
+                      ],
+                      "proof": {
+                        "kind": "measured-work"
                       },
-                      "object": null,
-                      "observed_at": null,
-                      "query_hash": null,
-                      "sql": {
-                        "redaction_version": 2,
-                        "sha256": "58d54c85d2131d1756dac9fbeaf3e4864c75e99df7418fda585a445af71a0ada",
-                        "state": "available",
-                        "text": "SELECT id,total FROM public.orders WHERE created_at >= $1::timestamptz ORDER BY created_at LIMIT $2"
-                      }
-                    },
-                    "support": [
-                      {
-                        "relations": [
-                          {
-                            "held": null,
-                            "request": null,
-                            "transaction": null,
-                            "when": {
-                              "from": "2026-10-24T06:52:43.828903Z",
-                              "kind": "measured",
-                              "until": "2026-10-24T06:52:49.190547Z"
-                            }
+                      "relations": [
+                        {
+                          "held": null,
+                          "request": null,
+                          "transaction": null,
+                          "when": {
+                            "from": "2026-10-24T06:52:43.828903Z",
+                            "kind": "measured",
+                            "until": "2026-10-24T06:52:49.190547Z"
                           }
-                        ],
-                        "why": {
-                          "kind": "found-by-check"
+                        }
+                      ],
+                      "statement": {
+                        "code": null,
+                        "history": null,
+                        "history_name": null,
+                        "identity": {
+                          "data": {
+                            "qualifiers": {},
+                            "query_id": "8345917977273313509"
+                          },
+                          "kind": "statement-counters"
+                        },
+                        "object": null,
+                        "observed_at": null,
+                        "query_hash": null,
+                        "sql": {
+                          "redaction_version": 2,
+                          "sha256": "58d54c85d2131d1756dac9fbeaf3e4864c75e99df7418fda585a445af71a0ada",
+                          "state": "available",
+                          "text": "SELECT id,total FROM public.orders WHERE created_at >= $1::timestamptz ORDER BY created_at LIMIT $2"
                         }
                       }
-                    ]
+                    }
                   }
                 ],
                 "unproven": [],
@@ -467,7 +497,7 @@
             "shortens_texts": false,
             "small_holders": null
           },
-          "status": "candidates-only"
+          "status": "statement-confirmed"
         },
         "focuses_plan_view": true,
         "histogram_columns": [],
@@ -1419,26 +1449,18 @@
               {
                 "source": {
                   "arguments": {},
-                  "key": "view.case.status.candidates_only",
+                  "key": "view.case.status.work_confirmed",
                   "kind": "catalog"
                 },
-                "text": "Statements that may be responsible are known. None of them is confirmed."
+                "text": "The statement that did this work is known. It is responsible for this work, which the server measured."
               },
               {
                 "source": {
                   "arguments": {},
-                  "key": "view.case.statement.supported",
+                  "key": "view.case.limit.only_its_work",
                   "kind": "catalog"
                 },
-                "text": "This statement may be responsible."
-              },
-              {
-                "source": {
-                  "arguments": {},
-                  "key": "view.case.support.found_by_check",
-                  "kind": "catalog"
-                },
-                "text": "The check found the problem in this statement."
+                "text": "That doesn't say that others had to wait because of it."
               },
               {
                 "source": {
@@ -1454,7 +1476,25 @@
           "impact": {
             "over_day": [],
             "score": 44.686276425135006,
-            "shares": [],
+            "shares": [
+              {
+                "also_in_callers": false,
+                "calls": 30.0,
+                "earlier": null,
+                "expected_periods": 1,
+                "from": "2026-10-24T06:52:43.828903Z",
+                "measure": {
+                  "kind": "elapsed"
+                },
+                "of": "recorded-statements",
+                "own": 107.137245,
+                "own_extent": "exact",
+                "periods": 1,
+                "until": "2026-10-24T06:52:49.190547Z",
+                "whole": 536.527688,
+                "whole_extent": "exact"
+              }
+            ],
             "waiting": null
           },
           "participants": {
@@ -1505,47 +1545,67 @@
                 "sightings": [],
                 "statements": [
                   {
-                    "kind": "supported",
+                    "kind": "responsible",
                     "statement": {
-                      "code": null,
-                      "history": null,
-                      "history_name": null,
-                      "identity": {
-                        "data": {
-                          "qualifiers": {},
-                          "query_id": "4357247400045295631"
-                        },
-                        "kind": "statement-counters"
+                      "evidence": [
+                        {
+                          "batch_id": "06d04121fc16d660c30702bb6639e8dc5275cb977370dccae27e80ab7d55a5e1",
+                          "capture": {
+                            "observation_id": "20261024T065249.190547Z",
+                            "revision": null
+                          },
+                          "native_key": {
+                            "data": {
+                              "id": "4357247400045295631",
+                              "qualifiers": {}
+                            },
+                            "kind": "runtime"
+                          },
+                          "origin": "scan",
+                          "record_id": "4c6489278b6909fd4cdbb250db083c671370f297704906ebd1ed91c348f95886",
+                          "representation_version": 8,
+                          "row_ordinal": 2,
+                          "source_scope_id": "a710aae5b037e7990c8023af932cb6cdf5e299092cd3f07d779bed42b9cc5c99",
+                          "stream": "query-runtime"
+                        }
+                      ],
+                      "proof": {
+                        "kind": "measured-work"
                       },
-                      "object": null,
-                      "observed_at": null,
-                      "query_hash": null,
-                      "sql": {
-                        "redaction_version": 2,
-                        "sha256": "bb9f2ff55e0d0834d128c05d906653c002fc43b0caab5067085365597937166a",
-                        "state": "available",
-                        "text": "SELECT count(*) FROM public.orders WHERE status = $1"
-                      }
-                    },
-                    "support": [
-                      {
-                        "relations": [
-                          {
-                            "held": null,
-                            "request": null,
-                            "transaction": null,
-                            "when": {
-                              "from": "2026-10-24T06:52:43.828903Z",
-                              "kind": "measured",
-                              "until": "2026-10-24T06:52:49.190547Z"
-                            }
+                      "relations": [
+                        {
+                          "held": null,
+                          "request": null,
+                          "transaction": null,
+                          "when": {
+                            "from": "2026-10-24T06:52:43.828903Z",
+                            "kind": "measured",
+                            "until": "2026-10-24T06:52:49.190547Z"
                           }
-                        ],
-                        "why": {
-                          "kind": "found-by-check"
+                        }
+                      ],
+                      "statement": {
+                        "code": null,
+                        "history": null,
+                        "history_name": null,
+                        "identity": {
+                          "data": {
+                            "qualifiers": {},
+                            "query_id": "4357247400045295631"
+                          },
+                          "kind": "statement-counters"
+                        },
+                        "object": null,
+                        "observed_at": null,
+                        "query_hash": null,
+                        "sql": {
+                          "redaction_version": 2,
+                          "sha256": "bb9f2ff55e0d0834d128c05d906653c002fc43b0caab5067085365597937166a",
+                          "state": "available",
+                          "text": "SELECT count(*) FROM public.orders WHERE status = $1"
                         }
                       }
-                    ]
+                    }
                   }
                 ],
                 "unproven": [],
@@ -1561,7 +1621,7 @@
             "shortens_texts": false,
             "small_holders": null
           },
-          "status": "candidates-only"
+          "status": "statement-confirmed"
         },
         "focuses_plan_view": true,
         "histogram_columns": [],
@@ -2020,26 +2080,18 @@
               {
                 "source": {
                   "arguments": {},
-                  "key": "view.case.status.candidates_only",
+                  "key": "view.case.status.work_confirmed",
                   "kind": "catalog"
                 },
-                "text": "Statements that may be responsible are known. None of them is confirmed."
+                "text": "The statement that did this work is known. It is responsible for this work, which the server measured."
               },
               {
                 "source": {
                   "arguments": {},
-                  "key": "view.case.statement.supported",
+                  "key": "view.case.limit.only_its_work",
                   "kind": "catalog"
                 },
-                "text": "This statement may be responsible."
-              },
-              {
-                "source": {
-                  "arguments": {},
-                  "key": "view.case.support.found_by_check",
-                  "kind": "catalog"
-                },
-                "text": "The check found the problem in this statement."
+                "text": "That doesn't say that others had to wait because of it."
               },
               {
                 "source": {
@@ -2055,7 +2107,25 @@
           "impact": {
             "over_day": [],
             "score": 31.076716545135586,
-            "shares": [],
+            "shares": [
+              {
+                "also_in_callers": false,
+                "calls": 10.0,
+                "earlier": null,
+                "expected_periods": 1,
+                "from": "2026-10-24T06:52:43.828903Z",
+                "measure": {
+                  "kind": "elapsed"
+                },
+                "of": "recorded-statements",
+                "own": 51.815822,
+                "own_extent": "exact",
+                "periods": 1,
+                "until": "2026-10-24T06:52:49.190547Z",
+                "whole": 536.527688,
+                "whole_extent": "exact"
+              }
+            ],
             "waiting": null
           },
           "participants": {
@@ -2106,47 +2176,67 @@
                 "sightings": [],
                 "statements": [
                   {
-                    "kind": "supported",
+                    "kind": "responsible",
                     "statement": {
-                      "code": null,
-                      "history": null,
-                      "history_name": null,
-                      "identity": {
-                        "data": {
-                          "qualifiers": {},
-                          "query_id": "-71879613880347319"
-                        },
-                        "kind": "statement-counters"
+                      "evidence": [
+                        {
+                          "batch_id": "06d04121fc16d660c30702bb6639e8dc5275cb977370dccae27e80ab7d55a5e1",
+                          "capture": {
+                            "observation_id": "20261024T065249.190547Z",
+                            "revision": null
+                          },
+                          "native_key": {
+                            "data": {
+                              "id": "-71879613880347319",
+                              "qualifiers": {}
+                            },
+                            "kind": "runtime"
+                          },
+                          "origin": "scan",
+                          "record_id": "d98040be5a64289402dcc6ee77e7112ac0728c2ac21fb29dca3125913ff0ef18",
+                          "representation_version": 8,
+                          "row_ordinal": 3,
+                          "source_scope_id": "a710aae5b037e7990c8023af932cb6cdf5e299092cd3f07d779bed42b9cc5c99",
+                          "stream": "query-runtime"
+                        }
+                      ],
+                      "proof": {
+                        "kind": "measured-work"
                       },
-                      "object": null,
-                      "observed_at": null,
-                      "query_hash": null,
-                      "sql": {
-                        "redaction_version": 2,
-                        "sha256": "054bf3a31ec3b77021801c9f69a10cdcd44ee9e07ceee432f2b991cd1d0f668c",
-                        "state": "available",
-                        "text": "SELECT o.id,c.name FROM public.orders o JOIN public.customers c ON c.id=o.customer_id WHERE o.id < $1"
-                      }
-                    },
-                    "support": [
-                      {
-                        "relations": [
-                          {
-                            "held": null,
-                            "request": null,
-                            "transaction": null,
-                            "when": {
-                              "from": "2026-10-24T06:52:43.828903Z",
-                              "kind": "measured",
-                              "until": "2026-10-24T06:52:49.190547Z"
-                            }
+                      "relations": [
+                        {
+                          "held": null,
+                          "request": null,
+                          "transaction": null,
+                          "when": {
+                            "from": "2026-10-24T06:52:43.828903Z",
+                            "kind": "measured",
+                            "until": "2026-10-24T06:52:49.190547Z"
                           }
-                        ],
-                        "why": {
-                          "kind": "found-by-check"
+                        }
+                      ],
+                      "statement": {
+                        "code": null,
+                        "history": null,
+                        "history_name": null,
+                        "identity": {
+                          "data": {
+                            "qualifiers": {},
+                            "query_id": "-71879613880347319"
+                          },
+                          "kind": "statement-counters"
+                        },
+                        "object": null,
+                        "observed_at": null,
+                        "query_hash": null,
+                        "sql": {
+                          "redaction_version": 2,
+                          "sha256": "054bf3a31ec3b77021801c9f69a10cdcd44ee9e07ceee432f2b991cd1d0f668c",
+                          "state": "available",
+                          "text": "SELECT o.id,c.name FROM public.orders o JOIN public.customers c ON c.id=o.customer_id WHERE o.id < $1"
                         }
                       }
-                    ]
+                    }
                   }
                 ],
                 "unproven": [],
@@ -2162,7 +2252,7 @@
             "shortens_texts": false,
             "small_holders": null
           },
-          "status": "candidates-only"
+          "status": "statement-confirmed"
         },
         "focuses_plan_view": true,
         "histogram_columns": [],

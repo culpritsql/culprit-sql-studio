@@ -501,8 +501,8 @@ Health
     Commits                                   0.7/s  recorded counters
     Transactions rolled back                  0.25%  recorded counters Rollbacks can be deliberate application behavior. This historical share alone does not establish failed requests.
     Deadlocks                                     1  recorded counters A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
-    Checkpoints (whole server)                   32  since start
-    Checkpoints forced early (whole server)     15.62%  since start Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
+    Checkpoints (whole server)                   32  recorded counters
+    Checkpoints forced early (whole server)     15.62%  recorded counters Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
     Connections in use (whole server)         6.19%  when scanned under 80% of max_connections is healthy
     Oldest transaction holding cleanup        4.2 s  when scanned A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan.
 

@@ -1224,7 +1224,7 @@
       "category": "indexes",
       "caveats": [],
       "check": "unindexed-fk",
-      "confidence": "high",
+      "confidence": "low",
       "facts": {
         "advice": {
           "application": "unspecified",
@@ -1239,7 +1239,7 @@
         "case": {
           "claims": [],
           "confidence": {
-            "level": "high",
+            "level": "low",
             "reasons": []
           },
           "headline": null,
@@ -2918,7 +2918,7 @@
             }
           ],
           "headline": "Key-lookup deadlock on shop.customers: a read through ix_customers_email and a write to the same rows took their locks in opposite order; session 61's transaction was rolled back.",
-          "id": "948217a42dfae823",
+          "id": "40de602f1da8800dcf292a8e2ae7e0c888a247d18b704440f0ed92fa0a0343c0",
           "messages": {
             "explanation": {
               "arguments": {

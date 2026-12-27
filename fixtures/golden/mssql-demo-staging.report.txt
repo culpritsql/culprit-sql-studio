@@ -41,7 +41,7 @@ brief:
     First change the application or job that writes the rows: batch small writes into fewer transactions and avoid row-by-row changes. If the resource still reaches its cap, change the service tier or capacity where this project manages its cloud database. After any change is live, run `culprit scan mssql-demo-staging` and check `tier-limit:log-write` the way *How to verify* says.
 
 === finding unindexed-fk:shop.ticket_events(ticket_id)
-Optional improvement · low severity · high confidence · indexes
+Optional improvement · low severity · low confidence · indexes
 title: ticket_events has no index on ticket_id, its foreign key to support_tickets
 summary: Deleting a row from shop.support_tickets, or changing its key, makes the database look for matching rows in shop.ticket_events (800K rows) without an index, which means reading the whole table. Queries that load ticket_events rows for one support_tickets row can't seek either.
 impact: 800K rows unindexed
@@ -60,7 +60,7 @@ verify:
 brief:
     # ticket_events has no index on ticket_id, its foreign key to support_tickets
 
-    Database: **mssql-demo-staging** (SQL Server 2022, database `culprit_demo`, staging environment). Finding `unindexed-fk:shop.ticket_events(ticket_id)`: Optional improvement, low impact, high confidence. Scanned 2026-10-11T12:15:12Z.
+    Database: **mssql-demo-staging** (SQL Server 2022, database `culprit_demo`, staging environment). Finding `unindexed-fk:shop.ticket_events(ticket_id)`: Optional improvement, low impact, low confidence. Scanned 2026-10-11T12:15:12Z.
 
     ## What's happening
 

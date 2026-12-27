@@ -540,7 +540,7 @@
         "SQLite looks for matching child rows only on connections that enable PRAGMA foreign_keys; queries that join or filter on the key need the index either way."
       ],
       "check": "unindexed-fk",
-      "confidence": "high",
+      "confidence": "low",
       "facts": {
         "advice": {
           "application": "unspecified",
@@ -555,7 +555,7 @@
         "case": {
           "claims": [],
           "confidence": {
-            "level": "high",
+            "level": "low",
             "reasons": []
           },
           "headline": null,

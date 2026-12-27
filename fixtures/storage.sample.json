@@ -421,45 +421,6 @@
     ],
     "entries": [
       {
-        "source": "log_capacity",
-        "observation_key": "database",
-        "scope": "database",
-        "title": "Selected database transaction-log allocation.",
-        "explanation": "Selected database transaction-log allocation.",
-        "fields": [
-          {
-            "key": "observed_at",
-            "label": "Native observation time",
-            "value": "2020-01-01T12:00:00.75Z"
-          },
-          {
-            "key": "total_bytes",
-            "label": "Allocated size (bytes)",
-            "value": "196608"
-          },
-          {
-            "key": "used_bytes",
-            "label": "Used size (bytes)",
-            "value": "8192"
-          },
-          {
-            "key": "limit_bytes",
-            "label": "Configured capacity (bytes)",
-            "value": null
-          },
-          {
-            "key": "growth_enabled",
-            "label": "Configured growth enabled",
-            "value": "Yes"
-          },
-          {
-            "key": "reuse_wait",
-            "label": "Native log-reuse wait",
-            "value": null
-          }
-        ]
-      },
-      {
         "source": "file_capacity",
         "observation_key": "filegroup:1",
         "scope": "database",
@@ -673,6 +634,45 @@
             "key": "database_is_snapshot",
             "label": "Database snapshot",
             "value": "No"
+          }
+        ]
+      },
+      {
+        "source": "log_capacity",
+        "observation_key": "database",
+        "scope": "database",
+        "title": "Selected database transaction-log allocation.",
+        "explanation": "Selected database transaction-log allocation.",
+        "fields": [
+          {
+            "key": "observed_at",
+            "label": "Native observation time",
+            "value": "2020-01-01T12:00:00.75Z"
+          },
+          {
+            "key": "total_bytes",
+            "label": "Allocated size (bytes)",
+            "value": "196608"
+          },
+          {
+            "key": "used_bytes",
+            "label": "Used size (bytes)",
+            "value": "8192"
+          },
+          {
+            "key": "limit_bytes",
+            "label": "Configured capacity (bytes)",
+            "value": null
+          },
+          {
+            "key": "growth_enabled",
+            "label": "Configured growth enabled",
+            "value": "Yes"
+          },
+          {
+            "key": "reuse_wait",
+            "label": "Native log-reuse wait",
+            "value": null
           }
         ]
       },
@@ -24610,45 +24610,6 @@
     ],
     "entries": [
       {
-        "source": "log_capacity",
-        "observation_key": "database",
-        "scope": "database",
-        "title": "Selected database transaction-log allocation.",
-        "explanation": "Selected database transaction-log allocation.",
-        "fields": [
-          {
-            "key": "observed_at",
-            "label": "Native observation time",
-            "value": "2020-01-01T12:00:00.75Z"
-          },
-          {
-            "key": "total_bytes",
-            "label": "Allocated size (bytes)",
-            "value": "196608"
-          },
-          {
-            "key": "used_bytes",
-            "label": "Used size (bytes)",
-            "value": "8192"
-          },
-          {
-            "key": "limit_bytes",
-            "label": "Configured capacity (bytes)",
-            "value": null
-          },
-          {
-            "key": "growth_enabled",
-            "label": "Configured growth enabled",
-            "value": "Yes"
-          },
-          {
-            "key": "reuse_wait",
-            "label": "Native log-reuse wait",
-            "value": null
-          }
-        ]
-      },
-      {
         "source": "file_capacity",
         "observation_key": "filegroup:1",
         "scope": "database",
@@ -24773,6 +24734,45 @@
             "key": "database_is_snapshot",
             "label": "Database snapshot",
             "value": "No"
+          }
+        ]
+      },
+      {
+        "source": "log_capacity",
+        "observation_key": "database",
+        "scope": "database",
+        "title": "Selected database transaction-log allocation.",
+        "explanation": "Selected database transaction-log allocation.",
+        "fields": [
+          {
+            "key": "observed_at",
+            "label": "Native observation time",
+            "value": "2020-01-01T12:00:00.75Z"
+          },
+          {
+            "key": "total_bytes",
+            "label": "Allocated size (bytes)",
+            "value": "196608"
+          },
+          {
+            "key": "used_bytes",
+            "label": "Used size (bytes)",
+            "value": "8192"
+          },
+          {
+            "key": "limit_bytes",
+            "label": "Configured capacity (bytes)",
+            "value": null
+          },
+          {
+            "key": "growth_enabled",
+            "label": "Configured growth enabled",
+            "value": "Yes"
+          },
+          {
+            "key": "reuse_wait",
+            "label": "Native log-reuse wait",
+            "value": null
           }
         ]
       }
@@ -24932,45 +24932,6 @@
     ],
     "entries": [
       {
-        "source": "log_capacity",
-        "observation_key": "database",
-        "scope": "database",
-        "title": "Selected database transaction-log allocation.",
-        "explanation": "Selected database transaction-log allocation.",
-        "fields": [
-          {
-            "key": "observed_at",
-            "label": "Native observation time",
-            "value": "2020-01-01T12:00:00.75Z"
-          },
-          {
-            "key": "total_bytes",
-            "label": "Allocated size (bytes)",
-            "value": "196608"
-          },
-          {
-            "key": "used_bytes",
-            "label": "Used size (bytes)",
-            "value": "8192"
-          },
-          {
-            "key": "limit_bytes",
-            "label": "Configured capacity (bytes)",
-            "value": null
-          },
-          {
-            "key": "growth_enabled",
-            "label": "Configured growth enabled",
-            "value": "Yes"
-          },
-          {
-            "key": "reuse_wait",
-            "label": "Native log-reuse wait",
-            "value": null
-          }
-        ]
-      },
-      {
         "source": "file_capacity",
         "observation_key": "filegroup:1",
         "scope": "database",
@@ -24991,6 +24952,45 @@
             "key": "used_bytes",
             "label": "Used size (bytes)",
             "value": "393216"
+          },
+          {
+            "key": "limit_bytes",
+            "label": "Configured capacity (bytes)",
+            "value": null
+          },
+          {
+            "key": "growth_enabled",
+            "label": "Configured growth enabled",
+            "value": "Yes"
+          },
+          {
+            "key": "reuse_wait",
+            "label": "Native log-reuse wait",
+            "value": null
+          }
+        ]
+      },
+      {
+        "source": "log_capacity",
+        "observation_key": "database",
+        "scope": "database",
+        "title": "Selected database transaction-log allocation.",
+        "explanation": "Selected database transaction-log allocation.",
+        "fields": [
+          {
+            "key": "observed_at",
+            "label": "Native observation time",
+            "value": "2020-01-01T12:00:00.75Z"
+          },
+          {
+            "key": "total_bytes",
+            "label": "Allocated size (bytes)",
+            "value": "196608"
+          },
+          {
+            "key": "used_bytes",
+            "label": "Used size (bytes)",
+            "value": "8192"
           },
           {
             "key": "limit_bytes",
@@ -25521,45 +25521,6 @@
     ],
     "entries": [
       {
-        "source": "log_capacity",
-        "observation_key": "database",
-        "scope": "database",
-        "title": "Selected database transaction-log allocation.",
-        "explanation": "Selected database transaction-log allocation.",
-        "fields": [
-          {
-            "key": "observed_at",
-            "label": "Native observation time",
-            "value": "2020-01-01T12:00:00.75Z"
-          },
-          {
-            "key": "total_bytes",
-            "label": "Allocated size (bytes)",
-            "value": "196608"
-          },
-          {
-            "key": "used_bytes",
-            "label": "Used size (bytes)",
-            "value": "8192"
-          },
-          {
-            "key": "limit_bytes",
-            "label": "Configured capacity (bytes)",
-            "value": null
-          },
-          {
-            "key": "growth_enabled",
-            "label": "Configured growth enabled",
-            "value": "Yes"
-          },
-          {
-            "key": "reuse_wait",
-            "label": "Native log-reuse wait",
-            "value": null
-          }
-        ]
-      },
-      {
         "source": "file_capacity",
         "observation_key": "filegroup:1",
         "scope": "database",
@@ -25684,6 +25645,45 @@
             "key": "database_is_snapshot",
             "label": "Database snapshot",
             "value": "No"
+          }
+        ]
+      },
+      {
+        "source": "log_capacity",
+        "observation_key": "database",
+        "scope": "database",
+        "title": "Selected database transaction-log allocation.",
+        "explanation": "Selected database transaction-log allocation.",
+        "fields": [
+          {
+            "key": "observed_at",
+            "label": "Native observation time",
+            "value": "2020-01-01T12:00:00.75Z"
+          },
+          {
+            "key": "total_bytes",
+            "label": "Allocated size (bytes)",
+            "value": "196608"
+          },
+          {
+            "key": "used_bytes",
+            "label": "Used size (bytes)",
+            "value": "8192"
+          },
+          {
+            "key": "limit_bytes",
+            "label": "Configured capacity (bytes)",
+            "value": null
+          },
+          {
+            "key": "growth_enabled",
+            "label": "Configured growth enabled",
+            "value": "Yes"
+          },
+          {
+            "key": "reuse_wait",
+            "label": "Native log-reuse wait",
+            "value": null
           }
         ]
       },

@@ -36,9 +36,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved

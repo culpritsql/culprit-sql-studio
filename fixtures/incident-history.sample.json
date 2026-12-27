@@ -214,7 +214,6 @@
         "reasons": [
           "In the hour that started at 2020-01-01T06:00:00Z, 7 of its 7 runs failed (100%).",
           "In the 24 hours before that Culprit read, none of its runs failed.",
-          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
           "Query Store retained 9007199254740993 lifetime compilations for the original query incarnation, with a lifetime mean compilation time of 1500.5 µs. Last compilation: 2020-01-01T11:59:00.1533333Z.",
@@ -226,7 +225,8 @@
           "Blocking and competing execution-grant demand for the original execution interval remain unresolved.",
           "Original statistics and applied forcing context remain unresolved; compilation totals do not establish an exclusive cause.",
           "A follow-up capture was retained. The original work owner confirmed settlement.",
-          "A typed analysis reference is retained in this revision."
+          "A typed analysis reference is retained in this revision.",
+          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete."
         ],
         "next_step": "Find out what ended these runs. If the application cancels them, compare the time of one run with its timeout. If they ended with an error, look for its message in the log of the application."
       }
@@ -447,7 +447,6 @@
         "reasons": [
           "In the hour that started at 2020-01-01T06:00:00Z, 7 of its 7 runs failed (100%).",
           "In the 24 hours before that Culprit read, none of its runs failed.",
-          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
           "The number of the failed query now belongs to another query in Query Store, or Query Store recorded the query anew. So the compilations under this number say nothing about the runs that failed.",
@@ -459,7 +458,8 @@
           "Blocking and competing execution-grant demand for the original execution interval remain unresolved.",
           "Original statistics and applied forcing context remain unresolved; compilation totals do not establish an exclusive cause.",
           "A follow-up capture was retained. The original work owner confirmed settlement.",
-          "A typed analysis reference is retained in this revision."
+          "A typed analysis reference is retained in this revision.",
+          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete."
         ],
         "next_step": "Find out what ended these runs. If the application cancels them, compare the time of one run with its timeout. If they ended with an error, look for its message in the log of the application."
       }
@@ -680,7 +680,6 @@
         "reasons": [
           "In the hour that started at 2020-01-01T06:00:00Z, 7 of its 7 runs failed (100%).",
           "In the 24 hours before that Culprit read, none of its runs failed.",
-          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
           "Query Store retained 9007199254740993 lifetime compilations for the original query incarnation, with a lifetime mean compilation time of 1500.5 µs. Last compilation: 2020-01-01T11:59:00.1533333Z.",
@@ -693,7 +692,8 @@
           "Blocking and competing execution-grant demand for the original execution interval remain unresolved.",
           "Original statistics and applied forcing context remain unresolved; compilation totals do not establish an exclusive cause.",
           "A follow-up capture was retained. The original work owner confirmed settlement.",
-          "A typed analysis reference is retained in this revision."
+          "A typed analysis reference is retained in this revision.",
+          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete."
         ],
         "next_step": "Find out what ended these runs. If the application cancels them, compare the time of one run with its timeout. If they ended with an error, look for its message in the log of the application."
       }
@@ -914,7 +914,6 @@
         "reasons": [
           "In the hour that started at 2020-01-01T06:00:00Z, 7 of its 7 runs failed (100%).",
           "In the 24 hours before that Culprit read, none of its runs failed.",
-          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
           "A source question retained its bounded answer.",
           "Read retained compilation context for the original Query Store query incarnation; this does not select an execution plan or test parameter sensitivity.",
           "This bounded compilation capture did not retain the original query incarnation. That does not establish removal, recovery or zero compilation work.",
@@ -927,7 +926,8 @@
           "Blocking and competing execution-grant demand for the original execution interval remain unresolved.",
           "Original statistics and applied forcing context remain unresolved; compilation totals do not establish an exclusive cause.",
           "A follow-up capture was retained. The original work owner confirmed settlement.",
-          "A typed analysis reference is retained in this revision."
+          "A typed analysis reference is retained in this revision.",
+          "The immediately preceding revision was not selected; the earlier transition chain remains incomplete."
         ],
         "next_step": "Find out what ended these runs. If the application cancels them, compare the time of one run with its timeout. If they ended with an error, look for its message in the log of the application."
       }

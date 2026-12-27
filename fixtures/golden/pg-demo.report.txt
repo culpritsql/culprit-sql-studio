@@ -34,9 +34,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -163,9 +162,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -211,7 +209,7 @@ verify:
   1. Re-scan a few days later: the HOT share counts since the last statistics reset, so compare how n_tup_hot_upd grows against n_tup_upd.
 caveats:
   - The update behind most of these ran once in the 5 hours since statistics were reset: a backfill or a migration looks like this, and its share stays in the counts long after. It needs work only if updates like it keep coming.
-  - The counts cover the 7 hours since the statistics were last reset: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
+  - The counts cover the 7 hours since the server's data was set up: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
 queries:
   - -463560455567765064: <1% of database time
     note: Wrote 174 MB of WAL.
@@ -255,7 +253,7 @@ brief:
     ## Caveats
 
     - The update behind most of these ran once in the 5 hours since statistics were reset: a backfill or a migration looks like this, and its share stays in the counts long after. It needs work only if updates like it keep coming.
-    - The counts cover the 7 hours since the statistics were last reset: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
+    - The counts cover the 7 hours since the server's data was set up: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
 
     ## What to do in the codebase
 
@@ -292,9 +290,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -424,9 +421,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -515,7 +511,7 @@ brief:
     The upkeep in the fix's SQL isn't a change to the application's code: run it against the database outside busy hours, and if the fix says to repeat it, do that where this project runs its recurring database work (a scheduled job). Ship the fix's schema change the way this project ships schema changes (a migration), keeping the options the fix's SQL already has. After any change is live, run `culprit scan pg-demo` and check `dead-rows:archive.wide` the way *How to verify* says.
 
 === finding unindexed-fk:public.order_items(order_id)
-Optional improvement · low severity · high confidence · indexes
+Optional improvement · low severity · low confidence · indexes
 title: order_items has no index on order_id, its foreign key to orders
 summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either.
 impact: 1.0M rows unindexed
@@ -534,7 +530,7 @@ verify:
 brief:
     # order_items has no index on order_id, its foreign key to orders
 
-    Database: **pg-demo** (PostgreSQL 18.6, database `demo`, local environment). Finding `unindexed-fk:public.order_items(order_id)`: Optional improvement, low impact, high confidence. Scanned 2026-10-11T11:54:21Z.
+    Database: **pg-demo** (PostgreSQL 18.6, database `demo`, local environment). Finding `unindexed-fk:public.order_items(order_id)`: Optional improvement, low impact, low confidence. Scanned 2026-10-11T11:54:21Z.
 
     ## What's happening
 
@@ -739,9 +735,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -847,9 +842,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -913,9 +907,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved

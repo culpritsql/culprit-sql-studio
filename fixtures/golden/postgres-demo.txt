@@ -34,9 +34,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -155,9 +154,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -250,7 +248,7 @@ brief:
     Ship the fix's index change the way this project ships schema changes (a migration), keeping the options the fix's SQL already has. `CONCURRENTLY` can't run inside a transaction, and most migration tools wrap each migration in one: run this one without it (Rails `disable_ddl_transaction!`, Django `atomic = False`, a non-transactional Flyway migration). After any change is live, run `culprit scan pg-demo` and check `filtered-scan:public.order_items(product_id)` the way *How to verify* says.
 
 === finding unindexed-fk:public.order_items(order_id)
-Optional improvement · low severity · high confidence · indexes
+Optional improvement · low severity · low confidence · indexes
 title: order_items has no index on order_id, its foreign key to orders
 summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either.
 impact: 1.0M rows unindexed
@@ -268,7 +266,7 @@ verify:
 brief:
     # order_items has no index on order_id, its foreign key to orders
 
-    Database: **pg-demo** (PostgreSQL 18.6, database `demo`, local environment). Finding `unindexed-fk:public.order_items(order_id)`: Optional improvement, low impact, high confidence. Scanned 2026-10-11T11:54:21Z.
+    Database: **pg-demo** (PostgreSQL 18.6, database `demo`, local environment). Finding `unindexed-fk:public.order_items(order_id)`: Optional improvement, low impact, low confidence. Scanned 2026-10-11T11:54:21Z.
 
     ## What's happening
 
@@ -426,9 +424,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -492,9 +489,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -558,9 +554,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved

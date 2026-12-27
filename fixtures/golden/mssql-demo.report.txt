@@ -38,9 +38,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - What was recorded doesn't show who or what is responsible.
+    - No row shows that this statement did so much work itself. A statement that waits for locks takes time without working, and no reading shows who had them.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -423,9 +422,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - What was recorded doesn't show who or what is responsible.
+    - No row shows that this statement did so much work itself. A statement that waits for locks takes time without working, and no reading shows who had them.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -538,9 +536,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -790,9 +787,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - What was recorded doesn't show who or what is responsible.
+    - No row that measured this statement can be shown, so its part in the work isn't confirmed.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -822,7 +818,7 @@ brief:
     The fix's Query Store procedure runs against the database (Query Store keeps the plan it forces or the hint it sets), not in the application's code: run it there. After any change is live, run `culprit scan mssql-demo` and check `regression:8` the way *How to verify* says.
 
 === finding unindexed-fk:shop.ticket_events(ticket_id)
-Optional improvement · low severity · high confidence · indexes
+Optional improvement · low severity · low confidence · indexes
 title: ticket_events has no index on ticket_id, its foreign key to support_tickets
 summary: Deleting a row from shop.support_tickets, or changing its key, makes the database look for matching rows in shop.ticket_events (800K rows) without an index, which means reading the whole table. Queries that load ticket_events rows for one support_tickets row can't seek either.
 impact: 800K rows unindexed
@@ -842,7 +838,7 @@ verify:
 brief:
     # ticket_events has no index on ticket_id, its foreign key to support_tickets
 
-    Database: **mssql-demo** (SQL Server 2022, database `culprit_demo`, local environment). Finding `unindexed-fk:shop.ticket_events(ticket_id)`: Optional improvement, low impact, high confidence. Scanned 2026-10-11T12:13:47Z.
+    Database: **mssql-demo** (SQL Server 2022, database `culprit_demo`, local environment). Finding `unindexed-fk:shop.ticket_events(ticket_id)`: Optional improvement, low impact, low confidence. Scanned 2026-10-11T12:13:47Z.
 
     ## What's happening
 
@@ -1082,9 +1078,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -1306,9 +1301,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
@@ -1607,9 +1601,8 @@ brief:
 
     ## Who is responsible
 
-    - Statements that may be responsible are known. None of them is confirmed.
-    - This statement may be responsible.
-    - The check found the problem in this statement.
+    - The statement that did this work is known. It is responsible for this work, which the server measured.
+    - That doesn't say that others had to wait because of it.
     - One scan has only the totals of the whole time that it covers. It can't say when most of it happened.
 
     ## Queries involved
