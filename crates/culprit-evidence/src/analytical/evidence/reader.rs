@@ -25,6 +25,8 @@ use serde_json::{Map, Value};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 mod selected;
+#[cfg(test)]
+mod tests;
 
 pub struct EvidenceReader {
     store: Arc<dyn AnalyticalReadStore>,

@@ -75,6 +75,20 @@ impl DeliveredRows {
         self.publications.insert(range.manifest().range_id.clone(), physical_values(schema, &published));
     }
 
+    /// Change a stored value after publication, leaving the original and its projection proof intact.
+    #[cfg(test)]
+    pub(crate) fn replace_value(
+        &mut self,
+        batch: &crate::delivery::evidence::BatchManifest,
+        position: usize,
+        column: &str,
+        value: Value,
+    ) {
+        let schema = self.catalog.schema(batch.stream).unwrap();
+        let column = schema.columns().iter().position(|field| field.name == column).unwrap();
+        self.rows.get_mut(&batch.batch_id).unwrap()[position][column] = value;
+    }
+
     pub fn into_reader(self) -> EvidenceReader {
         let indexes = self.indexes.reader();
         EvidenceReader::new(Arc::new(self), indexes)

@@ -17,6 +17,8 @@ mod reader;
 mod resource_hint;
 mod resources;
 mod response_bytes;
+#[cfg(test)]
+mod test_support;
 mod types;
 mod window_analyses;
 mod window_arrival;
