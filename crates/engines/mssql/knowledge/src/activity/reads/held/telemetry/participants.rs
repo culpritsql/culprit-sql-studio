@@ -18,8 +18,10 @@ const MAX_BASELINE_ROWS: u32 = 500;
 const SESSIONS_QUERIES: u32 = 8;
 /// What a poll sends at most. If somebody waits for the memory of a query, it asks at last in which queues the memory is.
 pub const MAX_POLL_QUERIES: u32 = SESSIONS_QUERIES + 1;
-/// The same for a follow-up about a lock wait, which then looks at the one request again.
-const CLOSURE_QUERIES: u32 = SESSIONS_QUERIES + 1;
+/// The same for a follow-up about a lock wait. It asks for the load of the server before it asks who is there, and in the
+/// end it looks at the one request again.
+const CLOSURE_QUERIES: u32 = LOAD_QUERIES + SESSIONS_QUERIES + 1;
+const LOAD_QUERIES: u32 = 1;
 /// Two additional endpoint snapshots for a selected schema-lock victim.
 const SCHEMA_LOCK_QUERIES: u32 = 2;
 /// The texts of the chain, who took the lock, and what the locked object is called.
@@ -27,12 +29,12 @@ const CHAIN_QUERIES: u32 = crate::statement_texts::MOST_QUERIES + 2;
 /// If a question that only adds to an answer runs out of time, the driver asks for the state of the session before the
 /// next one.
 pub(super) const AFTER_A_STOP_QUERIES: u32 = 1;
-/// What a follow-up sends at most while the request still waits for a lock on rows or pages: 14, as everybody around it is
+/// What a follow-up sends at most while the request still waits for a lock on rows or pages: 15, as everybody around it is
 /// asked about in two statements.
 pub const MAX_ROW_LOCK_QUERIES: u32 = CLOSURE_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;
-/// What it sends at most if the request is gone: 13. The poll had named the chain, so its questions are still asked.
-pub const MAX_ENDED_WAIT_QUERIES: u32 = SESSIONS_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;
-/// The most of any follow-up is 16, with the two lists of schema locks.
+/// What it sends at most if the request is gone: 14. The poll had named the chain, so its questions are still asked.
+pub const MAX_ENDED_WAIT_QUERIES: u32 = LOAD_QUERIES + SESSIONS_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;
+/// The most of any follow-up is 17, with the two lists of schema locks.
 pub const MAX_BLOCKING_READER_QUERIES: u32 = MAX_ROW_LOCK_QUERIES + SCHEMA_LOCK_QUERIES;
 
 pub fn census_budget(requested: &CollectionBudget) -> CollectionBudget {

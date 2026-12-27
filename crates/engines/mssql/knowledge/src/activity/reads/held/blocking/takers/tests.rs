@@ -123,7 +123,7 @@ async fn a_chain_that_is_gone_still_says_that_the_last_request_of_the_idle_sessi
     let taker = LockTaker::LastRequest { basis: DerivedLockBasis::ServerListed };
     assert_eq!(lock_of(&read.answers, "55"), Some(&taker));
     assert_eq!(lock_of(&read.answers, "42"), None, "it waits itself");
-    assert_eq!(queries, 10, "one query for the texts and one for the lock");
+    assert_eq!(queries, 11, "one query for the texts and one for the lock");
 }
 
 /// The session is the right one, but it has gone on. Nothing that it runs now took the lock that the poll saw.
@@ -191,7 +191,7 @@ async fn a_right_that_is_missing_has_the_name_that_each_platform_gives_it() {
 async fn a_stop_leaves_the_lock_open_and_keeps_what_was_read_before() {
     let late = || Err(ReadError::Stopped(CollectionStop::TimedOut));
     let sessions = vec![waiting(42, 55, "LCK_M_X", Some(ROW)), owner()];
-    for (last, asked) in [(vec![late()], 9), (vec![Ok(vec![]), late()], 10)] {
+    for (last, asked) in [(vec![late()], 10), (vec![Ok(vec![]), late()], 11)] {
         let (read, queries) = follow_up(sessions.clone(), last).await;
         let reason = DerivedUnproven::ReadStopped { stop: CollectionStop::TimedOut };
         assert_eq!(lock_of(&read.answers, "55"), Some(&LockTaker::Unknown { reason }));

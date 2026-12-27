@@ -1,4 +1,6 @@
-use super::fixture::{bound, from_server, lookup_from, lookup_of, native_lookup, owner, reader, replies, waiter};
+use super::fixture::{
+    LOAD, SESSIONS, bound, from_server, lookup_from, lookup_of, native_lookup, owner, reader, replies, waiter,
+};
 use super::*;
 use crate::activity::reads::held::database_context::fixture::row as authority;
 use crate::activity::reads::held::fixture::{awaiting_command, details, metadata, without_statement};
@@ -11,6 +13,22 @@ use culprit_protocol::SourceShutdown;
 use culprit_protocol::request_work::RequestOrigin;
 
 #[tokio::test]
+async fn the_server_must_have_room_before_the_lock_chain_is_read() {
+    let lookup = native_lookup().await;
+    let sample = crate::resources::reads::history::fixture::instance_pressure_row();
+    let busy = replace(&sample, &[("runnable_tasks", Val::Int(1000))]);
+    for (load, reason) in [(vec![busy], CollectionStop::Pressure), (vec![], CollectionStop::PressureUnavailable)] {
+        let mut values = bound();
+        values.push(Ok(load));
+        let mut current = reader(values, CollectionBudget::default());
+        let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), reason);
+        assert_eq!(current.session().calls.len(), LOAD + 1);
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
 async fn the_exact_original_and_owner_use_one_frame_guarded_current_sql_and_final_participant() {
     let lookup = native_lookup().await;
     let mut current = reader(replies(vec![waiter(), owner()], true, true), CollectionBudget::default());
@@ -21,15 +39,15 @@ async fn the_exact_original_and_owner_use_one_frame_guarded_current_sql_and_fina
     assert_eq!(read.closure.status, BlockingClosureStatus::Observed);
     assert!(!read.frame.snapshot.coverage.complete_scope);
     assert_eq!(read.frame.snapshot.observations, 2);
-    assert_eq!(current.query_count(), 10);
-    let [crate::sql_parameter::SqlParameter::Text(selectors), ..] = current.session().calls[9].parameters.as_slice()
+    assert_eq!(current.query_count(), 11);
+    let [crate::sql_parameter::SqlParameter::Text(selectors), ..] = current.session().calls[10].parameters.as_slice()
     else {
         panic!()
     };
     assert!(selectors.contains(&format!("handle=\"{}\"", "AB".repeat(64))));
     assert_eq!(selectors.matches("<text ").count(), 1, "idle-owner previous batches are uncollected");
-    assert_eq!(current.session().calls[5].limit, 1);
-    assert_eq!(current.session().calls[9].limit, 1);
+    assert_eq!(current.session().calls[6].limit, 1);
+    assert_eq!(current.session().calls[10].limit, 1);
     assert_eq!(read.frame.rows.len(), 2);
     let waiter_row = read.frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
     let owner_row = read.frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
@@ -59,8 +77,8 @@ async fn a_chain_whose_owner_waits_by_now_did_not_come_to_its_end() {
         let begun = begun.map(|name| (name, waiter().get(name).unwrap().clone()));
         let by_now = replace(&replace(&owner(), &begun), &[("blocking_session_id", Val::Int(waits_for))]);
         let mut values = replies(vec![waiter(), by_now], true, true);
-        values[4] = Ok(vec![participant(position(&listed, "42"), &waiter())]);
-        values.insert(3, Ok(vec![roster::fixture::of(&listed)]));
+        values[5] = Ok(vec![participant(position(&listed, "42"), &waiter())]);
+        values.insert(SESSIONS, Ok(vec![roster::fixture::of(&listed)]));
         let mut current = reader(values, CollectionBudget::default());
         let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         assert_eq!((read.closure.status, read.frame.rows.len()), (status, 2));
@@ -92,7 +110,7 @@ async fn missing_reused_and_changed_statement_participants_never_acquire_replace
         assert_eq!(read.request_end, BlockingRequestState::NotRead);
         assert_eq!(read.closure.status, BlockingClosureStatus::NotRead);
         assert!(read.frame.rows.is_empty());
-        assert_eq!(current.query_count(), 8);
+        assert_eq!(current.query_count(), 9);
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -106,12 +124,12 @@ async fn an_incomplete_census_cannot_become_original_absence_or_an_owner_context
     );
     let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
-    assert_eq!(current.query_count(), 5);
+    assert_eq!(current.query_count(), 6);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     let hidden = replace(&waiter(), &[("database_wide", Val::Int(0))]);
     let mut current = reader(replies(vec![hidden], false, false), CollectionBudget::default());
     assert!(current.capture_focused_blocking_with_profile(&lookup, None).await.is_err());
-    assert_eq!(current.query_count(), 5);
+    assert_eq!(current.query_count(), 6);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
@@ -177,22 +195,22 @@ async fn unknown_original_role_and_foreign_scope_are_not_promoted() {
 async fn changed_final_source_or_unconfirmed_work_is_not_repaired_by_equal_cached_context_or_close() {
     let lookup = native_lookup().await;
     let mut values = replies(vec![waiter(), owner()], true, true);
-    values[7] = Ok(vec![replace(
+    values[8] = Ok(vec![replace(
         &authority(3),
         &[("replica_id", Val::Null), ("recovery_fork_guid", Val::Text("another-fork".into()))],
     )]);
     let mut current = reader(values, CollectionBudget::default());
     assert!(current.capture_focused_blocking_with_profile(&lookup, None).await.is_err());
-    assert_eq!(current.query_count(), 9);
+    assert_eq!(current.query_count(), 10);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
-    for position in 0..9 {
+    for position in 0..10 {
         let mut values = replies(vec![waiter(), owner()], true, true);
         values[position] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         let mut current = reader(values, CollectionBudget::default());
         current.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
-        assert_eq!(current.query_count(), position as u32 + 1 + u32::from(position > 3));
+        assert_eq!(current.query_count(), position as u32 + 1 + u32::from(position > SESSIONS));
         assert_eq!(current.close().await, SourceShutdown::Unconfirmed);
     }
 }
@@ -202,14 +220,14 @@ async fn a_final_participant_clock_must_follow_the_frame_and_precede_the_final_n
     let lookup = native_lookup().await;
     for at in ["2020-01-01T05:59:59Z", "2020-01-01T06:00:01Z"] {
         let mut values = replies(vec![waiter(), owner()], true, true);
-        values[4] = Ok(vec![replace(
+        values[5] = Ok(vec![replace(
             &participant(position(&[waiter(), owner()], "42"), &waiter()),
             &[("observed_at", Val::Text(at.into()))],
         )]);
         let mut current = reader(values, CollectionBudget::default());
         let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-        assert_eq!(current.query_count(), 9);
+        assert_eq!(current.query_count(), 10);
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -219,7 +237,7 @@ async fn missing_owner_generation_does_not_join_a_visible_reused_session_number(
     let lookup = native_lookup().await;
     let unknown = replace(&waiter(), &[("blocker_generation", Val::Null)]);
     let mut values = replies(vec![unknown, owner()], true, true);
-    values[4] = Ok(vec![participant(0, &waiter())]); // The one that waits is the only one that is asked about.
+    values[5] = Ok(vec![participant(0, &waiter())]); // The one that waits is the only one that is asked about.
     let mut current = reader(values, CollectionBudget::default());
     let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert_eq!(read.frame.rows.len(), 1);
@@ -240,7 +258,7 @@ async fn the_final_request_guard_preserves_changed_missing_and_unknown_as_distin
         (("checked_sql_handle", Val::Null), None),
     ] {
         let mut values = replies(vec![waiter(), owner()], true, true);
-        values[4] = Ok(vec![replace(&participant(position(&[waiter(), owner()], "42"), &waiter()), &[change])]);
+        values[5] = Ok(vec![replace(&participant(position(&[waiter(), owner()], "42"), &waiter()), &[change])]);
         let mut current = reader(values, CollectionBudget::default());
         let observed = current.capture_focused_blocking_with_profile(&lookup, None).await;
         if let Some(expected) = expected {
@@ -259,7 +277,7 @@ async fn a_prelogin_sentinel_in_the_live_frame_withdraws_generation_authority_be
     let mut current = reader(replies(vec![prelogin], false, false), CollectionBudget::default());
     let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
-    assert_eq!(current.query_count(), 5);
+    assert_eq!(current.query_count(), 6);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
@@ -289,6 +307,7 @@ fn with_next_command(row: &NativeRow) -> NativeRow {
 }
 fn awaiting_replies(checked: &NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut values = bound();
+    values.push(Ok(vec![crate::resources::reads::history::fixture::instance_pressure_row()]));
     let sessions = vec![awaiting_waiter(), working_owner()];
     let check = participant(position(&sessions, "42"), checked);
     values.extend([Ok(sessions), Ok(vec![check])]);

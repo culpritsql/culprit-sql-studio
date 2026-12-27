@@ -4,6 +4,7 @@ use crate::activity::reads::held::blocking::metadata_locks::data::{NativeEntry, 
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::roster::fixture::position;
+use crate::resources::reads::history::fixture::instance_pressure_row;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 
@@ -141,6 +142,7 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
 pub fn replies(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
     Answers {
         server: bound,
+        load: Ok(vec![instance_pressure_row()]),
         sessions: Ok(actors()),
         locks: vec![Ok(first), Ok(last)],
         check: Some(Ok(vec![participant(position(&actors(), "42"), &actors()[0])])),

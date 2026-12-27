@@ -66,10 +66,10 @@ async fn seen_by<R: SqlServerSession>(mut original: ActivityReader<R>) -> (Block
 #[test]
 fn the_follow_up_may_send_every_query_that_a_chain_can_need_and_keeps_every_tighter_limit() {
     let budget = bounded_budget(&CollectionBudget::default());
-    assert_eq!(budget.max_queries, 17);
+    assert_eq!(budget.max_queries, 18);
     let poll = bounded("mssql.activity", &CollectionBudget::default()).max_queries;
     assert_eq!(poll, 10, "the last one asks for the queues for query memory, and no follow-up about a lock does");
-    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 16);
+    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 17);
     assert_eq!(budget.statement_timeout_ms, 1_000);
     assert_eq!(budget.total_timeout_ms, 15_000);
     assert_eq!(budget.max_snapshot_rows, 500);
@@ -114,7 +114,7 @@ async fn the_real_blocking_reader_observes_once_and_reuses_its_completed_native_
     assert_eq!(capture.query_count(), 0);
     let read = capture.observe().await.unwrap();
     let captured_queries = capture.query_count();
-    assert_eq!(captured_queries, 10);
+    assert_eq!(captured_queries, 11);
     assert_eq!(read.frame.rows.len(), 2);
     assert!(capture.verify().await.unwrap());
     assert_eq!(capture.query_count(), captured_queries, "verification cannot start a second native read");
@@ -134,7 +134,7 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
             || true,
         );
         let io = FakeRead::new(replies(vec![waiter(), owner()], true, true)).with_generation(1);
-        let io = if change_connection { io.change_generation_at(5) } else { io };
+        let io = if change_connection { io.change_generation_at(6) } else { io };
         let reader = ActivityReader::new(
             io,
             ReadOptions { budget: budget.clone(), identity: IdentityDetail::Endpoint },
@@ -164,7 +164,7 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
             let read = result.unwrap();
             assert_eq!(read.frame.rows.len(), 2);
             assert!(capture.verify().await.unwrap());
-            assert_eq!(capture.query_count(), 10);
+            assert_eq!(capture.query_count(), 11);
         }
         assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     }
@@ -175,7 +175,7 @@ async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_
     let (lookup, _) = lookup_and_context().await;
     let budget = bounded_budget(&CollectionBudget::default());
     let mut values = replies(vec![waiter(), owner()], true, true);
-    values[8] = Err(crate::read::ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
+    values[9] = Err(crate::read::ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
     let mut capture =
         BlockingReader::new(unconfirmed_reader(values, budget), BlockingRequest { lookup, profile: None });
     assert_eq!(
@@ -193,6 +193,10 @@ pub(super) fn answers(server: Server) -> Vec<Answer> {
     let sessions = culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::actors();
     let sessions = sessions.iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
     vec![
+        (
+            &["sys.dm_os_schedulers"],
+            vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()],
+        ),
         (
             &["sys.dm_db_resource_stats"],
             vec![culprit_mssql_knowledge::query_store::reads::history::fixture::pressure()],

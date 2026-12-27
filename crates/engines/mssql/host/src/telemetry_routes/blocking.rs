@@ -9,6 +9,7 @@ use culprit_mssql::activity::blocking::SOURCE as BLOCKING_SOURCE;
 use culprit_mssql::activity::reads::held::blocking::fixture::Answers;
 use culprit_mssql::activity::reads::held::fixture::details;
 use culprit_mssql::activity::reads::roster::fixture::position;
+use culprit_mssql::resources::reads::history::fixture::instance_pressure_row;
 use culprit_protocol::{
     ActivityPopulation, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
 };
@@ -69,6 +70,7 @@ fn blocking_replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Repli
     let check = observed.then(|| Ok(vec![participant(position(&rows, "42") as i64, &waiter())]));
     Answers {
         server: bound,
+        load: Ok(vec![instance_pressure_row()]),
         sessions: Ok(rows),
         locks: Vec::new(),
         check,
@@ -141,7 +143,7 @@ async fn the_real_frozen_adapter_pages_once_and_reuses_its_completed_native_fina
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
     let captured_queries = source.query_count();
-    assert_eq!(captured_queries, 10);
+    assert_eq!(captured_queries, 11);
     let mut cursor = None;
     let mut observed = Vec::new();
     loop {
@@ -206,7 +208,7 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
         let (mut source, trace) =
             safety_source(blocking_replies(vec![waiter(), owner()], true, true), &request, &admission, Some(1));
         if change_connection {
-            trace.change_generation_at(5);
+            trace.change_generation_at(6);
         }
         let result = source.describe().await;
         if change_connection {
@@ -223,7 +225,7 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
             assert_eq!(records.len(), 2);
             assert!(next_cursor.is_none());
             assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), 10);
+            assert_eq!(source.query_count(), 11);
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -249,7 +251,7 @@ async fn tighter_allowance_and_incomplete_final_proof_never_publish_a_verified_c
         budget: CollectionBudget::default(),
     };
     // The last proof of the server, and the texts behind it.
-    for unconfirmed in [7, 8] {
+    for unconfirmed in [8, 9] {
         let mut values = blocking_replies(vec![waiter(), owner()], true, true);
         values[unconfirmed] = Err(ScriptError::Stopped(CollectionStop::CancellationUnconfirmed));
         let (mut source, trace) = self::source(values, &request, Some(1));

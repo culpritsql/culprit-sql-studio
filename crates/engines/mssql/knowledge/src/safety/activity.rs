@@ -54,6 +54,7 @@ pub(crate) fn blocking(admission: Admission) -> Vec<String> {
     statements.extend([
         blocking::metadata_locks::sql::query(),
         crate::resources::reads::sql::DATABASE.latest(),
+        crate::resources::instance::pressure::instance_pressure_sql(),
         participants::participants_sql(),
         statement_texts::query(),
     ]);

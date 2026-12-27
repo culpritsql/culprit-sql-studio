@@ -88,7 +88,7 @@ async fn the_same_focused_reader_retains_native_session_output_and_one_request_w
     let mut reader =
         reader(replies(vec![native_waiter(Some(1)), native_owner()], true, true), CollectionBudget::default());
     let capture = reader.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-    assert_eq!(reader.query_count(), 10);
+    assert_eq!(reader.query_count(), 11);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let point = blocking_session_point(&capture.frame.rows);
     let [owner] = point.owners.as_slice() else { panic!() };
@@ -107,7 +107,7 @@ async fn null_or_multiple_native_requests_keep_session_blocking_without_output_r
         let mut reader =
             reader(replies(vec![native_waiter(count), native_owner()], true, true), CollectionBudget::default());
         let capture = reader.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-        assert_eq!(reader.query_count(), 10);
+        assert_eq!(reader.query_count(), 11);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let point = blocking_session_point(&capture.frame.rows);
         let [owner] = point.owners.as_slice() else { panic!() };
@@ -126,7 +126,7 @@ async fn unsupported_or_null_complete_visibility_never_promotes_a_visible_single
         let row = replace(&native_waiter(Some(1)), &[("output_request_population_visible", visibility)]);
         let mut reader = reader(replies(vec![row, native_owner()], true, true), CollectionBudget::default());
         let captured = reader.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-        assert_eq!(reader.query_count(), 10);
+        assert_eq!(reader.query_count(), 11);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let point = blocking_session_point(&captured.frame.rows);
         let [owner] = point.owners.as_slice() else { panic!() };

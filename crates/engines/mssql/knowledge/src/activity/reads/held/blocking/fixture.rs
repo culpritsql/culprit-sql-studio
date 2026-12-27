@@ -6,6 +6,7 @@ use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::activity::reads::roster::fixture::position;
 use crate::instance::fixture::{epoch, metadata as platform};
+use crate::resources::reads::history::fixture::instance_pressure_row;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
@@ -41,12 +42,18 @@ pub fn bound() -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![Ok(vec![platform()]), Ok(vec![epoch(100)]), Ok(vec![replace(&authority(3), &[("replica_id", Val::Null)])])]
 }
 
+/// The three initial identity replies precede the load check and the list of sessions.
+pub const LOAD: usize = 3;
+pub const SESSIONS: usize = LOAD + 1;
+
 pub type Reply = ReadResult<Vec<NativeRow>>;
 
 /// The answers to one follow-up. A test names them, and only this knows in which order the reader asks.
 pub struct Answers {
     /// Which server and which database it is, before and after the graph.
     pub server: fn() -> Vec<Reply>,
+    /// How much the server has to do, before anybody asks about its sessions.
+    pub load: Reply,
     pub sessions: Reply,
     /// Two lists that have to agree, or none.
     pub locks: Vec<Reply>,
@@ -58,9 +65,9 @@ pub struct Answers {
 
 impl Answers {
     pub fn in_order(self) -> Vec<Reply> {
-        let Self { server, sessions, locks, check, parts } = self;
+        let Self { server, load, sessions, locks, check, parts } = self;
         let mut replies = server();
-        replies.push(sessions);
+        replies.extend([load, sessions]);
         replies.extend(locks);
         replies.extend(check);
         replies.extend(server());
@@ -75,6 +82,7 @@ pub fn replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Vec<Reply>
     let text = || Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]);
     Answers {
         server: bound,
+        load: Ok(vec![instance_pressure_row()]),
         sessions: Ok(if rows.is_empty() { nobody() } else { rows }),
         locks: Vec::new(),
         check,

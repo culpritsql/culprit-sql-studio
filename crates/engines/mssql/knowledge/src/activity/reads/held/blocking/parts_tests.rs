@@ -1,5 +1,5 @@
 //! A question after the graph costs only its own part. A second time limit ends the questions, and never the answer.
-use super::fixture::{asked, lookup_of, reader};
+use super::fixture::{SESSIONS, asked, lookup_of, reader};
 use super::metadata_locks::fixture as schema_locks;
 use super::*;
 use crate::request_work::lock_proof::recorded::{recorded, row};
@@ -13,13 +13,18 @@ use std::collections::BTreeMap;
 
 const PROCEDURE: &str = "OBJECT: 5:245575913:0 ";
 const LATE: MissingReason = MissingReason::NotInTime;
+const FIRST_LOCKS: usize = SESSIONS + 1;
+const LAST_LOCKS: usize = FIRST_LOCKS + 1;
+const TEXTS: usize = LAST_LOCKS + 5;
+const PROOF: usize = TEXTS + 1;
+const OBJECT_NAME: usize = PROOF + 1;
 /// The position of each question among the replies, and the part that depends on it.
 const QUESTIONS: [(usize, AnswerPart); 5] = [
-    (4, AnswerPart::Locks),
-    (5, AnswerPart::Locks),
-    (10, AnswerPart::Statements),
-    (11, AnswerPart::LockTaker),
-    (12, AnswerPart::ObjectName),
+    (FIRST_LOCKS, AnswerPart::Locks),
+    (LAST_LOCKS, AnswerPart::Locks),
+    (TEXTS, AnswerPart::Statements),
+    (PROOF, AnswerPart::LockTaker),
+    (OBJECT_NAME, AnswerPart::ObjectName),
 ];
 
 fn late() -> ReadError {
@@ -123,7 +128,7 @@ async fn a_question_that_runs_out_of_time_or_is_refused_costs_only_its_own_part(
     let (sessions, replies) = everything_arrives();
     let (whole, queries) = follow_up(&sessions, replies).await;
     assert_eq!((whole.closure.status, whole.frame.rows.len()), (BlockingClosureStatus::Observed, 3));
-    assert_eq!((whole.missing.len(), queries), (0, 14));
+    assert_eq!((whole.missing.len(), queries), (0, 15));
     for (position, part) in QUESTIONS {
         let denied = MissingReason::Refused { code: ErrorCode::PermissionDenied };
         for (error, reason) in [(late(), LATE), (refusal(ErrorCode::PermissionDenied, 300), denied)] {
@@ -131,15 +136,15 @@ async fn a_question_that_runs_out_of_time_or_is_refused_costs_only_its_own_part(
             let (_, mut replies) = everything_arrives();
             replies[position] = Err(error);
             // Without the first list of locks, nobody asks for the second one.
-            if position == 4 {
-                drop(replies.remove(5));
+            if position == FIRST_LOCKS {
+                drop(replies.remove(LAST_LOCKS));
             }
             let (read, queries) = follow_up(&sessions, replies).await;
             assert_eq!(read.missing, [MissingPart { part, reason }], "{case}");
             assert_only_this_part_differs(&read, &whole, part, &case);
             // Nothing follows the last question, so nobody has to know the state of the session.
-            let check = u32::from(reason == LATE && position != 12);
-            assert_eq!(queries, 14 + check - u32::from(position == 4), "{case}");
+            let check = u32::from(reason == LATE && position != OBJECT_NAME);
+            assert_eq!(queries, 15 + check - u32::from(position == FIRST_LOCKS), "{case}");
         }
     }
 }
@@ -167,14 +172,14 @@ async fn after_the_second_time_limit_nothing_more_is_asked_and_the_graph_stays()
     let (sessions, replies) = everything_arrives();
     let (whole, _) = follow_up(&sessions, replies).await;
     let (_, mut replies) = everything_arrives();
-    (replies[10], replies[11]) = (Err(late()), Err(late()));
-    replies.truncate(12);
+    (replies[TEXTS], replies[PROOF]) = (Err(late()), Err(late()));
+    replies.truncate(OBJECT_NAME);
     let (read, queries) = follow_up(&sessions, replies).await;
     let lost = [AnswerPart::Statements, AnswerPart::LockTaker, AnswerPart::ObjectName];
     assert_eq!(read.missing, lost.map(|part| MissingPart { part, reason: LATE }));
     assert_eq!(what_it_says(&read, AnswerPart::Locks), what_it_says(&whole, AnswerPart::Locks));
     assert_eq!((read.frame.rows.len(), read.request_end), (3, BlockingRequestState::SameStatement));
-    assert_eq!(queries, 14, "thirteen questions and the one about the open transaction");
+    assert_eq!(queries, 15, "fourteen questions and the one about the open transaction");
 }
 
 /// The chain is gone by the time of the read, and the texts of what the poll saw take too long. What is left still
@@ -182,7 +187,7 @@ async fn after_the_second_time_limit_nothing_more_is_asked_and_the_graph_stays()
 #[tokio::test]
 async fn a_wait_that_is_over_keeps_the_other_parts_too() {
     let (sessions, mut replies) = everything_arrives();
-    let last = replies.split_off(11);
+    let last = replies.split_off(PROOF);
     let mut replies = super::fixture::replies(vec![], false, false);
     replies.push(Err(late()));
     replies.extend(last);
@@ -191,5 +196,5 @@ async fn a_wait_that_is_over_keeps_the_other_parts_too() {
     assert_eq!(read.missing, [MissingPart { part: AnswerPart::Statements, reason: LATE }]);
     assert!(read.answers.iter().any(|answer| answer.held.is_some() && answer.lock.is_some()));
     assert!(read.answers.iter().any(|answer| answer.waited_for.is_some()));
-    assert_eq!(queries, 12);
+    assert_eq!(queries, 13);
 }

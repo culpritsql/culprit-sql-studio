@@ -28,6 +28,7 @@ pub mod readable_secondary_recovery_fixture;
 pub mod statement_identity;
 pub mod tempdb;
 
+use crate::resources::reads::{admission::admit_resources, instance_admission::admit_instance_resources};
 use crate::rights;
 use crate::row::{NativeRow, invalid_data};
 use crate::session::{ReadError, SqlServerSession};
@@ -359,13 +360,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
         owner: &crate::local_source::Context,
     ) -> Result<ActivityBaseline> {
         let scope = blocking::BlockingScope::resolve(owner, focus)?;
+        match scope {
+            blocking::BlockingScope::AzureDatabase => admit_resources(&mut self.io).await,
+            blocking::BlockingScope::Instance => admit_instance_resources(&mut self.io).await,
+        }
+        .map_err(ReadError::into_error)?;
         if !focus.waits_for_lock {
             return Ok(ActivityBaseline::of_nobody(owner));
         }
         if let blocking::BlockingScope::AzureDatabase = scope {
-            crate::resources::reads::admission::admit_resources(&mut self.io)
-                .await
-                .map_err(crate::session::ReadError::into_error)?;
             return self.observe_baseline().await;
         }
         let (details, cohort) = blocking::output_context::query(focus, self.options.identity, self.request_fields())?;

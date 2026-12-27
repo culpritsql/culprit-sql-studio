@@ -108,7 +108,7 @@ async fn everybody_who_waits_for_a_procedure_that_is_being_changed_gets_its_name
     sessions.push(owner());
     let (read, queries) = follow_up(sessions, "Sch-M", vec![Ok(vec![name(0, "dbo.place_order", None, "P")])]).await;
     let read = read.unwrap();
-    assert_eq!(queries, 10, "one for the lock and one for the name");
+    assert_eq!(queries, 11, "one for the lock and one for the name");
     for session in ["42", "60", "61", "62"] {
         let object = about(&read, session).waited_for.as_ref().unwrap();
         assert_eq!((object.name.as_str(), object.kind), ("dbo.place_order", Some(DerivedObjectKind::Procedure)));
@@ -147,7 +147,7 @@ async fn a_name_that_is_missing_costs_nothing_else() {
     ] {
         let (read, queries) = follow_up(sessions.clone(), "Sch-M", vec![names]).await;
         let read = read.unwrap();
-        assert_eq!(queries, 10);
+        assert_eq!(queries, 11);
         assert!(read.answers.iter().all(|answer| answer.waited_for.is_none()));
         let lookup = about(&read, "42").object_lookup.as_ref().unwrap();
         assert_eq!(lookup.command, "SELECT OBJECT_NAME(245575913, 5)");

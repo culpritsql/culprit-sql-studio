@@ -14,9 +14,10 @@ use culprit_model::{
     error::ErrorCode,
     identity::DatabaseIdentity,
 };
-use culprit_mssql::activity::reads::held::blocking::fixture::Answers;
+use culprit_mssql::activity::reads::held::blocking::fixture::{Answers, SESSIONS};
 use culprit_mssql::activity::reads::held::fixture::{details, with_session};
 use culprit_mssql::activity::reads::roster::fixture::position;
+use culprit_mssql::resources::reads::history::fixture::instance_pressure_row;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
     activity::{AskedChain, BlockingClosureStatus, ChainAnswer, ChainMember, LockTaker},
@@ -96,6 +97,7 @@ fn blocking_replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Repli
     let check = observed.then(|| Ok(vec![participant(position(&rows, "42"), &waiter())]));
     Answers {
         server: bound,
+        load: Ok(vec![instance_pressure_row()]),
         sessions: Ok(if rows.is_empty() { vec![blocking_authority()] } else { rows }),
         locks: Vec::new(),
         check,
@@ -233,7 +235,7 @@ async fn bound_blocking_closure_proves_owner_and_sql_through_installed_binding()
     assert!(description.matches_request(&request).is_ok());
     let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10);
+    assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 
@@ -274,7 +276,7 @@ async fn bound_missing_or_changed_blocking_participant_and_unverified_owner_keep
             let description = source.describe().await.unwrap();
             let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
             assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified, "{missing:?}");
-            assert_eq!(source.query_count(), 9);
+            assert_eq!(source.query_count(), 10);
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
             assert_eq!(trace.close_count(), 1);
             let (_, result) = description.observation.focused_blocking_result().unwrap();
@@ -302,7 +304,7 @@ async fn bound_missing_or_changed_blocking_participant_and_unverified_owner_keep
     let unknown = replace(&waiter(), &[("blocker_generation", Val::Null)]);
     let request = blocking_request(original, CollectionBudget::default());
     let mut replies = blocking_replies(vec![unknown, owner()], true, true);
-    replies[4] = Ok(vec![participant(0, &waiter())]); // The one that waits is the only one that is asked about.
+    replies[SESSIONS + 1] = Ok(vec![participant(0, &waiter())]); // The one that waits is the only one that is asked about.
     let (mut source, trace) = open_source(replies, &request, Some(1));
     let description = source.describe().await.unwrap();
     let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
@@ -486,6 +488,7 @@ fn schema_answers(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Answers {
         vec![details(0, "ALTER TABLE dbo.orders ADD pending int NULL"), details(1, "SELECT id FROM dbo.orders")];
     Answers {
         server: bound,
+        load: Ok(vec![instance_pressure_row()]),
         sessions: Ok(schema_actors()),
         locks: vec![Ok(first), Ok(last)],
         check: Some(Ok(vec![participant(position(&schema_actors(), "42"), &schema_actors()[0])])),
@@ -507,7 +510,7 @@ async fn bound_schema_wait_proves_metadata_queue_cascade_and_intent_shared_and_g
     let description = source.describe().await.unwrap();
     let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 12);
+    assert_eq!(source.query_count(), 13);
     assert!(description.target.database().unwrap().incarnation.is_none());
     let report = explain_blocking(&description, &records);
     assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed);
@@ -633,7 +636,7 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     let description = source.describe().await.unwrap();
     let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10, "without the locks, and nobody asks for a text that a row shows");
+    assert_eq!(source.query_count(), 11, "without the locks, and nobody asks for a text that a row shows");
     let asked = activity_observations(&records).into_iter().find(|row| row.key.session.id == "42").unwrap();
     assert!(asked.statement.is_available(), "the limit is about the locks");
     assert!(
@@ -667,10 +670,10 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
 
     // Another connection brings the second list of locks, so the two say nothing about one server.
     let (mut source, trace) = open_source(whole().in_order(), &request, Some(1));
-    trace.change_generation_at(7);
+    trace.change_generation_at(8);
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert_eq!(source.query_count(), 7);
+    assert_eq!(source.query_count(), 8);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     // The server refuses or loses the question for the texts, or it names none. The graph is complete by then. The last
@@ -684,7 +687,7 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     for (texts, reason, gives_up_the_connection) in lost.into_iter().chain(others) {
         let (mut source, trace) = open_source(Answers { parts: vec![texts], ..whole() }.in_order(), &request, Some(1));
         if gives_up_the_connection {
-            trace.change_generation_at(12);
+            trace.change_generation_at(13);
         }
         let description = source.describe().await.unwrap();
         let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
@@ -735,7 +738,7 @@ async fn bound_questions_about_a_chain_cost_only_their_own_answer_when_one_is_re
             let description = source.describe().await.unwrap();
             assert!(drain(&mut *source, TelemetryStream::ActivityObservations).await.is_empty());
             assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count() as usize, 8 + asked);
+            assert_eq!(source.query_count() as usize, 9 + asked);
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
             assert_eq!(trace.close_count(), 1);
 
@@ -804,7 +807,7 @@ async fn bound_output_blocking_retains_single_request_proof_and_withholds_null_m
     let description = source.describe().await.unwrap();
     let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10);
+    assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let observations = activity_observations(&records);
     let rows = observations

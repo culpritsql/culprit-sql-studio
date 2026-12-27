@@ -70,12 +70,12 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
     let gatekeeper = object_points(&observed.frame.rows, "55")[0];
     assert_eq!(gatekeeper.requested_mode, Some(MssqlObjectLockMode::SchemaModification));
     assert_eq!(gatekeeper.blockers[0].granted_modes, [MssqlObjectLockMode::Other("IX".into())]);
-    assert_eq!(current.query_count(), 12);
+    assert_eq!(current.query_count(), 13);
     let calls = &current.session().calls;
-    assert_eq!(calls[5].sql, calls[6].sql, "nothing comes between the two lists that have to agree");
-    assert!(calls[11].sql.contains("@text"), "the texts come after the last check of the graph");
-    assert_eq!(current.session().calls[5].limit, 4);
-    let [SqlParameter::Text(cohort), SqlParameter::Integer(limit)] = current.session().calls[5].parameters.as_slice()
+    assert_eq!(calls[6].sql, calls[7].sql, "nothing comes between the two lists that have to agree");
+    assert!(calls[12].sql.contains("@text"), "the texts come after the last check of the graph");
+    assert_eq!(current.session().calls[6].limit, 4);
+    let [SqlParameter::Text(cohort), SqlParameter::Integer(limit)] = current.session().calls[6].parameters.as_slice()
     else {
         panic!()
     };
@@ -90,14 +90,14 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
 #[tokio::test]
 async fn another_edition_names_the_blocker_and_isnt_asked_for_its_schema_locks() {
     let mut values = replies(endpoint(entries()), endpoint(entries()));
-    for snapshot in [5, 4] {
+    for snapshot in [6, 5] {
         drop(values.remove(snapshot));
     }
     let server = (2, 16, None);
     let mut current = reader(from_server(server, values), CollectionBudget::default());
     let lookup = lookup_from(server, waiter()).await;
     let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-    assert_eq!(current.query_count(), 10);
+    assert_eq!(current.query_count(), 11);
     assert!(object_points(&observed.frame.rows, "55").is_empty());
     assert!(observed.frame.rows.iter().any(|row| row.key.session.id == "55"));
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
@@ -114,8 +114,8 @@ async fn a_request_that_waits_before_its_first_statement_still_finds_its_blocker
         let mut locks = endpoint(entries());
         locks[1] = fields(&locks[1], &checked);
         let mut values = replies(locks.clone(), locks);
-        values[3].as_mut().unwrap()[0] = now;
-        values[6] = Ok(vec![check]);
+        values[4].as_mut().unwrap()[0] = now;
+        values[7] = Ok(vec![check]);
         let mut current = reader(values, CollectionBudget::default());
         let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
@@ -164,7 +164,7 @@ async fn real_native_settlement_mutations_cannot_be_repaired_by_the_equal_origin
         let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         assert!(!qualified_cascade(&observed.frame.rows), "{fault}");
         assert_eq!(observed.frame.rows.len(), 3);
-        assert_eq!(current.query_count(), 12);
+        assert_eq!(current.query_count(), 13);
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -181,9 +181,9 @@ async fn an_intent_shared_victim_reaches_the_schema_wait_in_its_existing_native_
         rows[1] = fields(&rows[1], &[("checked_wait_type", Val::Text("LCK_M_IS".into()))]);
     }
     let mut values = replies(first, last);
-    let Ok(rows) = &mut values[3] else { panic!() };
+    let Ok(rows) = &mut values[4] else { panic!() };
     rows[0] = fields(&rows[0], &[("wait_type", Val::Text("LCK_M_IS".into()))]);
-    let Ok(final_check) = &mut values[6] else { panic!() };
+    let Ok(final_check) = &mut values[7] else { panic!() };
     final_check[0] = fields(&final_check[0], &[("checked_wait_type", Val::Text("LCK_M_IS".into()))]);
     let mut current = reader(values, CollectionBudget::default());
     let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
@@ -192,7 +192,7 @@ async fn an_intent_shared_victim_reaches_the_schema_wait_in_its_existing_native_
         object_points(&observed.frame.rows, "42")[0].requested_mode,
         Some(MssqlObjectLockMode::Other("IS".into()))
     );
-    assert_eq!(current.query_count(), 12);
+    assert_eq!(current.query_count(), 13);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
@@ -269,7 +269,7 @@ async fn a_server_with_more_locks_than_culprit_lists_says_so_instead_of_naming_n
 #[tokio::test]
 async fn a_list_of_locks_whose_stop_nobody_confirms_ends_the_read_and_stays_unconfirmed() {
     let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
-    for position in [4, 5] {
+    for position in [5, 6] {
         let mut values = replies(endpoint(entries()), endpoint(entries()));
         values[position] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         let mut current = reader(values, CollectionBudget::default());
@@ -297,16 +297,16 @@ async fn ordinary_blocking_and_a_tighter_native_evidence_budget_preserve_existin
         CollectionBudget::default(),
     );
     let observed = ordinary.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-    assert_eq!(ordinary.query_count(), 10);
+    assert_eq!(ordinary.query_count(), 11);
     assert!(object_points(&observed.frame.rows, "42").is_empty());
     assert_eq!(ordinary.close().await, SourceShutdown::Quiescent);
     let mut values = replies(endpoint(entries()), endpoint(entries()));
-    drop(values.remove(5).expect("scripted final metadata endpoint"));
-    drop(values.remove(4).expect("scripted initial metadata endpoint"));
+    drop(values.remove(6).expect("scripted final metadata endpoint"));
+    drop(values.remove(5).expect("scripted initial metadata endpoint"));
     let budget = CollectionBudget { max_snapshot_rows: 3, ..Default::default() };
     let mut limited = reader(values, budget);
     let observed = limited.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-    assert_eq!(limited.query_count(), 10);
+    assert_eq!(limited.query_count(), 11);
     assert_eq!(observed.frame.rows.len(), 3);
     assert!(object_points(&observed.frame.rows, "42").is_empty());
     assert_eq!(limited.close().await, SourceShutdown::Quiescent);
@@ -315,7 +315,7 @@ async fn ordinary_blocking_and_a_tighter_native_evidence_budget_preserve_existin
 #[tokio::test]
 async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch() {
     let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
-    for retired_after in [6, 7, 8] {
+    for retired_after in [7, 8, 9] {
         let values = replies(endpoint(entries()), endpoint(entries()));
         let io = FakeRead::new(values).with_generation(1).change_generation_at(retired_after);
         let mut current = ActivityReader::new(
@@ -333,7 +333,7 @@ async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch() {
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
     let mut values = replies(endpoint(entries()), endpoint(entries()));
-    values[10] = Ok(Vec::new()); // The texts are missing, and everything else still stands.
+    values[11] = Ok(Vec::new()); // The texts are missing, and everything else still stands.
     let io = FakeRead::new(values).with_generation(1);
     let mut current = ActivityReader::new(
         io,
@@ -354,7 +354,7 @@ async fn a_lost_original_lease_fences_every_subsequent_selected_dispatch() {
             .filter(|point| point.key.request.is_some())
             .all(|point| !point.statement.is_available())
     );
-    assert_eq!(current.query_count(), 12);
+    assert_eq!(current.query_count(), 13);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 

@@ -70,7 +70,7 @@ async fn a_chain_that_is_gone_still_brings_the_texts_of_what_the_poll_saw() {
     assert!(!last.statement.is_available(), "a whole batch isn't the statement");
     let last = text_of(last.code.as_ref().and_then(RequestCode::batch).unwrap());
     assert!(last.contains("dbo.orders") && !last.contains("private"), "{last}");
-    assert_eq!(current.query_count(), 9, "one query more, whatever the number of sessions");
+    assert_eq!(current.query_count(), 10, "one query more, whatever the number of sessions");
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
@@ -83,16 +83,19 @@ async fn a_question_without_a_lock_reads_the_texts_and_no_session() {
         text(0, Some("INSERT dbo.orders VALUES(42)"), None, None),
         text(1, Some("UPDATE dbo.orders SET note='private'"), None, Some(&batch)),
     ];
-    // The same server before and after, and nothing in between.
-    let mut current =
-        reader(with_answers([bound(), bound()].into_iter().flatten().collect(), texts), CollectionBudget::default());
+    // With no lock wait left, only the load check comes between the two server checks.
+    let load = Ok(vec![crate::resources::reads::history::fixture::instance_pressure_row()]);
+    let mut current = reader(
+        with_answers([bound(), vec![load], bound()].into_iter().flatten().collect(), texts),
+        CollectionBudget::default(),
+    );
     let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
     assert_eq!(read.outcome.membership, FocusedRequestMembership::NotObserved);
     assert!(read.frame.rows.is_empty() && read.missing.is_empty());
     assert!(text_of(&about(&read.answers, "42").statement).contains("dbo.orders"));
     assert!(about(&read.answers, "55").code.as_ref().and_then(RequestCode::batch).is_some());
-    assert_eq!(current.query_count(), 7, "three that name the server, twice, and one for all the texts");
+    assert_eq!(current.query_count(), 8, "three that name the server, twice, the load, and one for all the texts");
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
@@ -117,7 +120,7 @@ async fn a_text_that_the_sessions_still_show_is_not_read_twice() {
     let mut current = reader(replies(vec![waiter(), owner()], true, true), CollectionBudget::default());
     let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert!(read.answers.is_empty());
-    assert_eq!(current.query_count(), 10);
+    assert_eq!(current.query_count(), 11);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
@@ -153,7 +156,7 @@ async fn a_text_that_takes_too_long_costs_the_read_only_if_nobody_confirms_the_s
         let mut current = reader(values, CollectionBudget::default());
         current.fixture_session_mut().shutdown = shutdown;
         let read = current.capture_focused_blocking_with_profile(&lookup, None).await;
-        assert_eq!(current.query_count(), 9);
+        assert_eq!(current.query_count(), 10);
         if stop == CollectionStop::TimedOut {
             let read = read.unwrap();
             assert_eq!(read.outcome.binding, FocusedRequestBinding::ParticipantMissing);
