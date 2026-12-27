@@ -138,3 +138,41 @@ fn an_answer_belongs_to_what_the_poll_had_named() {
     assert!(other(|asked| asked.wait.as_mut().unwrap().resources = vec![lock("another")]), "another lock");
     assert!(other(|asked| asked.wait.as_mut().unwrap().for_lock = None), "nobody said that it is a lock");
 }
+
+#[test]
+fn the_next_read_skips_only_proven_texts_and_keeps_every_lock_owner() {
+    let own = member(1);
+    let known = [1, 2, 4].map(|n| answer(n, sql(32)).saved_text_key().unwrap());
+    let mut chain = AskedChain::of([member(2), member(3)]);
+    let participants = chain.members.clone();
+    chain.skip_saved_texts(&own, &known.clone().into());
+    assert_eq!(chain.members, participants);
+    assert!(chain.already_has_text(&own));
+    assert!(chain.already_has_text(&member(2)));
+    assert!(!chain.already_has_text(&member(3)));
+    assert!(!chain.already_has_text(&member(4)), "the other question's participant");
+    assert!(chain.names_only_asked_texts(&own));
+    chain.saved_texts.insert(known[2].clone());
+    assert!(!chain.names_only_asked_texts(&own));
+    chain.skip_saved_texts(&own, &BTreeSet::new());
+    assert!(chain.saved_texts.is_empty());
+    assert!(ChainAnswer::about(&own).saved_text_key().is_none());
+}
+
+#[test]
+fn a_reused_session_or_different_statement_can_still_need_a_text() {
+    let own = member(1);
+    let mut chain = AskedChain::none();
+    chain.skip_saved_texts(&own, &BTreeSet::from([answer(1, sql(40)).saved_text_key().unwrap()]));
+    assert!(chain.already_has_text(&own));
+    let mut other_request = own.clone();
+    other_request.key.request.as_mut().unwrap().generation.push('1');
+    let mut other_transaction = own.clone();
+    other_transaction.key.transaction = Some("new".into());
+    let other_offset = ChainMember { statement: member(2).statement, ..own.clone() };
+    let other_hash = ChainMember { query_hash: Some("B".repeat(18)), ..own.clone() };
+    let unnamed = ChainMember { statement: None, ..own.clone() };
+    for changed in [other_request, other_transaction, other_offset, other_hash, unnamed] {
+        assert!(!chain.already_has_text(&changed));
+    }
+}

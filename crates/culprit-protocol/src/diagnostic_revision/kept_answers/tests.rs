@@ -47,7 +47,7 @@ fn an_answer_stays_only_for_what_no_earlier_one_said() {
     assert_eq!(ids(&again), ["first"], "the same session has another text by now, and that belongs to a later time");
 
     let mut names = texts("names", &["waiter"]);
-    names.say(&session("waiter"), BTreeSet::from([ObjectName]));
+    names.say(&session("waiter"), BTreeSet::from([ObjectName]), None);
     let both = kept(vec![texts("first", &["blocker", "waiter"]), names, texts("nothing", &[])]);
     assert_eq!(ids(&both), ["first", "names"]);
     let new = AnsweredSession { text_key: None, session: session("waiter"), parts: BTreeSet::from([ObjectName]) };
