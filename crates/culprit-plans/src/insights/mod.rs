@@ -691,6 +691,8 @@ pub(crate) fn with_owner<
 
 #[cfg(test)]
 mod tests {
+    mod access;
+
     use culprit_model::plan::{PlanFacts, PlanKind, PlanSampleSource};
     use culprit_model::profile::PlanProfile;
     use culprit_model::{PlanQueryWork, Properties};
