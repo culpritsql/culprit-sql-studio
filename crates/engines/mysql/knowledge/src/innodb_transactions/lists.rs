@@ -158,13 +158,15 @@ pub(crate) mod tests {
     /// in no other file, so a new statement has to come here.
     #[test]
     fn no_other_code_names_innodbs_lists() {
-        let packages = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap();
+        let knowledge = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let owner = knowledge.join("src/innodb_transactions/lists.rs");
+        let packages = knowledge.ancestors().nth(3).unwrap();
         let (mut folders, mut files, mut named) = (vec![packages.to_owned()], 0, Vec::new());
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
                 let path = entry.unwrap().path();
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                if name.contains("test") || name == "target" {
+                if path == owner || name.contains("test") || name == "target" {
                     continue;
                 }
                 if path.is_dir() {
@@ -180,7 +182,6 @@ pub(crate) mod tests {
             }
         }
         assert!(files > 1_000, "only {files} files were read");
-        named.retain(|line| !line.contains("innodb_transactions/lists.rs: "));
         assert!(named.is_empty(), "{named:#?}");
     }
 
