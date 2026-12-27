@@ -60,6 +60,20 @@ fn failed_insert() -> ClickHouseFailure {
 }
 
 #[test]
+fn failure_rates_need_a_measured_population_beside_the_example() {
+    use culprit_check_kit::incident_limit::Extent;
+    use culprit_clickhouse_knowledge::evidence::ClickHouseCountedFailures;
+    let extent = |counted| {
+        let failure = ClickHouseFailure { counted, ..failed_insert() };
+        let row = ClickHouseObservation::Failure(failure);
+        crate::EngineFact::from(ClickhouseFact::Observation(Box::new(row))).incident_extent()
+    };
+    assert_eq!(extent(None), Extent::default());
+    let counted = ClickHouseCountedFailures { failures: 7, runs: 32 };
+    assert_eq!(extent(Some(counted)), Extent::failed(7, 32));
+}
+
+#[test]
 fn a_shared_report_names_a_row_that_it_cannot_check_instead_of_showing_it() {
     use culprit_protocol::redact::FactShareDisposition;
     let share = |failure: ClickHouseFailure| {
@@ -118,6 +132,9 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     let failure = failed_insert();
     let (scope, mut source) = investigation(&failure);
     let window = source.observation.snapshot().unwrap().clone();
+    assert!(source.observation.covers_request());
+    let unrelated = StateSnapshotDescription { dataset: SnapshotDataset::Jobs, ..window.clone() };
+    assert!(!SourceObservation::engine_snapshot(unrelated, asks_for(&scope)).covers_request());
     let focus_key = scope.key().unwrap();
     assert_eq!(
         crate::telemetry::publication::observation(&source).unwrap(),

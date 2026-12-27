@@ -102,6 +102,8 @@ fn restored_native_failures_require_the_original_source_key_and_scope_before_ext
         MysqlFact::MysqlErrorLog(Box::new(point)).into(),
     );
     assert!(read.restore([&original]).is_ok());
+    let event = original.body.engine_fact().unwrap();
+    assert_eq!(event.incident_extent(), culprit_check_kit::incident_limit::Extent::times(1));
     let mut altered = original.clone();
     altered.source = "a-different-source".into();
     assert!(read.restore([&altered]).is_err());
@@ -295,6 +297,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
     ];
     for (engine, key, fact) in events {
         let fact: EngineFact = fact;
+        assert_eq!(fact.incident_extent(), culprit_check_kit::incident_limit::Extent::times(1));
         let mut source = collection();
         let member = SharedResourceIdentity { engine: engine.clone(), ..resource() };
         source.target = CollectionTarget::Shared(member.clone());

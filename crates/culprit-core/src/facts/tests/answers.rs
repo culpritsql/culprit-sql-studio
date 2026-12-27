@@ -122,6 +122,7 @@ fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_
                "ended_at": "2026-01-02T03:04:05Z", "reason": "temp-file-limit", "history_complete": false}),
     );
     let read = culprit_yugabyte_knowledge::evidence::ysql_operational_source(node);
+    assert_eq!(ended.incident_extent(), culprit_check_kit::incident_limit::Extent::times(1));
     assert!(capture_holds(ended.clone(), &source(engine_ids::YUGABYTE, &read, SnapshotDataset::Operational)));
     assert!(!capture_holds(ended.clone(), &source(engine_ids::YUGABYTE, "another-node", SnapshotDataset::Operational)));
     assert!(
