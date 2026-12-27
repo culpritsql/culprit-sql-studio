@@ -31,6 +31,8 @@ IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
 # Match the CPUs SQL Server sees to the container quota. A quota alone can leave it reporting the entire Docker host,
 # which makes a saturated container appear idle when the harness computes CPU utilization.
 PROCESSORS = 4
+STARTUP_TIMEOUT_SECONDS = 300
+STARTUP_POLL_SECONDS = 3
 TEST = "native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source"
 # The collector's own budget, as its chart ships it.
 BUDGET = {name: int(value) for name, value in re.findall(
@@ -111,16 +113,30 @@ class Server:
                            check=True, stdout=subprocess.DEVNULL,
                            env={**os.environ, "ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_AGENT_ENABLED": "true",
                                 "MSSQL_MEMORY_LIMIT_MB": "3072", "MSSQL_SA_PASSWORD": self.password})
-        published = subprocess.run(["docker", "port", self.name, "1433"], check=True, capture_output=True, text=True).stdout
-        self.port = int(published.split("\n")[0].rpartition(":")[2])
-        until = time.monotonic() + 300
-        while self.sql("IF EXISTS (SELECT 1 FROM sys.databases WHERE state <> 0) THROW 51000, 'starting', 1", check=False) is None:
-            if time.monotonic() > until:
-                raise TimeoutError("SQL Server did not start")
-            time.sleep(3)
+        try:
+            self.wait_until_ready()
+        except BaseException:
+            self.remove_owned()
+            raise
         return self
 
+    def wait_until_ready(self):
+        published = subprocess.run(["docker", "port", self.name, "1433"], check=True, capture_output=True, text=True).stdout
+        self.port = int(published.split("\n")[0].rpartition(":")[2])
+        # Database recovery can finish before the Agent procedure used in prepare() is available.
+        ready = """IF EXISTS (SELECT 1 FROM sys.databases WHERE state <> 0)
+ OR NOT EXISTS (SELECT 1 FROM sys.configurations WHERE name = N'Agent XPs' AND CONVERT(int,value_in_use) = 1)
+ THROW 51000, 'starting', 1"""
+        until = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+        while self.sql(ready, check=False) is None:
+            if time.monotonic() > until:
+                raise TimeoutError("SQL Server and SQL Server Agent did not become ready")
+            time.sleep(STARTUP_POLL_SECONDS)
+
     def __exit__(self, *_):
+        self.remove_owned()
+
+    def remove_owned(self):
         if not self.attached:
             subprocess.run(["docker", "rm", "--force", "--volumes", self.name], check=False, stdout=subprocess.DEVNULL)
 
