@@ -1,76 +1,9 @@
 use super::*;
-use culprit_model::{
-    CaptureIdentity, CaptureRevision, DatabaseIdentity,
-    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
-    plan::digest,
-};
-use culprit_protocol::{REPRESENTATION_VERSION, SourcePartition, batch_id};
-
-fn receipt(id: &str, native_key: NativeRecordIdentity) -> DiagnosticEvidenceRef {
-    let stream = native_key.stream();
-    DiagnosticEvidenceRef {
-        origin: Default::default(),
-        capture: CaptureIdentity {
-            observation_id: id.into(),
-            revision: Some(CaptureRevision {
-                outbox_id: "outbox-1".into(),
-                owner_epoch: "1".into(),
-                sequence: "1".into(),
-            }),
-        },
-        manifest_sha256: digest(id.as_bytes()).into(),
-        source_scope_id: digest(format!("scope-{id}").as_bytes()),
-        stream,
-        native_key,
-        batch_id: batch_id(id, stream).unwrap(),
-        record_id: digest(format!("record-{id}").as_bytes()).into(),
-        payload_sha256: digest(format!("payload-{id}").as_bytes()).into(),
-        representation_version: REPRESENTATION_VERSION,
-        row_ordinal: 0,
-    }
-}
-
-fn context(at: &str) -> NativeReadContext {
-    NativeReadContext {
-        target: DatabaseIdentity::server(crate::ID, "shop", "fixture.invalid", 5432, None).into(),
-        partition: SourcePartition::InstanceLocal {
-            member: Some(SharedResourceIdentity {
-                engine: crate::ID,
-                kind: SharedResourceKind::Instance,
-                namespace: NativeIdentity::new("system").qualified("kind", "postgres-system-identifier"),
-                native: NativeIdentity::new("server").qualified("port", "5432"),
-            }),
-            epoch: Some("generation".into()),
-        },
-        observed_from: at.into(),
-        observed_until: at.into(),
-        database_writable: Some(true),
-    }
-}
-
+use crate::transaction_metadata::test_support::{empty_answer, observed_answer, waiting_key};
 #[test]
 fn a_history_count_requires_an_observed_row_bound_to_the_actual_followup() {
-    let actor = NativeActivityIdentity { id: "43".into(), generation: "2020-01-01T11:00:00Z".into() };
-    let key = ActivityKey {
-        session: actor.clone(),
-        request: Some(NativeActivityIdentity { id: "statement".into(), generation: "2020-01-01T11:59:00Z".into() }),
-        transaction: None,
-    };
-    let row = receipt(
-        "result",
-        NativeRecordIdentity::Operational { source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(), key: digest(b"row") },
-    );
-    let mut answer = TransactionMetadataAnswer {
-        basis: receipt("basis", NativeRecordIdentity::Activity(key)),
-        basis_context: context("2020-01-01T12:00:00Z"),
-        result: row.capture_ref(),
-        result_context: context("2020-01-01T12:00:01Z"),
-        mechanism: TransactionMetadataWait::Subtransaction,
-        source_state: SourceState::Empty,
-        observation: None,
-        request_end: None,
-        overflowed_backends: vec![],
-    };
+    let (mut answer, row) = empty_answer();
+    let actor = waiting_key().session;
     assert!(answer.is_valid());
     assert_eq!(answer.observed_overflow_count(), None);
     answer.source_state = SourceState::Collected;
@@ -81,4 +14,24 @@ fn a_history_count_requires_an_observed_row_bound_to_the_actual_followup() {
     assert_eq!(answer.observed_overflow_count(), Some(1));
     answer.result.source_scope_id = answer.basis.source_scope_id.clone();
     assert_eq!(answer.observed_overflow_count(), None);
+}
+
+#[test]
+fn the_answer_belongs_only_to_the_request_and_wait_mechanism_that_caused_the_read() {
+    use culprit_model::NativeIdentity;
+    use std::convert::Infallible;
+    let proof = |key, mechanism| {
+        PostgresPrerequisite::<RequestPoint<Infallible, Infallible>>::ObservedTransactionMetadataWait {
+            key,
+            statement_identity: NativeIdentity::new("statement"),
+            mechanism,
+        }
+    };
+    let answer = PostgresAnswer::from(observed_answer());
+    let mechanism = TransactionMetadataWait::Subtransaction;
+    assert!(answer.belongs_to(&proof(waiting_key(), mechanism)));
+    assert!(!answer.belongs_to(&proof(waiting_key(), TransactionMetadataWait::MultiXact)));
+    let mut next = waiting_key();
+    next.request.as_mut().unwrap().generation = "2020-01-01T11:59:30Z".into();
+    assert!(!answer.belongs_to(&proof(next, mechanism)));
 }
