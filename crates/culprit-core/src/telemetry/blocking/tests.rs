@@ -884,7 +884,7 @@ fn a_question_names_each_session_of_the_same_poll_once_and_every_answer_is_about
         ..ChainAnswer::about(&other(id))
     };
     let accepts = |members: Vec<_>, answers: Vec<_>| {
-        let chain = AskedChain { members, left_out: 0 };
+        let chain = AskedChain { members, ..AskedChain::default() };
         result.focus.accepts_chain(&chain)
             && result.focus.is_answered_by(&chain, &ChainAnswers { answers, ..Default::default() })
     };

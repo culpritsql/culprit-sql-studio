@@ -5,7 +5,7 @@ use crate::activity::{
     ActivityLock, ActivityWaitOwner, ChainAnswer, ChainRead, MAX_CHAIN_MEMBERS, NativeSessionDetails, RequestCode,
     RequestPoint, WorkText,
 };
-use culprit_model::{NativeActivityIdentity, plan::DefinitionPayload, request_code::CodeContent};
+use culprit_model::{NativeActivityIdentity, OriginalDigest, plan::DefinitionPayload, request_code::CodeContent};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -38,6 +38,10 @@ pub enum AnsweredPart {
 pub struct AnsweredSession {
     pub session: NativeActivityIdentity,
     pub parts: BTreeSet<AnsweredPart>,
+    /// Exact work for which a retained answer supplied SQL, if the original named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text_key: Option<OriginalDigest>,
 }
 
 /// A follow-up that said something no earlier one of this case had said.
@@ -65,24 +69,29 @@ impl NewAnswer {
     pub fn of<N: NativeSessionDetails, L: ActivityLock>(read: &ChainRead<'_, RequestPoint<N, L>>) -> Self {
         let mut new = Self { capture: read.capture.clone(), says: Vec::new(), in_the_way: in_the_way(read) };
         for answer in &read.said.answers {
-            new.say(&answer.key.session, parts_of(answer));
+            new.say(&answer.key.session, parts_of(answer), answer.saved_text_key());
         }
         let is_blocker = |row: &&RequestPoint<N, L>| new.in_the_way.contains(&row.key.session);
         let (mut rows, others): (Vec<_>, Vec<_>) = read.rows.iter().copied().partition(is_blocker);
         rows.extend(others);
         for row in rows {
-            new.say(&row.key.session, texts_in(WorkText::shown(row)));
+            new.say(&row.key.session, texts_in(WorkText::shown(row)), None);
         }
         new
     }
 
     /// One question names only so many sessions, so nobody beyond them is remembered either.
-    fn say(&mut self, session: &NativeActivityIdentity, parts: BTreeSet<AnsweredPart>) {
+    fn say(
+        &mut self,
+        session: &NativeActivityIdentity,
+        parts: BTreeSet<AnsweredPart>,
+        text_key: Option<OriginalDigest>,
+    ) {
         match self.says.iter().position(|one| one.session == *session) {
             _ if parts.is_empty() => {}
             Some(known) => self.says[known].parts.extend(parts),
             None if self.says.len() < MAX_CHAIN_MEMBERS => {
-                self.says.push(AnsweredSession { session: session.clone(), parts });
+                self.says.push(AnsweredSession { session: session.clone(), parts, text_key });
             }
             None => {}
         }
@@ -93,6 +102,9 @@ impl NewAnswer {
         for known in kept.iter().flat_map(|answer| &answer.adds) {
             if let Some(says) = self.says.iter_mut().find(|says| says.session == known.session) {
                 says.parts.retain(|part| !known.parts.contains(part));
+                if !says.parts.contains(&AnsweredPart::Text) {
+                    says.text_key = None;
+                }
             }
         }
         self.says.retain(|one| !one.parts.is_empty());
@@ -157,7 +169,14 @@ pub(super) fn are_valid(kept: &[KeptAnswer]) -> bool {
             one.capture.is_valid()
                 && kept.iter().take(at).all(|earlier| earlier.capture != one.capture)
                 && (1..=MAX_CHAIN_MEMBERS).contains(&one.adds.len())
-                && one.adds.iter().all(|says| says.session.is_valid() && !says.parts.is_empty())
+                && one.adds.iter().all(|says| {
+                    says.session.is_valid()
+                        && !says.parts.is_empty()
+                        && says
+                            .text_key
+                            .as_ref()
+                            .is_none_or(|key| says.parts.contains(&AnsweredPart::Text) && key.is_valid())
+                })
         })
 }
 

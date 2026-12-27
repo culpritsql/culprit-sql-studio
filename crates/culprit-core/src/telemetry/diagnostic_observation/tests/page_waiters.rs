@@ -146,6 +146,6 @@ fn a_read_that_does_not_answer_the_question_about_the_waiters_is_refused() {
     let said = focus.participant().take_answers(&asked, texts(&(focus.clone(), Some(asked.clone()))), vec![]);
     assert!(result(Some(said.clone())).answers(Some(&asked)) && result(None).answers(None));
     assert!(!result(None).answers(Some(&asked)) && !result(Some(said.clone())).answers(None));
-    let stranger = AskedChain { members: vec![], left_out: 0 };
+    let stranger = AskedChain::none();
     assert!(!result(Some(said)).answers(Some(&stranger)), "it speaks of somebody whom the question didn't name");
 }

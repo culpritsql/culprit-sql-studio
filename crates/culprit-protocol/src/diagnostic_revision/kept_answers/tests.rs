@@ -22,7 +22,7 @@ fn texts(id: &str, sessions: &[&str]) -> NewAnswer {
     let blockers = sessions.iter().filter(|name| name.starts_with("blocker"));
     let in_the_way = blockers.map(|name| session(name)).collect();
     let mut answer = NewAnswer { capture: capture(id), says: Vec::new(), in_the_way };
-    sessions.iter().for_each(|name| answer.say(&session(name), BTreeSet::from([Text])));
+    sessions.iter().for_each(|name| answer.say(&session(name), BTreeSet::from([Text]), None));
     answer
 }
 
@@ -50,7 +50,7 @@ fn an_answer_stays_only_for_what_no_earlier_one_said() {
     names.say(&session("waiter"), BTreeSet::from([ObjectName]));
     let both = kept(vec![texts("first", &["blocker", "waiter"]), names, texts("nothing", &[])]);
     assert_eq!(ids(&both), ["first", "names"]);
-    let new = AnsweredSession { session: session("waiter"), parts: BTreeSet::from([ObjectName]) };
+    let new = AnsweredSession { text_key: None, session: session("waiter"), parts: BTreeSet::from([ObjectName]) };
     assert_eq!(both[1].adds, [new], "the text was known");
 }
 

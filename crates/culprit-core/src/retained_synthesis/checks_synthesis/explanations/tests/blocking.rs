@@ -321,7 +321,7 @@ async fn an_incident_says_how_to_find_the_name_of_the_locked_object() {
     .await;
     let own: Keep = |episode, capture| {
         let session = episode.signal.activity_key().unwrap().session.clone();
-        let adds = vec![AnsweredSession { session, parts: [AnsweredPart::Text].into() }];
+        let adds = vec![AnsweredSession { text_key: None, session, parts: [AnsweredPart::Text].into() }];
         episode.answers.push(KeptAnswer { capture, adds, has_text_of_a_blocker: false });
     };
     let lock_wait = |key| DiagnosticSignal::LockWait { key, head: None };

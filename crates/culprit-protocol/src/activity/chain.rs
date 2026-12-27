@@ -12,7 +12,7 @@ use super::{
 };
 use crate::derived_diagnosis::{participants::DerivedUnproven, valid_derived_utc};
 use culprit_model::{
-    ActivityKey, NativeIdentity,
+    ActivityKey, NativeIdentity, OriginalDigest,
     derived_diagnosis::{DerivedLockBasis, DerivedObjectKind},
     identity::valid_activity_label,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -38,6 +38,11 @@ const MAX_NAME_BYTES: usize = 1024;
 #[engine_owners(api = culprit_model)]
 pub struct AskedChain {
     pub members: Vec<ChainMember>,
+    /// A later read can skip exact statements already saved for the same request. These are
+    /// hints for the reader, never evidence of a text, a participant or an active wait.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[ts(as = "Option<Vec<OriginalDigest>>", optional)]
+    pub saved_texts: BTreeSet<OriginalDigest>,
     /// How many more the question would have named if it had room for them.
     #[serde(default, skip_serializing_if = "is_zero")]
     #[ts(as = "Option<u32>", optional)]
@@ -219,7 +224,20 @@ fn is_name(text: &str) -> bool {
     !text.trim().is_empty() && text.len() <= MAX_NAME_BYTES
 }
 
+/// Never reuse a session ID alone. A handle with different statement offsets or a new
+/// transaction on an idle connection identifies different work. An unnamed request costs
+/// another lookup rather than hiding a possible statement.
+fn text_key(key: &ActivityKey, work: Option<&WorkName>, query_hash: Option<&str>) -> Option<OriginalDigest> {
+    let work = work?;
+    work.name.for_the_server()?;
+    crate::capture_digest(&("chain-text-v1", key, work, query_hash)).ok().map(Into::into)
+}
+
 impl ChainMember {
+    fn text_key(&self) -> Option<OriginalDigest> {
+        text_key(&self.key, self.work_name().as_ref(), self.query_hash.as_deref())
+    }
+
     pub fn of<N: NativeSessionDetails, L: ActivityLock>(row: &RequestPoint<N, L>) -> Self {
         let ended = |(began, ended): (&str, &str)| EndedRequest { began: began.into(), ended: ended.into() };
         Self {
@@ -272,11 +290,40 @@ impl ChainMember {
 
 impl AskedChain {
     pub const fn none() -> Self {
-        Self { members: Vec::new(), left_out: 0 }
+        Self { members: Vec::new(), left_out: 0, saved_texts: BTreeSet::new() }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty() && self.left_out == 0
+        self.members.is_empty() && self.left_out == 0 && self.saved_texts.is_empty()
+    }
+
+    /// Keep every member for lock attribution. An optimization never displaces a participant.
+    pub fn skip_saved_texts(&mut self, original: &ChainMember, known: &BTreeSet<OriginalDigest>) {
+        self.saved_texts.clear();
+        if known.is_empty() {
+            return;
+        }
+        let mut room = room::Room::for_chain();
+        if !self.members.iter().all(|member| room.takes(member)) {
+            return;
+        }
+        let wanted = std::iter::once(original).chain(&self.members).filter_map(ChainMember::text_key);
+        self.saved_texts = wanted.filter(|key| known.contains(key) && room.takes(key)).collect();
+    }
+
+    pub fn already_has_text(&self, member: &ChainMember) -> bool {
+        !self.saved_texts.is_empty() && member.text_key().is_some_and(|key| self.saved_texts.contains(&key))
+    }
+
+    fn names_only_asked_texts(&self, original: &ChainMember) -> bool {
+        if self.saved_texts.is_empty() {
+            return true;
+        }
+        if self.saved_texts.len() > self.members.len() + 1 {
+            return false;
+        }
+        let possible = std::iter::once(original).chain(&self.members).filter_map(ChainMember::text_key).collect();
+        self.saved_texts.is_subset(&possible)
     }
 
     /// Takes the first ones for which there is room, and counts the others.
@@ -296,6 +343,13 @@ impl AskedChain {
 }
 
 impl ChainAnswer {
+    pub(crate) fn saved_text_key(&self) -> Option<OriginalDigest> {
+        if !self.has_text() {
+            return None;
+        }
+        text_key(&self.key, self.ran.as_ref(), self.query_hash.as_deref())
+    }
+
     /// Nothing is known yet.
     pub fn about(member: &ChainMember) -> Self {
         Self {
@@ -370,9 +424,12 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
     /// The question names the request once, and each of the others once.
     pub fn accepts_chain(&self, chain: &AskedChain) -> bool {
         let mut seen = BTreeSet::from([&self.original.key]);
+        let mut room = room::Room::for_chain();
         chain.members.len() < MAX_CHAIN_MEMBERS
             && chain.members.iter().all(|member| member.is_valid() && seen.insert(&member.key))
-            && room::Room::for_chain().takes_all(&chain.members)
+            && chain.members.iter().all(|member| room.takes(member))
+            && chain.names_only_asked_texts(&ChainMember::of(&self.original))
+            && chain.saved_texts.iter().all(|key| room.takes(key))
     }
 
     /// The answers in the order of the question, without the texts for which there is no room.

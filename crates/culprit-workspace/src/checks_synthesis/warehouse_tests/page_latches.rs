@@ -402,10 +402,14 @@ async fn synthesize_page_with_waiters(
     // The incident keeps a follow-up only if it said something.
     let named = said.iter().flat_map(|(answers, _)| answers);
     let adds: Vec<_> = named
-        .map(|answer| AnsweredSession { session: answer.key.session.clone(), parts: [AnsweredPart::Text].into() })
+        .map(|answer| AnsweredSession {
+            text_key: None,
+            session: answer.key.session.clone(),
+            parts: [AnsweredPart::Text].into(),
+        })
         .collect();
     let waiters = said.map(|(answers, missing)| {
-        let asked = AskedChain { members: others.iter().map(ChainMember::of).collect(), left_out: 0 };
+        let asked = AskedChain::of(others.iter().map(ChainMember::of));
         focus.participant.take_answers(&asked, answers, missing)
     });
     let snapshot = StateSnapshotDescription {
