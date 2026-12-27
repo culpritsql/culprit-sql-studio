@@ -123,8 +123,13 @@ pub(crate) async fn a_cut_read_ends_at_the_limit_that_its_server_confirmed(
     let longest = LIMIT + sending;
     assert_eq!(sessions.longest_statement(), Some(longest));
     assert_eq!(ask(&sessions).await.end, ReadEnd::Running);
-    while ask(&sessions).await.end != ReadEnd::Ended {
-        assert!(started.elapsed() < longest + Duration::from_secs(10), "it runs longer than its limit allows");
+    loop {
+        let end = ask(&sessions).await.end;
+        if end == ReadEnd::Ended {
+            break;
+        }
+        let elapsed = started.elapsed();
+        assert!(elapsed < longest + Duration::from_secs(10), "{end:?} after {elapsed:?}, longer than its limit allows");
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     println!("ended {:?} after it started, with a limit of {LIMIT:?}", started.elapsed());

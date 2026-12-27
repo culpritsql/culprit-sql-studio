@@ -452,11 +452,27 @@ async fn native_cut_reads_end_at_the_limit_that_the_server_confirmed() {
             assert!(reader.read(sql, vec![], 100_000).await.is_err());
             reader.close().await
         };
-        let ask = async |sessions: &RecordedSessions| crate::lost_read::check(&login(Limited, port), sessions).await;
+        let ask = async |sessions: &RecordedSessions| {
+            let answer = crate::lost_read::check(&login(Limited, port), sessions).await;
+            println!("{answer:?}: {}", what_runs().await);
+            answer
+        };
         let sending = lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(port, read, ask).await;
         assert_eq!(sending, Duration::from_secs(20));
     }
     set_sending_limit(60).await;
+}
+/// What the server itself says, for whoever has to find out why a read didn't end. If MySQL can't set its timer for a
+/// limit, the statement runs without one, and only a counter says so
+/// (https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html#statvar_Max_execution_time_set_failed).
+async fn what_runs() -> String {
+    let admin = connector();
+    let mut admin = admin.connect(Scope::Server).await.unwrap();
+    let sessions = "SELECT CONCAT_WS(' ',ID,COMMAND,TIME,STATE,LEFT(INFO,60)) FROM information_schema.PROCESSLIST \
+                    WHERE ID<>CONNECTION_ID() AND COMMAND<>'Daemon'";
+    let sessions: Vec<String> = admin.query(sessions).await.unwrap();
+    let limits: Vec<(String, String)> = admin.query("SHOW GLOBAL STATUS LIKE 'Max%time%'").await.unwrap();
+    format!("{sessions:?} {limits:?}")
 }
 async fn set_sending_limit(seconds: u32) {
     let admin = connector();
