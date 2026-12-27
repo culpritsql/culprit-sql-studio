@@ -321,11 +321,9 @@ def default_rules():
         sibling_sinks = NOTIFICATIONS - {"culprit-notify", package}
         rules[package] = notify_forbidden | sibling_sinks
     # Only Workspace owns native credential stores. Its front doors inherit them through Workspace.
-    for package, forbidden in rules.items():
-        rules[package] = forbidden | PROCESS_HELPER_CRATES
-        if package not in {"culprit-app", "culprit-mcp"}:
-            rules[package] |= KEYCHAIN
-    return rules
+    front_doors = {"culprit-app", "culprit-mcp"}
+    return {package: forbidden | PROCESS_HELPER_CRATES | (set() if package in front_doors else KEYCHAIN)
+            for package, forbidden in rules.items()}
 
 
 def engine_compositions():

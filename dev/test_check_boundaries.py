@@ -619,18 +619,14 @@ class DependencyBoundaryTests(unittest.TestCase):
             BOUNDARIES.feature_names("browser-catalog \x1b[33m\x1b[2m(*)\x1b[39m\x1b[22m"),
             {"browser-catalog"},
         )
-        rules = BOUNDARIES.default_rules()
-        for package, forbidden in rules.items():
-            self.assertLessEqual(BOUNDARIES.PROCESS_HELPER_CRATES, forbidden, package)
 
-    def test_only_workspace_front_doors_may_inherit_native_credential_stores(self):
+    def test_native_stores_stay_behind_workspace_and_process_helpers_stay_out(self):
         stores = {"keyring", "keyring-core", "apple-native-keyring-store", "windows-native-keyring-store",
                   "zbus-secret-service-keyring-store"}
         for package, forbidden in BOUNDARIES.default_rules().items():
-            if package in {"culprit-app", "culprit-mcp"}:
-                self.assertFalse(stores & forbidden, package)
-            else:
-                self.assertLessEqual(stores, forbidden, package)
+            self.assertLessEqual(BOUNDARIES.PROCESS_HELPER_CRATES, forbidden, package)
+            expected = set() if package in {"culprit-app", "culprit-mcp"} else stores
+            self.assertEqual(stores & forbidden, expected, package)
         self.assertLessEqual(stores, BOUNDARIES.KNOWLEDGE_IO)
         self.assertLessEqual(stores, BOUNDARIES.final_forbidden_dependencies("culprit-protocol", []))
 
