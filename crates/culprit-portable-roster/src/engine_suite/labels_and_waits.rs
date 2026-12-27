@@ -120,7 +120,7 @@ EngineId("mssql") storage: Storage I/O | Waiting for native storage reads or wri
 EngineId("mssql") cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
 EngineId("mssql") workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
 EngineId("mssql") io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
-EngineId("mssql") rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
+EngineId("mssql") rows: Row access | Time inside the storage engine, fetching and changing rows. The server counts rows served from memory too, so this is storage-engine work, not only disk.
 EngineId("mssql") lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
 EngineId("mssql") latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
 EngineId("mssql") log: Log writes | Commits waiting for the transaction log to reach disk (WRITELOG). Many tiny transactions, or slow log storage.
@@ -134,7 +134,7 @@ EngineId("postgres") storage: Storage I/O | Waiting for native storage reads or 
 EngineId("postgres") cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
 EngineId("postgres") workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
 EngineId("postgres") io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
-EngineId("postgres") rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
+EngineId("postgres") rows: Row access | Time inside the storage engine, fetching and changing rows. The server counts rows served from memory too, so this is storage-engine work, not only disk.
 EngineId("postgres") lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
 EngineId("postgres") latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
 EngineId("postgres") log: Log writes | Commits waiting for the write-ahead log (WAL) to reach disk. Many tiny transactions, or slow log storage.
@@ -148,7 +148,7 @@ EngineId("yugabyte") storage: Storage I/O | Waiting for native storage reads or 
 EngineId("yugabyte") cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
 EngineId("yugabyte") workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
 EngineId("yugabyte") io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
-EngineId("yugabyte") rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
+EngineId("yugabyte") rows: Row access | Time inside the storage engine, fetching and changing rows. The server counts rows served from memory too, so this is storage-engine work, not only disk.
 EngineId("yugabyte") lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
 EngineId("yugabyte") latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
 EngineId("yugabyte") log: Log writes | Commits waiting on DocDB replication and Raft log durability. Correlate transaction latency with the affected tablets and replicas.
@@ -162,7 +162,7 @@ EngineId("mysql") storage: Storage I/O | Waiting for native storage reads or wri
 EngineId("mysql") cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
 EngineId("mysql") workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
 EngineId("mysql") io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
-EngineId("mysql") rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
+EngineId("mysql") rows: Row access | Time inside the storage engine, fetching and changing rows. The server counts rows served from memory too, so this is storage-engine work, not only disk.
 EngineId("mysql") lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
 EngineId("mysql") latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
 EngineId("mysql") log: Log writes | Commits waiting for InnoDB's redo log to reach disk. Many tiny transactions, or slow log storage.
@@ -176,7 +176,7 @@ EngineId("sqlite") storage: Storage I/O | Waiting for native storage reads or wr
 EngineId("sqlite") cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
 EngineId("sqlite") workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
 EngineId("sqlite") io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
-EngineId("sqlite") rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
+EngineId("sqlite") rows: Row access | Time inside the storage engine, fetching and changing rows. The server counts rows served from memory too, so this is storage-engine work, not only disk.
 EngineId("sqlite") lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
 EngineId("sqlite") latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
 EngineId("sqlite") log: Log writes | Commits waiting for the journal or write-ahead log file to reach disk. Many tiny transactions, or slow storage.

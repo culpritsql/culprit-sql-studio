@@ -212,6 +212,7 @@
   "core.waits.category.parallelism.meaning": "Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.",
   "core.waits.category.rows.gist": "Time inside the storage engine, fetching and changing rows.",
   "core.waits.category.rows.label": "Row access",
+  "core.waits.category.rows.meaning": "Time inside the storage engine, fetching and changing rows. The server counts rows served from memory too, so this is storage-engine work, not only disk.",
   "core.waits.category.rpc.gist": "Waiting for remote storage operations or catalog requests.",
   "core.waits.category.rpc.label": "Distributed RPCs",
   "core.waits.category.rpc.meaning": "Waiting for remote storage operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.",

@@ -80,7 +80,7 @@ one-engine-settings = 174
 [limits.borrowed-texts]
 "crates/culprit-checks" = 16
 "crates/culprit-core" = 1
-"crates/culprit-model" = 1
+"crates/culprit-model" = 0
 "crates/culprit-plans" = 0
 "crates/culprit-workspace" = 33
 

@@ -138,7 +138,6 @@
   "check.worker_pressure.summary.idle_mysql": "Idle connections still hold a thread and buffers each.",
   "common.bring_back.mariadb": "{index} has these keys, but the optimizer is told to ignore it. Letting it use the index again is instant; if it was set aside because nothing read it, the queries below now would.",
   "common.bring_back.mysql": "{index} has these keys, but it is invisible to the optimizer. Making it visible again is instant; if it was set aside because nothing read it, the queries below now would.",
-  "core.waits.category.rows.meaning": "Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.",
   "incident.galera.conflict.abort": "Galera aborted at least {count} local {n, plural, one {transaction} other {transactions}} to apply incoming writes on {node} between {from} and {until}",
   "incident.galera.conflict.certification": "Galera rejected at least {count} local {n, plural, one {transaction} other {transactions}} during certification on {node} between {from} and {until}",
   "incident.galera.conflict.overlap": "The applier also recorded at least {count} local {n, plural, one {abort} other {aborts}}. A transaction can appear in both counts.",
