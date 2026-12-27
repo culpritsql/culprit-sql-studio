@@ -197,4 +197,4 @@ pub(super) fn follow(before: &[KeptAnswer], after: &[KeptAnswer]) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -119,3 +119,6 @@ impl<Report> FocusResult<Report> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
