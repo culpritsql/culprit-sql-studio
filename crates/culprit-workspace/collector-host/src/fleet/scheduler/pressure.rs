@@ -41,6 +41,8 @@ pub struct LoadCheck {
     pub reading: Option<PressureReading>,
     /// Every load that the source measured before it let the read go on, and that was low enough.
     pub passed: Vec<MeasuredLoad>,
+    /// Real shortages reported alongside the verdict, including those this read could pass.
+    pub high: Vec<PressureReading>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

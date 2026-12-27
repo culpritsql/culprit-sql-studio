@@ -15,6 +15,7 @@ use culprit_core::telemetry::*;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result, StateSourceCoverage};
+use culprit_protocol::read_metrics::ReadLoads;
 use culprit_protocol::{
     ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, PoolRest, SourceWorkState,
     TelemetryRange, UntrackedSessions, WorkTimes,
@@ -53,8 +54,8 @@ pub(super) struct WorkResult {
     pub source: Option<CollectionDescription>,
     pub outcome: Outcome,
     pub cost: culprit_protocol::read_metrics::ReadCost,
-    /// The loads that the source measured before it let the read go on.
-    pub passed: Vec<culprit_model::MeasuredLoad>,
+    /// What this settled read found before doing its optional work.
+    pub measured_loads: ReadLoads,
     /// The full queue that refused this read.
     pub refused: Option<Error>,
     /// The queue takes nothing more before it has settled what an earlier read left behind.
@@ -76,7 +77,12 @@ impl WorkResult {
         let pressure = self.event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.pressure.as_ref());
         let refused_by = pressure
             .map(|pressure| RefusedBy { scope: pressure.scope, resource: pressure.load().map(|load| load.resource) });
-        LoadCheck { refused_by, reading: pressure.cloned(), passed: self.passed.clone() }
+        LoadCheck {
+            refused_by,
+            reading: pressure.cloned(),
+            passed: self.measured_loads.passed.clone(),
+            high: self.measured_loads.high.clone(),
+        }
     }
 }
 /// When one piece of work passed each of its steps.
@@ -259,7 +265,7 @@ pub(super) fn completed_for(
         CollectionStatus::Incomplete(stopped) => Outcome::after_stop(stopped, error_code, Some(source_work)),
     };
     let cost = recorded_cost(&manifest);
-    let passed = passed_loads(&manifest);
+    let measured_loads = checked_loads(&manifest, source_work);
     let native_coverage = manifest
         .description
         .as_ref()
@@ -320,18 +326,52 @@ pub(super) fn completed_for(
         },
         outcome,
         cost,
-        passed,
+        measured_loads,
         refused: None,
         needs_recovery: false,
         changed: None,
         doubt: None,
     })
 }
-/// The loads that a read measured and that let it come to its end. Any other read proves nothing about them.
-fn passed_loads(manifest: &CollectionManifest) -> Vec<culprit_model::MeasuredLoad> {
-    let complete = manifest.read_metrics.as_ref().filter(|_| manifest.status == CollectionStatus::Complete);
-    complete.map(|metrics| metrics.measured_loads.passed.clone()).unwrap_or_default()
+/// A stopped or unsettled reader cannot claim that any resource had room. The one exception
+/// for shortages is a completed load check that declined the read before it started.
+fn checked_loads(manifest: &CollectionManifest, source_work: SourceWorkState) -> ReadLoads {
+    let Some(metrics) = manifest.read_metrics.as_ref() else { return ReadLoads::default() };
+    if source_work != SourceWorkState::Quiescent
+        || !metrics.is_valid()
+        || !metrics.client_is_settled()
+        || metrics.has_unconfirmed_work()
+    {
+        return ReadLoads::default();
+    }
+    let complete = match manifest.status {
+        CollectionStatus::Complete => true,
+        CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable) => false,
+        CollectionStatus::Incomplete(_) => return ReadLoads::default(),
+    };
+    let mut measured = metrics.measured_loads.clone();
+    if !complete {
+        measured.passed.clear();
+    }
+    if !measured.high.is_empty() {
+        let age = capture_seconds(manifest);
+        measured.high.retain_mut(|high| {
+            high.sample_age_seconds =
+                high.sample_age_seconds.zip(age).and_then(|(sample, capture)| sample.checked_add(capture));
+            high.sample_age_seconds.is_some()
+        });
+    }
+    measured
 }
+
+/// A check happened during collection. Count the whole capture against its freshness.
+fn capture_seconds(manifest: &CollectionManifest) -> Option<u32> {
+    let started = parse_time(&manifest.started_at).ok()?;
+    let ended = parse_time(manifest.finished_at.as_ref()?).ok()?;
+    let elapsed = (ended - started).to_std().ok()?;
+    u32::try_from(elapsed.as_secs()).ok()?.checked_add(u32::from(elapsed.subsec_nanos() != 0))
+}
+
 pub(super) fn failure(job: &Job, work: FleetWork, error: Error, source_work: SourceWorkState) -> Result<WorkResult> {
     failure_for(job.into(), work, error, None, Some(source_work))
 }
@@ -400,7 +440,7 @@ pub(super) fn failure_for(
         },
         outcome,
         cost: Default::default(),
-        passed: vec![],
+        measured_loads: ReadLoads::default(),
         needs_recovery: error.detail == Some(ErrorDetail::Outbox(OutboxProblem::RecoveryRequired)),
         refused: refused.then_some(error),
         changed: None,
@@ -487,7 +527,7 @@ mod tests {
             let expected = LoadCheck {
                 refused_by: Some(RefusedBy { scope, resource }),
                 reading: Some(pool.clone()),
-                passed: vec![],
+                ..LoadCheck::default()
             };
             assert_eq!(measured.load_check(), expected);
         }

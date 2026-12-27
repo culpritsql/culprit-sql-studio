@@ -548,7 +548,7 @@ fn metadata_failure(job: &Job, work: FleetWork, failure: FleetMetadataFailure) -
 fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
     WorkResult {
         cost: Default::default(),
-        passed: vec![],
+        measured_loads: Default::default(),
         source: None,
         event: FleetCollectionEvent {
             target: job.target.clone(),

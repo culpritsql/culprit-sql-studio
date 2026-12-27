@@ -110,15 +110,44 @@ async fn only_a_complete_read_shows_that_a_load_has_room() {
         templates: vec![],
         native_session_work: None,
     });
-    let passed = |status| {
-        let capture = CaptureResult { manifest: CollectionManifest { status, ..manifest.clone() }, diagnostic: None };
-        let ended = SourceWorkState::Quiescent;
-        completed_for((&job).into(), capture, ended, None, Outcome::Complete).unwrap().load_check().passed
+    let high = culprit_model::error::PressureReading {
+        scope: MeasurementScope::Pool,
+        resource: Some(LimitedResource::DataReads),
+        metric: Some("avg_data_io_percent".into()),
+        value: Some(98.0),
+        limit: Some(80.0),
+        sample_age_seconds: Some(7),
     };
-    assert_eq!(passed(CollectionStatus::Complete), loads);
-    for stop in [CollectionStop::TimedOut, CollectionStop::Pressure] {
-        assert_eq!(passed(CollectionStatus::Incomplete(stop)), [], "{stop:?}");
+    manifest.started_at = "2026-02-01T10:00:00Z".into();
+    manifest.finished_at = Some("2026-02-01T10:00:04Z".into());
+    manifest.read_metrics.as_mut().unwrap().measured_loads.high.push(high);
+    let load_check = |status, ended| {
+        let capture = CaptureResult { manifest: CollectionManifest { status, ..manifest.clone() }, diagnostic: None };
+        completed_for((&job).into(), capture, ended, None, Outcome::Complete).unwrap().load_check()
+    };
+    let complete = load_check(CollectionStatus::Complete, SourceWorkState::Quiescent);
+    assert_eq!(complete.passed, loads);
+    assert_eq!(complete.high.len(), 1);
+    assert_eq!(complete.high[0].sample_age_seconds, Some(11));
+    for stop in [CollectionStop::Pressure, CollectionStop::PressureUnavailable] {
+        let refused = load_check(CollectionStatus::Incomplete(stop), SourceWorkState::Quiescent);
+        assert!(refused.passed.is_empty());
+        assert_eq!(refused.high, complete.high);
     }
+    for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::SourceChanged] {
+        assert_eq!(
+            load_check(CollectionStatus::Incomplete(stop), SourceWorkState::Quiescent),
+            LoadCheck::default(),
+            "{stop:?}"
+        );
+    }
+    for unfinished in [SourceWorkState::NotStarted, SourceWorkState::Active, SourceWorkState::Unconfirmed] {
+        assert_eq!(load_check(CollectionStatus::Complete, unfinished), LoadCheck::default());
+    }
+    manifest.finished_at = None;
+    assert!(checked_loads(&manifest, SourceWorkState::Quiescent).high.is_empty());
+    manifest.read_metrics.as_mut().unwrap().active_tasks = 1;
+    assert_eq!(checked_loads(&manifest, SourceWorkState::Quiescent), ReadLoads::default());
     manifest.read_metrics = None;
     let capture = CaptureResult { manifest, diagnostic: None };
     let unmeasured = completed_for((&job).into(), capture, SourceWorkState::Quiescent, None, Outcome::Complete);

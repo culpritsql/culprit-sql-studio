@@ -309,7 +309,7 @@ impl Runtime {
         assert!(matches!(read, Work::Scheduled(_)));
         self.persist_admission().await;
         let refused_by = Some(RefusedBy { scope: load.scope, resource: load.load().map(|load| load.resource) });
-        let check = LoadCheck { refused_by, reading: Some(load), passed: vec![] };
+        let check = LoadCheck { refused_by, reading: Some(load), ..LoadCheck::default() };
         self.scheduler.settle(self.started.elapsed(), Outcome::Pressure, ReadCost::default(), &check).unwrap();
         self.persist_completion().await;
     }
@@ -914,7 +914,7 @@ fn sibling_read(
         },
         source: None,
         cost: Default::default(),
-        passed: vec![],
+        measured_loads: Default::default(),
         outcome: Outcome::More,
         refused: None,
         needs_recovery: false,
