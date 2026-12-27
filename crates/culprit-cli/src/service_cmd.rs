@@ -117,13 +117,7 @@ async fn run_service(
     let config = CollectorConfig::from_file(path)?;
     let cancellation = CancellationToken::new();
     let reporter = Reporter::new(out).delivery_details(delivery_details);
-    let result =
-        crate::collection_shutdown::run(&cancellation, runtime.run(&config, mode, &cancellation, max_work, &reporter))
-            .await;
-    let flushed = reporter.flush(None);
-    let summary = result?;
-    flushed?;
-    Ok(summary)
+    crate::collection_shutdown::run(&cancellation, runtime.run(&config, mode, &cancellation, max_work, &reporter)).await
 }
 
 fn finish_service_run(result: Result<FleetSummary>) -> Result<u8> {
@@ -144,17 +138,6 @@ impl<'a> Reporter<'a> {
     fn delivery_details(mut self, enabled: bool) -> Self {
         self.delivery_details = enabled;
         self
-    }
-
-    fn flush(&self, status: Option<&ServiceStatus>) -> Result<()> {
-        if self.out.format() != Format::Json {
-            return Ok(());
-        }
-        let delivery = self.delivery_changes.lock().map_err(|_| output_failed())?.take();
-        if status.is_none() && delivery.is_empty() {
-            return Ok(());
-        }
-        self.out.event(serde_json::json!({"kind":"service-status","delivery":delivery,"health":status}))
     }
 }
 
@@ -312,7 +295,11 @@ fn print_incomplete(wait: &GroupWait, out: &Out) -> Result<()> {
 
 impl ServiceReporter for Reporter<'_> {
     fn periodic(&self, status: &ServiceStatus) -> Result<()> {
-        self.flush(Some(status))
+        if self.out.format() != Format::Json {
+            return Ok(());
+        }
+        let delivery = self.delivery_changes.lock().map_err(|_| output_failed())?.take();
+        self.out.event(serde_json::json!({"kind":"service-status","delivery":delivery,"health":status}))
     }
 
     fn discarded_quarantines(&self, discarded: &[DiscardedQuarantine]) -> Result<()> {
@@ -859,7 +846,7 @@ mod tests {
         );
     }
     #[test]
-    fn normal_deliveries_are_counted_once_per_phase_and_flushed_on_shutdown() {
+    fn status_reports_count_each_phase_once_and_include_health_even_when_idle() {
         use super::*;
         let output = tempfile::tempfile().unwrap();
         let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
@@ -885,17 +872,20 @@ mod tests {
         let mut archived = entry.clone();
         archived.phase = DeliveryPhase::Committed;
         reporter.delivery(Some(&entry), Ok(archived)).unwrap();
-        reporter.flush(None).unwrap();
-        reporter.flush(None).unwrap();
+        reporter.periodic(&health.status(Default::default(), true).unwrap()).unwrap();
+        reporter.periodic(&health.status(Default::default(), false).unwrap()).unwrap();
         let events = read_events(output);
-        assert_eq!(events.len(), 2);
+        assert_eq!(events.len(), 3);
         assert_eq!(events[0]["kind"], "service-status");
         assert_eq!(events[0]["delivery"]["published"], 1_000);
         assert_eq!(events[0]["delivery"]["phase_changes"], 1_000);
         assert!(events[0]["health"]["uptime_seconds"].is_number());
         assert_eq!(events[1]["delivery"]["committed"], 1);
         assert_eq!(events[1]["delivery"]["published"], 0);
-        assert!(events[1]["health"].is_null());
+        assert!(events[1]["health"]["uptime_seconds"].is_number());
+        assert_eq!(events[2]["delivery"]["phase_changes"], 0);
+        assert!(events[2]["health"]["resources"].is_object());
+        assert!(events[2]["health"]["queues"].is_null());
         assert!(!events[0].to_string().contains("range-"));
     }
 
@@ -994,6 +984,9 @@ mod tests {
         redriven.attempt += 1;
         assert!(changes.report(Some(&previous), &Ok(redriven), false));
         assert!(changes.report(None, &Err(DeliveryProblem::Transport.error()), false));
+        previous.problem = None;
+        assert!(!changes.report(None, &Ok(previous), false));
+        assert!(!changes.report(None, &Err(DeliveryProblem::Transport.error()), false));
     }
     #[test]
     fn delivery_error_events_add_the_quarantine_or_deadline_rule() {

@@ -139,8 +139,7 @@ impl HealthSources {
             let looked = self.look(observed, &mut told).await;
             let report = if tokio::time::Instant::now() >= next_report {
                 next_report = tokio::time::Instant::now() + REPORT_INTERVAL;
-                let sample = super::resources::sample(state).await;
-                observed.health.status(sample, looked.is_ok()).and_then(|status| observed.delegate.periodic(&status))
+                self.report(observed, state, looked.is_ok()).await
             } else {
                 Ok(())
             };
@@ -157,6 +156,22 @@ impl HealthSources {
             }
         }
         Ok(())
+    }
+
+    // Workers have stopped. Read the local queues once more without replaying notices or writing service records.
+    pub(super) async fn stopped(&self, observed: &ObservedReporter<'_>, state: &std::path::Path) -> Result<()> {
+        let refreshed = async {
+            observed.health.outbox(&self.outbox.status(1, None).await?)?;
+            self.backlogs(observed.health).await
+        }
+        .await;
+        self.report(observed, state, refreshed.is_ok()).await
+    }
+
+    async fn report(&self, observed: &ObservedReporter<'_>, state: &std::path::Path, refreshed: bool) -> Result<()> {
+        let sample = super::resources::sample(state).await;
+        let status = observed.health.status(sample, refreshed)?;
+        observed.delegate.periodic(&status)
     }
 
     async fn look(&self, observed: &ObservedReporter<'_>, told: &mut Told) -> Result<()> {
@@ -201,11 +216,15 @@ impl HealthSources {
             health.refused_diagnosis(&connection, &refused.newest, refused.samples)?;
         }
         told.lost.tell(&self.outbox, observed)?;
-        health.archive_backlog(self.backlogs.archive.backlog().await?)?;
         health.archive_root(self.recovery.root_bytes())?;
         health.missing_columns(self.obstacles.columns())?;
         health.unverified_columns(self.obstacles.unverified_columns())?;
         health.warehouse_sign_in(self.store, self.obstacles.sign_in())?;
+        self.backlogs(health).await
+    }
+
+    async fn backlogs(&self, health: &CollectorHealth) -> Result<()> {
+        health.archive_backlog(self.backlogs.archive.backlog().await?)?;
         health.backlog(self.store, self.backlogs.analytical.backlog().await?, self.recovery.undelivered())
     }
 }

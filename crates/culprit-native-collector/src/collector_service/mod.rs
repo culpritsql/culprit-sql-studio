@@ -300,7 +300,10 @@ async fn run_configured<H: SourceHost>(
         // If even this can't be written down, the next start says that nobody knows.
         _ = records.ends(&ended).await;
     }
-    ended.map_err(Error::from)
+    let reported = readers.stopped(&run.observed, &run.config.state).await;
+    let summary = ended.map_err(Error::from)?;
+    reported?;
+    Ok(summary)
 }
 
 async fn run_workers<H: SourceHost>(

@@ -12,9 +12,14 @@ use std::sync::Mutex;
 struct Told {
     unusable: Mutex<Vec<&'static str>>,
     gaps: Mutex<Vec<MonitoringGap>>,
+    statuses: Mutex<Vec<serde_json::Value>>,
     outages: Mutex<Vec<Option<Option<String>>>>,
 }
 impl ServiceReporter for Told {
+    fn periodic(&self, status: &crate::collector::health::ServiceStatus) -> Result<()> {
+        self.statuses.lock().unwrap().push(serde_json::to_value(status).unwrap());
+        Ok(())
+    }
     fn evidence_unusable(&self, evidence: &UnusableEvidence) -> Result<()> {
         self.unusable.lock().unwrap().push(evidence.problem.reason());
         Ok(())
@@ -100,6 +105,14 @@ async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_h
         stop.cancel();
     };
     tokio::join!(sources.refresh(&observed, root.path(), &stop), watch).0.unwrap();
+    // A previous reading must not be reused on shutdown, even if no delivery changed phase.
+    health.archive_backlog(culprit_protocol::DeliveryBacklog { pending: 42, ..Default::default() }).unwrap();
+    sources.stopped(&observed, root.path()).await.unwrap();
+    let statuses = std::mem::take(&mut *told.statuses.lock().unwrap());
+    assert_eq!(statuses.len(), 2);
+    assert_eq!(statuses[1]["queues"]["archive_pending"], 0);
+    assert_eq!(statuses[1]["queues"]["charged_bytes"], outbox.status(1, None).await.unwrap().charged_bytes);
+    assert!(statuses[1]["resources"]["outbox"]["database"].is_number());
     assert_eq!(*told.unusable.lock().unwrap(), ["oversized-item"]);
     // Whoever asks beside the collector gets the same list.
     let unread = outbox.status(1, None).await.unwrap().unread;
