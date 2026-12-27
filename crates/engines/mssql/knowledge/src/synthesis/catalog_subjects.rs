@@ -380,7 +380,10 @@ mod tests {
         test_support::indexed_views::view,
     };
     use culprit_model::{DatabaseIdentity, StateSourceCoverage, coverage::SourcePart};
-    use culprit_protocol::{CollectionTarget, saved_catalog::SavedCatalogRow};
+    use culprit_protocol::{
+        CollectionTarget,
+        saved_catalog::{CatalogUse, SavedCatalogRow},
+    };
 
     type Fact = MssqlFact<(), (), ()>;
     type Capture = (DatasetFields<MssqlDataset>, Vec<Fact>);
@@ -499,6 +502,7 @@ mod tests {
         let target = CollectionTarget::from(DatabaseIdentity::server(crate::ID, "shop", "sql.invalid", 1433, None));
         let reads = captures.iter().enumerate().map(|(at, (dataset, rows))| CatalogRead {
             target: &target,
+            used: CatalogUse::Judged,
             dataset: *dataset,
             observed_until: "2026-10-01T12:30:00Z",
             sources: if at == 0 { &sources } else { &[] },

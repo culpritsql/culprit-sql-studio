@@ -18,7 +18,8 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::{
-    DatasetFields, ProjectedCatalog, ProjectedCatalogRow, synthesis_catalog::coverage::CatalogCoverage,
+    DatasetFields, ProjectedCatalog, ProjectedCatalogRow, saved_catalog::CatalogUse,
+    synthesis_catalog::coverage::CatalogCoverage,
 };
 use std::collections::BTreeMap;
 
@@ -37,13 +38,14 @@ impl RetainedCatalog {
     pub fn project<'a, D: PartialEq, Request: 'a, Source: 'a, Row: 'a>(
         &mut self,
         dataset: DatasetFields<D>,
+        used: CatalogUse,
         rows: impl IntoIterator<Item = Option<&'a MssqlFact<Request, Source, Row>>>,
     ) -> ProjectedCatalog<ProjectedTable, ProjectedIndex> {
         ProjectedCatalog::from_records(rows, |fact| {
             if fact.retained_catalog_dataset().as_ref() != Some(&dataset) {
                 return None;
             }
-            self.record(fact).map(|rows| rows.into_iter().flatten())
+            self.record(fact, used).map(|rows| rows.into_iter().flatten())
         })
     }
 
@@ -52,6 +54,7 @@ impl RetainedCatalog {
     fn record<Request, Source, Row>(
         &mut self,
         fact: &MssqlFact<Request, Source, Row>,
+        used: CatalogUse,
     ) -> Option<[Option<ProjectedRow>; 2]> {
         let mut constraint = None;
         let row = match fact {
@@ -65,10 +68,10 @@ impl RetainedCatalog {
             }
             MssqlFact::MssqlIndex(index) if index.parent_kind == MssqlIndexParentKind::IndexedView => None,
             MssqlFact::MssqlIndex(index) => {
-                let presentation = project_index_presentation(index)?;
+                let presentation = project_index_presentation(index, used)?;
                 Some(ProjectedRow::Index(Box::new(index.as_ref().clone().into_index_stat(presentation)?)))
             }
-            MssqlFact::MssqlColumn(column) => Some(ProjectedRow::Column(project_column_info(column)?)),
+            MssqlFact::MssqlColumn(column) => Some(ProjectedRow::Column(project_column_info(column, used)?)),
             MssqlFact::MssqlStatistics(statistic) => {
                 Some(ProjectedRow::Statistics(statistic.as_ref().clone().into_statistics_info(None)))
             }
@@ -124,8 +127,8 @@ impl RetainedCatalog {
 }
 
 /// Build the retained [`MssqlIndexPresentation`] for `index`, returning `None` if a filtered index
-/// lacks its native SHA-256 fingerprint or available filter text.
-fn project_index_presentation(index: &MssqlIndexSnapshot) -> Option<MssqlIndexPresentation> {
+/// lacks its native SHA-256 fingerprint or available filter text, and a check has to compare them.
+fn project_index_presentation(index: &MssqlIndexSnapshot, used: CatalogUse) -> Option<MssqlIndexPresentation> {
     let (filter, filter_facts) = match &index.filter {
         None => (None, None),
         Some(CatalogExpression {
@@ -135,6 +138,7 @@ fn project_index_presentation(index: &MssqlIndexSnapshot) -> Option<MssqlIndexPr
             Some(text.clone()),
             Some(IndexFilterFacts { fingerprint: fingerprint.clone(), matching_queries: vec![], equalities: None }),
         ),
+        Some(filter) if used == CatalogUse::Shown => (used.text(filter), None),
         Some(_) => return None,
     };
     let counters_since = match &index.usage {
@@ -146,12 +150,11 @@ fn project_index_presentation(index: &MssqlIndexSnapshot) -> Option<MssqlIndexPr
     Some(MssqlIndexPresentation { filter, filter_facts, last_read: None, counters_since, created_at_latest })
 }
 
-/// Project a retained SQL Server column definition, refusing unavailable default expressions.
-fn project_column_info(column: &MssqlColumnDefinition) -> Option<ColumnInfo> {
+/// A check gets no column whose default is withheld.
+fn project_column_info(column: &MssqlColumnDefinition, used: CatalogUse) -> Option<ColumnInfo> {
     let default = match &column.default {
         None => None,
-        Some(CatalogExpression { payload: DefinitionPayload::Available { text, .. }, .. }) => Some(text.clone()),
-        Some(_) => return None,
+        Some(expression) => Some(used.text(expression)?),
     };
     Some(column.clone().into_column_info(default))
 }
@@ -196,7 +199,7 @@ mod tests {
 
     fn project(parent_kind: MssqlIndexParentKind) -> Option<[Option<ProjectedRow>; 2]> {
         let index = MssqlIndexSnapshot { parent_kind, ..view() };
-        RetainedCatalog::default().record(&Fact::MssqlIndex(Box::new(index)))
+        RetainedCatalog::default().record(&Fact::MssqlIndex(Box::new(index)), CatalogUse::Judged)
     }
 
     /// The report lists indexes under their tables, and a view has none there.
@@ -204,6 +207,23 @@ mod tests {
     fn an_index_is_listed_under_its_table_and_never_for_a_view() {
         assert!(matches!(project(MssqlIndexParentKind::IndexedView), Some([None, None])));
         assert!(matches!(project(MssqlIndexParentKind::Table), Some([None, Some(ProjectedRow::Index(_))])));
+    }
+
+    /// A check that compared a filter which nobody can read would take the index for another one.
+    #[test]
+    fn a_withheld_filter_is_shown_to_a_person_and_keeps_the_index_from_a_check() {
+        let filter = CatalogExpression {
+            native_sha256: None,
+            payload: DefinitionPayload::Unavailable { reason: culprit_model::plan::PayloadUnavailable::Oversized },
+        };
+        let index = MssqlIndexSnapshot { parent_kind: MssqlIndexParentKind::Table, filter: Some(filter), ..view() };
+        let filter = |used| {
+            let rows = RetainedCatalog::default().record(&Fact::MssqlIndex(Box::new(index.clone())), used)?;
+            let [None, Some(ProjectedRow::Index(index))] = rows else { panic!("one index") };
+            Some(index.row.filter.clone())
+        };
+        assert_eq!(filter(CatalogUse::Shown), Some(Some("?".into())));
+        assert_eq!(filter(CatalogUse::Judged), None);
     }
 
     /// Keys and checks are two reads. Either of them says something about the constraints of the database.

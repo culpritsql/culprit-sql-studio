@@ -3,7 +3,7 @@
 use super::{CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset, TelemetryRecord};
 use crate::{
     IndexStat, Observation, ObservationBody, TableStat,
-    evidence::NativeProjection,
+    evidence::{EvidenceCapture, NativeProjection},
     retained_synthesis::collected_evidence::{
         invalid,
         own::{Host, SharedCaptures},
@@ -14,6 +14,7 @@ use culprit_evidence::original_projection::{
     admit_records_in,
     catalog::{
         CatalogRow,
+        rows::CatalogRows,
         selection::{CatalogSelection, SelectedCatalog},
     },
     settings::projection::{self as settings, SettingUse},
@@ -25,7 +26,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     StatementCounterSample,
-    saved_catalog::{CatalogRead, CatalogSources, ChangedInBetween, SavedCatalog, SavedCatalogRow},
+    saved_catalog::{CatalogRead, CatalogSources, CatalogUse, ChangedInBetween, SavedCatalog, SavedCatalogRow},
     saved_scan::SavedScans,
     synthesis_catalog::{CatalogPolicy, CatalogRole, SavedObject, coverage::CatalogCoverage},
 };
@@ -39,6 +40,9 @@ pub trait CatalogRules {
         selection: CatalogSelection<'_, TelemetryRecord>,
         owner: &EngineId,
     ) -> Result<CatalogContext>;
+    /// The objects in these captures for whoever only looks at them, one capture for each kind. Their order is the
+    /// caller's: an index names columns by their numbers, so it comes after them.
+    fn shown_catalog(&self, captures: &[&EvidenceCapture]) -> ShownCatalog;
     /// `None` if the reports have another place for this capture.
     fn catalog_section(
         &self,
@@ -46,6 +50,13 @@ pub trait CatalogRules {
         records: &[&TelemetryRecord],
         complete: bool,
     ) -> Result<Option<GenericSection>>;
+}
+
+#[derive(Default)]
+pub struct ShownCatalog {
+    pub rows: CatalogRows<TableStat, IndexStat>,
+    /// The positions of the captures that the engine can't read.
+    pub unread: Vec<usize>,
 }
 
 /// What only one engine can do with the selected captures.
@@ -136,6 +147,7 @@ fn counted(sample: &StatementCounterSample) -> SavedObject<'_> {
 impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
     fn catalog_read<'a>(
         &self,
+        used: CatalogUse,
         source: &'a CollectionDescription,
         records: impl Iterator<Item = &'a TelemetryRecord>,
         complete: bool,
@@ -147,6 +159,7 @@ impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
         };
         Ok(CatalogRead {
             target: &source.target,
+            used,
             dataset: snapshot.dataset.try_map_native(self.dataset).ok_or_else(|| locate_error!(invalid()))?,
             observed_until: &snapshot.observed_until,
             sources: &snapshot.sources,
@@ -157,13 +170,14 @@ impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
 
     /// Only a complete capture is ever selected.
     fn selected<'a>(&self, original: &'a NativeProjection<'a>) -> Result<CatalogRead<'a, Own>> {
-        self.catalog_read(original.source(), original.records().iter().map(|row| &row.row().record), true)
+        let records = original.records().iter().map(|row| &row.row().record);
+        self.catalog_read(CatalogUse::Judged, original.source(), records, true)
     }
 
     fn kept<'a>(&self, selected: &SelectedCatalog<'a, TelemetryRecord>) -> Result<CatalogRead<'a, Own>> {
         let records = selected.original.records();
         let kept = selected.kept().map(|position| &records[position].row().record);
-        self.catalog_read(selected.original.source(), kept, selected.is_whole())
+        self.catalog_read(CatalogUse::Judged, selected.original.source(), kept, selected.is_whole())
     }
 
     fn catalog_row<'a>(&self, record: &'a TelemetryRecord) -> Option<SavedCatalogRow<'a, Own>> {
@@ -274,13 +288,26 @@ where
         CatalogContext::of(selection, owner, Reading { host: self, left: Default::default() })
     }
 
+    fn shown_catalog(&self, captures: &[&EvidenceCapture]) -> ShownCatalog {
+        let (mut left, mut shown) = (Default::default(), ShownCatalog::default());
+        for (at, capture) in captures.iter().enumerate() {
+            let records = capture.records().iter().map(|row| &row.row().record);
+            let read = self.catalog_read(CatalogUse::Shown, capture.source(), records, capture.is_read_complete());
+            match read.and_then(|read| Catalog::<Own>::project(&mut left, &read)) {
+                Ok(projected) => projected.into_iter().for_each(|projected| shown.rows.show(projected)),
+                Err(_) => shown.unread.push(at),
+            }
+        }
+        shown
+    }
+
     fn catalog_section(
         &self,
         source: &CollectionDescription,
         records: &[&TelemetryRecord],
         complete: bool,
     ) -> Result<Option<GenericSection>> {
-        Catalog::<Own>::section(&self.catalog_read(source, records.iter().copied(), complete)?)
+        Catalog::<Own>::section(&self.catalog_read(CatalogUse::Shown, source, records.iter().copied(), complete)?)
     }
 }
 
@@ -307,6 +334,10 @@ impl CatalogRules for SharedCaptures {
         owner: &EngineId,
     ) -> Result<CatalogContext> {
         CatalogContext::of(selection, owner, Unread)
+    }
+
+    fn shown_catalog(&self, _: &[&EvidenceCapture]) -> ShownCatalog {
+        ShownCatalog::default()
     }
 
     fn catalog_section(

@@ -6,7 +6,7 @@ use culprit_model::{
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescriptionFields, CollectionSubject, CollectionTarget, DatasetFields,
     ObservationFrame, Sample, SourcePartition,
-    saved_catalog::{CatalogRead, SavedCatalog, SavedCatalogRow},
+    saved_catalog::{CatalogRead, CatalogUse, SavedCatalog, SavedCatalogRow},
 };
 
 use crate::{
@@ -131,6 +131,7 @@ fn capture<'a>(
 ) -> CatalogRead<'a, SqliteFact> {
     CatalogRead {
         target,
+        used: CatalogUse::Judged,
         dataset: dataset.recorded(),
         observed_until: "2026-03-01T10:00:01Z",
         sources,

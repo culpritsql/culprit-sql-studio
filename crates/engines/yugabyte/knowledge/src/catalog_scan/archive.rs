@@ -6,8 +6,9 @@ use culprit_model::{
     native_counters::{NativeCounterSet, counter_number},
 };
 use culprit_protocol::{
-    DatasetFields, ProjectedCatalog as Projection, ProjectedCatalogRow as Row, WithOwn, own_rows::FactOwner,
-    saved_catalog::CatalogRead,
+    DatasetFields, ProjectedCatalog as Projection, ProjectedCatalogRow as Row, WithOwn,
+    own_rows::FactOwner,
+    saved_catalog::{CatalogRead, CatalogUse},
 };
 
 pub type RecordedIndex = WithOwn<IndexStat, Option<DocdbIndex>>;
@@ -32,8 +33,8 @@ impl Archive {
     fn project<Own: FactOwner>(&mut self, read: &CatalogRead<'_, Own>) -> Projection {
         match read.dataset {
             DatasetFields::Tables => Self::tables(read.measured()),
-            DatasetFields::Indexes => self.indexes(read.measured()),
-            DatasetFields::Columns => self.relations.columns(read.definitions()),
+            DatasetFields::Indexes => self.indexes(read.used, read.measured()),
+            DatasetFields::Columns => self.relations.columns(read.used, read.definitions()),
             DatasetFields::ForeignKeys => crate::family::retained_catalog::foreign_keys(read.definitions()),
             DatasetFields::CheckConstraints => {
                 crate::family::retained_catalog::checks(read.definitions(), super::project_check_constraint)
@@ -53,8 +54,12 @@ impl Archive {
         })
     }
 
-    pub fn indexes<'a>(&self, rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>) -> Projection {
-        self.relations.indexes(rows, |native, texts, names| {
+    pub fn indexes<'a>(
+        &self,
+        used: CatalogUse,
+        rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>,
+    ) -> Projection {
+        self.relations.indexes(used, rows, |native, texts, names| {
             let def = &native.catalog;
             if def.object_type != OriginalRelation::Index.object_type() {
                 return None;
@@ -75,7 +80,9 @@ fn node_reads(recorded: &NativeCounterSet) -> Option<NodeReads> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Archive, DocdbIndex, IndexStat, NativeCatalogCounters, NodeReads, Row, project_archived_index};
+    use super::{
+        Archive, CatalogUse, DocdbIndex, IndexStat, NativeCatalogCounters, NodeReads, Row, project_archived_index,
+    };
     use crate::family::retained_catalog::IndexTexts;
     use culprit_model::{
         MeasurementScope, NativeIdentity, catalog::NativeCatalogDefinition, native_counters::NativeCounterSet,
@@ -147,7 +154,7 @@ mod tests {
         ] {
             let mut row = recorded_index("sales");
             row.catalog.properties.extend([("ready".into(), ready.into()), ("valid".into(), valid.into())]);
-            let mut projected = Archive::default().indexes([Some(&row)]);
+            let mut projected = Archive::default().indexes(CatalogUse::Judged, [Some(&row)]);
             let Some((_, Row::Index(index))) = projected.rows.pop() else { panic!("an index") };
             assert_eq!((index.is_disabled, index.state), expected, "ready {ready}, valid {valid}");
         }
@@ -163,7 +170,7 @@ mod tests {
             let reads = NodeReads { count: 0, since: at.map(str::to_owned) };
             row.counters.counters = crate::paged_capture::measurements(None, Some(reads));
             assert!(row.counters.counters[0].is_valid());
-            let mut projected = Archive::default().indexes([Some(&row)]);
+            let mut projected = Archive::default().indexes(CatalogUse::Judged, [Some(&row)]);
             let Some((_, Row::Index(index))) = projected.rows.pop() else { panic!("an index") };
             (index.reads, index.scans, index.counters_since)
         };
@@ -204,13 +211,13 @@ mod tests {
         let archive = Archive::default();
         for field in ["options", "key_count", "attribute_count", "primary", "unique", "ready", "valid"] {
             let mut row = recorded_index("sales");
-            let projected = archive.indexes([Some(&row)]);
+            let projected = archive.indexes(CatalogUse::Judged, [Some(&row)]);
             assert!(projected.complete && projected.rows.len() == 1);
             assert!(row.catalog.properties.remove(field).is_some());
-            let rejected = archive.indexes([Some(&row)]);
+            let rejected = archive.indexes(CatalogUse::Judged, [Some(&row)]);
             assert!(!rejected.complete && rejected.rows.is_empty(), "{field}");
             row.catalog.properties.insert(field.into(), "invalid".into());
-            let invalid = archive.indexes([Some(&row)]);
+            let invalid = archive.indexes(CatalogUse::Judged, [Some(&row)]);
             assert!(!invalid.complete && invalid.rows.is_empty(), "{field}");
         }
     }
@@ -224,7 +231,10 @@ mod tests {
         let other = recorded_index("other");
         for complete in [true, false] {
             let archive = Archive::default();
-            assert_eq!(archive.indexes([Some(&sales), complete.then_some(&other)]).complete, complete);
+            assert_eq!(
+                archive.indexes(CatalogUse::Judged, [Some(&sales), complete.then_some(&other)]).complete,
+                complete
+            );
             let projected = Archive::tables([Some(&missing), Some(&current), Some(&keyed)]);
             assert!(!projected.complete);
             let [(other_positions, Row::Table(other)), (keyed_positions, Row::Table(keyed))] = &projected.rows[..]

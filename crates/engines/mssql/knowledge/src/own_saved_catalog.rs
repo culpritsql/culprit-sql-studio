@@ -39,7 +39,7 @@ impl<Request, Source, Row> SavedCatalog for MssqlFact<Request, Source, Row> {
         reading: &mut RetainedCatalog,
         read: &CatalogRead<'_, Self>,
     ) -> Result<Option<ProjectedCatalogOf<Self>>> {
-        Ok(Some(reading.project(read.dataset, read.own())))
+        Ok(Some(reading.project(read.dataset, read.used, read.own())))
     }
 
     fn finish<Dataset: PartialEq>(

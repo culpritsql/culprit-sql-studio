@@ -6,7 +6,6 @@ use super::{CollectionDescription, Deserialize, Result, Serialize, SnapshotDatas
 use culprit_model::{error_detail::CollectionStop, locate_error};
 use culprit_protocol::query_definitions::{NativeRetainedPlan, QueryDefinition, VersionedDefinition};
 pub type ObjectDefinitionRecord = culprit_protocol::query_definitions::ObjectDefinitionRecord<ObjectDefinitionFact>;
-mod mssql;
 
 use culprit_model::catalog::{CatalogEvidence, NativeCatalogDefinition};
 

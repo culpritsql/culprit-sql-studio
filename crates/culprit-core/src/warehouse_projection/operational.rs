@@ -95,18 +95,7 @@ impl WindowCapture<'_> {
         match read {
             None => Ok(None),
             Some(Ok(analysis)) => Ok(Some(analysis)),
-            Some(Err(_)) => {
-                let original = self.reference()?;
-                let names_it = |gap: &WarehouseWindowGap| match gap {
-                    WarehouseWindowGap::UnsupportedOriginal { original: named } => *named == original,
-                    _ => false,
-                };
-                // One capture can hold several reads.
-                if !gaps.iter().any(names_it) {
-                    gaps.push(WarehouseWindowGap::UnsupportedOriginal { original });
-                }
-                Ok(None)
-            }
+            Some(Err(_)) => name_unexplained(self.capture, gaps).map(|()| None),
         }
     }
 
@@ -128,4 +117,17 @@ impl WindowCapture<'_> {
         }
         Ok(())
     }
+}
+
+/// The window lists a capture that it can't explain. One capture can hold several reads, and it's listed once.
+pub(super) fn name_unexplained(capture: &EvidenceCapture, gaps: &mut Vec<WarehouseWindowGap>) -> Result<()> {
+    let original = culprit_evidence::original_projection::references::from_capture(capture)?;
+    let names_it = |gap: &WarehouseWindowGap| match gap {
+        WarehouseWindowGap::UnsupportedOriginal { original: named } => *named == original,
+        _ => false,
+    };
+    if !gaps.iter().any(names_it) {
+        gaps.push(WarehouseWindowGap::UnsupportedOriginal { original });
+    }
+    Ok(())
 }

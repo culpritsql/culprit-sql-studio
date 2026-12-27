@@ -1,17 +1,5 @@
 //! Evidence eligibility for warehouse replay.
-use crate::{
-    catalog::{
-        columns::MssqlColumnDefinition,
-        indexes::{MssqlIndexParentKind, MssqlIndexSnapshot},
-        projection::{MssqlIndexPresentation, ProjectedIndex},
-    },
-    dataset::MssqlDataset,
-    plan_cache::memory::CacheEntryMemoryFocus,
-};
-use culprit_model::{
-    catalog::{CatalogExpression, ColumnInfo},
-    plan::DefinitionPayload,
-};
+use crate::{dataset::MssqlDataset, plan_cache::memory::CacheEntryMemoryFocus};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, QueryHistoryDescription, SourcePartition, WarehousePrimary,
 };
@@ -56,40 +44,6 @@ pub fn spill_definition_candidate(
     supported_source: impl FnOnce() -> bool,
 ) -> bool {
     distinct_capture && has_definitions && supported_source()
-}
-
-pub fn table_catalog_includes_index(indexed_view: bool) -> bool {
-    !indexed_view
-}
-
-/// Descriptive replay may show an index or column without its unavailable expression.
-/// It cannot infer filter matches, a read time, or a default from missing text.
-fn expression_text(expression: Option<&CatalogExpression>) -> Option<String> {
-    match &expression?.payload {
-        DefinitionPayload::Available { text, .. } => Some(text.clone()),
-        _ => None,
-    }
-}
-
-impl MssqlIndexSnapshot {
-    pub fn warehouse_index(&self) -> Option<ProjectedIndex> {
-        if !table_catalog_includes_index(self.parent_kind == MssqlIndexParentKind::IndexedView) {
-            return None;
-        }
-        self.clone().into_index_stat(MssqlIndexPresentation {
-            filter: expression_text(self.filter.as_ref()),
-            filter_facts: None,
-            last_read: None,
-            counters_since: None,
-            created_at_latest: None,
-        })
-    }
-}
-
-impl MssqlColumnDefinition {
-    pub fn warehouse_column(&self) -> ColumnInfo {
-        self.clone().into_column_info(expression_text(self.default.as_ref()))
-    }
 }
 
 #[cfg(test)]

@@ -10,9 +10,10 @@ use crate::{
 };
 use culprit_model::{
     GenericSection, Result,
-    catalog::{IndexStat, NativeCatalogCounters, NativeCatalogDefinition, TableStat},
+    catalog::{CatalogExpression, IndexStat, NativeCatalogCounters, NativeCatalogDefinition, TableStat},
     coverage::StateSourceCoverage,
     native_counters::NativeCounterSet,
+    plan::DefinitionPayload,
 };
 use std::collections::BTreeSet;
 
@@ -41,9 +42,34 @@ impl<Own> Clone for SavedCatalogRow<'_, Own> {
 
 impl<Own> Copy for SavedCatalogRow<'_, Own> {}
 
+/// What the rows of a capture are for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CatalogUse {
+    /// A check compares them. It can't do that with an object whose text is withheld, so the object counts as not read.
+    Judged,
+    /// A person reads them. An object whose text is withheld is still there, and `?` stands for the text.
+    Shown,
+}
+
+impl CatalogUse {
+    /// `None` leaves the object out.
+    pub fn text(self, expression: &CatalogExpression) -> Option<String> {
+        match &expression.payload {
+            DefinitionPayload::Available { text, .. } => Some(text.clone()),
+            _ => self.withheld(),
+        }
+    }
+
+    /// For an object that is known to have a text, but not which.
+    pub fn withheld(self) -> Option<String> {
+        (self == Self::Shown).then(|| "?".into())
+    }
+}
+
 /// One capture of the catalog.
 pub struct CatalogRead<'a, Own: FactOwner> {
     pub target: &'a CollectionTarget,
+    pub used: CatalogUse,
     pub dataset: DatasetFields<Own::Dataset>,
     pub observed_until: &'a str,
     pub sources: &'a [StateSourceCoverage],
@@ -166,5 +192,24 @@ impl<Own: FactOwner> SavedCatalog<Own> for NoSavedCatalog {
 
     fn section(_: &CatalogRead<'_, Own>) -> Result<Option<GenericSection>> {
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CatalogUse;
+    use culprit_model::{
+        catalog::CatalogExpression,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
+
+    #[test]
+    fn a_withheld_text_leaves_a_mark_for_a_person_and_nothing_for_a_check() {
+        let withheld = CatalogExpression {
+            native_sha256: None,
+            payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
+        };
+        assert_eq!(CatalogUse::Shown.text(&withheld).as_deref(), Some("?"));
+        assert_eq!(CatalogUse::Judged.text(&withheld), None);
     }
 }

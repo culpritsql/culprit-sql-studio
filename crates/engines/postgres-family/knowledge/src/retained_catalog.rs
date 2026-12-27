@@ -2,14 +2,12 @@
 //! Relation numbers are local to the authenticated catalog selection.
 use crate::catalog::{self, DefinitionIdentity, DefinitionKind};
 use culprit_model::{
-    catalog::{
-        CatalogExpression, ConstraintIssue, ConstraintKind, IndexStat, NativeCatalogCounters, NativeCatalogDefinition,
-    },
-    plan::DefinitionPayload,
+    catalog::{ConstraintIssue, ConstraintKind, IndexStat, NativeCatalogCounters, NativeCatalogDefinition},
     redact::HiddenValues,
 };
 use culprit_protocol::{
     ProjectedCatalog as Projection, ProjectedCatalogRow as Row,
+    saved_catalog::CatalogUse,
     synthesis_catalog::{SavedNumbers, SavedObject, TableNumber},
 };
 use std::collections::BTreeMap;
@@ -92,13 +90,6 @@ pub struct Relations {
     names: AttributeNames,
 }
 
-fn expression_text(expression: &CatalogExpression) -> Option<String> {
-    match &expression.payload {
-        DefinitionPayload::Available { text, .. } => Some(text.clone()),
-        _ => None,
-    }
-}
-
 fn constraint_is_recorded(def: &NativeCatalogDefinition) -> bool {
     ["schema_name", "table_name", "name"]
         .iter()
@@ -107,13 +98,19 @@ fn constraint_is_recorded(def: &NativeCatalogDefinition) -> bool {
 }
 
 impl Relations {
-    pub fn columns<'a>(&mut self, rows: impl IntoIterator<Item = Option<&'a NativeCatalogDefinition>>) -> Projection {
+    /// A withheld default says nothing about the names, so no check needs it.
+    pub fn columns<'a>(
+        &mut self,
+        used: CatalogUse,
+        rows: impl IntoIterator<Item = Option<&'a NativeCatalogDefinition>>,
+    ) -> Projection {
         let mut names = BTreeMap::new();
         let projected = Projection::from_rows(rows, |def| {
             if def.object_type != DefinitionKind::Columns.object_type() {
                 return None;
             }
-            let col = catalog::project_column(&def.properties, def.definition.as_ref().and_then(expression_text))?;
+            let col =
+                catalog::project_column(&def.properties, def.definition.as_ref().and_then(|text| used.text(text)))?;
             if col.ordinal == 0 || col.schema.is_empty() || col.table.is_empty() || col.name.is_empty() {
                 return None;
             }
@@ -134,14 +131,15 @@ impl Relations {
     /// A finding names the keys of an index, so an expression among them gets a label in place of its digest.
     pub fn indexes<'a>(
         &self,
+        used: CatalogUse,
         rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>,
         mut project: impl FnMut(&NativeCatalogCounters, IndexTexts, &AttributeNames) -> Option<IndexStat>,
     ) -> Projection {
         let mut hidden = HiddenValues::default();
         Projection::from_rows(rows, |native| {
             let filter = match &native.catalog.predicate {
-                Some(expression) => Some(expression_text(expression)?),
-                None if native.catalog.digests.contains_key("predicate") => return None,
+                Some(expression) => Some(used.text(expression)?),
+                None if native.catalog.digests.contains_key("predicate") => Some(used.withheld()?),
                 None => None,
             };
             let expressions =
@@ -191,8 +189,8 @@ pub fn checks<'a>(
 #[cfg(test)]
 mod tests {
     use super::{
-        AttributeNames, DefinitionIdentity, DefinitionKind, IndexColumns, NativeCatalogDefinition, Relations, Row,
-        foreign_keys,
+        AttributeNames, CatalogUse, DefinitionIdentity, DefinitionKind, IndexColumns, NativeCatalogDefinition,
+        Relations, Row, foreign_keys,
     };
     use culprit_model::NativeIdentity;
 
@@ -311,9 +309,9 @@ mod tests {
             ],
         );
         let mut relations = Relations::default();
-        assert!(relations.columns([Some(&row)]).complete);
+        assert!(relations.columns(CatalogUse::Judged, [Some(&row)]).complete);
         row.object_type = kind.source().into();
-        let mismatched = relations.columns([Some(&row)]);
+        let mismatched = relations.columns(CatalogUse::Judged, [Some(&row)]);
         assert!(!mismatched.complete && mismatched.rows.is_empty());
         assert!(relations.names.is_empty());
     }
@@ -336,10 +334,10 @@ mod tests {
         let first = column("42", "id");
         let other = column("73", "account");
         let duplicate = column("42", "other_id");
-        assert!(relations.columns([Some(&first), Some(&other)]).complete);
+        assert!(relations.columns(CatalogUse::Judged, [Some(&first), Some(&other)]).complete);
         assert_eq!(relations.names[&("42".into(), 1)], "id");
         assert_eq!(relations.names[&("73".into(), 1)], "account");
-        assert!(!relations.columns([Some(&first), Some(&duplicate)]).complete);
+        assert!(!relations.columns(CatalogUse::Judged, [Some(&first), Some(&duplicate)]).complete);
         assert!(relations.names.is_empty());
     }
 }

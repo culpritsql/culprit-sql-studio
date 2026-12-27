@@ -1,11 +1,11 @@
 use crate::telemetry::NativeDataset;
 use crate::{
-    EngineReportKind, WindowSchemaCatalog, WindowSpillPoint, WindowTelemetry,
+    EngineReportKind, WindowSpillPoint, WindowTelemetry,
     collected_resource_analysis::{CollectedCompletedSpillAnalysis, CollectedResourceAnalysis},
     evidence::EvidenceCapture,
     facts::{EngineFact, MssqlFact},
     retained_synthesis::collected_resources::{completed_spills_in, engine_report_in},
-    telemetry::{CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceObservation, TelemetryRecord},
+    telemetry::{CollectionDescription, SnapshotDataset, SourceObservation},
 };
 use culprit_check_kit::own_reports::OwnReport;
 use culprit_model::{GenericSection, Result, error_detail::DeliveryProblem};
@@ -30,46 +30,6 @@ impl CollectionDescription {
             _ => return None,
         };
         observation.companion_primary(&self.target, &self.partition)
-    }
-}
-
-impl TelemetryRecord {
-    pub(in crate::warehouse_projection) fn append_warehouse_schema(
-        &self,
-        catalog: &mut WindowSchemaCatalog,
-        dataset: SnapshotDataset,
-    ) {
-        let fact = match self {
-            Self::Operational(row) => row.body.engine_fact(),
-            Self::ObjectDefinition(row) => match &row.fact {
-                ObjectDefinitionFact::Engine(fact) => Some(fact),
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(EngineFact::Mssql(fact)) = fact {
-            project_schema(catalog, dataset, fact);
-        }
-    }
-}
-
-fn project_schema(catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, fact: &MssqlFact) {
-    match (dataset, fact) {
-        (SnapshotDataset::Tables, MssqlFact::MssqlTable(table)) => {
-            if let Some(stat) = crate::TableStat::from_mssql_catalog(table.as_ref().clone()) {
-                catalog.tables.push(stat);
-            }
-        }
-        (SnapshotDataset::Indexes, MssqlFact::MssqlIndex(index)) => {
-            if let Some(stat) = index.warehouse_index() {
-                catalog.indexes.push(stat.into());
-            }
-        }
-        (SnapshotDataset::Columns, MssqlFact::MssqlColumn(column)) => catalog.columns.push(column.warehouse_column()),
-        (SnapshotDataset::ForeignKeys, MssqlFact::MssqlForeignKey(foreign_key)) => {
-            catalog.foreign_keys.push(foreign_key.as_ref().clone().into_foreign_key())
-        }
-        _ => {}
     }
 }
 

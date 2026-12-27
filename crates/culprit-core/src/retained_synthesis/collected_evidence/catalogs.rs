@@ -10,7 +10,7 @@ use culprit_evidence::original_projection::catalog::{provenance::CatalogProvenan
 use culprit_model::LocalizedText;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, synthesis_catalog::coverage::CatalogCoverage};
 mod reading;
-pub use reading::{CatalogRules, catalog_section_in};
+pub use reading::{CatalogRules, ShownCatalog, catalog_section_in};
 mod selection;
 mod settings;
 

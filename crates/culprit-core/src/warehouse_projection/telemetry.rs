@@ -1,7 +1,7 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
 //! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
 mod schema;
-use super::operational::WindowCapture;
+use super::operational::{WindowCapture, name_unexplained};
 use crate::engines::machines;
 use crate::evidence::EvidenceCapture;
 use crate::retained_synthesis::collected_evidence::captures_of;
@@ -191,7 +191,7 @@ pub(super) fn project(
     }
     telemetry.wait_intervals = waits.finish(check_cancelled)?;
 
-    telemetry.schema = schema_heads.catalog(projection);
+    telemetry.schema = schema_heads.catalog(gaps)?;
     order_telemetry(&mut telemetry);
     telemetry.machines = machines::over_time(&telemetry.recorded);
     if telemetry.is_empty() { Ok(None) } else { Ok(Some(telemetry)) }
