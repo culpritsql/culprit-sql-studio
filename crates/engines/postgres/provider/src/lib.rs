@@ -8,6 +8,9 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+#[cfg(test)]
+#[path = "../../../../../tests/support/leaving.rs"]
+mod leaving;
 pub(crate) use culprit_pgwire_host::connect;
 pub(crate) use culprit_pgwire_host::generic;
 use culprit_postgres_knowledge::reads::locks;

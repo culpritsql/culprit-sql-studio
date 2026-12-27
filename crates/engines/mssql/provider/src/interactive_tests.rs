@@ -287,7 +287,10 @@ async fn a_statement_that_is_sending_rows_is_left_at_a_complete_row() {
 
 mod live {
     use super::*;
-    use crate::conn::{MsClient, SessionKind, query_one};
+    use crate::{
+        conn::{MsClient, SessionKind, query_one},
+        leaving::{Leaves, Leaving},
+    };
     use culprit_protocol::connection::ConnectionSpec;
 
     fn provider() -> Arc<MssqlProvider> {
@@ -388,19 +391,28 @@ mod live {
         let table = table(&owner, "cancels").await;
         let read = format!("SELECT COUNT_BIG(*) AS [{table}] {ENDLESS}");
         let change = format!("UPDATE {table} SET id = id + 10 + CONVERT(int, (SELECT COUNT_BIG(*) {ENDLESS}) % 7)");
-        for (sql, writes) in [(read, false), (change, true)] {
+        let cases =
+            [Leaves::AtOnce, Leaves::WithTheAnswer].map(|leaves| [(leaves, &read, false), (leaves, &change, true)]);
+        for (leaves, sql, writes) in cases.into_iter().flatten() {
             let provider = provider();
-            let worker = provider.clone();
-            let statement = sql.clone();
-            let mut task = tokio::spawn(async move {
+            let (worker, statement) = (provider.clone(), sql.clone());
+            let mut leaving = Leaving::start(leaves, async move {
                 if writes { worker.execute(&statement, 10).await } else { worker.run(&statement, 10).await }
             });
             tokio::select! {
                 () = until_running(&mut observer, &table, true) => {}
-                ended = &mut task => panic!("{sql} ended by itself: {ended:?}"),
+                ended = &mut leaving.running => panic!("{sql} ended by itself: {ended:?}"),
             }
-            task.abort();
-            assert!(task.await.unwrap_err().is_cancelled());
+            if leaving.leave(sql).await {
+                assert_eq!(running(&mut observer, &table).await, 0.0, "{sql}: the server has said that it ended");
+                assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+                assert_eq!(
+                    provider.run("SELECT 1 AS one", 1).await.unwrap().rows,
+                    [[1]],
+                    "the connection can be used again"
+                );
+                continue;
+            }
             until_running(&mut observer, &table, false).await;
             assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "nobody waited for the proof");
         }

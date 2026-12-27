@@ -28,6 +28,9 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+#[cfg(test)]
+#[path = "../../../../../tests/support/leaving.rs"]
+mod leaving;
 mod lost_read;
 mod progress;
 mod read;

@@ -6,6 +6,9 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+#[cfg(test)]
+#[path = "../../../../../tests/support/leaving.rs"]
+mod leaving;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
 use culprit_yugabyte_knowledge::reads::{history, probe, trust};
 pub use native_plan::YugabytePlan;

@@ -46,6 +46,9 @@ mod interactive_tests;
 mod interruptions;
 mod jobs;
 #[cfg(test)]
+#[path = "../../../../../tests/support/leaving.rs"]
+mod leaving;
+#[cfg(test)]
 #[path = "../../../../../tests/support/tds.rs"]
 mod scripted_tds;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
