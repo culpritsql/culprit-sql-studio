@@ -16,6 +16,7 @@ use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
 use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, details, without_statement};
 use culprit_mssql::activity::reads::held::memory;
 use culprit_mssql::activity::reads::{query_memory, roster};
+use culprit_mssql::instance::AUTHORITY_CHECKS;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
 use culprit_mssql::statement_texts;
@@ -309,7 +310,15 @@ impl Server {
             self.find_writers(parameters, now);
         }
         if self.followup.is_empty() {
-            return Ok(vec![self.unscripted(sql, parameters, now)]);
+            let mut sets = Vec::new();
+            // An instance can repeat both unparameterized checks before the database row in one final call.
+            if results == 3 && AUTHORITY_CHECKS.iter().all(|check| sql.contains(*check)) {
+                assert_ne!(self.edition, AZURE);
+                assert_eq!(parameters, [SqlParameter::Integer(1)]);
+                sets.extend(AUTHORITY_CHECKS.map(|check| self.unscripted(check, &[], now)));
+            }
+            sets.push(self.unscripted(sql, parameters, now));
+            return Ok(sets);
         }
         let replies: std::result::Result<Vec<_>, _> = self.followup.drain(..results.min(self.followup.len())).collect();
         let sets = replies.inspect_err(|_| self.followup.clear())?;
@@ -460,6 +469,24 @@ impl Server {
     pub(super) fn reads_of_the_hour(&self) -> usize {
         self.statements.iter().filter(|(sql, _)| ClosingHour::is_counted_by(sql)).count()
     }
+}
+
+#[test]
+fn the_final_instance_check_proves_the_same_process_and_database_in_one_call() {
+    use culprit_mssql::{activity::reads::IdentityDetail, local_source, row::integer};
+
+    let mut server = Server::new("stock", vec![]);
+    server.edition = ENTERPRISE;
+    server.started = 321;
+    let [identity, epoch] = AUTHORITY_CHECKS;
+    let database = local_source::query(IdentityDetail::Endpoint, local_source::Detail::Authority);
+    let proof = format!("{identity};\n{epoch};\n{database}");
+    let sets = server.answer(&proof, &[SqlParameter::Integer(1)], 3).unwrap();
+    assert_eq!(server.statements, [(proof, 1)]);
+    let [platform, start, context] = sets.as_slice() else { panic!("{sets:?}") };
+    assert_eq!(integer(&platform[0], "edition").unwrap(), ENTERPRISE);
+    assert_eq!(integer(&start[0], "started_at_ticks").unwrap(), server.started);
+    assert_eq!(context[0].string("catalog_database_name"), "stock");
 }
 
 /// The sessions that a question names.
