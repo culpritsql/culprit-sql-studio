@@ -4,7 +4,7 @@ use super::{Coverage, MissingRight, Source, SourceFailure, SourceState, same_sou
 use crate::{
     Error, LocalizedText, SourceId, catalog_key,
     error::{DeclaredRight, Held, SourceRefusal},
-    i18n::Message,
+    i18n::{Message, MessageValue},
     message,
 };
 use serde::{Deserialize, Serialize};
@@ -145,14 +145,16 @@ impl HiddenRows {
     pub fn message(self, source: &Source) -> Message {
         let reads = source.reads_message();
         match self {
-            Self::Lacks(right) => message!("model.source.no_right_to_read", right = right, reads = reads),
+            Self::Lacks(right) => {
+                message!("model.source.no_right_to_read", right = MessageValue::name(right), reads = reads)
+            }
             Self::NotKnown(right) => not_proven(right, reads),
         }
     }
 }
 
 pub(super) fn not_proven(right: &str, reads: Message) -> Message {
-    message!("model.source.rows_not_proven", right = right, reads = reads)
+    message!("model.source.rows_not_proven", right = MessageValue::name(right), reads = reads)
 }
 
 fn was_read(state: SourceState) -> bool {

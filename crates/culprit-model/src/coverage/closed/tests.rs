@@ -1,6 +1,7 @@
 use super::*;
 use crate::error::{DatabaseCode, DatabaseFailure, SourceRefusal};
 use crate::error_detail::CollectionStop;
+use crate::i18n::MessageValue;
 use crate::{Capability, Coverage, Error, ErrorCode, ErrorDetail, Source, SourceState};
 
 const NEW: &str = "Server 2";
@@ -281,7 +282,11 @@ fn the_line_of_one_source_says_too_that_its_list_can_be_short() {
     assert_eq!(lacks.records, 2, "what came stays");
     let not_known = line(Some(HiddenRows::NotKnown("SEE NOTES")));
     assert_eq!(said(&not_known), (SourceState::Partial, false, None));
-    let words = message!("model.source.rows_not_proven", right = "SEE NOTES", reads = Message::from("notes"));
+    let words = message!(
+        "model.source.rows_not_proven",
+        right = MessageValue::name("SEE NOTES"),
+        reads = Message::from("notes")
+    );
     assert_eq!(not_known.missing_rows_message(), Some(Message::paragraph(vec![words])));
     let judged = crate::StateSourceCoverage { state: SourceState::Collected, complete_scope: true, ..not_known };
     assert!(!judged.is_valid(), "a list of which nobody knows whether it's whole can't be complete");

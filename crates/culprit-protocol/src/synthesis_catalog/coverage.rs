@@ -164,7 +164,7 @@ impl<D> CatalogCoverage<DatasetFields<D>> {
     /// All rows of this capture are about something that changed before another capture was taken. They were read, but none
     /// is left, and "read, and nothing there" would be a wrong answer.
     pub fn record_all_changed(&mut self, native: &StateSnapshotDescription<DatasetFields<D>>, rows: usize) {
-        let count = culprit_model::format::count(rows as f64);
+        let count = culprit_model::i18n::MessageValue::Count(rows as f64);
         let reason = message!("view.synthesis.context.all_changed", n = rows, count = count);
         let own = |source: &SourceId| {
             native.sources.iter().any(|read| source.as_str() == read.source)

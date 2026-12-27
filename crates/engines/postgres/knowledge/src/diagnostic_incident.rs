@@ -267,7 +267,7 @@ impl NativeIncident for PostgresDiagnosticIncident {
                 message!(
                     "core.engines.postgres.archive_failed",
                     at = MessageValue::Timestamp(at.to_string()),
-                    wal = wal
+                    wal = MessageValue::name(wal)
                 )
             }
             Self::PostgresCleanupHorizon { pin } => pin.title(),
@@ -330,6 +330,15 @@ impl NativeIncident for PostgresDiagnosticIncident {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::test_support::unsorted_in;
+
+    #[test]
+    fn a_masked_title_names_the_file_that_was_not_archived() {
+        let at = UtcInstant::parse("2026-03-05T00:00:00Z").unwrap();
+        let title = PostgresDiagnosticIncident::ArchiveFailure { at, wal: "00000001000000000000000A".into() }.title();
+        assert!(title.render().contains("WAL file 00000001000000000000000A"), "{}", title.render());
+        assert_eq!(unsorted_in(&title), Vec::<String>::new());
+    }
 
     #[test]
     fn retained_job_failures_require_the_same_job_run_and_sql_state_as_native_history() {

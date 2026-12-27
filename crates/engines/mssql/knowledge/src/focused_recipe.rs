@@ -1,6 +1,9 @@
 //! SQL Server focused acquisition kinds and their execution requirements.
 use crate::{dataset::MssqlDataset, facts::MssqlFact};
-use culprit_model::{i18n::Message, message};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 pub use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{
     collector_diagnostics::WholePoll,
@@ -34,13 +37,13 @@ pub fn missing_right(kind: MssqlFocusedRecipeKind) -> Option<Message> {
 pub(crate) fn waiting_tasks(found: Option<u32>, left_out: u32) -> Message {
     let finding = match found {
         Some(0) => message!("view.page_tasks.none_waited"),
-        Some(n) => message!("view.page_tasks.waited", n = n, count = culprit_model::format::count(f64::from(n))),
+        Some(n) => message!("view.page_tasks.waited", n = n, count = MessageValue::Count(f64::from(n))),
         None => message!("view.page_tasks.partly_seen"),
     };
     if left_out == 0 {
         return finding;
     }
-    let count = culprit_model::format::count(f64::from(left_out));
+    let count = MessageValue::Count(f64::from(left_out));
     message!("view.page_tasks.left_out", finding = finding, count = count)
 }
 

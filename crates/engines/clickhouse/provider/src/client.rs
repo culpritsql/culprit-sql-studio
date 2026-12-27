@@ -7,8 +7,7 @@ use culprit_clickhouse_knowledge::{
 use culprit_model::{
     Engine, Error, ErrorCode, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
-    format,
-    i18n::LanguageContext,
+    i18n::{LanguageContext, MessageValue},
     limits, message,
 };
 use culprit_protocol::{
@@ -761,7 +760,7 @@ impl Client {
             }
             // Because of `wait_end_of_query`, the answer begins when the statement has ended.
             (Some(true), Err(ureq::Error::BodyExceedsLimit(_))) => {
-                let size = format::bytes(MAX_RESPONSE_BYTES as f64);
+                let size = MessageValue::Bytes(MAX_RESPONSE_BYTES as f64);
                 let failure =
                     Error::new(ErrorCode::QueryFailed, message!("provider.clickhouse.too_large", size = size));
                 (true, Err(ask_for_less(failure)))

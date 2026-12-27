@@ -1,5 +1,6 @@
 use super::*;
 use crate::blocking::made_up_engine::{Point, focus_on, index, receipt, request, waits_on};
+use culprit_check_kit::test_support::unsorted_in;
 use culprit_model::{
     NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -53,7 +54,9 @@ fn said(rows: &[Point], names: &[(&str, &str)], sees_every_waiter: bool) -> Opti
     let capture = receipt(&rows[0]).capture_ref();
     let reads = [result.read(Vec::new(), AT, &capture)];
     let seen = SeenAt::new(&index, &receipts, AT, sees_every_waiter).with_answers(&reads);
-    hit_most_often(&seen, &Contended::Resource(page("2:1:122"))).map(|said| said.render())
+    let said = hit_most_often(&seen, &Contended::Resource(page("2:1:122")))?;
+    assert_eq!(unsorted_in(&said), Vec::<String>::new(), "a masked case names the procedures");
+    Some(said.render())
 }
 
 /// So many sessions for each of these codes.

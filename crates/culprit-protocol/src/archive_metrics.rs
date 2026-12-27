@@ -112,7 +112,7 @@ impl DamagedRows {
             (Some(_), _) => "at",
             (None, _) => "unknown",
         };
-        let count = culprit_model::format::count(f64::from(self.rows));
+        let count = MessageValue::Count(f64::from(self.rows));
         let time = |at: &Option<String>| MessageValue::Timestamp(at.clone().unwrap_or_default());
         message!(
             "window.reader.damaged_rows",

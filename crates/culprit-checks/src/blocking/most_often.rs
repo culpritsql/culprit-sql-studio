@@ -42,7 +42,7 @@ pub fn hit_most_often<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     let names: Vec<_> = most.into_iter().map(|(name, _)| name).collect();
     Some(message!(
         "view.blocking.summary.most_often",
-        procedures = MessageValue::list(&names),
+        procedures = MessageValue::names(&names),
         exact = MessageValue::keyword(if is_exact { "yes" } else { "no" }),
         waits = MessageValue::Digits(theirs.to_string()),
         all = MessageValue::Digits(all.to_string())

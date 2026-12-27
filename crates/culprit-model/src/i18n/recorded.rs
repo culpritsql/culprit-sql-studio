@@ -60,7 +60,7 @@ impl MessageKeyword {
 /// A text that can't quote a value from a query: a fixed one, one from a closed list, what a server calls a state,
 /// what a setting is set to, what something is called or a statement of our advice. Only [`MessageValue::word`],
 /// [`MessageValue::fixed`], [`MessageValue::one_of`], [`MessageValue::state_word`], [`MessageValue::name`],
-/// [`crate::AdviceSql::in_a_sentence`] and a setting's own value make one.
+/// [`MessageValue::names`], [`crate::AdviceSql::in_a_sentence`] and a setting's own value make one.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(transparent)]
 #[derive(crate::EngineOwners)]
@@ -376,14 +376,32 @@ impl MessageValue {
 
     /// Keep identifiers as individual arguments so each can be masked and the list can be translated.
     pub fn list(items: &[String]) -> Self {
-        Self::joined_text(items, crate::catalog_key!("common.list.pair"))
+        Self::joined(items, crate::catalog_key!("common.list.pair"))
     }
 
     pub fn list_or(items: &[String]) -> Self {
-        Self::joined_text(items, crate::catalog_key!("common.list.pair_or"))
+        Self::joined(items, crate::catalog_key!("common.list.pair_or"))
     }
 
-    fn joined_text(items: &[String], pair: CatalogKey<'static>) -> Self {
+    /// What several things are called, for a sentence whose argument doesn't say so by its own name. As [`Self::name`] for
+    /// each of them: a list has the role of its argument, and a role that isn't a name hides every item.
+    pub fn names<T: AsRef<str>>(items: &[T]) -> Self {
+        Self::joined(&Self::each_name(items), crate::catalog_key!("common.list.pair"))
+    }
+
+    /// As [`Self::names`], for a choice between them.
+    pub fn names_or<T: AsRef<str>>(items: &[T]) -> Self {
+        Self::joined(&Self::each_name(items), crate::catalog_key!("common.list.pair_or"))
+    }
+
+    fn each_name<T: AsRef<str>>(items: &[T]) -> Vec<Self> {
+        items.iter().map(|item| Self::name(item.as_ref())).collect()
+    }
+
+    fn joined<T>(items: &[T], pair: CatalogKey<'static>) -> Self
+    where
+        for<'a> Self: From<&'a T>,
+    {
         match items {
             [] => Self::Text(String::new()),
             [only] => only.into(),

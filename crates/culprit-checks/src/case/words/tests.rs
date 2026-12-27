@@ -1,5 +1,6 @@
 use super::*;
 use crate::blocking::made_up_engine::{self, Point, request};
+use culprit_check_kit::test_support::unsorted_in;
 use culprit_model::{
     ActivityKey, NativeIdentity, NativePlanIdentity, SharedResourceKind,
     derived_diagnosis::{DerivedTransactionStart, DerivedWaitBasis, PreparedTransaction},
@@ -380,6 +381,9 @@ fn the_query_history_says_how_sure_a_match_is() {
             let words = in_history(&found);
             assert_eq!((words.len(), words[1].render().as_str()), (2, expected));
         }
+    }
+    for sentence in found.iter().flat_map(in_history) {
+        assert_eq!(unsorted_in(&sentence), Vec::<String>::new(), "a masked case names its queries and plans");
     }
     let said = all_differ(found.iter().map(|found| Message::from(said(&in_history(found)))));
     assert!(said[1].contains("811 and 812") && said[2].contains("811 and 812"), "{said:#?}");

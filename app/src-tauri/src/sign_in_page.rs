@@ -2,7 +2,8 @@
 use culprit_auth::{DeviceCodePrompt, SignInEvent};
 use culprit_model::{
     error::{Error, ErrorCode, Result},
-    format, message,
+    i18n::MessageValue,
+    message,
 };
 use culprit_process::{
     Command, StatusError, TIMEOUT, absolute_search_paths, command, is_executable_file, resolve_executable,
@@ -212,7 +213,7 @@ fn opened(result: LaunchResult) -> Result<()> {
         return Ok(());
     }
     let reason = match status.code() {
-        Some(code) => message!("ui.sign_in_dialog.browser_exit", code = format::digits(code.to_string())),
+        Some(code) => message!("ui.sign_in_dialog.browser_exit", code = MessageValue::Digits(code.to_string())),
         None => message!("ui.sign_in_dialog.browser_stopped"),
     };
     Err(Error::internal(reason))

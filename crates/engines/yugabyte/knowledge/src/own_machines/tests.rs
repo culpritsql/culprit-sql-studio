@@ -3,6 +3,7 @@ use crate::{
     evidence::{root_tracker, unavailable_node},
     reads::resources::reading,
 };
+use culprit_check_kit::test_support::unsorted_in;
 use culprit_model::{LocalizedText, StateSourceCoverage, coverage::read_outcome};
 
 type Fact = YugabyteFact<()>;
@@ -115,6 +116,7 @@ fn beside_an_incident_every_number_that_is_missing_is_named() {
     assert!(said[0].ends_with("How busy its CPU was isn't known."), "{said:?}");
     assert!(said[1].ends_with("How much memory it had left isn't known."), "{said:?}");
     assert_eq!(read.missing[0].render(), "At 2026-03-04T10:00:01Z, 2 nodes gave no numbers, among them n3 and n4.");
+    assert_eq!(unsorted_in(&read.missing[0]), Vec::<String>::new(), "a masked case names the silent nodes");
 
     let refused = || Some(message!("machines.yugabyte.refused"));
     let nothing = left(Vec::new(), refused()).missing[0].render();

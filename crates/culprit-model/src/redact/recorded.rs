@@ -313,6 +313,20 @@ mod tests {
         assert_eq!(names, message!("common.list.pair", first = "?", last = "?"), "a list's place names nothing");
     }
 
+    /// `{members}` can be a list of names or a number, so the argument's word doesn't decide. A name says it by its type.
+    #[test]
+    fn a_list_of_names_is_shown_under_any_argument() {
+        for names in [&["node-2.example.invalid"][..], &["node-2.example.invalid", "node-3", "node-4"]] {
+            for list in [MessageValue::names(names), MessageValue::names_or(names)] {
+                let said = message!("collection.index_reads.unknown_members", members = list);
+                let (mut stored, mut shared) = (said.clone(), said.clone());
+                redact_message_values(&mut stored, &|_| "?".to_owned());
+                redact_message_with(&mut shared, &mut |_, _| "?".to_owned());
+                assert_eq!((stored, shared), (said.clone(), said));
+            }
+        }
+    }
+
     /// `Session {blocker}` can't have a value there. A role that isn't a name would hide the number of the session, and the
     /// saved answer would blame session "?".
     #[test]

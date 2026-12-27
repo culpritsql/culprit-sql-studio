@@ -2,7 +2,10 @@
 use crate::agent_jobs::{JOBS, MssqlAgentHistory, incidents::AgentRun};
 use crate::replication::samples::{AvailabilityMovement, AvailabilityReplicaSample, Sample};
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
-use culprit_model::{i18n::Message, message};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident};
 use culprit_protocol::own_incidents::{IncidentDetail, IncidentFamily, OwnIncident};
@@ -159,7 +162,9 @@ impl NativeIncident for MssqlDiagnosticIncident {
             Self::MovementSuspended { replica, reason, .. } => {
                 crate::replication::movement_suspended_title(replica, reason.as_deref())
             }
-            Self::AgentJobFailed { job, run } => message!("incident.native.agent.failure", job = job, run = run),
+            Self::AgentJobFailed { job, run } => {
+                message!("incident.native.agent.failure", job = job, run = MessageValue::name(run))
+            }
         }
     }
 
@@ -181,6 +186,14 @@ impl NativeIncident for MssqlDiagnosticIncident {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::test_support::unsorted_in;
+
+    #[test]
+    fn a_masked_title_names_the_job_and_its_run() {
+        let title = MssqlDiagnosticIncident::AgentJobFailed { job: "nightly load".into(), run: "4711".into() }.title();
+        assert_eq!(title.render(), "SQL Server Agent job nightly load failed in history record 4711.");
+        assert_eq!(unsorted_in(&title), Vec::<String>::new());
+    }
 
     #[test]
     fn the_next_failed_run_of_a_job_is_the_same_trouble_and_a_suspended_copy_lasts() {

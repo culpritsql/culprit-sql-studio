@@ -1,7 +1,7 @@
 use super::{DatabaseFailure, FailureClass};
 use crate::{
-    Error, ErrorCode, format,
-    i18n::{CatalogKey, Message, StoredCatalogKey, borrow_catalog_key, store_catalog_key},
+    Error, ErrorCode,
+    i18n::{CatalogKey, Message, MessageValue, StoredCatalogKey, borrow_catalog_key, store_catalog_key},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -179,11 +179,11 @@ impl SourceRefusal {
     pub fn message(&self) -> Message {
         match self {
             Self::UnapprovedRelease { found, approved } => {
-                let approved = format::list_or(approved);
-                crate::message!("collection.read_refused.release", found = found.as_str(), approved = approved)
+                let (found, approved) = (MessageValue::name(found), MessageValue::names_or(approved));
+                crate::message!("collection.read_refused.release", found = found, approved = approved)
             }
             Self::MissingRight { rights } => {
-                crate::message!("collection.read_refused.right", right = format::list_or(rights))
+                crate::message!("collection.read_refused.right", right = MessageValue::names_or(rights))
             }
             Self::SwitchedOff { setting, switch_on } => {
                 let words = switch_on.as_ref().and_then(|switch_on| switch_on.message(setting));

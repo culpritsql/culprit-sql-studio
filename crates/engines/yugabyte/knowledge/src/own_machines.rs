@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_check_kit::own_machines::{HadLeft, MOST_MACHINES, Machine, OwnMachines};
 use culprit_model::{
-    Result, format,
+    Result,
     i18n::{Message, MessageValue},
     message,
 };
@@ -26,7 +26,7 @@ impl<Read> OwnMachines for YugabyteFact<Read> {
         let mut said = vec![message!(
             "machines.yugabyte.period",
             n = readings.len(),
-            count = format::count(readings.len() as f64),
+            count = MessageValue::Count(readings.len() as f64),
             from = at(&first.observed_from),
             until = at(&last.observed_until),
         )];
@@ -63,7 +63,7 @@ fn at_one_moment(read: SavedNodes<'_>) -> HadLeft {
     }
     machines.sort_by(|(one, _), (other, _)| one.total_cmp(other));
     let more = machines.len().saturating_sub(MOST_MACHINES);
-    let others = message!("machines.yugabyte.moment.others", n = more, count = format::count(more as f64));
+    let others = message!("machines.yugabyte.moment.others", n = more, count = MessageValue::Count(more as f64));
     let because = |reason| {
         let lead = match is_empty {
             true => message!("machines.yugabyte.moment.unknown", at = at(when)),
@@ -84,9 +84,9 @@ fn without_numbers(silent: &[String], when: &str) -> Option<Message> {
         message!(
             "machines.yugabyte.moment.silent",
             n = silent.len(),
-            count = format::count(silent.len() as f64),
+            count = MessageValue::Count(silent.len() as f64),
             at = at(when),
-            nodes = MessageValue::list(named),
+            nodes = MessageValue::names(named),
         )
     })
 }
@@ -139,7 +139,7 @@ fn unread(readings: &[&NodeResources]) -> Option<Message> {
     let said = message!(
         "machines.yugabyte.unread",
         n = times,
-        count = format::count(times as f64),
+        count = MessageValue::Count(times as f64),
         at = at(&last.observed_until),
     );
     let reasons = last.notes.iter().map(culprit_model::LocalizedText::message);
@@ -205,7 +205,7 @@ impl<'a> Least<'a> {
             )
         }));
         if self.unanswered > 0 {
-            let count = format::count(self.unanswered as f64);
+            let count = MessageValue::Count(self.unanswered as f64);
             said.push(message!("machines.yugabyte.unanswered", n = self.unanswered, count = count));
         }
         Message::paragraph(said)

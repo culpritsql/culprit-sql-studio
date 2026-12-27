@@ -170,13 +170,9 @@ impl MssqlPoolCurrentAuthority {
     }
 
     pub fn wait_limitations(&self) -> [culprit_model::i18n::Message; 2] {
-        use culprit_model::{message, t};
-        let tier = self
-            .before
-            .native_tier
-            .as_deref()
-            .map(str::to_owned)
-            .unwrap_or_else(|| t!("view.database_properties.unknown"));
+        use culprit_model::{i18n::MessageValue, message};
+        let unknown = || message!("view.database_properties.unknown").into();
+        let tier = self.before.native_tier.as_deref().map_or_else(unknown, MessageValue::name);
         let scope = match self.before.scope_qualification() {
             MssqlPoolScopeQualification::Qualified => {
                 message!("view.pool_waits.scope", tier = tier)

@@ -49,6 +49,19 @@ fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_se
     }
 }
 
+/// Whoever gets a masked report has to grant the right, so it still says which one.
+#[test]
+fn a_masked_copy_names_the_missing_right_and_the_releases() {
+    for refusal in [
+        SourceRefusal::missing_right(&[DeclaredRight::everywhere("PROCESS")]),
+        SourceRefusal::unapproved_release("MySQL 5.7", &["MySQL 8.4", "MariaDB 11.4"]),
+    ] {
+        let mut shared = refusal.message();
+        crate::redact::redact_message_with(&mut shared, &mut |_, _| "?".to_owned());
+        assert_eq!(shared.render(), refusal.message().render());
+    }
+}
+
 #[test]
 fn a_right_with_another_name_on_each_platform_is_told_with_these_platforms() {
     let rights = [

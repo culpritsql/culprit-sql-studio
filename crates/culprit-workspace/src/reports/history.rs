@@ -4,7 +4,12 @@ use culprit_core::{
     SnapshotDraft as Snapshot,
     analysis::history::{DatedScan, EventHistory, OverviewScan, Preparation, PreparedHistory, ScanHistory},
 };
-use culprit_model::{CollectorNote, Engine, Roster, error::Result, format, i18n::Message, period::epoch};
+use culprit_model::{
+    CollectorNote, Engine, Roster,
+    error::Result,
+    i18n::{Message, MessageValue},
+    period::epoch,
+};
 use std::{
     cell::{Cell, OnceCell},
     path::{Path, PathBuf},
@@ -33,9 +38,9 @@ impl HistoryReadCounts {
         (self.unreadable != 0 || self.incompatible != 0).then(|| {
             culprit_model::message!(
                 "engine.history.incomplete",
-                usable = format::count(f64::from(self.usable)),
-                incompatible = format::count(f64::from(self.incompatible)),
-                unreadable = format::count(f64::from(self.unreadable))
+                usable = MessageValue::Count(f64::from(self.usable)),
+                incompatible = MessageValue::Count(f64::from(self.incompatible)),
+                unreadable = MessageValue::Count(f64::from(self.unreadable))
             )
         })
     }

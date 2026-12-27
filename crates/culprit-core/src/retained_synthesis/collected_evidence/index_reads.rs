@@ -13,7 +13,7 @@ use culprit_model::{
     Capability, MissingCapability,
     coverage::{OtherMember, OtherMembers},
     finding::CatalogObjectRef,
-    format,
+    i18n::MessageValue,
     ledger::{EarlierPages, HourPage},
     message,
 };
@@ -86,9 +86,9 @@ fn id_of(row: &Observation, reads: SavedIndexReads) -> Result<String> {
 
 /// Why nobody knows which indexes the cluster needs.
 fn missing_members(unknown: &[&OtherMember], all_listed: bool) -> MissingCapability {
-    let names = unknown.iter().map(|member| member.name.clone()).collect::<Vec<_>>();
+    let names = unknown.iter().map(|member| &member.name).collect::<Vec<_>>();
     let reason = if all_listed {
-        message!("collection.index_reads.unknown_members", members = format::list(&names))
+        message!("collection.index_reads.unknown_members", members = MessageValue::names(&names))
     } else {
         message!("collection.index_reads.unlisted_members")
     };

@@ -548,7 +548,7 @@ fn proof_message(proof: &DerivedStatementProof) -> Message {
 /// Which queries and plans of the query history it is, and how sure that is.
 pub fn in_history(found: &DerivedHistoryMatch) -> Vec<Message> {
     let list = |queries: &[NativeQueryIdentity]| {
-        MessageValue::list(&queries.iter().map(|query| query.query_id.clone()).collect::<Vec<_>>())
+        MessageValue::names(&queries.iter().map(|query| &query.query_id).collect::<Vec<_>>())
     };
     match found {
         DerivedHistoryMatch::NoMatch { .. } => vec![message!("view.case.history.none")],
@@ -584,10 +584,10 @@ fn recorded_as(family: &StatementFamily) -> Vec<Message> {
     let named: Vec<_> = family.members.iter().map(|member| member.query.query_id.clone()).collect();
     let queries = family.members.len() + family.omitted.as_ref().map_or(0, |rest| rest.members as usize);
     let all =
-        message!("view.case.history.recorded", n = queries, count = queries, queries = MessageValue::list(&named));
+        message!("view.case.history.recorded", n = queries, count = queries, queries = MessageValue::names(&named));
     let plans: Vec<_> =
         family.members.iter().flat_map(|member| &member.plans).map(|plan| plan.plan_id.clone()).collect();
-    let plans = (!plans.is_empty()).then(|| message!("view.case.history.plans", plans = MessageValue::list(&plans)));
+    let plans = (!plans.is_empty()).then(|| message!("view.case.history.plans", plans = MessageValue::names(&plans)));
     std::iter::once(all).chain(plans).collect()
 }
 

@@ -1122,10 +1122,9 @@ impl MissingRight {
     }
 
     /// One of them is enough. `None` if the right isn't known.
-    pub fn names(&self) -> Option<crate::i18n::Message> {
+    pub fn names(&self) -> Option<crate::i18n::MessageValue> {
         let Self::Named { rights } = self else { return None };
-        let rights: Vec<_> = rights.iter().map(crate::i18n::Message::from).collect();
-        Some(crate::i18n::Message::joined_list(&rights, crate::catalog_key!("common.list.pair_or")))
+        Some(crate::i18n::MessageValue::names_or(rights))
     }
 
     /// `None` if the right isn't known. Whoever shows the source has words for that.
@@ -1228,7 +1227,8 @@ impl UnreadAnswer {
     fn reasons(&self) -> impl Iterator<Item = crate::i18n::Message> {
         let rests = match self {
             Self::Rests { until, .. } => {
-                Some(crate::message!("collection.question_rests", until = crate::format::moment(until.as_str())))
+                let until = crate::i18n::MessageValue::Timestamp(until.as_str().to_owned());
+                Some(crate::message!("collection.question_rests", until = until))
             }
             Self::Stopped(_) | Self::Refused(_) => None,
         };
@@ -1573,7 +1573,7 @@ impl StateSourceCoverage {
     }
 
     fn not_in_time_message(&self) -> Option<crate::i18n::Message> {
-        let limit = crate::format::duration(f64::from(self.time_limit_ms?));
+        let limit = crate::i18n::MessageValue::Duration(f64::from(self.time_limit_ms?));
         Some(crate::message!("collection.not_in_time", source = self.source.as_str(), limit = limit))
     }
 

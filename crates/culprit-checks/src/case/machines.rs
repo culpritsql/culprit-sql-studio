@@ -1,5 +1,5 @@
 //! Which read of the machines below a server belongs to an incident.
-use culprit_model::{format, message, parse_utc_instant};
+use culprit_model::{i18n::MessageValue, message, parse_utc_instant};
 use culprit_protocol::derived_diagnosis::DerivedMachines;
 use std::cmp::Reverse;
 
@@ -30,7 +30,7 @@ fn millis(at: &str) -> Option<i64> {
 /// What an incident says if nobody asked the machines close enough to its beginning.
 pub fn not_read() -> DerivedMachines {
     let minutes = NEAR_MINUTES as f64;
-    let said = message!("view.case.machines_unread", n = minutes, minutes = format::count(minutes));
+    let said = message!("view.case.machines_unread", n = minutes, minutes = MessageValue::Count(minutes));
     DerivedMachines { read: None, said: vec![said.into()] }
 }
 

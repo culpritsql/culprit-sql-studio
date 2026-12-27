@@ -171,15 +171,11 @@ impl MysqlDigestRegression {
         let Some((baseline, recent)) = self.windows() else { return Message::paragraph(Vec::new()) };
         let before = baseline.mean_time();
         let after = recent.mean_time();
+        let digest = MessageValue::name(&self.digest.query_id);
         if recent.more_disk_tables_per_call(&baseline) {
-            message!(
-                "incident.mysql.digest.regression.disk",
-                digest = &self.digest.query_id,
-                before = before,
-                after = after
-            )
+            message!("incident.mysql.digest.regression.disk", digest = digest, before = before, after = after)
         } else {
-            message!("incident.mysql.digest.regression", digest = &self.digest.query_id, before = before, after = after)
+            message!("incident.mysql.digest.regression", digest = digest, before = before, after = after)
         }
     }
 

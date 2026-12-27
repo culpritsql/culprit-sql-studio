@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(ReadLacks::of_poll(&poll), Some(ReadLacks::Limit { taken: 500 }));
         poll.coverage = poll.coverage.with_failure(Some(SourceFailure::missing(&["PROCESS"])));
         let Some(ReadLacks::Right { right }) = ReadLacks::of_poll(&poll) else { panic!("a higher limit doesn't help") };
-        assert_eq!(right.names().unwrap().render(), "PROCESS");
+        assert_eq!(right.names().unwrap().render_text(), "PROCESS");
     }
 
     #[test]

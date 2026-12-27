@@ -1,5 +1,6 @@
 use super::*;
 use crate::diagnostic_incident::MysqlDiagnosticIncident;
+use culprit_check_kit::test_support::unsorted_in;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_protocol::{REPRESENTATION_VERSION, TelemetryStream, batch_id, diagnostic_revision::NativeIncident};
 
@@ -50,6 +51,13 @@ fn regression() -> MysqlDigestRegression {
         middle: reading(2, 120, 120),
         end: reading(3, 130, 170),
     }
+}
+
+#[test]
+fn a_masked_title_names_the_digest_that_got_slower() {
+    let title = regression().title();
+    assert!(title.render().starts_with("Query digest 0123456789abcdef0123456789abcdef recorded"), "{}", title.render());
+    assert_eq!(unsorted_in(&title), Vec::<String>::new());
 }
 
 #[test]

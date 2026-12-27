@@ -77,6 +77,7 @@ enum State {
 fn unread(error: &Error, right: &str) -> Message {
     let class = error.diagnostic().and_then(|diagnostic| diagnostic.class);
     if class == Some(FailureClass::Http(HttpFailure::Authentication)) {
+        let right = culprit_model::i18n::MessageValue::name(right);
         return message!("engine.cloud.azure.audit_trail.hidden", right = right);
     }
     unanswered()
