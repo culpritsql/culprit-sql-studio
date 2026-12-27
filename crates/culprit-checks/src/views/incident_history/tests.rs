@@ -139,7 +139,8 @@ fn a_saved_entry_belongs_to_one_revision() {
 fn a_public_copy_that_differs_has_no_analysis_of_its_original() {
     let revision = investigated(captured());
     let (original, entry) = (receipt(&revision.id), saved(&revision));
-    let changes: [(&str, &dyn Fn(&mut Published)); 15] = [
+    type Change<'c> = &'c dyn Fn(&mut Published);
+    let changes: [(&str, Change<'_>); 15] = [
         ("controller", &|copy| copy.controller_version += 1),
         ("revision ID", &|copy| copy.id = digest(b"other")),
         ("revision", &|copy| copy.episode.revision = copy.episode.revision.checked_next().unwrap()),
