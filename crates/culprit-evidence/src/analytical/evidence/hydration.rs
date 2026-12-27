@@ -225,3 +225,6 @@ fn capacity() -> culprit_model::Error {
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
+
+#[cfg(test)]
+mod tests;
