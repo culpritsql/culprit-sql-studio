@@ -108,6 +108,17 @@ impl OwnGauge for PostgresReplicationGauge {
 mod tests {
     use super::*;
 
+    #[test]
+    fn growing_wal_counts_the_increase_in_bytes_from_a_nonzero_baseline() {
+        let before = 1_u64 << 30;
+        let threshold = before + 64 * 1024 * 1024;
+        for gauge in [PostgresReplicationGauge::RetainedWal, PostgresReplicationGauge::SenderReplayBytes] {
+            assert!(!gauge.observed_growth(before, threshold - 1));
+            assert!(gauge.observed_growth(before, threshold));
+            assert!(!gauge.observed_growth(threshold, before));
+        }
+    }
+
     /// A row that nobody claims would never show that its replica falls behind.
     #[test]
     fn both_numbers_of_a_channel_are_known_to_this_engine() {

@@ -383,3 +383,19 @@ pub struct ReplicationRead {
     pub sources: Vec<culprit_model::StateSourceCoverage>,
     pub observations: Vec<ReplicationPoint>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_server_reports_its_own_replication_view_and_slot_coverage() {
+        let slots = "pg_replication_slots";
+        assert_eq!(sources(false), ["pg_stat_replication", slots]);
+        assert_eq!(sources(true), ["pg_recovery", slots]);
+        for view in ["pg_stat_replication", "pg_recovery", slots] {
+            assert!(owns_view(view), "{view}");
+        }
+        assert!(!owns_view("pg_stat_activity"));
+    }
+}
