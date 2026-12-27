@@ -18,8 +18,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio_util::sync::CancellationToken;
-/// The session's own, and those that this read adds.
-const SOURCE_QUERIES: u32 = SESSION_SETUP_QUERIES + 8;
+/// The opening context and first page precede the final check of the same connection.
+const FIRST_PAGE_QUERIES: u32 = SESSION_SETUP_QUERIES + 5;
+const SOURCE_QUERIES: u32 = FIRST_PAGE_QUERIES + 3;
 
 struct Factory {
     provider: Arc<dyn Provider>,
@@ -78,7 +79,7 @@ async fn owned() -> Arc<dyn Provider> {
 }
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 and deliberate actual production Settings policy"]
-async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member_and_global_raw_values() {
+async fn owned_settings_profile_accounts_for_every_query_and_binds_the_current_member_and_global_raw_values() {
     let request = request();
     let provider = owned().await;
     let profile = admission(&request, Arc::new(AtomicBool::new(true)));
@@ -106,7 +107,7 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
     let metrics = manifest.read_metrics.as_ref().unwrap();
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!((metrics.active_tasks, metrics.untracked_tasks), (0, 0));
-    assert_eq!(metrics.templates.iter().map(|metric| metric.completed_tasks).sum::<u32>(), 18);
+    assert_eq!(metrics.templates.iter().map(|metric| metric.completed_tasks).sum::<u32>(), manifest.source_queries);
 
     assert!(!captured.records.is_empty());
     let mut names = BTreeSet::new();
@@ -131,14 +132,14 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
     }));
     assert_eq!(captures.delivery().status(10, None).await.unwrap().source_debts, 0);
     eprintln!(
-        "owned global Settings phases18; format={:?}; native rows={}; source cost/CPU remain unmeasured",
+        "owned global Settings phases={SOURCE_QUERIES}; format={:?}; native rows={}; source cost/CPU remain unmeasured",
         metadata.format,
         captured.records.len()
     );
 }
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 and deliberate actual production Settings policy"]
-async fn owned_settings_caller_seventeen_and_retired_profile_cannot_seal_or_replace_the_original_native_owner() {
+async fn owned_settings_short_budget_and_retired_profile_cannot_seal_or_replace_the_original_native_owner() {
     let directory = tempfile::tempdir().unwrap();
     let mut limited = request();
     limited.budget.max_queries = SOURCE_QUERIES - 1;
@@ -175,7 +176,7 @@ async fn owned_settings_caller_seventeen_and_retired_profile_cannot_seal_or_repl
     };
     active.store(false, Ordering::Release);
     let at_retirement = source.query_count();
-    assert_eq!(at_retirement, 13);
+    assert_eq!(at_retirement, FIRST_PAGE_QUERIES);
     assert!(source.read_page(TelemetryStream::SettingObservations, Some(&cursor)).await.is_err());
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
