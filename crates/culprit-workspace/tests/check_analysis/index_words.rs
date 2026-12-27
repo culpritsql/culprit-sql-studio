@@ -1386,7 +1386,7 @@ verify: Re-scan once the index exists: this finding should be gone, and a delete
         "unindexed-fk",
         &s,
         "unindexed-fk:public.orders(customer_id)",
-        r#"unindexed-fk:public.orders(customer_id) · Medium · Low · OptionalImprovement
+        r#"unindexed-fk:public.orders(customer_id) · Medium · High · OptionalImprovement
 title: orders has no index on customer_id, its foreign key to customers
 summary: Deleting a row from public.customers, or changing its key, makes the database look for matching rows in public.orders (2.0M rows) without an index, which means reading the whole table. Queries that load orders rows for one customers row can't seek either. This foreign key is declared ON DELETE SET NULL: deleting a row from public.customers not only reads all of public.orders without an index, it also locks and updates every matching row in public.orders in the same transaction. The statements that go through it take 24% of database time. public.customers has had no deletes in the 10 days since its statistics were last reset and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
 impact: 24% of database time
@@ -1418,7 +1418,7 @@ fn a_foreign_key_whose_parent_never_deletes() {
         "unindexed-fk",
         &s,
         "unindexed-fk:public.order_items(order_id,product_id)",
-        r#"unindexed-fk:public.order_items(order_id,product_id) · Low · Low · OptionalImprovement
+        r#"unindexed-fk:public.order_items(order_id,product_id) · Low · High · OptionalImprovement
 title: order_items has no index on order_id and product_id, its foreign key to orders
 summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either. The statements that go through it take 4% of database time. public.orders has had no deletes in the 10 days since its statistics were last reset and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
 impact: 4% of database time
@@ -1437,7 +1437,7 @@ caveat: order_items_open_idx leads with these columns but is filtered ((quantity
         "unindexed-fk",
         &s,
         "unindexed-fk:public.order_items(order_id,product_id)",
-        r#"unindexed-fk:public.order_items(order_id,product_id) · Low · Low · OptionalImprovement
+        r#"unindexed-fk:public.order_items(order_id,product_id) · Low · High · OptionalImprovement
 title: order_items has no index on order_id and product_id, its foreign key to orders
 summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either. The statements that go through it take 4% of database time. public.orders has had no deletes in the 10 days since its statistics were last reset, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
 impact: 4% of database time
@@ -1461,7 +1461,7 @@ fn a_foreign_key_on_sqlite() {
         "unindexed-fk",
         &s,
         "unindexed-fk:main.order_items(product_id)",
-        r#"unindexed-fk:main.order_items(product_id) · Low · High · OptionalImprovement
+        r#"unindexed-fk:main.order_items(product_id) · Low · Low · OptionalImprovement
 title: order_items has no index on product_id, its foreign key to products
 summary: Deleting a row from main.products, or changing its key, makes the database look for matching rows in main.order_items (200K rows) without an index, which means reading the whole table. Queries that load order_items rows for one products row can't seek either.
 impact: 200K rows unindexed
@@ -1548,7 +1548,7 @@ verify: Re-scan after the workload has run: the queries' time per run should dro
         "unindexed-fk",
         &s,
         "unindexed-fk:public.order_items(product_id)",
-        r#"unindexed-fk:public.order_items(product_id) · Medium · Low · OptionalImprovement
+        r#"unindexed-fk:public.order_items(product_id) · Medium · High · OptionalImprovement
 title: order_items has no index on product_id, its foreign key to products
 summary: Deleting a row from public.products, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one products row can't seek either. The statements that go through it take 8% of database time. public.products has had no deletes in the 10 days since its statistics were last reset, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
 impact: 8% of database time

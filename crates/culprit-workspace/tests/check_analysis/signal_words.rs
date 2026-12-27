@@ -1080,7 +1080,7 @@ metric: Fillfactor
 fix: Leave room on each page so updated rows fit next to the old version: a fillfactor of 85–90 is typical for tables updated often. It applies to pages written from now on; existing pages get the room as rows move (pg_repack rewrites the table online if you want it at once). If an index covers a column that changes on every update (updated_at, status, counters), dropping it makes those updates HOT too.
 sql: ALTER TABLE public.order_items SET (fillfactor = 85);
 verify: Re-scan a few days later: the HOT share counts since the last statistics reset, so compare how n_tup_hot_upd grows against n_tup_upd.
-caveat: The counts cover the 2 days since the statistics were last reset: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
+caveat: The counts cover the 2 days since its statistics were last reset: one large update or backfill in that time keeps the share low long after it ran. Compare how n_tup_hot_upd grows against n_tup_upd over a few days before changing the table.
 
 id: hot-updates:public.events
 title: No update to events is HOT: each one rewrites every index
