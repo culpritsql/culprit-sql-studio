@@ -21,6 +21,8 @@ use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 mod answers;
 mod clickhouse;
+#[cfg(feature = "test-support")]
+mod mysql;
 mod own_scan;
 mod postgres;
 

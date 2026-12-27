@@ -238,3 +238,66 @@ fn mysql_job_projection_requires_the_source_owner() {
     let refused = explain(&fact, access, &culprit_portable_roster::builtin_roster());
     assert_eq!(refused.unwrap_err().message, error.message);
 }
+
+fn captured_events(read: &MysqlEventsSnapshot) -> crate::telemetry::CollectionDescription {
+    use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+    use culprit_mysql_knowledge::facts::MysqlFact;
+    CollectionDescription {
+        target: read.context.target.clone(),
+        partition: read.context.partition.clone(),
+        source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
+        continuity: culprit_model::SourceContinuity::Unverified,
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
+                dataset: SnapshotDataset::Jobs,
+                observed_from: read.context.observed_from.clone(),
+                observed_until: read.context.observed_until.clone(),
+                records: read.observations.len() as u32,
+                sources: read.sources.clone(),
+            },
+            MysqlFact::MysqlEventsScope { metadata: Box::new(read.metadata.clone()) },
+        ),
+    }
+}
+
+#[test]
+fn restored_events_keep_their_instance_and_writability_when_the_job_rows_are_reopened() {
+    use crate::facts::EngineFact;
+    use crate::telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset};
+    use culprit_mysql_knowledge::facts::MysqlFact;
+
+    let mut read = read();
+    read.metadata.database_writable = false;
+    read.context.database_writable = Some(false);
+    let source = captured_events(&read);
+    let request = CollectionRequest {
+        subject: culprit_protocol::CollectionSubject::Database,
+        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs, input: None },
+        budget: Default::default(),
+    };
+    source.matches_request(&request).unwrap();
+    assert!(source.partition_is_consistent());
+    assert!(source.observation.covers_request());
+    let restored = EngineFact::jobs_from_source(&source, read.observations.clone(), true).unwrap();
+    assert_eq!(restored.jobs_context(), Some(&read.context));
+    assert_eq!(
+        restored,
+        EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot: Box::new(read.clone()), read_complete: true })
+    );
+
+    let mut unqualified = source;
+    unqualified.partition = SourcePartition::Target;
+    assert!(!unqualified.partition_is_consistent());
+    assert!(unqualified.matches_request(&request).is_err());
+    assert!(EngineFact::jobs_from_source(&unqualified, read.observations, true).is_err());
+}
+
+#[test]
+fn an_event_scope_identifies_jobs_even_when_the_saved_dataset_is_wrong() {
+    use crate::telemetry::{SnapshotDataset, SourceObservation, TelemetryCollection};
+    let mut source = captured_events(&read());
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    snapshot.dataset = SnapshotDataset::Operational;
+    assert_eq!(source.observation.collection(), TelemetryCollection::Snapshot(SnapshotDataset::Jobs));
+    assert!(!source.observation.covers_request());
+}
