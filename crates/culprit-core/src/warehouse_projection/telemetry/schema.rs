@@ -52,8 +52,15 @@ impl<'a> SchemaHeads<'a> {
         }
         let observed_at = self.0.into_iter().filter_map(|head| head.bounds).map(|(_, until)| until).max();
         let CatalogRows { tables, indexes, columns, foreign_keys, .. } = rows;
-        let mut catalog =
-            WindowSchemaCatalog { observed_at, tables, indexes, columns, foreign_keys, missing_indexes: Vec::new() };
+        let mut catalog = WindowSchemaCatalog {
+            engine,
+            observed_at,
+            tables,
+            indexes,
+            columns,
+            foreign_keys,
+            missing_indexes: Vec::new(),
+        };
         catalog.tables.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
         catalog.indexes.sort_by(|a, b| (&a.schema, &a.table, &a.name).cmp(&(&b.schema, &b.table, &b.name)));
         catalog.columns.sort_by(|a, b| (&a.schema, &a.table, a.ordinal).cmp(&(&b.schema, &b.table, b.ordinal)));

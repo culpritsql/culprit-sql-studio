@@ -205,7 +205,7 @@ impl ArchiveApi {
                 let fallback_engines = disclosure::collect_claimed_engines(&(&report.originals, &report.published))?;
                 disclosure::incident_report(&mut report.incidents, database, &self.roster, &fallback_engines)?;
                 if let Some(schema) = report.telemetry.as_mut().and_then(|telemetry| telemetry.schema.as_mut()) {
-                    disclosure::schema(schema, &self.roster, &fallback_engines)?;
+                    disclosure::schema(schema, &self.roster)?;
                 }
                 json_ok(&culprit_model::present_json_for_owners(
                     &report,
@@ -2093,13 +2093,14 @@ mod tests {
             telemetry: Some(WindowTelemetry {
                 deadlocks: vec![deadlock],
                 schema: Some(WindowSchemaCatalog {
+                    engine: ids::MSSQL,
                     observed_at: Some(culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap()),
                     tables: vec![],
                     indexes: vec![
                         serde_json::from_value(json!({
                             "schema": "dbo", "table": "orders", "name": "ix_state", "kind": "btree",
                             "columns": ["(state = 'CANARY_INDEX_KEY')"], "include": [],
-                            "filter": "(state = 'CANARY_INDEX_FILTER')",
+                            "filter": "([state 7] = 'CANARY_INDEX_FILTER')",
                             "is_unique": false, "is_primary_key": false, "is_clustered": false, "is_disabled": false
                         }))
                         .unwrap(),
@@ -2164,7 +2165,8 @@ mod tests {
         let schema = &win_json["telemetry"]["schema"];
         assert_eq!(schema["columns"][0]["default"], "'?'");
         assert_eq!(schema["indexes"][0]["columns"], json!(["(state = '?')"]));
-        assert_eq!(schema["indexes"][0]["filter"], "(state = '?')");
+        // The grammar of PostgreSQL or MySQL would take the 7 in this name for a value.
+        assert_eq!(schema["indexes"][0]["filter"], "([state 7] = '?')");
     }
 }
 

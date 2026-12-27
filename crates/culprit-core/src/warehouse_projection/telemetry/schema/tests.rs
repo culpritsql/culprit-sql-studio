@@ -141,6 +141,7 @@ async fn a_window_shows_the_catalog_of_every_engine_and_never_hides_that_an_inde
     let mut gaps = Vec::new();
     let catalog = heads.catalog(&mut gaps).unwrap().expect("a table with an index");
     assert!(gaps.is_empty());
+    assert_eq!(catalog.engine, culprit_postgres_knowledge::ID);
     let [index] = catalog.indexes.as_slice() else { panic!("one index") };
     assert_eq!((index.name.as_str(), index.filter.as_deref()), ("ix_active", Some("?")));
     assert_eq!(index.columns, ["email"]);

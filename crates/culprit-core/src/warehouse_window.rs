@@ -138,10 +138,12 @@ pub struct WindowSpillPoint {
     pub report: culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport,
 }
 
-#[derive(Clone, Debug, Default, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct WindowSchemaCatalog {
+    /// Whose tables they are. A window is about one database.
+    pub engine: EngineId,
     pub observed_at: Option<UtcInstant>,
     pub tables: Vec<crate::TableStat>,
     pub indexes: Vec<crate::IndexStat>,
@@ -164,8 +166,8 @@ impl WindowSchemaCatalog {
 
     /// The rows as a shared scan shows them. A window has no statements to compare the filter of an index with.
     pub fn redact_for_sharing(&mut self, grammar: &GrammarProfile) {
-        let Self { observed_at, tables, indexes, columns, foreign_keys, missing_indexes } = self;
-        public(observed_at);
+        let Self { engine, observed_at, tables, indexes, columns, foreign_keys, missing_indexes } = self;
+        public((engine, observed_at));
         let mut hidden = HiddenValues::default();
         for table in tables {
             catalog::table(table, grammar, |text| redact_sql_for_grammar(text, grammar));

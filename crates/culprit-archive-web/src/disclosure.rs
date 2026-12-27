@@ -50,31 +50,11 @@ pub(crate) fn export_diff(request: ExportDiffBody, roster: &Roster) -> Result<cu
     )
 }
 
-/// The tables and indexes of a window, masked as in a shared scan. `originals` are the engines whose captures it shows.
-pub(crate) fn schema(
-    schema: &mut culprit_core::WindowSchemaCatalog,
-    roster: &Roster,
-    originals: &[EngineId],
-) -> Result<()> {
-    for owner in owners(&*schema, roster, originals)? {
-        schema.redact_for_sharing(owner.grammar());
-    }
+/// The tables and indexes of a window, masked as in a shared scan of their engine.
+pub(crate) fn schema(schema: &mut culprit_core::WindowSchemaCatalog, roster: &Roster) -> Result<()> {
+    let owner = roster.require(&schema.engine)?;
+    schema.redact_for_sharing(owner.grammar());
     Ok(())
-}
-
-/// The engines whose grammars mask a value: those that it names, else those of the report around it, else every one.
-fn owners<T: culprit_model::EngineOwners<EngineId>>(
-    value: &T,
-    roster: &Roster,
-    around: &[EngineId],
-) -> Result<Vec<culprit_model::Engine>> {
-    let claimed = collect_claimed_engines(value)?;
-    let named = if claimed.is_empty() { around } else { claimed.as_slice() };
-    if !named.is_empty() {
-        return named.iter().map(|id| roster.require(id)).collect();
-    }
-    let all: Vec<_> = roster.engines().collect();
-    if all.is_empty() { Err(EngineRefusal::InvalidSource.into()) } else { Ok(all) }
 }
 
 pub(super) fn verify_blocking_targets(
@@ -132,7 +112,19 @@ pub(crate) fn incident_report(
         }
     }
     for incident in &mut report.incidents {
-        for owner in owners(&*incident, roster, fallback_engines)? {
+        let claimed = collect_claimed_engines(&*incident)?;
+        let targets: Vec<culprit_model::Engine> = if !claimed.is_empty() {
+            claimed.iter().map(|id| roster.require(id)).collect::<Result<_>>()?
+        } else if !fallback_engines.is_empty() {
+            fallback_engines.iter().map(|id| roster.require(id)).collect::<Result<_>>()?
+        } else {
+            let all: Vec<_> = roster.engines().collect();
+            if all.is_empty() {
+                return Err(EngineRefusal::InvalidSource.into());
+            }
+            all
+        };
+        for owner in targets {
             incident.redact_for_sharing(owner.grammar())?;
         }
     }
