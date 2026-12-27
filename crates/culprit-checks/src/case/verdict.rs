@@ -9,7 +9,7 @@ use super::{
     unnamed::{can_be_unnamed, is_unnamed},
     words,
 };
-use culprit_check_kit::{severity_score, share_score};
+use culprit_check_kit::{presentation::few::first_of, severity_score, share_score};
 use culprit_model::{
     Counter, NativeIdentity, Severity, Unit,
     finding::Confidence,
@@ -44,8 +44,6 @@ use std::{
 const ALL_WORK_MS: f64 = 5.0 * 60_000.0;
 /// More of them would repeat what stands with each participant.
 const MOST_REASONS: usize = 6;
-/// So many are named in the headline.
-const MOST_NAMES: usize = 3;
 
 #[derive(Default)]
 pub(super) struct Moment {
@@ -128,7 +126,7 @@ fn reasons(case: &Case, status: Status, waits: &Waits, rule: Responsibility) -> 
     };
     let same = can_be_unnamed(&case.participants);
     if !same.is_empty() {
-        let who = first_of(same.iter().map(|name| Message::from(*name)).collect(), exactly(same.len()));
+        let who = first_of(same.iter().map(|name| Message::from(*name)).collect(), same.len(), false);
         reasons.push(message!("view.case.who.unnamed_can_be", n = same.len(), who = who));
     }
     if ends.iter().any(End::is_likely_part) {
@@ -531,8 +529,8 @@ fn untaken_rows(case: &DerivedParticipants) -> Option<Message> {
     }
     let mut said = vec![waited];
     if !hosts.is_empty() {
-        let count = exactly(hosts.len());
-        let hosts = first_of(hosts.into_iter().map(Message::from).collect(), count);
+        let number = hosts.len();
+        let hosts = first_of(hosts.into_iter().map(Message::from).collect(), number, false);
         said.push(message!("view.case.headline.client_hosts", hosts = hosts));
     }
     // The case can leave some of the requests out.
@@ -575,21 +573,7 @@ fn exactly(number: usize) -> Count {
 }
 
 fn names(entries: &[&DerivedParticipant], count: Count) -> Message {
-    first_of(entries.iter().map(|entry| words::who(entry)).collect(), count)
-}
-
-/// Names a few of them, and says how many more there are.
-fn first_of(mut names: Vec<Message>, count: Count) -> Message {
-    names.truncate(MOST_NAMES);
-    let more = count.number.saturating_sub(names.len());
-    if more > 0 {
-        names.push(if count.at_least {
-            message!("view.case.headline.at_least_more", n = more, count = more)
-        } else {
-            message!("view.case.headline.more", n = more, count = more)
-        });
-    }
-    Message::list(names)
+    first_of(entries.iter().map(|entry| words::who(entry)).collect(), count.number, count.at_least)
 }
 
 #[cfg(test)]

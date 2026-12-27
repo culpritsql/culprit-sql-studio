@@ -1,4 +1,4 @@
-use super::{MOST_NAMES, MOST_REASONS, Waits};
+use super::{MOST_REASONS, Waits};
 use crate::{
     blocking::made_up_engine::{self, ANYBODY},
     case::{
@@ -454,7 +454,6 @@ fn a_headline_names_three_and_counts_the_rest() {
         let heads = (0..n).map(|at| head(&(61 + at).to_string()));
         headline(&case(heads.chain([waited("75", FIRST, None)])).judge(ANYBODY)).unwrap()
     };
-    assert_eq!(MOST_NAMES, 3);
     let three = named(3);
     assert!(three.contains("Session 63") && !three.contains("more"), "{three}");
     let five = named(5);
