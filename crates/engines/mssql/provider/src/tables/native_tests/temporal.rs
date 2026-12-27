@@ -130,7 +130,7 @@ async fn read(
     denied: bool,
 ) -> Result<BTreeMap<String, MssqlTableTemporalConfiguration>> {
     assert!(!denied || matches!(mode, ReadMode::Stream));
-    let expected_queries = mode.queries() + 2 + u32::from(denied);
+    let expected_queries = TABLE_QUERIES + 2 + u32::from(denied);
     let pool = Arc::new(Pool::new(fixture.config(), None));
     let mut reader = ReadSession::new(
         pool.clone(),
@@ -166,7 +166,7 @@ async fn read(
                 values
             },
         };
-        assert_eq!(reader.queries()-before_source,mode.queries(),"original source dispatch count, separately from paid fixture verification");
+        assert_eq!(reader.queries()-before_source,TABLE_QUERIES,"original source dispatch count, separately from paid fixture verification");
         let after_sql=if denied{format!("REVERT; {oracle}")}else{oracle.clone()};let after_row=one(&mut reader,&after_sql).await?;let after=Witness::decode(&after_row,layout)?;
         assert!(before.same_owner(&after));assert_eq!(integer(&after_row,"session_id")?,session,"no reconnect can replace the held reader");assert!(canonical_time(&before.at)?<=canonical_time(&after.at)?);
         let mut result=BTreeMap::new();for (name,value) in values {assert!(result.insert(name,value).is_none(),"one original row per table");}
@@ -175,7 +175,7 @@ async fn read(
         } else {
             assert_eq!(result.len(),4,"the complete original population includes both ordinary and temporal controls");
         }
-        eprintln!("temporal_native_read={}",serde_json::json!({"mode":if matches!(mode,ReadMode::Scan){"scan"}else{"stream"},"denied":denied,"native_from":before.at,"native_until":after.at,"reader_queries":reader.queries(),"reader_query_cap":expected_queries,"source_dispatches":mode.queries(),"fixture_verification_dispatches":2+u32::from(denied),"set_setup_reservation":1,"native_rows":result.len(),"native_cost_approved":false}));
+        eprintln!("temporal_native_read={}",serde_json::json!({"mode":if matches!(mode,ReadMode::Scan){"scan"}else{"stream"},"denied":denied,"native_from":before.at,"native_until":after.at,"reader_queries":reader.queries(),"reader_query_cap":expected_queries,"source_dispatches":TABLE_QUERIES,"fixture_verification_dispatches":2+u32::from(denied),"set_setup_reservation":1,"native_rows":result.len(),"native_cost_approved":false}));
         Ok::<_,culprit_model::Error>(result)
     }).catch_unwind().await;
     let shutdown = reader.close().await;

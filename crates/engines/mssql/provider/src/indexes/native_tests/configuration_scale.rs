@@ -110,13 +110,14 @@ impl Family {
             Self::Heaps => "heaps",
         }
     }
-    fn queries(self) -> u32 {
-        match self {
-            Self::Indexes => 1,
-            Self::Heaps => 2,
-        }
-    }
 }
+
+const PARENT_COUNTS: [usize; 2] = [SMALL_PARENTS, MEDIUM_PARENTS];
+const STATISTICS_MODES: [bool; 2] = [false, true];
+const FAMILIES: [Family; 2] = [Family::Indexes, Family::Heaps];
+const QUERIES_PER_OBSERVATION: u32 = 1;
+const EXPECTED_QUERIES: usize =
+    PARENT_COUNTS.len() * STATISTICS_MODES.len() * FAMILIES.len() * QUERIES_PER_OBSERVATION as usize;
 
 #[tokio::test]
 #[ignore = "requires the positively nonce-owned empty SQL2022+ fixture and fresh CULPRIT_NATIVE_COST_RECEIPT_DIR; catalog work measurement only, no production-cost approval"]
@@ -137,7 +138,7 @@ async fn owned_index_and_heap_partition_projection_records_small_and_medium_cata
     }
     let cleanup = AssertUnwindSafe(Box::pin(catalog.cleanup())).catch_unwind().await;
     save_cost_receipt(&directory,"index-configuration-scale-outcome",&json!({
-        "measured_source_queries_expected":12,"completed":!expired&&outcome.is_ok()&&cleanup.is_ok(),"case_deadline_reached":expired,
+        "measured_source_queries_expected":EXPECTED_QUERIES,"completed":!expired&&outcome.is_ok()&&cleanup.is_ok(),"case_deadline_reached":expired,
         "source_workload":"two fixed empty catalog sizes; unchanged shipped application queries and native decoder",
         "fixture_tables":MEDIUM_PARENTS,"partitions_per_heap_and_index":FIXTURE_PARTITIONS,
         "control_attempts":catalog.control_attempts,"max_control_attempts":MAX_CONTROL_COMMANDS,
@@ -162,10 +163,10 @@ async fn owned_index_and_heap_partition_projection_records_small_and_medium_cata
 }
 async fn run(catalog: &mut Catalog<'_>, directory: &Path, cancellation: &CancellationToken) {
     Box::pin(catalog.initialize(cancellation)).await;
-    for parents in [SMALL_PARENTS, MEDIUM_PARENTS] {
+    for parents in PARENT_COUNTS {
         Box::pin(catalog.grow(parents, cancellation)).await;
-        for native_statistics in [false, true] {
-            for family in [Family::Indexes, Family::Heaps] {
+        for native_statistics in STATISTICS_MODES {
+            for family in FAMILIES {
                 Box::pin(observe(catalog, directory, parents, family, native_statistics, cancellation)).await;
             }
         }
@@ -180,7 +181,7 @@ async fn observe(
     cancellation: &CancellationToken,
 ) {
     require_active(cancellation).unwrap();
-    let budget = CollectionBudget { max_queries: family.queries(), ..Default::default() };
+    let budget = CollectionBudget { max_queries: QUERIES_PER_OBSERVATION, ..Default::default() };
     let owned = catalog.control.owned;
     let mut reader = Box::new(
         Box::pin(measured_read(
@@ -233,7 +234,7 @@ async fn observe(
     };
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     assert!(quiet.unwrap());
-    assert_eq!(reader.queries(), family.queries(), "no rescue or measurement SQL on the source owner");
+    assert_eq!(reader.queries(), QUERIES_PER_OBSERVATION, "no rescue or measurement SQL on the source owner");
     assert!(scope.has_qualified_local_owner());
     assert_eq!(scope.target.database().unwrap().database, owned.database);
     assert_eq!(accounting["measurement_complete"], true);
