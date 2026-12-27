@@ -329,19 +329,6 @@
       "title": "A long open transaction holds cleanup back"
     },
     {
-      "check": "network-wait",
-      "reason": {
-        "source": {
-          "arguments": {},
-          "key": "evidence.unmeasured",
-          "kind": "catalog"
-        },
-        "text": "This scan did not record the measurements this check needs."
-      },
-      "status": "insufficient-evidence",
-      "title": "Queries with recorded network waits"
-    },
-    {
       "check": "row-lock-waits",
       "reason": {
         "source": {
@@ -464,9 +451,26 @@
       "title": "Queries that return huge results"
     },
     {
+      "assessed_queries": [
+        "04cd7be9c366fadc",
+        "19bd4ff468839ea3",
+        "c7b5ac9bb4bcecfe",
+        "9b30e6ad79d940fe",
+        "17f97e6ec7a22e0a",
+        "b4c0f3861e32013e",
+        "4167fe7f2c20deb7",
+        "7f47c8550af0c644"
+      ],
       "check": "missing-histogram",
-      "reason": null,
-      "status": "assessed",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
+      "status": "insufficient-evidence",
       "title": "Filter columns the optimizer has to guess about"
     },
     {
@@ -6630,6 +6634,7 @@
         "a regression carries its plan change",
         "one plan story per query",
         "a scan that came with a plan change carries the regression",
+        "one finding for a statement whose runs swing",
         "dead rows are the table's empty space",
         "updates that aren't HOT explain their WAL",
         "large values explain the log their writes make",

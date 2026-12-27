@@ -10983,6 +10983,7 @@
         "a regression carries its plan change",
         "one plan story per query",
         "a scan that came with a plan change carries the regression",
+        "one finding for a statement whose runs swing",
         "dead rows are the table's empty space",
         "updates that aren't HOT explain their WAL",
         "large values explain the log their writes make",

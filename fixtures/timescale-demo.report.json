@@ -387,19 +387,6 @@
       "title": "A long open transaction holds cleanup back"
     },
     {
-      "check": "network-wait",
-      "reason": {
-        "source": {
-          "arguments": {},
-          "key": "evidence.unmeasured",
-          "kind": "catalog"
-        },
-        "text": "This scan did not record the measurements this check needs."
-      },
-      "status": "insufficient-evidence",
-      "title": "Queries with recorded network waits"
-    },
-    {
       "check": "checkpoint-pressure",
       "reason": {
         "source": {
@@ -1497,6 +1484,7 @@
         "a regression carries its plan change",
         "one plan story per query",
         "a scan that came with a plan change carries the regression",
+        "one finding for a statement whose runs swing",
         "dead rows are the table's empty space",
         "updates that aren't HOT explain their WAL",
         "large values explain the log their writes make",

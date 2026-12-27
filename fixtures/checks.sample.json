@@ -624,10 +624,6 @@
     "description": "Statements with material recorded network waits. These totals do not by themselves identify a slow client, transport problem or responsible component.",
     "engines": [
       "mssql",
-      "postgres",
-      "yugabyte",
-      "mysql",
-      "sqlite",
       "clickhouse"
     ],
     "id": "network-wait",
@@ -951,9 +947,7 @@
     "engines": [
       "mssql",
       "postgres",
-      "yugabyte",
       "mysql",
-      "sqlite",
       "clickhouse"
     ],
     "id": "slow-storage",
