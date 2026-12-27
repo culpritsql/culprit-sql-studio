@@ -11,8 +11,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn requests(&self) -> &dyn NativeRequests;
 
-    fn scan(&self) -> &dyn NativeScan;
-
     fn source_scope(&self) -> &dyn NativeSourceScope;
 }
 
@@ -22,14 +20,12 @@ mod pressure;
 mod publication;
 pub(super) mod registry;
 mod requests;
-mod scan;
 mod source_scope;
 pub use diagnostic_inputs::NativeDiagnosticInputs;
 pub use incidents::NativeIncidentReports;
 pub use pressure::NativePressure;
 pub use publication::NativeOperationalPublication;
 pub use requests::NativeRequests;
-pub use scan::NativeScan;
 pub use source_scope::NativeSourceScope;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {
@@ -56,7 +52,6 @@ impl NativeEngineSpec for Portable {
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         requests: NativeRequests,
-        scan: NativeScan,
         source_scope: NativeSourceScope,
     }
 }

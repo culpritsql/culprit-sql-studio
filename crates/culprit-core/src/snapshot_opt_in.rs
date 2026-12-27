@@ -82,12 +82,15 @@ impl SnapshotOptIn {
             Self::NativeFailures => {
                 [snapshot.native_failures_fact(), snapshot.jobs_fact()].iter().any(|fact| matches!(fact, Ok(Some(_))))
             }
-            Self::SharedResources => crate::engines::native_spec_for_id(engine).scan().has_shared_resources(snapshot),
             Self::RequestMemory
             | Self::SessionMemory
             | Self::PageWaitTargets
             | Self::TaskSpace
-            | Self::MemoryFailures => matches!(snapshot.fact_read_from(self.sources_of(engine)), Ok(Some(_))),
+            | Self::MemoryFailures
+            | Self::SharedResources => {
+                let read = |source: &&str| matches!(snapshot.fact_read_from(source), Ok(Some(_)));
+                self.sources_of(engine).iter().any(read)
+            }
         }
     }
 }

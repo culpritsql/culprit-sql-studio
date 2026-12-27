@@ -16,7 +16,6 @@ impl NativeEngineSpec for Mssql {
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         requests: NativeRequests,
-        scan: NativeScan,
         source_scope: NativeSourceScope,
     }
 }

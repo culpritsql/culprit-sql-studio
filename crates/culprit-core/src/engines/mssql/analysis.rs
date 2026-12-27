@@ -1,19 +1,7 @@
-//! Scan inputs, checks and evidence for the native analysis pipeline.
+//! What a scan of SQL Server says about its worker queue and its resources.
 
 use super::Mssql;
-use crate::engines::{NativePressure, NativeScan};
-use culprit_mssql::{facts::scan, own_reports::labels, read_sources::resources::MEMORY_CLERKS};
-use culprit_mssql_portable::capture::LabelledSection;
-
-impl NativeScan for Mssql {
-    fn has_shared_resources(&self, snapshot: &crate::SnapshotDraft) -> bool {
-        let answers =
-            |source: &str| crate::SnapshotOptIn::SharedResources.sources_of(&culprit_mssql::ID).contains(&source);
-        scan::instance_resources(snapshot).is_some_and(|read| answers(&read.source.source) && read.is_valid())
-            || answers(MEMORY_CLERKS.id)
-                && matches!(labels::explain_carried(snapshot, LabelledSection::MemoryClerks), Ok(Some(_)))
-    }
-}
+use crate::engines::NativePressure;
 
 impl NativePressure for Mssql {
     fn refresh_resource_signals(

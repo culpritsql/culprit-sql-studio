@@ -45,7 +45,7 @@ pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub(crate) use native::native_spec_for_id;
 pub use native::{
     NativeDiagnosticInputs, NativeEngineSpec, NativeIncidentReports, NativeOperationalPublication, NativePressure,
-    NativeRequests, NativeScan, NativeSourceScope, native_spec,
+    NativeRequests, NativeSourceScope, native_spec,
 };
 pub use own_policies::own_policies;
 pub(crate) use own_policies::{every_engine, owns_generic_section, permits_generic_section};

@@ -155,9 +155,9 @@ impl SnapshotDraft {
         self.try_replace_singleton(select, value.map(Into::into))
     }
 
-    /// The fact that an engine read whole from one of these sources, if the scan has exactly one.
-    pub(crate) fn fact_read_from(&self, sources: &[&str]) -> Result<Option<&EngineFact>> {
-        self.singleton(|fact| fact.singleton_envelope().is_some_and(|(source, _)| sources.contains(&source)))
+    /// The fact that an engine read whole from this source, if the scan has exactly one.
+    pub(crate) fn fact_read_from(&self, source: &str) -> Result<Option<&EngineFact>> {
+        self.singleton(|fact| fact.singleton_envelope().is_some_and(|(own, _)| own == source))
     }
 
     pub fn jobs_fact(&self) -> Result<Option<&EngineFact>> {
