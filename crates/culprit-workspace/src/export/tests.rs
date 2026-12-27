@@ -250,13 +250,22 @@ fn shared_fixes_keep_generated_sql_constants_and_mask_plugin_values() {
     }
 }
 
+/// PostgreSQL's demo counted one deadlock, and that is no finding yet. Three are.
+fn postgres_with_deadlocks() -> Report {
+    let demo: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let mut snapshot = demo.snapshot;
+    snapshot.deadlocks.as_mut().expect("the counter of the demo").counted = Some(3.0);
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+    culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+}
+
 #[test]
 fn a_shared_finding_says_why_deadlocks_are_missing_and_leaves_out_an_engines_words() {
-    for (fixture, expected, database_scoped) in [
-        (include_str!("../../../../fixtures/mariadb-demo.report.json"), "most recent deadlock", false),
-        (include_str!("../../../../fixtures/pg-demo.report.json"), "server log", true),
-    ] {
-        let mut report: Report = serde_json::from_str(fixture).unwrap();
+    let mariadb = serde_json::from_str(include_str!("../../../../fixtures/mariadb-demo.report.json")).unwrap();
+    for (mut report, expected, database_scoped) in
+        [(mariadb, "most recent deadlock", false), (postgres_with_deadlocks(), "server log", true)]
+    {
         let note = |report: &Report| shared_report(report).snapshot().deadlocks.as_ref().unwrap().note.clone().unwrap();
         assert!(note(&report).contains(expected), "{}", note(&report));
         let shared = shared_report(&report);
@@ -704,11 +713,7 @@ fn shared_demo_exports_keep_is_not_null_and_recorded_product_quotes_a1_a2() {
         assert!(!last_plans_md.contains("pick \"?\""), "A2: product quote was masked in:\n{last_plans_md}");
 
         // A2 (PostgreSQL): deadlocks:counter keeps `Find "deadlock detected"`.
-        let pg: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
-        let mut snapshot = pg.snapshot;
-        snapshot.deadlocks.as_mut().expect("the counter of the demo").counted = Some(3.0);
-        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        let pg = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let pg = postgres_with_deadlocks();
         let pg_admitted = culprit_core::ResolvedReport::resolve(&pg, &roster).unwrap();
         let deadlocks = pg.findings.iter().find(|f| f.id == "deadlocks:counter").expect("pg deadlocks:counter finding");
         let deadlocks_md = finding_markdown_in(&pg_admitted, deadlocks, &redacted).unwrap();

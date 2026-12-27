@@ -259,10 +259,9 @@ fn incident_claim(
     open(reference).unwrap()
 }
 
-/// The incident stays and says that a part of its evidence is refused. What the foreign row recorded reaches neither the
+/// The incident stays and says why the poll that opened it is left out. What the foreign row recorded reaches neither the
 /// incident nor a finding.
 #[track_caller]
-/// The poll that opened the incident is left out, and the incident says why.
 fn assert_left_out(diagnosis: &DerivedDiagnosis, foreign: &ActivityObservation, why: &Error) {
     diagnosis.validate().unwrap();
     let [incident] = diagnosis.incidents.as_slice() else { panic!("one incident") };
@@ -426,16 +425,11 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         let display =
             DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
         let without_mysql = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]);
-        let nobody_knows_its_rows =
-            if foreign_native { EngineRefusal::unknown("mysql").into() } else { DeliveryProblem::Integrity.error() };
-        let programs = [
-            (culprit_portable_roster::builtin_roster(), DeliveryProblem::Integrity.error()),
-            (without_mysql.unwrap(), nobody_knows_its_rows),
-        ];
-        for (roster, why) in programs {
+        // A capture of PostgreSQL with a row of MySQL contradicts itself, also in a program that doesn't know MySQL.
+        for roster in [culprit_portable_roster::builtin_roster(), without_mysql.unwrap()] {
             let result = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display).unwrap();
             if foreign_database || foreign_native {
-                assert_left_out(&result, actor, &why);
+                assert_left_out(&result, actor, &DeliveryProblem::Integrity.error());
             } else {
                 assert!(result.incidents[0].only(Role::Affected).actor.is_some());
             }

@@ -143,11 +143,18 @@ pub(super) async fn scenario_with_a_longer_analysis() -> Scenario {
 }
 async fn published(recorded: Recorded, sequence: u64) -> Scenario {
     let gold = recorded.analyze(recorded.description.clone(), &recorded.entries, sequence).await;
-    let rows = recorded.fixture.rows_for(&gold, TelemetryStream::DerivedIncidents);
-    recorded.fixture.candidate_pages(vec![rows.clone(), rows]);
     let request = recorded.request();
     let Recorded { fixture, original, empty, .. } = recorded;
-    Scenario { fixture, request, gold, original, empty }
+    let scenario = Scenario { fixture, request, gold, original, empty };
+    scenario.list_to_one_reader();
+    scenario
+}
+impl Scenario {
+    /// The archive answers only the discovery queries that a test expects.
+    fn list_to_one_reader(&self) {
+        let rows = self.fixture.rows_for(&self.gold, TelemetryStream::DerivedIncidents);
+        self.fixture.candidate_pages(vec![rows.clone(), rows]);
+    }
 }
 async fn recorded() -> Recorded {
     let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);

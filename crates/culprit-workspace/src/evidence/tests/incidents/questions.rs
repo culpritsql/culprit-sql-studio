@@ -166,6 +166,7 @@ async fn an_original_that_says_something_else_than_its_public_copy_is_named() {
     let listed = window(&scenario).await;
     assert_eq!(listed.incidents.incidents.len(), 1, "{:?}", listed.gaps);
     assert_eq!(listed.incidents.history.provenance, PublishedRow);
+    scenario.list_to_one_reader();
     let report = detail(&scenario).await;
     assert_eq!(report.incidents.len(), 1);
     assert_eq!(report.history.provenance, PublishedRow, "the original doesn't prove this copy");
@@ -198,6 +199,7 @@ async fn an_incident_has_all_its_revisions_also_if_there_is_no_room_for_their_or
     assert!(unread(&listed).is_empty(), "{:?}", listed.gaps);
     assert_eq!(revisions(&listed.incidents), all);
     assert_eq!(listed.incidents.archive_work.recovery_objects, 0);
+    scenario.list_to_one_reader();
     let report = detail(&scenario).await;
     assert_eq!(revisions(&report), all, "{:?}", report.gaps);
     assert_eq!(report.archive_work.recovery_objects, RecoveryPayloadBudget::default().max_objects);

@@ -34,6 +34,13 @@ fn demo() -> Snapshot {
     report.snapshot
 }
 
+/// The demo for a test that moves it to other days. It says when its counters started, and no index is older than those.
+fn demo_of_another_day() -> Snapshot {
+    let mut demo = demo();
+    demo.indexes.iter_mut().for_each(|index| index.base.counters_since = None);
+    demo
+}
+
 #[test]
 fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes() {
     use chrono::{DateTime, Duration};
@@ -265,7 +272,7 @@ fn a_scan_dates_the_index_it_saw_appear() {
     let dir = std::env::temp_dir().join(format!("culprit-history-new-index-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let mut after = demo();
+    let mut after = demo_of_another_day();
     after.id = "20261011T080000.000Z".into();
     after.taken_at = "2026-10-11T08:00:00Z".into();
     let mut before = after.clone();
@@ -475,7 +482,7 @@ fn index_age_uses_its_database_and_past_scans() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let dir = std::env::temp_dir().join(format!("culprit-history-scoped-age-{}", std::process::id()));
-    let mut current = demo();
+    let mut current = demo_of_another_day();
     let bind = |s: &mut Snapshot, host: &str| {
         s.bind_identity(culprit_model::identity::DatabaseIdentity::server(
             s.server.engine.clone(),
