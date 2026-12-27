@@ -275,34 +275,62 @@ fn known_holder(episode: &DiagnosticEpisode) -> Option<&ActivityWaitOwner> {
     episode.queue.as_ref()?.head.as_ref().map(|head| &head.owner)
 }
 
-#[test]
-fn incidents_that_turn_out_to_have_one_holder_go_on_in_the_oldest_one() {
-    let nobody_known = |id: &str| {
+/// Three requests, each found by another poll. None of the three polls knows for whom they wait.
+fn three_that_name_nobody() -> DiagnosticObservationUpdate {
+    let nobody_known = |id: &&str| {
         let mut row = waiter(id, None, 1_000);
         row.blocking_status = ActivityBlockingStatus::Unknown;
         row
     };
-    let first = observe(&polled(1, vec![nobody_known("60")]), None);
-    let rows = ["60", "61", "62"].map(nobody_known).to_vec();
-    let second = observe(&polled(2, rows), Some(&first.checkpoint));
-    assert_eq!(second.checkpoint.episodes.len(), 3);
-    let queue: Vec<_> = (61..80).map(|id| behind(&id.to_string(), "51")).chain([idle("51", "9001")]).collect();
-    let named = observe(&polled(3, queue.clone()), Some(&second.checkpoint));
+    let rows = |ids: &[&str]| ids.iter().map(nobody_known).collect();
+    let first = observe(&polled(1, rows(&["60"])), None);
+    let second = observe(&polled(2, rows(&["60", "61"])), Some(&first.checkpoint));
+    let third = observe(&polled(3, rows(&["60", "61", "62"])), Some(&second.checkpoint));
+    assert_eq!(third.checkpoint.episodes.len(), 3);
+    third
+}
+
+fn opened_with<'e>(id: &str, update: &'e DiagnosticObservationUpdate) -> &'e DiagnosticEpisode {
+    let mut all = update.revisions.iter().map(|one| &one.episode).chain(&update.checkpoint.episodes);
+    all.find(|one| one.signal.activity_key().unwrap().session.id == id).unwrap()
+}
+
+fn ended_in(episode: &DiagnosticEpisode, case: &DiagnosticEpisode) {
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    let Some(CaseLink { id, first_seen_at, is_named: true }) = &episode.goes_on_in else { panic!("where it goes on") };
+    assert_eq!((id, first_seen_at), (&case.id, &case.first_seen_at));
+}
+
+#[test]
+fn incidents_that_turn_out_to_have_one_holder_go_on_in_the_oldest_one() {
+    let nameless = three_that_name_nobody();
+    let queue: Vec<_> = (60..80).map(|id| behind(&id.to_string(), "51")).chain([idle("51", "9001")]).collect();
+    let named = observe(&polled(4, queue.clone()), Some(&nameless.checkpoint));
     let case = only(&named.checkpoint.episodes);
-    assert_eq!(case.id, only(&first.checkpoint.episodes).id);
-    let ended: Vec<_> = named.revisions.iter().map(|one| &one.episode).filter(|one| one.id != case.id).collect();
-    assert_eq!(ended.len(), 2);
-    for episode in ended {
-        assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
-        let Some(CaseLink { id, first_seen_at, is_named: true }) = &episode.goes_on_in else {
-            panic!("where it goes on")
-        };
-        assert_eq!((id, first_seen_at), (&case.id, &case.first_seen_at));
-    }
+    assert_eq!(case.id, opened_with("60", &nameless).id);
+    assert_eq!(named.revisions.len(), 3);
+    ended_in(opened_with("61", &named), case);
+    ended_in(opened_with("62", &named), case);
     let holder = ActivityWaitOwner::Session { id: "51".into(), generation: Some("17".into()) };
     assert_eq!(known_holder(case), Some(&holder));
-    let next = observe(&polled(4, queue), Some(&named.checkpoint));
+    let next = observe(&polled(5, queue), Some(&named.checkpoint));
     assert_eq!((next.checkpoint.episodes.len(), &only(&next.checkpoint.episodes).id), (1, &case.id));
+}
+
+/// No poll knew for whom the oldest one waited, and now it's gone. So nothing shows that it waited for this holder too. Its
+/// incident ends and points to no other, and the oldest of those who still wait goes on.
+#[test]
+fn an_incident_whose_only_request_is_gone_is_not_joined_to_a_queue_that_a_later_poll_names() {
+    let nameless = three_that_name_nobody();
+    let queue = (61..80).map(|id| behind(&id.to_string(), "51")).chain([idle("51", "9001")]).collect();
+    let named = observe(&polled(4, queue), Some(&nameless.checkpoint));
+    let case = only(&named.checkpoint.episodes);
+    assert_eq!(case.id, opened_with("61", &nameless).id);
+    ended_in(opened_with("62", &named), case);
+    let gone = opened_with("60", &named);
+    assert_eq!((&gone.id, gone.lifecycle), (&opened_with("60", &nameless).id, DiagnosticLifecycle::Resolved));
+    assert!(gone.goes_on_in.is_none(), "{:?}", gone.goes_on_in);
+    assert_eq!(gone.issue, Some(DiagnosticAnalysisIssue::NativeContextGone), "nothing is left to ask about");
 }
 
 /// More wait for a row than the poll may ask about, and it has no text that names them either.
