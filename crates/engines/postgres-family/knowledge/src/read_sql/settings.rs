@@ -373,6 +373,19 @@ mod tests {
     }
 
     #[test]
+    fn a_session_setting_keeps_its_scope_with_or_without_a_node() {
+        let session =
+            |source: &str| project(source, MeasurementScope::Session, "work_mem", Some("4096"), Some("kB"), None);
+        for source in [namespace(None), namespace(Some("tserver-1"))] {
+            let setting = session(&source).unwrap();
+            assert_eq!(setting.scope, "session");
+            assert_eq!(setting.value, "4MB");
+        }
+        assert!(session(&namespace(Some(""))).is_none());
+        assert!(session("other.settings").is_none());
+    }
+
+    #[test]
     fn live_and_selected_settings_share_the_decoder_and_preserve_missing_values() {
         for (setting, expected) in [(Some("4096"), Some("4MB")), (None, None)] {
             let live = acquire(Ok(vec![Row(setting)])).unwrap().remove(0);
