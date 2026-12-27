@@ -3,7 +3,7 @@
 use super::{
     DerivedCase, DerivedFinding, DerivedIncident, RecordedFinding,
     participants::{
-        DerivedActor, DerivedHistoryMatch, DerivedParticipant, DerivedParticipantStatement, DerivedStatement,
+        DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedStatement, DerivedStatementIdentity,
         DerivedWhen,
     },
 };
@@ -201,6 +201,21 @@ fn excerpt(sql: Cow<'_, str>) -> String {
     format::text_excerpt(&sql, MOST_SQL_CHARACTERS)
 }
 
+impl DerivedStatement {
+    /// A named counter row or definition can identify the query directly, even without a history lookup.
+    /// Keep a lookup's own verdict when it ran. Only history can attach a plan.
+    fn query_references(&self) -> (Vec<&NativeQueryIdentity>, Vec<&NativePlanIdentity>) {
+        if let Some(history) = &self.history {
+            return history.found();
+        }
+        let query = match &self.identity {
+            Some(DerivedStatementIdentity::StatementCounters(id) | DerivedStatementIdentity::QueryHistory(id)) => id,
+            _ => return Default::default(),
+        };
+        (vec![query], Vec::new())
+    }
+}
+
 impl DerivedCase {
     /// Whatever is blamed comes first, and then what waited: what somebody else ran at that moment is only context. The
     /// participants are saved in the order of their importance, and so are their statements.
@@ -237,7 +252,7 @@ impl DerivedCase {
 
     fn answered_statement(&self) -> Option<AnsweredStatement> {
         let (kind, first) = self.first_statement()?;
-        let (queries, plans) = first.history.as_ref().map(DerivedHistoryMatch::found).unwrap_or_default();
+        let (queries, plans) = first.query_references();
         Some(AnsweredStatement {
             kind,
             sql: self.first_sql().map(|sql| sql.into_owned()),
@@ -320,5 +335,32 @@ impl<F: RecordedFinding> DerivedFinding<F> {
             verification: self.finding.verify.clone(),
             limits: self.finding.caveats.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::derived_diagnosis::participants::DerivedHistoryMatch;
+    use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+
+    #[test]
+    fn a_directly_measured_query_keeps_its_scope_but_cannot_supply_a_plan() {
+        let query =
+            NativeQueryIdentity { query_id: "41".into(), qualifiers: [("database".into(), "books".into())].into() };
+        let mut statement = DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT ?".into()));
+        for name in [DerivedStatementIdentity::StatementCounters, DerivedStatementIdentity::QueryHistory] {
+            statement.identity = Some(name(query.clone()));
+            assert_eq!(statement.query_references(), (vec![&query], vec![]));
+        }
+        statement.history = Some(DerivedHistoryMatch::Ambiguous {
+            queries: vec![query.clone(), NativeQueryIdentity { query_id: "42".into(), ..query }],
+            omitted_queries: 0,
+            evidence: vec![],
+        });
+        assert_eq!(statement.query_references(), (vec![], vec![]));
+        statement.history = None;
+        statement.identity = Some(DerivedStatementIdentity::Native(NativeIdentity::new("41")));
+        assert_eq!(statement.query_references(), (vec![], vec![]), "a handle is not a query ID");
     }
 }
