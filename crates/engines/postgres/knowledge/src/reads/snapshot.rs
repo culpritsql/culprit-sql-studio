@@ -567,25 +567,38 @@ mod tests {
         }
     }
 
+    async fn server_queries(version: u32, privileged: bool) -> Vec<String> {
+        let mut probe = decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
+        (probe.version_num, probe.privileged) = (version, privileged);
+        let options = SnapshotOptions::default();
+        let scan = Scan {
+            connection: "",
+            environment: Environment::Local,
+            host: "",
+            port: 5432,
+            started: Instant::now(),
+            probe,
+            options: &options,
+        };
+        let mut reader = Reader { replies: vec![Ok(vec![]); 40].into(), ..Reader::default() };
+        scan.server(&mut reader).await;
+        reader.calls
+    }
+
+    #[tokio::test]
+    async fn audit_settings_are_queried_from_version_9_5_even_without_full_session_visibility() {
+        for (version, supported) in [(90_499, false), (90_500, true), (160_000, true)] {
+            let queries = server_queries(version, false).await;
+            assert_eq!(queries.iter().any(|sql| sql == crate::audit_trail::SQL), supported, "{version}");
+        }
+    }
+
     #[tokio::test]
     async fn only_a_login_that_sees_every_session_counts_the_unencrypted_ones() {
         for privileged in [true, false] {
-            let mut probe = decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
-            (probe.version_num, probe.privileged) = (160_000, privileged);
-            let options = SnapshotOptions::default();
-            let scan = Scan {
-                connection: "",
-                environment: Environment::Local,
-                host: "",
-                port: 5432,
-                started: Instant::now(),
-                probe,
-                options: &options,
-            };
-            let mut reader = Reader { replies: vec![Ok(vec![]); 40].into(), ..Reader::default() };
-            scan.server(&mut reader).await;
+            let queries = server_queries(160_000, privileged).await;
             let count = crate::probe::unencrypted_sessions_sql(160_000);
-            assert_eq!(reader.calls.iter().any(|sql| sql == count), privileged);
+            assert_eq!(queries.iter().any(|sql| sql == count), privileged);
         }
     }
 
