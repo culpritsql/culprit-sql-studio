@@ -10,7 +10,7 @@ use crate::lock_capture::{
     printed_time_sql, unclear_lock,
 };
 use crate::lock_capture::{
-    queues::{AheadOf, sessions_sql, waiting_sql, who_counts},
+    queues::{AheadOf, row_place, sessions_sql, waiting_sql, who_counts},
     status_holder::{LockingTransaction, WaitedLock},
 };
 use crate::reads::session::Value;
@@ -276,7 +276,7 @@ impl RowWaits {
                 blocker: ahead,
                 thread: None,
                 waits_too: false,
-                place: lock.and_then(|lock| lock.place.clone()),
+                place: lock.and_then(|lock| lock.place.clone()).map(row_place),
                 kind: lock.map(|lock| lock.kind().to_owned()),
                 object: lock.map(WaitedLock::object),
                 index: lock.and_then(|lock| lock.index.clone()),

@@ -1,5 +1,5 @@
-//! What a poll costs while nobody waits for a row, and while hundreds of sessions do.
-use super::*;
+//! What a poll costs while nobody waits, and while hundreds of sessions wait for a row or behind a change of a table.
+use super::{table_queues::list_table_locks, *};
 use std::time::Instant;
 
 const POLLS: usize = 8;
@@ -8,21 +8,36 @@ const POLLS: usize = 8;
 const WITH_A_THOUSAND: &str = "CULPRIT_POLL_COST";
 
 /// A poll names who has the row within its limits. MySQL 8 has so many pairs for 150 waiting that an answer has no room for
-/// them, and for 1,000 it has only a part of the sessions in its list of the transactions. The times are printed for
-/// whoever measures.
+/// them, and for 1,000 it has only a part of the sessions in its list of the transactions.
 #[tokio::test]
 #[ignore = "requires the owned MySQL or MariaDB fixture"]
 async fn a_poll_names_who_has_the_row_however_many_wait() {
+    names_the_holder_however_many_wait("row").await;
+}
+
+/// Everybody waits for the `ALTER TABLE`, and the poll still finds the forgotten transaction behind it.
+#[tokio::test]
+#[ignore = "requires the owned MySQL or MariaDB fixture"]
+async fn a_poll_names_who_forgot_a_transaction_however_many_wait_for_the_table() {
+    names_the_holder_however_many_wait("table").await;
+}
+
+/// The times are printed for whoever measures.
+async fn names_the_holder_however_many_wait(lock: &str) {
     let fixture = OwnedServer::open();
     let mut control = fixture.control().await;
     let (version, limit): (String, u32) =
         control.query_first("SELECT VERSION(), @@GLOBAL.max_connections").await.unwrap().unwrap();
     control.query_drop("SET GLOBAL max_connections=1200").await.unwrap();
-    make_the_table(&mut control).await;
+    let list = list_table_locks(&mut control, "YES").await;
     let mut captures = OwnedCaptures::new().unwrap();
     let thousand = std::env::var_os(WITH_A_THOUSAND).map(|_| 1_000);
     for waiters in [0, 5, 100, 150].into_iter().chain(thousand) {
-        let line = Queue::behind_row(&fixture, 1, waiters).await;
+        make_the_table(&mut control).await;
+        let line = match (lock, waiters) {
+            ("table", 1..) => Queue::behind_a_change(&fixture, waiters - 1).await,
+            _ => Queue::behind_row(&fixture, 1, waiters).await,
+        };
         tokio::time::sleep(Duration::from_secs(3)).await;
         let from = server_time(&mut control).await;
         let (mut took, mut queries) = (Vec::new(), BTreeSet::new());
@@ -32,16 +47,18 @@ async fn a_poll_names_who_has_the_row_however_many_wait() {
             took.push(began.elapsed().as_millis());
             queries.insert(polled.manifest.source_queries);
             let expected = (waiters > 0).then(|| line.holder.id().to_string()).into_iter().collect();
-            assert_eq!(blamed(&incidents(&polled, None).checkpoint), expected, "{version}, {waiters} waiting");
+            let blamed = blamed(&incidents(&polled, None).checkpoint);
+            assert_eq!(blamed, expected, "{version}, {waiters} waiting for the {lock}");
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         let until = server_time(&mut control).await;
         took.sort_unstable();
         let (middle, longest) = (took[POLLS / 2], took[POLLS - 1]);
-        println!("poll-cost {version}|{waiters}|{middle} ms|{longest} ms|{queries:?} queries|{from}|{until}");
+        println!("poll-cost {version}|{waiters}|{middle} ms|{longest} ms|{queries:?} queries|{from}|{until}|{lock}");
         line.end().await;
     }
     control.query_drop("DROP TABLE culprit_queues").await.unwrap();
+    list_table_locks(&mut control, &list).await;
     control.query_drop(format!("SET GLOBAL max_connections={limit}")).await.unwrap();
     control.disconnect().await.unwrap();
 }

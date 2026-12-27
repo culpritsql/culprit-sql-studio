@@ -66,6 +66,7 @@ pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements
     if gaps::can_ask_threads(server.flavor, server.version) {
         statements.push(gaps::waiting_threads_query(native::activity::ASKED_AGAIN));
     }
+    statements.push(lock_capture::table_queues::sql(server.flavor, server.version));
     let list = RowLockList::of(server.flavor, server.version);
     statements.push(list.queues_sql(server.flavor, list.rounds()[0]));
     if list == RowLockList::InnoDb {

@@ -26,6 +26,7 @@ use crate::{
 pub(crate) mod queues;
 mod row_holder;
 pub(crate) mod status_holder;
+pub(crate) mod table_queues;
 
 pub const LATEST_INNODB_STATUS_SQL: &str = "SHOW ENGINE INNODB STATUS";
 pub use crate::reads::session::VERSION_SQL;
@@ -195,7 +196,7 @@ pub fn contested_locks_sql(flavor: Flavor, version: &str) -> String {
     let (lock, joins) = listed_type(listed);
     let Locks { requests, all } = Locks::of(flavor, listed);
     format!(
-        "SELECT bt.PROCESSLIST_ID AS session,b.kind AS resource,{OBJECT} AS object,{lock} AS mode,b.LOCK_STATUS AS status
+        "SELECT bt.PROCESSLIST_ID AS session,b.OWNER_THREAD_ID AS thread,b.kind AS resource,{OBJECT} AS object,{lock} AS mode,b.LOCK_STATUS AS status
  FROM (SELECT DISTINCT kind,db,name FROM {requests} r LIMIT 1000000) p
  JOIN {all} b ON b.kind=p.kind AND b.db=p.db AND b.name=p.name
  JOIN {SESSIONS} bt ON bt.THREAD_ID=b.OWNER_THREAD_ID{joins}"
@@ -734,6 +735,28 @@ pub fn proofs(fronts: &[Front<'_>]) -> Vec<Proof> {
     fronts.iter().map(proof).collect()
 }
 
+/// A session, and the thread that tells it from an earlier one with the same number.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Party {
+    session: u64,
+    thread: Option<u64>,
+}
+
+/// Everybody with the same lock, or with the same request, on the same object. A lock has its status and its type.
+type Contested = BTreeMap<(String, Option<String>), BTreeMap<(String, String), Vec<Party>>>;
+
+/// The answer of [`contested_locks_sql`], by what the locks are on.
+fn by_object<'r, R: NativeEvidenceRow + 'r>(rows: impl IntoIterator<Item = &'r R>) -> Result<Contested> {
+    let mut objects = Contested::new();
+    for row in rows {
+        let text = |name| row.native_text(name)?.ok_or_else(invalid);
+        let locks = objects.entry((text("resource")?, row.native_text("object")?)).or_default();
+        let party = Party { session: row_integer(row, "session")?, thread: row.unsigned("thread")? };
+        locks.entry((text("status")?, text("mode")?)).or_default().push(party);
+    }
+    Ok(objects)
+}
+
 /// Who waits for whom on everything that somebody waits for.
 #[derive(Default)]
 pub struct MetadataWaits {
@@ -747,23 +770,17 @@ pub struct MetadataWaits {
 /// The answer of [`contested_locks_sql`].
 pub fn decode_metadata_waits(rows: &[impl NativeEvidenceRow], flavor: Flavor, version: &str) -> Result<MetadataWaits> {
     let listed = Listed::of(flavor, version);
-    // Everybody with the same lock, or the same request, on the same object.
-    let mut objects = BTreeMap::<(String, Option<String>), BTreeMap<(String, String), Vec<u64>>>::new();
-    for row in rows {
-        let text = |name| row.native_text(name)?.ok_or_else(invalid);
-        let locks = objects.entry((text("resource")?, row.native_text("object")?)).or_default();
-        locks.entry((text("status")?, text("mode")?)).or_default().push(row_integer(row, "session")?);
-    }
+    let objects = by_object(rows)?;
     let mut waits = Vec::<(LockPair, u64, bool)>::new();
     for ((kind, object), locks) in &objects {
         for ((_, request), waiting) in locks.iter().filter(|((status, _), _)| status == "PENDING") {
             let mut fronts = BTreeMap::<u64, bool>::new();
             for ((status, lock), others) in locks {
                 if let Some((_, certain)) = in_front(listed, status, lock, request)? {
-                    others.iter().for_each(|other| *fronts.entry(*other).or_default() |= certain);
+                    others.iter().for_each(|other| *fronts.entry(other.session).or_default() |= certain);
                 }
             }
-            for &session in waiting {
+            for &Party { session, .. } in waiting {
                 let others = fronts.iter().filter(|(front, _)| **front != session);
                 waits.extend(others.map(|(&blocking, &certain)| {
                     let [resource, object, mode] = awaited(kind.clone(), object.clone(), request);
@@ -1022,9 +1039,10 @@ mod tests {
     }
 
     /// A lock on a table, or a request for one.
-    fn listed(session: u64, mode: &str, status: &str) -> Rec {
+    pub(super) fn listed(session: u64, mode: &str, status: &str) -> Rec {
         Rec::from_values(vec![
             ("session", session.into()),
+            ("thread", (100 + session).into()),
             ("resource", "TABLE".into()),
             ("object", "shop.items".into()),
             ("mode", mode.into()),

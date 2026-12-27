@@ -26,7 +26,10 @@ const EVERYBODY: [usize; 1] = [0];
 /// More than a poll or the live view can show, with several in front of each.
 pub(crate) const MAX_ROWS: usize = 5_000;
 
-/// Somebody in front of a session that waits for a row.
+/// So many of those who are in front of one session are named. More of them only share a lock.
+pub(crate) const MAX_AHEAD: usize = 16;
+
+/// Somebody in front of a session that waits for a lock.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AheadOf {
     /// `None` if the server doesn't say who it is.
@@ -35,8 +38,8 @@ pub(crate) struct AheadOf {
     pub thread: Option<u64>,
     /// It doesn't have the lock yet, and its request comes first.
     pub waits_too: bool,
-    /// What the server calls the place of the row, or the lock on it.
-    pub place: Option<String>,
+    /// What the lock is on. For a row it's the place or the lock, by the server's name for it.
+    pub place: Option<NativeIdentity>,
     pub kind: Option<String>,
     pub object: Option<String>,
     pub index: Option<String>,
@@ -49,13 +52,16 @@ impl AheadOf {
 
     /// Whoever waits for the same place belongs together, also if nobody knows who has it.
     pub fn resource(&self) -> Option<ObservedWaitResource> {
-        self.place.clone().map(row_place)
+        self.place.clone().map(waits_for)
     }
 }
 
-pub(crate) fn row_place(place: String) -> ObservedWaitResource {
-    let native = NativeIdentity::new(place).qualified("engine", "INNODB".to_owned());
-    ObservedWaitResource { kind: WaitResourceKind::DataLock, native }
+pub(crate) fn row_place(place: String) -> NativeIdentity {
+    NativeIdentity::new(place).qualified("engine", "INNODB".to_owned())
+}
+
+pub(crate) fn waits_for(place: NativeIdentity) -> ObservedWaitResource {
+    ObservedWaitResource { kind: WaitResourceKind::DataLock, native: place }
 }
 
 /// Whoever has the lock. Those who only come first are in front as well, but they wait for the same ones, so they count
@@ -167,7 +173,7 @@ pub(crate) fn decode(rows: &[impl NativeEvidenceRow]) -> Result<BTreeMap<u64, Ve
             blocker: Blocker::named_by(row)?.filter(is_known),
             thread,
             waits_too: row_flag(row, "waits_too")?,
-            place: row.native_text("place")?.filter(|place| !place.is_empty()),
+            place: row.native_text("place")?.filter(|place| !place.is_empty()).map(row_place),
             kind: row.native_text("resource")?,
             object: row.native_text("object")?,
             index: row.native_text("index_name")?,

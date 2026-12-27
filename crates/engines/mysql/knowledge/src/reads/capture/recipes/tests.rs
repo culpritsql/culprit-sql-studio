@@ -286,6 +286,9 @@ impl Session {
             }
             _ if sql == native::locks::prepared::list_sql(self.host.flavor()) => vec![],
             _ if sql.contains("IS_USED_LOCK") => vec![],
+            _ if sql == lock_capture::table_queues::sql(self.host.flavor(), self.host.version) => {
+                [(2u64, "SHARED_WRITE", "GRANTED"), (1, "EXCLUSIVE", "PENDING")].map(contested).into()
+            }
             _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
             _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => {
                 let waits_for_a_row = without_list || self.host.left_out;
@@ -416,6 +419,19 @@ impl Session {
             ("quantile_99", 20u64.into()),
         ])
     }
+}
+
+/// A lock on the table for which the request of the poll waits.
+fn contested((session, mode, status): (u64, &str, &str)) -> Rec {
+    Rec::from_values(vec![
+        ("listed", "YES".into()),
+        ("session", session.into()),
+        ("thread", (100 + session).into()),
+        ("resource", "TABLE".into()),
+        ("object", "shop.items".into()),
+        ("mode", mode.into()),
+        ("status", status.into()),
+    ])
 }
 
 /// Whether the poll asks for whom everybody waits.

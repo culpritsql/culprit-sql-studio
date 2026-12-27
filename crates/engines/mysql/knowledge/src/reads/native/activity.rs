@@ -1,11 +1,11 @@
 //! Current foreground metadata and who has a transaction open or waits for a row. No SQL text precedes baseline persistence.
-//! For whom somebody waits is the last question of a poll. It's asked about a few of them, never with a walk over all locks.
+//! For whom somebody waits is the last question of a poll. It's only asked if somebody does, and never as all pairs of a queue.
 use super::*;
 use crate::reads::session::Value;
 use crate::{
     activity::{
         ActivityRow, LEFT_OPEN_SESSIONS, LOCK_WAITING_SESSIONS, OWN_PAUSE_STATE, RUNNING_SESSIONS, SESSIONS,
-        WAITING_SESSIONS,
+        WAITING_SESSIONS, can_have_worked_before, waits_for_metadata,
     },
     innodb_transactions::{
         LOCK_WAIT, OpenTransaction,
@@ -16,7 +16,7 @@ use crate::{
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, ClientName, Counter, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
     UtcInstant,
-    coverage::HiddenRows,
+    coverage::{HiddenRows, UnreadAnswer},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
@@ -29,6 +29,7 @@ use culprit_protocol::{
 };
 use row_waits::{RowWaits, TooMany, Waiter};
 use std::collections::BTreeMap;
+use table_waits::TableWaits;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod test_support;
 #[cfg(test)]
@@ -36,6 +37,7 @@ mod tests;
 
 pub mod payload;
 pub mod row_waits;
+pub mod table_waits;
 pub use crate::activity::{
     MysqlActivityPoint, SOURCE, selected_participants_query, selected_request_query, waiting_on_lock,
 };
@@ -49,7 +51,32 @@ pub struct Frame {
     pub at: String,
     pub coverage: StateSourceCoverage,
     /// What the poll still has to ask.
-    pub row_waits: RowWaits,
+    pub open_questions: OpenQuestions,
+}
+
+/// For whom those wait who wait for a lock.
+pub struct OpenQuestions {
+    tables: TableWaits,
+    rows: RowWaits,
+}
+
+impl OpenQuestions {
+    /// Names them in the `rows` of the poll, which the server had so many `sessions` for. Says why for each question
+    /// without an answer.
+    ///
+    /// One query answers it for everybody who waits for a table, so that comes first.
+    pub async fn ask<R: QueryRead>(
+        self,
+        reader: &mut R,
+        meta: &metadata::Metadata,
+        earlier: &mut EarlierPolls,
+        rows: &mut [MysqlActivityPoint],
+        sessions: u32,
+    ) -> Vec<UnreadAnswer> {
+        let of_tables = self.tables.ask(reader, meta, rows).await;
+        let of_rows = self.rows.ask(reader, meta, earlier, rows, sessions).await;
+        of_tables.into_iter().chain(of_rows).collect()
+    }
 }
 pub async fn observe<R: QueryRead>(
     reader: &mut R,
@@ -82,7 +109,7 @@ pub async fn observe<R: QueryRead>(
         UnlistedWaiters { stopped, ..UnlistedWaiters::default() }
     };
     let mut observations = Vec::new();
-    let mut waiters = Vec::new();
+    let (mut waiters, mut of_tables) = (Vec::new(), Vec::new());
     let mut fully_represented = true;
     for row in rows.iter().take(limit) {
         if row.native_text("db")?.as_deref() != Some(meta.connection.database_name.as_str())
@@ -102,6 +129,8 @@ pub async fn observe<R: QueryRead>(
             if unlisted.is_some() || listed.is_some() {
                 let listed = listed.and_then(|transaction| transaction.id?.parse().ok());
                 waiters.push(Waiter { at: observations.len(), transaction: unlisted.copied().or(listed) });
+            } else if observation.waiting_on_lock == Some(true) && waits_for_metadata(&observation.state) {
+                of_tables.push(observations.len());
             }
             validate_census_row(row, &observation, &meta.connection.database_name, &at)?;
             fully_represented &= observation.idle || observation.key.request.is_some();
@@ -153,8 +182,8 @@ pub async fn observe<R: QueryRead>(
     if counted.is_empty() && every_session && unlisted.stopped.is_none() {
         counted = CountedSessions::of_all(&observations);
     }
-    let row_waits = RowWaits::new(waiters, too_many);
-    Ok(Frame { observations, native_rows, counted, at, coverage, row_waits })
+    let open_questions = OpenQuestions { tables: TableWaits::new(of_tables), rows: RowWaits::new(waiters, too_many) };
+    Ok(Frame { observations, native_rows, counted, at, coverage, open_questions })
 }
 
 /// How many requests are asked at most whether they wait after all. That's 60 ms of CPU for the server.
@@ -357,14 +386,16 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
     let statement_identity =
         request.as_ref().and_then(|request| crate::activity::activity_statement_identity(&session, request));
     let state = row.native_text("state")?.filter(|value| !value.is_empty()).unwrap_or_else(|| command.clone());
+    let statement_event = row.native_text("statement_event")?.filter(|_| request.is_some());
     let transaction = OpenTransaction::from_native(row)?;
     let row_wait = transaction.as_ref().filter(|transaction| transaction.waits_for_a_row);
     let lock_wait = waiting_on_lock(Some(&state), row_wait.is_some());
     let (native_wait, wait_elapsed) = match row_wait {
         Some(transaction) => (LOCK_WAIT.to_owned(), transaction.row_wait_ms),
         None if lock_wait.is_some() => {
-            let elapsed = row.unsigned("seconds")?.and_then(|seconds| seconds.checked_mul(1000)).map(Counter::new);
-            (state.clone(), elapsed)
+            let seconds =
+                row.unsigned("seconds")?.filter(|_| !can_have_worked_before(&state, statement_event.as_deref()));
+            (state.clone(), seconds.and_then(|seconds| seconds.checked_mul(1000)).map(Counter::new))
         }
         None => (state.clone(), None),
     };
@@ -416,9 +447,7 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         previous: None,
-        statement_maintenance: row
-            .native_text("statement_event")?
-            .filter(|_| request.is_some())
+        statement_maintenance: statement_event
             .and_then(|event| crate::activity::maintenance_event(&event))
             .map(|kind| culprit_model::StatementMaintenance::Maintenance { kind }),
     };

@@ -6,7 +6,7 @@ use crate::{
     innodb_transactions::gaps::EarlierPolls,
     lock_capture::{
         Blocker, LATEST_INNODB_STATUS_SQL, RowLockList,
-        queues::{AheadOf, row_place, who_counts},
+        queues::{AheadOf, MAX_AHEAD, row_place, waits_for, who_counts},
         status_holder::{LockingTransaction, StatusTransactions, WaitingTransaction},
     },
     reads::{
@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use culprit_check_kit::incident_limit::WaitLimit;
-use culprit_model::{Counter, Result, coverage::UnreadAnswer, wait_resources::ObservedWaitResource};
+use culprit_model::{Counter, NativeIdentity, Result, coverage::UnreadAnswer, wait_resources::ObservedWaitResource};
 use culprit_protocol::{
     ActivityWaitOwner,
     activity::{ActivityBlockingStatus, CountedWaiters, LockWait, UnknownWaitOwner, UnnamedWaiters},
@@ -25,8 +25,6 @@ use std::{
     collections::{BTreeMap, HashMap},
 };
 
-/// So many of those who are in front of one session are named. More of them only share a lock.
-const MAX_AHEAD: usize = 16;
 /// Whoever has run for less hasn't waited long either.
 const COULD_WAIT_AFTER_MS: u64 = 1_000;
 
@@ -66,19 +64,12 @@ impl RowWaits {
     ) -> Option<UnreadAnswer> {
         let answer = match &self.too_many {
             Some(too_many) => read_the_status(reader, too_many, earlier, rows, sessions).await,
-            None if self.is_worth_asking(rows) => self.read_the_locks(reader, meta, rows).await,
+            None if is_worth_asking(self.waiters.iter().map(|waiter| &rows[waiter.at])) => {
+                self.read_the_locks(reader, meta, rows).await
+            }
             None => return None,
         };
         answer.err().filter(|_| !rows.is_empty()).map(|error| UnreadAnswer::because_of(&error))
-    }
-
-    /// Every busy server has short waits all the time, and they aren't worth a query.
-    fn is_worth_asking(&self, rows: &[MysqlActivityPoint]) -> bool {
-        let waited = || self.waiters.iter().map(|waiter| waited_ms(&rows[waiter.at]));
-        // Whoever isn't in InnoDB's list was only asked about after a second.
-        WaitLimit::WAIT.is_long(waited().flatten().max())
-            || WaitLimit::WAIT.is_crowd(self.waiters.len() as u32)
-            || waited().any(|waited| waited.is_none())
     }
 
     async fn read_the_locks<R: QueryRead>(
@@ -107,6 +98,15 @@ impl RowWaits {
     }
 }
 
+/// Every busy server has short waits all the time, and they aren't worth a query. If nobody knows how long somebody has
+/// waited, it can be long.
+pub(super) fn is_worth_asking<'r>(waiting: impl Iterator<Item = &'r MysqlActivityPoint>) -> bool {
+    let waited: Vec<_> = waiting.map(waited_ms).collect();
+    WaitLimit::WAIT.is_long(waited.iter().copied().flatten().max())
+        || WaitLimit::WAIT.is_crowd(waited.len() as u32)
+        || waited.iter().any(Option::is_none)
+}
+
 fn waited_ms(row: &MysqlActivityPoint) -> Option<Counter> {
     row.wait.as_ref()?.elapsed_ms
 }
@@ -114,43 +114,56 @@ fn waited_ms(row: &MysqlActivityPoint) -> Option<Counter> {
 /// Names whoever has the lock, or whoever comes first if nobody has it.
 fn show(row: &mut MysqlActivityPoint, ahead: &[AheadOf], is_whole: bool) {
     let in_front = who_counts(ahead);
-    let session = &row.key.session.id;
-    let is_other = |owner: &ActivityWaitOwner| !matches!(owner, ActivityWaitOwner::Session { id, .. } if id == session);
-    let owners: Vec<_> = in_front.iter().filter_map(|one| one.owner()).filter(is_other).collect();
-    let is_known = is_whole && owners.len() == in_front.len() && owners.len() <= MAX_AHEAD;
     let Some(first) = in_front.first() else { return };
     let lock = Lock {
         place: first.place.clone(),
         kind: first.kind.clone(),
         object: first.object.clone(),
         index: first.index.clone(),
+        mode: None,
     };
     lock.show(row);
-    if let Some(wait) = &mut row.wait {
-        wait.owners = owners.into_iter().take(MAX_AHEAD).collect();
-    }
-    if is_known {
+    if name(row, &in_front) && is_whole {
         row.blocking_status = ActivityBlockingStatus::Known;
     }
 }
 
+/// Whether the row has everybody by now who is in front of it.
+pub(super) fn name(row: &mut MysqlActivityPoint, in_front: &[&AheadOf]) -> bool {
+    let session = &row.key.session.id;
+    let is_other = |owner: &ActivityWaitOwner| !matches!(owner, ActivityWaitOwner::Session { id, .. } if id == session);
+    let owners: Vec<_> = in_front.iter().filter_map(|one| one.owner()).filter(is_other).collect();
+    let is_everybody = owners.len() == in_front.len() && owners.len() <= MAX_AHEAD;
+    if let Some(wait) = &mut row.wait {
+        wait.owners = owners.into_iter().take(MAX_AHEAD).collect();
+    }
+    is_everybody
+}
+
 /// The lock that a session waits for.
-struct Lock {
-    place: Option<String>,
-    kind: Option<String>,
-    object: Option<String>,
-    index: Option<String>,
+pub(super) struct Lock {
+    pub place: Option<NativeIdentity>,
+    pub kind: Option<String>,
+    pub object: Option<String>,
+    pub index: Option<String>,
+    pub mode: Option<String>,
 }
 
 impl Lock {
-    fn show(self, row: &mut MysqlActivityPoint) {
+    pub fn show(self, row: &mut MysqlActivityPoint) {
         let session = row.key.session.id.clone();
         let Some(wait) = &mut row.wait else { return };
         // Whoever waits for the same one belongs together, also if nobody knows who has it.
         wait.identified_resources =
-            self.place.into_iter().map(row_place).filter(ObservedWaitResource::is_valid).collect();
-        let lock =
-            LockWait { session, resource: self.kind, object: self.object, index: self.index, ..LockWait::default() };
+            self.place.into_iter().map(waits_for).filter(ObservedWaitResource::is_valid).collect();
+        let lock = LockWait {
+            session,
+            mode: self.mode,
+            resource: self.kind,
+            object: self.object,
+            index: self.index,
+            ..LockWait::default()
+        };
         wait.resources = Some(vec![lock]);
     }
 }
@@ -210,10 +223,11 @@ pub(crate) fn show_status(status: &StatusTransactions, rows: &mut [MysqlActivity
         };
         let owner = ahead.clone().unwrap_or_else(unknown);
         let lock = waits.lock.as_ref().map(|lock| Lock {
-            place: place.clone(),
+            place: place.clone().map(row_place),
             kind: Some(lock.kind().to_owned()),
             object: Some(lock.object()),
             index: lock.index.clone(),
+            mode: None,
         });
         if let Some(lock) = lock {
             lock.show(row);
@@ -263,4 +277,4 @@ fn stand_for_all(rows: &mut [MysqlActivityPoint], waiting: u32, sessions: u32, h
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

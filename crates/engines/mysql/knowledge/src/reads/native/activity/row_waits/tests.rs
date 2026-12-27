@@ -17,9 +17,9 @@ use crate::{
 use culprit_model::{Error, ErrorCode};
 use culprit_protocol::{CollectionBudget, CollectionStop, TransactionWaitOwner, activity::ActivityFrameEntry};
 
-const MARIADB: &str = "10.6.28-MariaDB";
+pub(in crate::reads::native::activity) const MARIADB: &str = "10.6.28-MariaDB";
 
-fn server(version: &str, process: bool) -> Metadata {
+pub(in crate::reads::native::activity) fn server(version: &str, process: bool) -> Metadata {
     let mut meta = metadata();
     (meta.connection.version, meta.connection.flavor) = (version.into(), Flavor::of_version(version));
     meta.grants = login(if process { "SELECT, PROCESS" } else { "SELECT" });
@@ -27,12 +27,12 @@ fn server(version: &str, process: bool) -> Metadata {
 }
 
 /// An update that waits in the transaction with the number 400 and its own.
-fn waits(session: u64, waited_ms: u64) -> Rec {
+pub(in crate::reads::native::activity) fn waits(session: u64, waited_ms: u64) -> Rec {
     let updating = row_with(session, "Query", true, &[("state", "updating".into())]);
     in_transaction(updating, 400 + session, waited_ms, Some(waited_ms))
 }
 
-fn has_a_transaction(session: u64) -> Rec {
+pub(in crate::reads::native::activity) fn has_a_transaction(session: u64) -> Rec {
     in_transaction(row(session, "Sleep", false), 400 + session, 90_000, None)
 }
 
@@ -44,7 +44,7 @@ fn runs(session: u64, seconds: u64, waiting: u64) -> Rec {
 }
 
 /// The server's answer that somebody is in front of `waiter`: a transaction on MySQL 8, a session elsewhere.
-fn behind(waiter: u64, session: u64, waits_too: bool, place: &str) -> Rec {
+pub(in crate::reads::native::activity) fn behind(waiter: u64, session: u64, waits_too: bool, place: &str) -> Rec {
     Rec::from_values(vec![
         ("waiter", waiter.into()),
         ("blocking", session.into()),
@@ -59,41 +59,46 @@ fn behind(waiter: u64, session: u64, waits_too: bool, place: &str) -> Rec {
     ])
 }
 
-struct Polled {
-    rows: Vec<MysqlActivityPoint>,
-    unread: Option<UnreadAnswer>,
+pub(in crate::reads::native::activity) struct Polled {
+    pub rows: Vec<MysqlActivityPoint>,
+    pub unread: Vec<UnreadAnswer>,
     /// The queries after the poll's own two.
-    asked: Vec<(String, Vec<Value>, usize)>,
+    pub asked: Vec<(String, Vec<Value>, usize)>,
 }
 
 impl Polled {
-    fn owners(&self, session: u64) -> &[ActivityWaitOwner] {
+    pub fn owners(&self, session: u64) -> &[ActivityWaitOwner] {
         self.rows[self.at(session)].blocking_owners()
     }
-    fn at(&self, session: u64) -> usize {
+    pub fn at(&self, session: u64) -> usize {
         self.rows.iter().position(|row| row.key.session.id == session.to_string()).unwrap()
     }
-    fn status(&self, session: u64) -> ActivityBlockingStatus {
+    pub fn status(&self, session: u64) -> ActivityBlockingStatus {
         self.rows[self.at(session)].blocking_status
     }
-    fn place(&self, session: u64) -> &str {
+    pub fn place(&self, session: u64) -> &str {
         &self.rows[self.at(session)].wait.as_ref().unwrap().identified_resources[0].native.id
     }
 }
 
 /// A whole poll with its last question, to which the server gives these answers.
-fn poll(meta: &Metadata, earlier: &mut EarlierPolls, rows: Vec<Rec>, answers: Vec<Result<Vec<Rec>>>) -> Polled {
+pub(in crate::reads::native::activity) fn poll(
+    meta: &Metadata,
+    earlier: &mut EarlierPolls,
+    rows: Vec<Rec>,
+    answers: Vec<Result<Vec<Rec>>>,
+) -> Polled {
     complete(async {
         let mut reader = Read::with([Ok(consumers(true)), Ok(rows)].into_iter().chain(answers).collect());
         let mut frame = observe(&mut reader, meta, &CollectionBudget::default(), earlier).await.unwrap();
         let sessions = frame.native_rows;
-        let unread = frame.row_waits.ask(&mut reader, meta, earlier, &mut frame.observations, sessions).await;
+        let unread = frame.open_questions.ask(&mut reader, meta, earlier, &mut frame.observations, sessions).await;
         assert!(frame.observations.iter().all(MysqlActivityPoint::is_valid));
         Polled { rows: frame.observations, unread, asked: reader.queries.split_off(2) }
     })
 }
 
-fn session(id: u64) -> ActivityWaitOwner {
+pub(in crate::reads::native::activity) fn session(id: u64) -> ActivityWaitOwner {
     ActivityWaitOwner::Session { id: id.to_string(), generation: Some((100 + id).to_string()) }
 }
 
@@ -118,7 +123,7 @@ fn everybody_in_a_queue_is_behind_the_one_who_has_the_row() {
     let [(sql, transactions, _)] = polled.asked.as_slice() else { panic!("one question names all") };
     assert_eq!(*sql, RowLockList::PerformanceSchema.queues_sql(Flavor::Mysql, 10));
     assert_eq!(*transactions, (403..=412).map(Value::UInt).collect::<Vec<_>>(), "whoever waited longest");
-    assert_eq!(polled.unread, None);
+    assert_eq!(polled.unread, []);
 }
 
 #[test]
@@ -160,7 +165,7 @@ fn mariadb_says_in_one_answer_who_is_behind_whom() {
 fn a_poll_without_an_answer_keeps_who_waits_and_says_why() {
     let error = || Err(CollectionStop::TimedOut.error());
     let polled = poll(&server("8.4.11", true), &mut EarlierPolls::default(), vec![waits(3, 5_000)], vec![error()]);
-    assert_eq!(polled.unread, Some(UnreadAnswer::Stopped(CollectionStop::TimedOut)));
+    assert_eq!(polled.unread, [UnreadAnswer::Stopped(CollectionStop::TimedOut)]);
     assert_eq!(polled.rows[0].waiting_on_lock, Some(true));
     assert_eq!((polled.owners(3), polled.status(3)), ([].as_slice(), ActivityBlockingStatus::Unknown));
 }
@@ -201,7 +206,7 @@ fn a_queue_without_the_list_is_named_by_the_status_text() {
     }
     assert!(polled.rows[polled.at(5)].wait.is_none(), "the text says that it doesn't wait");
     assert!(polled.rows.iter().all(|row| row.session_context.unnamed_waiters.is_none()));
-    assert_eq!((polled.asked[0].0.as_str(), polled.unread), (LATEST_INNODB_STATUS_SQL, None));
+    assert_eq!((polled.asked[0].0.as_str(), polled.unread), (LATEST_INNODB_STATUS_SQL, vec![]));
 
     // The text of MySQL 5.7 lacks whoever only reads. So the one that it has is likely, and no more.
     let polled = poll(&server("5.7.44", true), earlier, rows(), vec![text(&[1], "MySQL")]);
@@ -231,7 +236,7 @@ fn a_queue_that_no_text_names_is_counted_and_says_why() {
         let [(row, unnamed)] = named.as_slice() else { panic!("one stands for all") };
         assert_eq!((row.key.session.id.as_str(), row.waiting_on_lock), ("202", None));
         assert_eq!((unnamed.waiters.at_least, unnamed.holder), (250, UnknownWaitOwner::LongQueue));
-        assert_eq!(polled.unread.is_some(), unread);
+        assert_eq!(!polled.unread.is_empty(), unread);
         assert!(!format!("{:?} {:?}", polled.rows, polled.unread).contains(MARKED));
     }
 

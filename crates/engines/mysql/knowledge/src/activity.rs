@@ -38,6 +38,42 @@ pub fn waiting_on_lock(state: Option<&str>, known_wait: bool) -> Option<bool> {
     (known_wait || state.is_some_and(|state| LOCK_WAIT_STATES.iter().any(|known| state.eq_ignore_ascii_case(known))))
         .then_some(true)
 }
+
+/// A wait for a lock that no list of the server has, whatever is turned on.
+const TABLE_LEVEL_LOCK: &str = "Waiting for table level lock";
+
+/// Whether a session waits for one of the locks that `performance_schema.metadata_locks` can have, or for a flushed table.
+pub(crate) fn waits_for_metadata(state: &str) -> bool {
+    waiting_on_lock(Some(state), false).is_some() && !state.eq_ignore_ascii_case(TABLE_LEVEL_LOCK)
+}
+
+/// The names of these waits, as values of a query.
+pub(crate) fn metadata_wait_states() -> String {
+    let states = LOCK_WAIT_STATES.iter().filter(|state| waits_for_metadata(state));
+    states.map(|state| format!("'{state}'")).collect::<Vec<_>>().join(",")
+}
+
+/// Whether a statement can have worked for long before it waits like this. A change of a table copies the rows and waits at
+/// the end for whoever still uses the old ones, a procedure can wait in any of its statements, and a commit is the end of
+/// one. The process list only counts from the start of the statement, so nobody knows since when these wait. All others
+/// take their locks first.
+pub(crate) fn can_have_worked_before(state: &str, event: Option<&str>) -> bool {
+    const AT_THE_END: [&str; 2] = ["Waiting for backup lock", "Waiting for commit lock"];
+    const STATEMENTS: [&str; 8] = [
+        "alter_table",
+        "call_procedure",
+        "compound_sql",
+        "create_index",
+        "drop_index",
+        "execute_sql",
+        "optimize",
+        "repair",
+    ];
+    let statement = event.and_then(|event| event.strip_prefix("statement/sql/"));
+    AT_THE_END.iter().any(|end| state.eq_ignore_ascii_case(end))
+        || statement.is_some_and(|one| STATEMENTS.contains(&one))
+}
+
 pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread_type,t.NAME AS thread_name,t.INSTRUMENTED AS instrumented,
         e.EVENT_ID AS event_id, e.TIMER_START AS timer_start, e.TIMER_WAIT AS elapsed_ps, e.END_EVENT_ID AS end_event_id,
         e.CURRENT_SCHEMA AS request_db, e.DIGEST AS query_hash, e.EVENT_NAME AS statement_event,

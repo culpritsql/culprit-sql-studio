@@ -3,12 +3,13 @@ use culprit_protocol::CollectionBudget;
 const MAX_BASELINE_ROWS: u32 = 500;
 // The setup of the session, which server it is at both ends, the switches of the instruments, and the sessions. A second
 // time for the sessions only where nobody knew that the server refuses its list of transactions. Once for the waiting
-// threads only if the server counts more waits for rows than it lists, or if its last list was cut. Twice only if somebody
-// waits for a row: for whom, and once more if there are more than ten queues.
+// threads only if the server counts more waits for rows than it lists, or if its last list was cut. Once for the tables only if
+// somebody waits for one. Twice only if somebody waits for a row: for whom, and once more if there are more than ten queues.
 const MAX_BASELINE_QUERIES: u32 = SESSION_SETUP_QUERIES
     + metadata::IDENTITY_QUERIES
     + metadata::CLOSING_IDENTITY_QUERIES
     + 1
+    + TABLE_QUEUES_QUERIES
     + 5 * QUERIES_WITH_VALUES;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
@@ -22,6 +23,7 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 
 use super::profile::CaptureHost;
 pub use crate::innodb_transactions::gaps::EarlierPolls;
+use crate::lock_capture::table_queues::QUERIES as TABLE_QUEUES_QUERIES;
 use crate::reads::{
     native::{self, metadata},
     session::{QUERIES_WITH_VALUES, QueryRead, SESSION_SETUP_QUERIES, SameConnection},
@@ -87,6 +89,6 @@ pub async fn capture<R: QueryRead>(
     let mut polled = ActivityFrame { context, snapshot, rows: frame.observations };
     let sessions = polled.snapshot.native_rows;
     polled.snapshot.coverage.unread_blockers =
-        frame.row_waits.ask(reader, &before, earlier, &mut polled.rows, sessions).await.into_iter().collect();
+        frame.open_questions.ask(reader, &before, earlier, &mut polled.rows, sessions).await;
     Ok(polled)
 }
