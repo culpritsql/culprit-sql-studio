@@ -39,7 +39,7 @@ async fn read(fixture: &LocalCaptureFixture) -> Result<CompletedSnapshot> {
 }
 
 #[tokio::test]
-async fn replaying_verified_schedulers_selects_only_the_admitted_engine_once() {
+async fn replaying_verified_schedulers_asks_only_the_engine_that_declared_the_read() {
     use crate::capture_fixtures::instance_resources::schedulers::{
         SchedulerCase, instance_resource_scheduler_evidence,
     };
@@ -60,7 +60,7 @@ async fn replaying_verified_schedulers_selects_only_the_admitted_engine_once() {
         panic!("expected a SQL Server instance report");
     };
     assert_eq!(report.schedulers.unwrap().native_rows, Some(2));
-    assert_eq!(native, 1);
+    assert_eq!(native, 0, "the declared read brings its report, so nobody looks for an engine by its ID");
 }
 
 #[tokio::test]
