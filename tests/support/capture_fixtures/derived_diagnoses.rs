@@ -56,16 +56,13 @@ pub fn unresolved_derived_diagnosis_output() -> (CollectionDescription, DerivedD
     let (source, records) = crate::capture_fixtures::incident_history::incident_history_evidence(
         crate::capture_fixtures::incident_history::IncidentHistoryCase::Prefix,
     );
-    let (mut source, mut output) = from_history(source, records, false);
-    from_a_later_read(&mut output, 41);
-    seal(&mut source, &mut output);
-    (source, output)
+    from_history(source, records, false)
 }
 
-/// A later revision comes from a later read. This one took the second before `ended`.
-fn from_a_later_read(output: &mut DerivedDiagnosis, ended: u32) {
-    let second = |second: u32| format!("2020-01-01T12:00:{second:02}Z");
-    (output.description.judged_read_from, output.description.judged_read_until) = (second(ended - 1), second(ended));
+/// A judged read is identified by its source and end time. Reanalyzing it keeps both.
+fn read_at_noon(day: u32, start: usize) -> (String, String) {
+    let second = |second: usize| format!("2020-01-{day:02}T12:00:{second:02}Z");
+    (second(start), second(start + 1))
 }
 
 /// Warehouse-query controls over the existing diagnostic corpus. Deliberate conflicting derived rows
@@ -105,8 +102,7 @@ pub fn first_observation_evidence(
             let input = output.description.inputs.iter_mut().find(|input| input.capture == previous).unwrap();
             input.capture = next;
         }
-        FirstObservationCase::LaterActive => from_a_later_read(&mut output, 31),
-        FirstObservationCase::Original => {}
+        FirstObservationCase::LaterActive | FirstObservationCase::Original => {}
     }
     seal(&mut derived_source, &mut output);
     (derived_source, output)
@@ -214,7 +210,8 @@ pub fn hours_read_late(
     current: &DerivedDiagnosisDescription,
 ) -> (&'static str, [(CollectionDescription, DerivedDiagnosis); 2]) {
     const LABEL: &str = "Hours read late";
-    let analyses = HOURS_READ_LATE.map(|hour| {
+    let analyses = std::array::from_fn(|index| {
+        let hour = HOURS_READ_LATE[index];
         let mssql = culprit_portable_roster::engine_ids::MSSQL;
         let database =
             DatabaseIdentity::server(mssql, "hours read late", "private-diagnostic-host.internal", 54339, None);
@@ -226,9 +223,8 @@ pub fn hours_read_late(
         description.rules_version.clone_from(&current.rules_version);
         let time = crate::capture_fixtures::window::window(hour, hour + 1);
         (description.observed_from, description.observed_until) = (time.from, time.until);
-        let noon = crate::capture_fixtures::window::window(36, 37);
-        (description.judged_read_from, description.judged_read_until) = (noon.from.clone(), noon.from);
-        description.recorded_at = noon.until;
+        (description.judged_read_from, description.judged_read_until) = read_at_noon(2, index);
+        description.recorded_at = crate::capture_fixtures::window::window(36, 37).until;
         // Two analyses of the same captures would be one.
         let mut own = description.inputs[0].clone();
         own.capture.capture.observation_id = format!("hour-{hour}");
@@ -301,6 +297,12 @@ fn from_history(
         environment: Some("prod".into()),
         database_name: None,
     };
+    let (judged_read_from, judged_read_until) = match revision.episode.revision.get() {
+        1 => read_at_noon(1, 0),
+        2 => read_at_noon(1, 30),
+        3 => read_at_noon(1, 40),
+        other => panic!("no read for revision {other}"),
+    };
     let mut description = DerivedDiagnosisDescription {
         analysis_id: String::new(),
         analyzer: ComponentVersion::package("controlled-gold-analyzer", "1", None),
@@ -310,8 +312,8 @@ fn from_history(
         recorded_at: "2020-01-01T12:01:00Z".into(),
         observed_from: AT.into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
-        judged_read_from: AT.into(),
-        judged_read_until: "2020-01-01T12:00:01Z".into(),
+        judged_read_from,
+        judged_read_until,
         inputs,
         origin: AnalysisOrigin::Collected,
         finding_evaluations: Default::default(),
@@ -631,6 +633,20 @@ impl DerivedRows for EvidenceCapture {
 mod first_observation_tests {
     use crate::capture_fixtures::derived_diagnoses::{FirstObservationCase, first_observation_evidence};
     use culprit_protocol::DiagnosticLifecycle;
+
+    #[test]
+    fn distinct_revisions_and_late_hours_have_distinct_reads_but_reanalysis_reuses_the_read() {
+        use super::{analyses_of_a_revision, hours_read_late};
+        use crate::capture_fixtures::analyses_of_a_revision::CASES;
+        let (_, current) = first_observation_evidence(false, FirstObservationCase::Original);
+        for case in CASES {
+            let (_, analyses) = analyses_of_a_revision(case, &current.description);
+            let reads = analyses.into_iter().map(|(_, output)| output.description.judged_read_until);
+            assert_eq!(reads.collect::<std::collections::BTreeSet<_>>().len(), case.shown.len(), "{}", case.name);
+        }
+        let (_, [(_, first), (_, last)]) = hours_read_late(&current.description);
+        assert!(first.description.judged_read_until < last.description.judged_read_until);
+    }
 
     #[test]
     fn an_analysis_has_the_same_name_whatever_its_captures_hide_and_another_one_for_other_captures() {
