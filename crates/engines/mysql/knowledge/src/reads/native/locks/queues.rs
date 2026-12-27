@@ -34,9 +34,10 @@ impl Queues {
             if waiting.is_empty() {
                 break;
             }
-            let asked = &waiting[..waiting.len().min(*asked)];
+            // Nobody is asked about twice. Whoever isn't in the answer waits no more, or an answer has no room for them.
+            let asked: Vec<_> = waiting.drain(..waiting.len().min(*asked)).collect();
             let sql = list.queues_sql(flavor, asked.len());
-            let rows = reader.read(&sql, asked.iter().copied().map(Value::UInt).collect(), MAX_ROWS).await?;
+            let rows = reader.read(&sql, asked.into_iter().map(Value::UInt).collect(), MAX_ROWS).await?;
             self.cut |= rows.len() >= MAX_ROWS;
             self.ahead.extend(decode(&rows)?);
             waiting.retain(|waiter| !self.ahead.contains_key(waiter));
