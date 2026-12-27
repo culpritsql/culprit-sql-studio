@@ -59,13 +59,15 @@ pub struct LogSizeRead<'a, Own: FactOwner> {
 impl<'a, Own: FactOwner> LogSizeRead<'a, Own> {
     /// A row that nobody has a receipt for makes the capture a broken one.
     pub fn receipt(&self, row: &ReadRow<'_, Own>) -> Result<&'a DiagnosticEvidenceRef> {
-        let is_of = |receipt: &DiagnosticEvidenceRef| {
-            matches!(&receipt.native_key, NativeRecordIdentity::Operational { source, key }
-                if source == row.sample.source.as_str() && key == row.sample.key)
-        };
-        let found = self.receipts.iter().copied().find(|receipt| is_of(receipt));
+        let found = self.receipts.iter().copied().find(|receipt| identifies(&receipt.native_key, row.sample));
         found.ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
     }
+}
+
+/// Sample keys are unique only within the source that issued them.
+fn identifies(record: &NativeRecordIdentity, sample: culprit_protocol::ObservedSample<'_>) -> bool {
+    matches!(record, NativeRecordIdentity::Operational { source, key }
+        if source == sample.source.as_str() && key == sample.key)
 }
 
 /// An engine that measures how much its log grew around a wait, and whose transaction wrote it.
@@ -78,4 +80,23 @@ pub trait OwnLogGrowth: FactOwner + 'static {
         frame: &ActivityFrameEvidence<'_, ActivityPoint<Session, Lock>, Source>,
         sizes: &[LogSizeRead<'_, Self>],
     ) -> Result<Vec<CommitPipelineIncrease>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::MeasurementScope;
+    use culprit_protocol::{ObservedSample, ObservedSourceId};
+
+    #[test]
+    fn a_log_size_receipt_names_both_the_source_and_the_row() {
+        let source = ObservedSourceId::new("log-sizes");
+        let sample = ObservedSample::plain(&source, "db-1", MeasurementScope::Database);
+        let receipt =
+            |source: &str, key: &str| NativeRecordIdentity::Operational { source: source.into(), key: key.into() };
+        assert!(identifies(&receipt("log-sizes", "db-1"), sample));
+        assert!(!identifies(&receipt("log-sizes", "db-2"), sample));
+        assert!(!identifies(&receipt("file-sizes", "db-1"), sample));
+        assert!(!identifies(&NativeRecordIdentity::DiagnosticCheckpoint("db-1".into()), sample));
+    }
 }

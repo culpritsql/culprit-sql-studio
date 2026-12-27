@@ -161,3 +161,8 @@ fn a_counted_period_is_said_in_the_unit_that_fits() {
     assert_eq!(said(47.0), "in the 47 hours since the server last restarted");
     assert_eq!(said(48.0), "in the 2 days since the server last restarted");
 }
+
+#[test]
+fn the_per_execution_spill_threshold_is_sixty_four_mebibytes() {
+    assert_eq!(super::SPILL_MATTERS_BYTES, 67_108_864);
+}

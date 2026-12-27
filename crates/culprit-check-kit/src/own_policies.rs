@@ -207,6 +207,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_setting_supports_its_own_name_at_a_database_node_or_server_scope() {
+        use culprit_protocol::settings::{SettingDefaultSource, SettingNature};
+        let mut setting = SettingObservation {
+            source: "settings".into(),
+            namespace: "options".into(),
+            name: "max_workers".into(),
+            scope: MeasurementScope::Server,
+            nature: SettingNature::Configuration,
+            value: Some("12".into()),
+            value_in_use: None,
+            value_for_secondary: None,
+            unit: None,
+            native_context: None,
+            native_source: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_value: None,
+            default_source: SettingDefaultSource::Unknown,
+        };
+        for scope in [MeasurementScope::Server, MeasurementScope::Node, MeasurementScope::Database] {
+            setting.scope = scope;
+            assert!(is_named_after(&setting, "max_workers"));
+            assert!(!is_named_after(&setting, "max_connections"));
+        }
+        setting.scope = MeasurementScope::Session;
+        assert!(!is_named_after(&setting, "max_workers"));
+    }
+
+    #[test]
     fn an_engine_with_a_rule_of_its_own_decides_what_a_shared_copy_shows_of_its_counters() {
         let refuse = |_| Err(vec![SharingGap { source: "own", reason: message!("collection.invalid_source") }]);
         assert_eq!(CounterSharing::Own(refuse).share(Vec::new()).unwrap_err()[0].source, "own");

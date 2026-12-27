@@ -32,3 +32,13 @@ fn each_engine_s_checks_stand_where_it_wants_them() {
         ]
     );
 }
+
+#[test]
+fn an_engine_fact_must_have_one_unambiguous_observation() {
+    let present = Some(12);
+    let absent = None;
+    let other = Some(24);
+    assert_eq!(super::only_one(&[&absent, &present], Option::as_ref), Some(&12));
+    assert_eq!(super::only_one(&[&absent], Option::as_ref), None);
+    assert_eq!(super::only_one(&[&present, &other], Option::as_ref), None);
+}

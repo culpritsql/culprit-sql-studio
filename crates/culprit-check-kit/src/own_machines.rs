@@ -43,3 +43,11 @@ pub struct Machine {
     pub label: Message,
     pub said: Message,
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_machine_summary_has_room_for_the_three_most_constrained_hosts() {
+        assert_eq!(super::MOST_MACHINES, 3);
+    }
+}

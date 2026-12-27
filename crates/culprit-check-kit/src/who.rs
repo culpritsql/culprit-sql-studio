@@ -173,3 +173,16 @@ pub const WORKERS: Responsibility = Responsibility::OneOf {
     ],
     unknown: || message!("view.case.who.workers"),
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_heavy_statement_may_do_the_work_or_wait_for_any_kind_of_lock_holder() {
+        let Responsibility::OneOf { who, .. } = HEAVY_STATEMENT else { panic!("no suspects") };
+        let (first, holders) = who.split_first().unwrap();
+        assert_eq!(*first, Suspect::Statement(StatementEvidence::MeasuredWork));
+        assert_eq!(holders, HAD_THE_LOCK);
+    }
+}

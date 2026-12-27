@@ -121,3 +121,11 @@ pub trait ReadsCleanup<Scan: HostScan>: OwnCleanup + Clone {
 pub fn invalid_cleanup() -> Error {
     Error::invalid(t!("view.cleanup.invalid"))
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn one_cleanup_read_can_hold_a_full_capture_page() {
+        assert_eq!(super::MAX_CLEANUP_ROWS, culprit_model::limits::MAX_RESULT_ROWS);
+    }
+}
