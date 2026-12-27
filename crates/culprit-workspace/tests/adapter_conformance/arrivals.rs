@@ -51,8 +51,8 @@ pub enum Rules {
     Current,
     /// Another version of the rules, which wrote into the same tables.
     Others,
-    /// The version of Culprit before an update. The views don't show what it wrote any more.
-    BeforeTheUpdate,
+    /// A different contract and schema. Its copies cannot suppress an alert in this archive.
+    ForeignArchive,
 }
 const FOUND: Delivery = Delivery {
     case: "a",
@@ -103,14 +103,14 @@ fn cases() -> Vec<Case> {
     vec![
         Case { database: "an hour that ended long ago", steps: [vec![FOUND], vec![]], told: [ONE, NOTHING] },
         Case {
-            database: "judged again by other rules",
+            database: REANALYZED,
             steps: [vec![Delivery { rules: Rules::Others, ..FOUND }], vec![FOUND]],
             told: [ONE, NOTHING],
         },
         Case {
-            database: "judged again after an update",
-            steps: [vec![Delivery { rules: Rules::BeforeTheUpdate, ..FOUND }], vec![FOUND]],
-            told: [NOTHING, NOTHING],
+            database: "the same case from a different archive",
+            steps: [vec![Delivery { rules: Rules::ForeignArchive, ..FOUND }], vec![FOUND]],
+            told: [NOTHING, ONE],
         },
         Case {
             database: "three cases in one read",
@@ -124,12 +124,12 @@ fn cases() -> Vec<Case> {
             told: [NOTHING, Told { incidents: &["c", "b", "a"], findings: &["c", "b", "a"], cases: 3 }],
         },
         Case {
-            database: "an update during an outage",
+            database: "a different archive reported one case during an outage",
             steps: [
-                vec![Delivery { rules: Rules::BeforeTheUpdate, ..hour("a", 180, 10) }],
+                vec![Delivery { rules: Rules::ForeignArchive, ..hour("a", 180, 10) }],
                 vec![hour("a", 180, 10), hour("b", 120, 20), hour("c", 60, 30)],
             ],
-            told: [NOTHING, Told { incidents: &["c", "b"], findings: &["c", "b"], cases: 2 }],
+            told: [NOTHING, Told { incidents: &["c", "b", "a"], findings: &["c", "b", "a"], cases: 3 }],
         },
         Case {
             database: "began and ended during an outage",
@@ -137,7 +137,7 @@ fn cases() -> Vec<Case> {
             told: [NOTHING, ONE],
         },
         Case {
-            database: "an incident and a finding that go on",
+            database: REVISED,
             steps: [vec![FOUND], vec![Delivery { read_ended: 60, revision: 2, ..FOUND }]],
             told: [ONE, NOTHING],
         },
@@ -226,6 +226,20 @@ fn cases() -> Vec<Case> {
     ]
 }
 
+const REANALYZED: &str = "judged again by other rules";
+const REVISED: &str = "an incident and a finding that go on";
+
+/// Read the same first window after both deliveries. A later interpretation and a later
+/// revision become visible only as the reader's clock passes their publication.
+pub fn assert_heads_at(step: usize, rows: &[(String, u64, bool)]) {
+    let later = step == 1;
+    for (database, revision, current) in [(REANALYZED, 1, later), (REVISED, if later { 2 } else { 1 }, true)] {
+        let found =
+            rows.iter().filter(|(alias, ..)| alias == database).map(|(_, revision, current)| (*revision, *current));
+        assert_eq!(found.collect::<Vec<_>>(), [(revision, current)], "{database}, step {step}");
+    }
+}
+
 /// The database whose incident arrived so soon that its alarm needs no times.
 const JUST_NOW: &str = "a moment just now";
 /// The database with an incident whose second record arrives before its first one.
@@ -279,7 +293,7 @@ pub fn arriving(step: usize) -> Vec<Row> {
             let rules = match delivery.rules {
                 Rules::Current => "current",
                 Rules::Others => "others",
-                Rules::BeforeTheUpdate => "before",
+                Rules::ForeignArchive => "foreign",
             };
             let of_the_analysis =
                 |other: &&Delivery| (other.read_ended, other.rules) == (delivery.read_ended, delivery.rules);

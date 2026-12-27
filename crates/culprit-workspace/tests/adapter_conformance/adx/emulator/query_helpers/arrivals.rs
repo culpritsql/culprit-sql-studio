@@ -3,8 +3,8 @@
 use super::*;
 use crate::adapter_conformance::{
     arrivals::{
-        Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_new_deadlocks,
-        assert_told, databases, deadlocks_arriving, held_back,
+        Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_heads_at,
+        assert_new_deadlocks, assert_told, databases, deadlocks_arriving, held_back,
     },
     open_incidents::{self, Counts, IncidentView},
     several_analyses,
@@ -93,7 +93,7 @@ impl<'a> Copies<'a> {
             let (rules, tables) = match row.rules {
                 Rules::Current => ("", ""),
                 Rules::Others => ("rules of another version", ""),
-                Rules::BeforeTheUpdate => ("rules of another version", "0000"),
+                Rules::ForeignArchive => ("rules of another version", "0000"),
             };
             format!(
                 "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\",\"{}\",{},{},{},\"{}\",{},\"{}\",{},{},{}",
@@ -214,6 +214,13 @@ pub(super) async fn assert_arrivals(
         assert_eq!(copies.named_as_held_back().await, expected, "until its first record arrives");
     }
     for (step, times) in steps.windows(2).enumerate() {
+        let history = format!(
+            "{name}NewIncidentWindow(datetime({}),datetime({}),datetime({})) | project ConnectionAlias,Number=tostring(tolong(Revision)),Current=tostring(ConfiguredRules)",
+            steps[0], steps[1], times[1],
+        );
+        let rows = copies.strings(history, &["ConnectionAlias", "Number", "Current"]).await;
+        let heads = rows.into_iter().map(|row| (row[0].clone(), row[1].parse().unwrap(), row[2].parse().unwrap()));
+        assert_heads_at(step, &heads.collect::<Vec<_>>());
         let [from, until] = [&times[0], &times[1]];
         let new =
             format!("{name}NewDeadlocks(datetime({from}),datetime({until}),datetime({until})) | project EventPosition");

@@ -517,3 +517,23 @@ fn a_deadlock_that_was_captured_twice_is_one_row() {
         assets.commands.iter().find(|command| command.contains("function CulpritDeadlocksV1NamespaceRows(")).unwrap();
     assert!(rows.contains("HeadSequence=max(CaptureSequence) by SourceId, RecordId"), "{rows}");
 }
+
+#[test]
+fn an_alert_uses_its_own_archives_arrivals_before_choosing_an_interpretation() {
+    let assets = configured(binding()).unwrap();
+    let function = |name: &str| {
+        let start = format!(".create-or-alter function Pilot{name}(");
+        assets.commands.iter().find(|command| command.starts_with(&start)).unwrap()
+    };
+    let arrivals = function("Arrivals");
+    for key in ["ContractId", "RecoveryStoreId", "SchemaDigest"] {
+        assert!(arrivals.contains(&format!("{key} == ")), "{key}");
+    }
+    let incidents = function("NewIncidentWindow");
+    assert!(incidents.contains("PilotFirstArrivals(Eligible) | where FirstArrivedAt <= asof"));
+    let findings = function("NewFindings");
+    assert!(findings.contains("ArrivedAt < window_until and JudgedReadUntil >= window_from-24*1h"));
+    assert!(findings.contains("let JudgedReads=materialize(AlertReads"));
+    assert!(findings.contains("PilotChosenFindings(Arrived,asof)"));
+    assert_eq!(findings.matches("PilotAnalysisReads(asof)").count(), 1);
+}

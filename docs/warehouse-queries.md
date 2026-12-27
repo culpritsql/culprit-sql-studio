@@ -339,9 +339,10 @@ The window of an alert means "arrived within" and not "happened within". What an
 the collector held back is therefore told when it arrives, however late that is, and `SeenFrom`, `SeenUntil`,
 `OriginalObservedFrom` and `OriginalObservedUntil` say which time it is about.
 
-What counts is the first arrival of the incident or the finding itself, in an analysis by any rules. After an
-update, Culprit analyzes the stored reads again, and the same read can be delivered twice. Both stay silent if the case
-was already there. If the first analysis of a read couldn't see it, the later analysis that can is news.
+The first arrival counts within the configured contract, recovery store and schema. An update can analyze the same
+read with different rules or deliver the same range twice. Neither repeats an alert that was already reported here.
+A copy in another archive cannot suppress it. If the first analysis of a read couldn't see the case, the later
+analysis that can is news. A replacement that arrives after a finding alert's window closes cannot erase that alert.
 Only a complete analysis with consistent copies counts as arrived. A retry or restart sends the same rows for the
 same range. If a manual change to the tables creates a conflicting copy, the views hide that analysis. A later
 analysis can then announce the same case again.
@@ -359,7 +360,8 @@ an incident too, and a second alert would tell it twice.
 
 The answers and the views for a time window have what is too old for an alert.
 
-`NewIncidents` finds the first record of an incident and shows the latest one. If the analysis had only a part of its
+`NewIncidents` finds the first record and shows the latest revision and interpretation that had arrived by `asof`.
+If the analysis had only a part of its
 inputs, it's told all the same, and `InputReadComplete` and `ContextIssues` say so. The returned cause and action may
 change later without creating a new alert:
 
