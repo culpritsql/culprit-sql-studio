@@ -502,7 +502,8 @@ where
         SavedReportDecl {
             kind: MssqlReportKind::PoolSettings,
             datasets: &[DatasetFields::Settings],
-            place: ReportPlace::Shared(&[SharedResourceKind::Pool]),
+            // A database answers for the pool that it is in.
+            place: ReportPlace::DatabaseOr(&[SharedResourceKind::Pool]),
             sources: ReadSources::One,
             archive: Archive::Masked("pool-settings"),
             local: None,
