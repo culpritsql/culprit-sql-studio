@@ -83,6 +83,18 @@ pub(super) fn mariadb_phase(state: Option<&str>, stage: u64, stages: u64) -> Str
     }
 }
 
+/// Culprit asks only a server that says which one it is, because a proxy can send the next statement to another one. MariaDB
+/// says it only since some of its releases. Before 10.9 it has no plan of a running statement either way.
+pub(super) fn of_an_unknown_server((flavor, version): (Flavor, &str)) -> PlanEvidence {
+    match flavor {
+        Flavor::Mysql => PlanEvidence::default(),
+        Flavor::Mariadb if !crate::activity::live_plan_supported(flavor, version) => {
+            without_plan(flavor, mariadb_no_analyze())
+        }
+        Flavor::Mariadb => without_plan(flavor, message!("provider.mysql.progress.unknown_server")),
+    }
+}
+
 /// Whether the session is known to wait for a row or in `GET_LOCK()`. Until that's over it doesn't write its plan, and each
 /// look would wait for it until the time limit. A session that waits for a table answers at once that it has none.
 async fn waits_for_a_lock<R: QueryRead>(reader: &mut R, version: &str, session: u64, state: &str) -> Result<bool> {
@@ -111,7 +123,7 @@ pub(super) async fn plan<R: QueryRead>(
         return Ok(PlanEvidence::default());
     }
     if !crate::activity::live_plan_supported(flavor, version) {
-        return Ok(PlanEvidence { note: Some(mariadb_no_analyze().into()), ..Default::default() });
+        return Ok(without_plan(flavor, mariadb_no_analyze()));
     }
     if flavor == Flavor::Mariadb && waits_for_a_lock(reader, version, session, &point.state).await? {
         return Ok(without_plan(flavor, message!("provider.mysql.progress.waits_for_a_lock")));
@@ -123,7 +135,7 @@ pub(super) async fn plan<R: QueryRead>(
         Err(error) => return plan_refused(flavor, error),
     };
     let Some(json) = rows.first().and_then(|row| row.first_text()) else {
-        return Ok(PlanEvidence::default());
+        return Ok(without_plan(flavor, no_plan()));
     };
     if json.len() > max_plan_bytes {
         return Err(CollectionStop::ByteLimit.error());
@@ -195,15 +207,10 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Mys
             progress.plan = Some(*plan);
         }
     }
-    // A stage's native work estimate is never the completion percentage of the whole statement.
-    if progress.note.is_none() && progress.phase_fraction.is_none() {
-        progress.note = Some(
-            match flavor {
-                Flavor::Mysql => no_operator_progress(),
-                Flavor::Mariadb => mariadb_no_analyze(),
-            }
-            .into(),
-        );
+    // A stage's native work estimate is never the completion percentage of the whole statement. MariaDB says with the plan
+    // how far each operator is, and if there's no plan, its note already says why.
+    if flavor == Flavor::Mysql && progress.note.is_none() && progress.phase_fraction.is_none() {
+        progress.note = Some(no_operator_progress().into());
     }
     progress
 }
@@ -231,6 +238,12 @@ mod tests {
             "MariaDB reports a running statement's operators through SHOW ANALYZE, which needs MariaDB 10.9 or newer. \
              Culprit shows how long it has run and, for plans MariaDB counts as it goes, how many rows it has examined \
              so far."
+        );
+        let unknown_server = note(Flavor::Mariadb, message!("provider.mysql.progress.unknown_server"));
+        assert_eq!(
+            unknown_server,
+            "This server doesn't say which one it is, so Culprit doesn't ask it for the plan of a running statement. \
+             Behind a proxy, another server could answer. MariaDB says it since 10.11.9, 11.4.3 and 11.5.2."
         );
         assert_eq!(stage_progress_basis(), "MySQL's own stage progress (WORK_COMPLETED of WORK_ESTIMATED)");
         assert_eq!(mariadb_progress_basis(), "MariaDB's own progress report for this statement");

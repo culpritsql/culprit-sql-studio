@@ -145,19 +145,14 @@ async fn capture_from<R: QueryRead>(
     if let Some(current) = &mut point {
         let stage = read_stage(reader, &before, &current.observation.work).await?;
         current.observation.work.stage = stage;
-        if let PlanRead::Live { with_plan } = plan_read
-            && initial.has_qualified_local_owner()
-        {
-            plan = live::plan(
-                reader,
-                (before.connection.flavor, &before.connection.version),
-                host.owner().plan_policy(),
-                session,
-                current,
-                with_plan,
-                budget.max_plan_bytes as usize,
-            )
-            .await?;
+        if let PlanRead::Live { with_plan } = plan_read {
+            let server = (before.connection.flavor, before.connection.version.as_str());
+            plan = if initial.has_qualified_local_owner() {
+                let policy = host.owner().plan_policy();
+                live::plan(reader, server, policy, session, current, with_plan, budget.max_plan_bytes as usize).await?
+            } else {
+                live::of_an_unknown_server(server)
+            };
         }
         let rechecked = native::statement(
             reader,

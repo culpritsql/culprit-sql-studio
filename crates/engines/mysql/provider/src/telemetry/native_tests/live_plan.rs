@@ -55,6 +55,8 @@ async fn a_running_statement_is_shown_with_its_plan() {
     if shows_plans(&version) {
         let progress = seen(&provider, id, "SLEEP", names_the_table).await;
         assert!(progress.elapsed_ms.is_some(), "{version}");
+        // MariaDB counts its operators. MySQL doesn't, and the note says it.
+        assert_eq!(progress.note.is_none(), version.contains("MariaDB"), "{version}: {:?}", progress.note);
     } else {
         let why = culprit_model::t!("provider.mysql.progress.no_show_analyze");
         let progress = seen(&provider, id, "SLEEP", |progress| progress.elapsed_ms.is_some()).await;

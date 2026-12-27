@@ -260,10 +260,14 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
         _ => None,
     };
     if let Some(hidden) = hidden {
-        admin
-            .query_drop(format!("/* culprit */ CREATE INDEX culprit_visibility_probe ON smoke_rows(value) {hidden}"))
-            .await
-            .unwrap();
+        // A table of its own. Others read `smoke_rows` for seconds, and an index of it would have to wait for them.
+        for sql in [
+            "DROP TABLE IF EXISTS culprit_visibility_rows".to_owned(),
+            "CREATE TABLE culprit_visibility_rows(value INT)".to_owned(),
+            format!("CREATE INDEX culprit_visibility_probe ON culprit_visibility_rows(value) {hidden}"),
+        ] {
+            admin.query_drop(format!("/* culprit */ {sql}")).await.unwrap();
+        }
         let (_, _, records) = capture(&provider, MysqlSnapshotKind::Catalog(Kind::Indexes)).await;
         let exported = records.iter().any(|record| {
             matches!(&record.record, MysqlSnapshotRow::Catalog(_, row)
@@ -276,7 +280,7 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
             })
             .await
             .unwrap();
-        admin.query_drop("/* culprit */ DROP INDEX culprit_visibility_probe ON smoke_rows").await.unwrap();
+        admin.query_drop("/* culprit */ DROP TABLE culprit_visibility_rows").await.unwrap();
         assert!(exported, "the native collector must preserve hidden/ignored state");
         assert!(
             snapshot

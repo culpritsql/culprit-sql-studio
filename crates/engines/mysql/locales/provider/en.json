@@ -147,6 +147,7 @@
   "provider.mysql.progress.stage": "stage {stage} of {stages}",
   "provider.mysql.progress.state_stage": "{state} (stage {stage} of {stages})",
   "provider.mysql.progress.unavailable": "The available native observations could not establish the current request. Its current state remains unknown.",
+  "provider.mysql.progress.unknown_server": "This server doesn't say which one it is, so Culprit doesn't ask it for the plan of a running statement. Behind a proxy, another server could answer. MariaDB says it since 10.11.9, 11.4.3 and 11.5.2.",
   "provider.mysql.progress.waits_for_a_lock": "The statement waits for a lock. On MariaDB the session itself writes the plan of its statement, and it does that only when it goes on.",
   "provider.mysql.replica.needs_privilege": "Reading replica status needs the {privilege} privilege; it only matters if this server is a replica.",
   "provider.mysql.result.committed": "Committed.",

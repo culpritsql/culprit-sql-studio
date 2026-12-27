@@ -454,7 +454,28 @@ async fn mariadb_native_live_plan_keeps_operator_points_but_never_sums_stage_com
         assert_eq!(live.plan.is_some(), with_plan && !changed);
         assert_eq!(live.nodes.is_empty(), changed);
         assert!(live.phase_fraction.is_none());
+        assert_eq!(live.note.is_none(), !changed, "nothing is missing beside the operators: {:?}", live.note);
         assert_eq!(io.closed, 1);
+    }
+}
+
+/// MariaDB says only since 10.11.9 which server it is. Without that nobody asks for a plan, and the note must not say that
+/// a 10.11 is too old for one.
+#[tokio::test]
+async fn mariadb_that_does_not_say_which_server_it_is_is_told_from_one_that_is_too_old() {
+    let unknown = culprit_model::t!("provider.mysql.progress.unknown_server");
+    let too_old = culprit_model::t!("provider.mysql.progress.no_show_analyze");
+    for (version, why) in [("10.11.5-MariaDB", unknown), ("10.6.18-MariaDB", too_old)] {
+        let mut replies = bound(BEFORE, version, None, false, 100, true);
+        replies.extend([Ok(vec![statement(&[])]), Ok(vec![stage(&[])]), Ok(vec![statement(&[])])]);
+        replies.extend(bound(AFTER, version, None, false, 100, true));
+        let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
+        let live = query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true)
+            .await
+            .unwrap();
+        assert!(io.live_plans().is_empty() && io.replies.is_empty(), "{version}");
+        assert_eq!((live.running, live.note.as_deref()), (Some(true), Some(why.as_str())), "{version}");
+        assert!(live.plan.is_none() && live.elapsed_ms.is_some(), "{version}");
     }
 }
 
