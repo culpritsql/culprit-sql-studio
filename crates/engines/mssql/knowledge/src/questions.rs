@@ -44,7 +44,7 @@ const NOT_MEASURED: &str =
 /// What a host registers for SQL Server.
 pub const QUESTIONS: Questions = Questions {
     shared: |trigger| match trigger {
-        SharedTrigger::LockWait => Asks::Reads(&["mssql.blocking"]),
+        SharedTrigger::LockWait => Asks::Reads(&["mssql.blocking-statements", "mssql.blocking"]),
         // The waiting tasks come first, because each of them waits only for a moment. The plan needs the answer about the
         // request's work.
         SharedTrigger::LongRequest => Asks::Reads(&[
