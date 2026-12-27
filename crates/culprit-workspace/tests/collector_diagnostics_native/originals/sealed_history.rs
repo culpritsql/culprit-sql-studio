@@ -71,6 +71,10 @@ impl SealedHistory {
         capture
     }
 
+    pub(super) fn native_calls(&self) -> [u32; 4] {
+        self.harness.calls.counts()
+    }
+
     pub(super) async fn analyze_and_replay(&mut self, parent: &CaptureIdentity) -> Vec<DiagnosticRevision> {
         assert_eq!(self.harness.work(1).await, 1);
         self.publish(&self.harness.derived_capture(parent).await).await;

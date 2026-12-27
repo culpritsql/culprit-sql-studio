@@ -15,11 +15,7 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
 };
-use culprit_native_collector::collector::delivery::{
-    object_store::{ObjectRecoveryStore, files::FileObjects},
-    recovery::RecoveryStore,
-};
-use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 fn errors(error: PostgresReplicationError, second: u32, count: u64, member: &str) -> Frame {
     let source_name = error.native_source();
@@ -188,27 +184,17 @@ fn error_increases_require_the_same_native_owner_generation_role_and_reset() {
 
 #[tokio::test]
 async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_from_the_archive() {
-    let dir = tempfile::tempdir().unwrap();
-    let contract =
-        Contract::new("pipeline".into(), "shard".into(), "file:subscription-errors".into(), digest(b"schema")).unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&dir.path().join("recovery")), contract.clone()).await.unwrap();
-    let owner = store.acquire().await.unwrap();
-    let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-    harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
+    let mut history = sealed_history::SealedHistory::new().await;
+    // All five wait before the first one is diagnosed, so each has to keep the read that it's compared with.
     let mut captures = vec![];
-    let mut opened = None;
     for (second, count, member) in [(0, 15, "a"), (2, 25, "a"), (4, 34, "a"), (6, 44, "a"), (8, 95, "b")] {
-        let capture = harness.capture(errors(PostgresReplicationError::Apply, second, count, member)).await;
-        super::super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &capture).await;
-        captures.push(capture);
+        captures.push(history.capture(errors(PostgresReplicationError::Apply, second, count, member)).await);
     }
+    let mut opened = None;
     for (index, capture) in captures.iter().enumerate() {
-        let input = harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
-        assert_eq!(input.parent.capture, *capture);
-        let analyzed = analyze(&input, &ActivityPolicy::default(), "2020-01-01T12:01:00Z").unwrap();
+        let revisions = history.analyze_and_replay(capture).await;
         if index == 1 {
-            let [revision] = analyzed.revisions.as_slice() else { panic!("expected one subscription incident") };
+            let [revision] = revisions.as_slice() else { panic!("expected one subscription incident") };
             let Some(CounterIncidentInterval::Postgres(interval)) = revision.episode.signal.counter_interval() else {
                 panic!("expected the interval of the errors")
             };
@@ -219,24 +205,12 @@ async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_fr
             assert_eq!(sealed_history::times(revision, [&captures[0], capture]), 1);
             opened = Some(revision.episode.id.clone());
         } else if index == 3 {
-            let [revision] = analyzed.revisions.as_slice() else { panic!("the same incident again") };
+            let [revision] = revisions.as_slice() else { panic!("the same incident again") };
             assert_eq!(sealed_history::times(revision, [&captures[2], capture]), 2, "nine errors aren't a time of it");
             assert_eq!(Some(&revision.episode.id), opened.as_ref());
         } else {
-            assert!(analyzed.revisions.is_empty());
+            assert!(revisions.is_empty(), "unexpected incident at {index}");
         }
-        assert_eq!(harness.work(1).await, 1);
-        let derived=harness.outbox.status(40,None).await.unwrap().entries.into_iter()
-            .find(|entry| matches!(&entry.request.selection,CollectionSelection::Diagnostics{parent,..} if parent.capture == *capture)).unwrap().capture;
-        super::super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &derived).await;
-        let heads = store.diagnostic_heads(None, 10).await.unwrap();
-        let restored = culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
-            &store,
-            &heads.heads[0],
-        )
-        .await
-        .unwrap();
-        assert_eq!(restored.checkpoint(), &harness.checkpoint().await);
     }
-    assert_eq!(harness.calls.counts(), [5; 4]);
+    assert_eq!(history.native_calls(), [5; 4]);
 }
