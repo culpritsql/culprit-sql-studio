@@ -60,11 +60,19 @@ fn unused(diagnosis: &DerivedDiagnosis) -> (Vec<&str>, Option<String>) {
 
 /// The summaries of the findings of a check, and why it couldn't judge.
 fn said_by<'a>(check: &str, diagnosis: &'a DerivedDiagnosis) -> (Vec<&'a str>, Option<String>) {
+    findings_and_reason(check, diagnosis, CheckStatus::InsufficientEvidence)
+}
+
+fn findings_and_reason<'a>(
+    check: &str,
+    diagnosis: &'a DerivedDiagnosis,
+    when_unassessed: CheckStatus,
+) -> (Vec<&'a str>, Option<String>) {
     let found = diagnosis.findings.iter().filter(|row| row.finding.check == *check);
     let checks = &diagnosis.description.finding_evaluations.checks;
     let state = checks.iter().find(|state| state.check == *check).expect("the check says something");
     let reason = state.reason.as_ref().map(|reason| {
-        assert_eq!(state.status, CheckStatus::InsufficientEvidence);
+        assert_eq!(state.status, when_unassessed);
         reason.clone()
     });
     (found.map(|row| row.finding.summary.as_str()).collect(), reason)
@@ -152,7 +160,7 @@ async fn an_index_without_its_use_is_never_called_unused_and_the_check_names_the
         [capture(header, rows, sequence, &now, EvidenceFamily::OperationalSamples).await, table, columns, keys]
     })
     .await;
-    let (found, reason) = unused(&day);
+    let (found, reason) = findings_and_reason(UNUSED, &day, CheckStatus::Unavailable);
     let reason = reason.unwrap();
     assert_eq!(found, [""; 0]);
     assert!(reason.starts_with("The server didn't show how often the indexes are used"), "{reason}");
