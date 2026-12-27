@@ -46,11 +46,16 @@ const SHORTAGES: [Shortage; 6] = [
         on_azure: By(&["mssql.worker-starvation"]),
         on_own_server: By(&["mssql.worker-starvation"]),
     },
-    Shortage { resource: DataReads, says: "Data reads", on_azure: By(&[WORK]), on_own_server: By(&[WORK]) },
+    Shortage {
+        resource: DataReads,
+        says: "Data reads",
+        on_azure: Nobody { reason: "a cold read can need disk pages" },
+        on_own_server: Nobody { reason: "a cold read can need disk pages" },
+    },
     Shortage {
         resource: LogWrites,
         says: "Writes to the log",
-        on_azure: By(&["mssql.blocking", "mssql.hyperscale-log-components"]),
+        on_azure: By(&["mssql.blocking-statements", "mssql.hyperscale-log-components"]),
         on_own_server: By(&[WORK]),
     },
     Shortage {
@@ -93,8 +98,17 @@ fn wrong(shortage: &Shortage, answer: &Answer, edition: i64, is_measured: bool) 
     }
 }
 
-/// Even repeated reads of a cached plan can need disk pages. Having a measured cost must not let
-/// this enrichment compete with the application for data I/O or for a busy CPU.
+#[test]
+fn cold_costs_gate_data_reads_and_the_full_lock_and_worker_queries_also_wait_for_the_log() {
+    let measured: super::Measured = serde_json::from_str(super::MEASURED).unwrap();
+    for (id, read) in measured.reads.iter().filter(|(_, read)| !read.sizes.is_empty()) {
+        assert!(question(id).uses.added().waits_for(DataReads), "{id}");
+    }
+    assert!(question("mssql.blocking").uses.added().waits_for(LogWrites));
+    assert!(question("mssql.worker-starvation").uses.added().waits_for(LogWrites));
+    assert!(!question("mssql.blocking-statements").uses.added().waits_for(LogWrites));
+}
+
 #[test]
 fn statement_definitions_wait_for_data_reads_and_cpu() {
     let definitions = question("mssql.statement-definitions");

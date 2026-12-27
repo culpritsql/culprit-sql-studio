@@ -1780,8 +1780,9 @@ share it wait.
   uses was measured on a real server. One that nobody has measured counts as using everything.
 - The measurements come from SQL Server 2022 on a standalone server. They include 300 sessions behind one lock.
   The first two reads after flushing the caches can load plans and system pages. The receipt records those separately
-  from repeated reads. A cold replay of the full blocking investigation required up to 766 pages. The collector
-  keeps that investigation on hold during data I/O pressure. These measurements do not cover elastic pools.
+  from repeated reads. Admission uses the higher observed cost for both physical reads and log writes. In a
+  forced cold replay, the participant SQL lookup needed up to 607 pages and the full lock investigation up to
+  766. The collector defers both when storage reads are under pressure. These tests do not cover elastic pools.
 - A read that goes out in spite of a shortage doesn't end the wait of the others.
 - One investigation goes out during the wait for a busy CPU: what the running requests have done so far. It reads
   counters that the server keeps in memory, and somebody has to say what keeps the CPU busy. On a test server that was 54
@@ -1793,27 +1794,25 @@ share it wait.
   The default schedules include one for each subject. If you write your own, keep at least one such read enabled
   for each subject. Without a fresh measurement, the investigation keeps waiting.
 - On a standalone server, pending I/O may involve data or log files. The collector treats both resources as busy.
-  Azure SQL Database reports them separately, so a busy log alone needn't stop the blocking investigation.
+  Azure SQL Database reports them separately. A busy log alone allows the participant SQL lookup while the full lock investigation waits.
 - An incident whose question was stopped this way says what was measured, the value and Culprit's limit, or that nobody
   could measure the load. For some shortages of memory the server gives no number, but only reports that it has too little.
   Then the incident names that report. The question goes out again after a newer measurement that shows enough room.
 
-These investigations say what causes a shortage, and they are asked while it lasts:
+The following investigations can run while a single limit is active. All other resource checks still apply.
 
 | Short of | Azure SQL Database | A server of its own |
 |---|---|---|
 | CPU | `mssql.current-request-work` | `mssql.current-request-work` |
 | Workers | `mssql.worker-starvation` | `mssql.worker-starvation` |
-| Data reads | `mssql.current-request-work` | `mssql.current-request-work` |
-| Writes to the log | `mssql.blocking`, `mssql.hyperscale-log-components` | `mssql.current-request-work` |
+| Data reads | No question: a cold read can need disk pages | No question: a cold read can need disk pages |
+| Writes to the log | `mssql.blocking-statements`, `mssql.hyperscale-log-components` | `mssql.current-request-work` |
 | Memory grants | No limit | `mssql.focused-request-memory` |
 | Memory of the server | No limit | No question: every read needs some of it |
 
-While the log is full, three of the answers can lack a part. SQL Server renews statistics of its system tables when it
-makes a plan, writes them to that log and waits about a second for each one before it goes on without them. A question
-leaves out what takes longer than a second: `mssql.worker-starvation` and `mssql.focused-request-memory` the texts of the
-statements, and `mssql.blocking` the names of the locked tables. Who holds the workers, the memory or the lock is in the
-answer either way.
+When SQL Server compiles a query, it may refresh system statistics and write to the log. The full lock and
+worker investigations have done so on a cold server. If a separate log limit is active, those investigations
+wait. The collector keeps the wait and any verified participant SQL it has already captured.
 
 Only a read that asked for the same load and was let through ends the wait, never an activity poll and never a load that
 couldn't be measured. Then the overdue polls go first, one after the other, and the other reads follow. The first

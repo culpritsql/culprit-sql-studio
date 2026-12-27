@@ -518,7 +518,7 @@ pub const DECLARED: &[CaptureRead] = &[
         limit: CaptureLimit::Source(request_memory::bounded_budget),
         uses: Uses {
             workers: AtMost(1),
-            data_reads: AtMost(0),
+            data_reads: AtMost(40),
             log_writes: AtMost(0),
             memory_grants: AtMost(0),
             at_high_cpu: None,
@@ -567,10 +567,9 @@ pub const DECLARED: &[CaptureRead] = &[
         limit: CaptureLimit::Source(resources::worker_budget),
         uses: Uses {
             workers: AtMost(1),
-            // One of 16 runs without free query memory. All the others found their pages in memory.
-            data_reads: AtMost(16),
-            // A full log can cost it the texts: their plan needs statistics that are due and can't be written.
-            log_writes: AtMost(0),
+            // Compilation can refresh system statistics and write to the log on a cold server.
+            data_reads: AtMost(120),
+            log_writes: AtMost(1_870),
             memory_grants: AtMost(1_584),
             at_high_cpu: None,
         },
@@ -1220,10 +1219,8 @@ pub const DECLARED: &[CaptureRead] = &[
         limit: CaptureLimit::Source(crate::activity::reads::held::telemetry::blocking_statements::budget),
         uses: Uses {
             workers: AtMost(1),
-            // Eight warm pages. The separate authority and load checks can take 558 cold, so I/O pressure stops this.
-            data_reads: AtMost(8),
+            data_reads: AtMost(607),
             log_writes: AtMost(0),
-            // No grant on SQL 2022. Retain the full question's reservation for the other supported editions.
             memory_grants: AtMost(1_456),
             at_high_cpu: None,
         },
@@ -1247,10 +1244,9 @@ pub const DECLARED: &[CaptureRead] = &[
         limit: CaptureLimit::Source(participants::blocking_budget),
         uses: Uses {
             workers: AtMost(1),
-            // The sixth of 16 runs without free workers read them, and the ninth with a full log read 12.
-            data_reads: AtMost(16),
-            // A full log can cost it the tables' names: their plan needs statistics that are due and can't be written.
-            log_writes: AtMost(0),
+            // Compilation can refresh system statistics and write to the log on a cold server.
+            data_reads: AtMost(766),
+            log_writes: AtMost(242),
             memory_grants: AtMost(1_456),
             at_high_cpu: None,
         },
@@ -1274,7 +1270,7 @@ pub const DECLARED: &[CaptureRead] = &[
         limit: CaptureLimit::Source(statements::request_budget),
         uses: Uses {
             workers: AtMost(1),
-            data_reads: AtMost(0),
+            data_reads: AtMost(36),
             log_writes: AtMost(0),
             memory_grants: AtMost(1_440),
             at_high_cpu: Some("it says what keeps the processor busy, from counters in memory"),
@@ -1584,7 +1580,7 @@ pub const DECLARED: &[CaptureRead] = &[
         limit: CaptureLimit::Inclusive(statement_plans::budget),
         uses: Uses {
             workers: AtMost(1),
-            data_reads: AtMost(21),
+            data_reads: AtMost(159),
             log_writes: AtMost(0),
             memory_grants: AtMost(0),
             at_high_cpu: None,

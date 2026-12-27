@@ -20,7 +20,7 @@ pub enum Most {
 pub struct Uses {
     /// At the same time.
     pub workers: Most,
-    /// Pages that weren't in memory.
+    /// The larger number of disk pages observed on cold and repeated runs.
     pub data_reads: Most,
     /// Bytes for the log of the database that it asks. What it keeps in a table variable goes to the log of tempdb.
     pub log_writes: Most,

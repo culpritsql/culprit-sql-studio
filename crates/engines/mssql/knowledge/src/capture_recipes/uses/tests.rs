@@ -57,7 +57,9 @@ fn too_dear(costs: &[Busy]) -> Vec<String> {
 struct Cost {
     workers: u32,
     physical_reads: u32,
+    cold_physical_reads: u32,
     log_bytes: u32,
+    cold_log_bytes: u32,
     grant_kb: u32,
 }
 
@@ -94,8 +96,8 @@ fn wrong(id: &str, uses: Uses, statements: &str, read: Option<&Read>) -> Vec<Str
     let worst = |used: fn(&Cost) -> u32| read.sizes.values().map(used).max();
     let numbers = [
         ("workers", uses.workers, worst(|cost| cost.workers)),
-        ("data reads", uses.data_reads, worst(|cost| cost.physical_reads)),
-        ("log writes", uses.log_writes, worst(|cost| cost.log_bytes)),
+        ("data reads", uses.data_reads, worst(|cost| cost.physical_reads.max(cost.cold_physical_reads))),
+        ("log writes", uses.log_writes, worst(|cost| cost.log_bytes.max(cost.cold_log_bytes))),
         ("memory grants", uses.memory_grants, worst(|cost| cost.grant_kb)),
     ];
     let wrong = numbers.into_iter().filter_map(|(what, says, used)| Some((what, judged(says, used)?)));
@@ -116,7 +118,8 @@ fn every_row_says_what_was_measured_and_nothing_else() {
 
 #[test]
 fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
-    let small = Cost { workers: 1, physical_reads: 0, log_bytes: 0, grant_kb: 512 };
+    let small =
+        Cost { workers: 1, physical_reads: 0, cold_physical_reads: 0, log_bytes: 0, cold_log_bytes: 0, grant_kb: 512 };
     let large = Cost { grant_kb: 1_024, ..small };
     let sizes = [("small".to_owned(), small), ("large".to_owned(), large)];
     let read = |statements: &str| Read {
@@ -153,6 +156,38 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
     assert_eq!(of(Uses::UNMEASURED, Some(&unmeasured(None))).len(), 1);
     let both = Read { not_measured: Some("why".into()), ..read("now") };
     assert_eq!(of(honest, Some(&both)).len(), 1);
+}
+
+#[test]
+fn the_higher_storage_cost_wins_even_when_the_other_run_finds_every_page_in_memory() {
+    let uses = Uses {
+        workers: AtMost(1),
+        data_reads: AtMost(36),
+        log_writes: AtMost(242),
+        memory_grants: AtMost(0),
+        at_high_cpu: None,
+    };
+    let idle =
+        Cost { workers: 1, physical_reads: 0, cold_physical_reads: 0, log_bytes: 0, cold_log_bytes: 0, grant_kb: 0 };
+    let compare = |cost| {
+        let read = Read {
+            statements: Some("plan".into()),
+            sizes: [("small".into(), idle), ("large".into(), cost)].into(),
+            not_measured: None,
+            at_high_cpu: vec![],
+        };
+        wrong("test", uses, "plan", Some(&read))
+    };
+    for measured in [
+        Cost { physical_reads: 37, cold_log_bytes: 243, ..idle },
+        Cost { cold_physical_reads: 37, log_bytes: 243, ..idle },
+    ] {
+        let failures = compare(measured);
+        assert_eq!(failures.len(), 2);
+        assert!(failures[0].contains("data reads"));
+        assert!(failures[1].contains("log writes"));
+    }
+    assert!(compare(Cost { cold_physical_reads: 36, log_bytes: 242, ..idle }).is_empty());
 }
 
 #[test]
