@@ -16,7 +16,7 @@ const HIDDEN: &[(&str, &str)] =
     &[("statement", "the text of a migration's statement, and a place that allows an edit only in the original")];
 
 /// Every fact has a value here. A new fact needs one too, because the compiler asks for it.
-fn every_fact() -> FindingFacts {
+pub(super) fn every_fact() -> FindingFacts {
     let hour = json!({
         "interval": {"native_id": "71", "from": "2030-05-06T04:00:00Z", "until": "2030-05-06T05:00:00Z"},
         "intervals": 1,

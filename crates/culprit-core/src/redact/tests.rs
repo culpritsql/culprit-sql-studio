@@ -15,6 +15,7 @@ use culprit_plans::redact::redact_native_in;
 mod adversarial;
 mod demos;
 mod facts;
+mod finding_places;
 mod jobs;
 mod namespaces;
 mod native_context;
@@ -264,43 +265,6 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
         assert_eq!(plan.statement.as_deref(), Some("SELECT \"?\""));
         assert!(plan.raw.is_none());
     }
-}
-
-#[test]
-fn scoped_finding_redaction_matches_saved_for_each_engine() {
-    let mut expected = std::iter::repeat_n("f7baafa627e00aace2fb9e9fb0ba38995636edc4d1bc7df91ec1f2ba44258d1c", 6);
-    let report: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
-    let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
-    let roster = culprit_portable_roster::builtin_roster();
-    let sqlite: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    let portable_plan = sqlite.queries()[0].plan.as_ref().unwrap();
-    let mut snapshot = snapshot_with_foreign_plans();
-    finding.queries =
-        vec![culprit_model::finding::QueryRef { id: snapshot.queries()[0].id.clone(), plan_node: None, note: None }];
-    finding.summary = "Observed `SELECT 'sample'`".into();
-    for engine in roster.engines() {
-        snapshot.server.engine = engine.id();
-        snapshot.identity.as_mut().unwrap().engine = engine.id();
-        let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
-        let plan = culprit_portable_roster::BuiltinPlan::new(culprit_model::plan::PortablePlan {
-            engine: engine.id(),
-            ..portable_plan.portable().clone()
-        })
-        .unwrap();
-        query.plan = Some(plan.clone());
-        query.plan_history.as_mut().unwrap().captured_plan = Some(plan);
-        let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
-        let scoped = redact_finding_in(&finding, &checked).unwrap();
-        assert_eq!(scoped.queries, finding.queries);
-        assert_eq!(scoped.subject, finding.subject);
-        assert_eq!(scoped.summary, "…");
-        assert_eq!(
-            culprit_model::plan::digest(serde_json::to_string(&scoped).unwrap().as_bytes()),
-            expected.next().unwrap()
-        );
-    }
-    assert!(expected.next().is_none());
 }
 
 #[test]
