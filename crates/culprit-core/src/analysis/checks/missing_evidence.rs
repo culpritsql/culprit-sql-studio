@@ -493,14 +493,14 @@ fn a_statement_stays_one_finding_when_another_of_its_queries_becomes_the_slowest
     let before = analyze(scan.clone()).unwrap();
     let mut scan = a_later_one(scan);
     let queries = scan["workload"]["queries"].as_array_mut().unwrap();
-    let faster = queries.iter_mut().find(|query| query["id"] == "61").unwrap();
+    let faster = queries.iter_mut().find(|query| query["id"] == "62").unwrap();
     (faster["total_time_ms"], faster["mean_time_ms"]) = (json!(60_000.0), json!(60.0));
     let after = analyze(scan).unwrap();
     let heavy = |report: &Report| -> Vec<String> {
         let found = report.findings.iter().filter(|finding| finding.check == "heavy-query");
         found.map(|finding| finding.id.to_string()).collect()
     };
-    assert_eq!((heavy(&before), heavy(&after)), (vec!["heavy-query:62".into()], vec!["heavy-query:61".into()]));
+    assert_eq!((heavy(&before), heavy(&after)), (vec!["heavy-query:61".into()], vec!["heavy-query:62".into()]));
 
     let verified = crate::compare_reports(&before, &after, &heavy(&before));
     assert_eq!(verified.findings[0].status, VerifyStatus::StillPresent);
