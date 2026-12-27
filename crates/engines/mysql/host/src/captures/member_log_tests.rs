@@ -1,6 +1,6 @@
 //! The question about a member that is missing from its group, and what the server's log answers.
 use super::*;
-use culprit_core::telemetry::{CollectionSelection, SourceReadExecutionScope};
+use culprit_core::telemetry::{CollectionSelection, SourceObservation, SourceReadExecutionScope};
 use culprit_model::{SourceState, StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mysql_knowledge::{
     frozen_capture::InstanceCapture,
@@ -81,6 +81,10 @@ fn the_answer_is_one_row_from_the_process_that_made_the_lists() {
     assert_eq!(row.source, MEMBER_LOG_SOURCE);
     let [read] = description.observation.snapshot().unwrap().sources.as_slice() else { panic!("one source") };
     assert_eq!(read.state, SourceState::Collected);
+    let snapshot = description.observation.snapshot().unwrap().clone();
+    let observation = SourceObservation::Snapshot { snapshot, header: None, scope: None };
+    let without_its_question = CollectionDescription { observation, ..description };
+    assert!(!without_its_question.partition_is_consistent(), "nobody knows what was asked");
     assert!(
         bind_mysql_frozen(member_log_capture("restarted"), &request).is_err(),
         "a restarted server has another log"

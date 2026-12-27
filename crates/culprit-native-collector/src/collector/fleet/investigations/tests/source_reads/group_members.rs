@@ -57,7 +57,7 @@ pub(in crate::collector::fleet::investigations) fn frame(
     Frame {
         source: CollectionDescription {
             target: focus.target.clone(),
-            partition: execution.partition().clone(),
+            partition: SourcePartition::Target,
             source: MEMBER_LOG_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::source_read(

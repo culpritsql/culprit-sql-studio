@@ -72,16 +72,16 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
         false
     }
 
-    /// Reads of a group or a cluster record which member answered. One that recorded nothing has no place.
+    /// Reads of a group or a cluster record which member answered, and the answer about the log records its question. One
+    /// that recorded nothing has no place.
     fn place_fits<Host: From<MysqlCaptureDataset> + PartialEq>(
         dataset: MysqlCaptureDataset,
         _: &impl CollectionSource,
-        _: ReadHeader<'_, Host>,
+        read: ReadHeader<'_, Host>,
     ) -> Option<bool> {
         match dataset {
-            MysqlCaptureDataset::GroupReplication
-            | MysqlCaptureDataset::Galera
-            | MysqlCaptureDataset::GroupMemberLog => Some(false),
+            MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => Some(false),
+            MysqlCaptureDataset::GroupMemberLog => read.is_bare.then_some(false),
             MysqlCaptureDataset::RuntimeDistributions | MysqlCaptureDataset::SessionMemory => None,
         }
     }

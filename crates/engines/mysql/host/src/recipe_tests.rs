@@ -458,6 +458,9 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
             RecipeSelector::Collection(TelemetryCollection::Activity),
             RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
+                MysqlDataset::GroupReplication,
+            )))),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Tables)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Indexes)),
         ]
