@@ -337,22 +337,20 @@ impl Capture {
 }
 
 fn database() -> CollectionTarget {
-    DatabaseIdentity::server(RIVER, "orders", "db.invalid", 1000, None).into()
+    database_of(RIVER)
 }
 
-/// The same place on a server of another engine.
-fn of_a_well(target: CollectionTarget) -> CollectionTarget {
-    match target {
-        CollectionTarget::Database(database) => DatabaseIdentity { engine: WELL, ..database }.into(),
-        CollectionTarget::Shared(resource) => {
-            CollectionTarget::Shared(SharedResourceIdentity { engine: WELL, ..resource })
-        }
-    }
+fn database_of(engine: EngineId) -> CollectionTarget {
+    DatabaseIdentity::server(engine, "orders", "db.invalid", 1000, None).into()
 }
 
 fn shared(kind: SharedResourceKind) -> CollectionTarget {
+    shared_of(RIVER, kind)
+}
+
+fn shared_of(engine: EngineId, kind: SharedResourceKind) -> CollectionTarget {
     CollectionTarget::Shared(SharedResourceIdentity {
-        engine: RIVER,
+        engine,
         kind,
         namespace: NativeIdentity::new("rivers"),
         native: NativeIdentity::new("danube"),
@@ -503,9 +501,9 @@ fn a_capture_of_another_engine_is_refused_before_its_rows_are_read() {
     let river = Capture::flood();
     let accepts = |target: &CollectionTarget| report(RiverReport::Flood).accepts(target, &river.source.snapshot);
     assert!(accepts(&river.source.target).is_ok());
-    assert_refused(accepts(&of_a_well(database())), DeliveryProblem::UnsupportedSchema);
+    assert_refused(accepts(&database_of(WELL)), DeliveryProblem::UnsupportedSchema);
     let mut capture = Capture::flood();
-    capture.source.target = of_a_well(database());
+    capture.source.target = database_of(WELL);
     let read = capture.lend(true).unwrap();
     assert_refused(report(RiverReport::Flood).explain(&read), DeliveryProblem::UnsupportedSchema);
 }
