@@ -37,6 +37,8 @@ mod tests {
                 // The start is a whole second, and the scan's own time isn't.
                 let days = window.days.unwrap();
                 assert!((0.0..1.0).contains(&((days - day_span) * 86_400.0)), "{days}");
+||||||| base
+                assert_eq!(days, day_span);
                 let period = crate::analysis::support::counter_period_in(&snapshot, access);
                 assert_eq!(period.say(), window.period.say());
                 for count in [0.0, 2048.0] {
