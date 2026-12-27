@@ -449,8 +449,9 @@ fn a_question_that_followed_one_waiter_never_makes_the_others_disappear() {
     };
     let all = "Session 61 kept 3 requests waiting. The longest had waited 9.0 s.";
     assert_eq!(two_looks("61"), (all.into(), 3), "the sentence says the same number as the field");
-    // Somebody else held them up at the poll, so nobody knows if all three waited for this one.
-    assert_eq!(two_looks("62").0, "Session 61 kept 1 request waiting. The longest had waited 9.0 s.");
+    // Somebody else held them up at the poll. The three are told as waiting for that one, never for session 61.
+    let other = "Session 62 kept 3 requests waiting. The longest had waited 4.0 s.";
+    assert_eq!(two_looks("62"), (other.into(), 3));
 }
 
 #[test]
