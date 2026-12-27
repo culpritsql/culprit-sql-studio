@@ -651,7 +651,7 @@ macro_rules! engine_reports {
             }
 
             fn id(&self) -> &'static str {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), Self::Yugabyte(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), Self::Mysql(own) => ::culprit_check_kit::own_reports::OwnReport::id(own), }
+                self.kind().id()
             }
 
             fn header(
@@ -685,6 +685,11 @@ macro_rules! engine_reports {
             /// Every report of every engine.
             $vis fn all() -> impl Iterator<Item = Self> {
                 ::std::iter::empty().chain($crate::mssql::own_reports::MssqlReportKind::ALL.iter().copied().map(Self::Mssql)).chain($crate::yugabyte::own_reports::YugabyteReportKind::ALL.iter().copied().map(Self::Yugabyte)).chain($crate::mysql::own_reports::MysqlReportKind::ALL.iter().copied().map(Self::Mysql))
+            }
+
+            /// The name of the section that holds the report. The kind is written with the same one.
+            $vis fn id(self) -> &'static str {
+                match self { Self::Mssql(own) => own.id(), Self::Yugabyte(own) => own.id(), Self::Mysql(own) => own.id(), }
             }
 
             /// How a later scan keeps a whole capture of this dataset for this report. `None` if no scan does.

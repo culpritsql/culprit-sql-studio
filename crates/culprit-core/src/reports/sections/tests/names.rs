@@ -35,15 +35,12 @@ fn no_engine_gives_its_report_a_name_that_another_section_has() {
 
 #[test]
 fn every_report_of_an_engine_is_read_again_by_the_name_that_it_is_written_with() {
-    let kinds = EngineReportKind::all().collect::<Vec<_>>();
-    let names = kinds.iter().map(|kind| serde_json::to_value(kind).unwrap()).collect::<Vec<_>>();
-    assert_eq!(names, EngineReport::ids().collect::<Vec<_>>(), "the kind and the section have the same name");
-    for (kind, name) in kinds.iter().zip(names) {
-        assert_eq!(
-            serde_json::from_value::<EngineReportKind>(name.clone()).unwrap(),
-            *kind,
-            "{name} names two reports"
-        );
+    let sections = sections();
+    for kind in EngineReportKind::all() {
+        let name = serde_json::to_value(kind).unwrap();
+        assert_eq!(name, kind.id(), "the kind and the section have the same name");
+        assert!(sections.contains(&kind.id()), "{name} is the name of a section");
+        assert_eq!(serde_json::from_value::<EngineReportKind>(name.clone()).unwrap(), kind, "{name} names two reports");
     }
 }
 

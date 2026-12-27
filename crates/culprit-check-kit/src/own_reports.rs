@@ -250,6 +250,14 @@ macro_rules! own_reports {
 
         impl $kinds {
             pub const ALL: &'static [Self] = &[$(Self::$kind,)+ $($(Self::$label,)+)?];
+
+            /// The name of the section that holds the report. The kind is written with the same one.
+            pub fn id(self) -> &'static str {
+                match self {
+                    $(Self::$kind => stringify!($id),)+
+                    $($(Self::$label => $decl.id,)+)?
+                }
+            }
         }
 
         impl $reports {
@@ -287,10 +295,7 @@ macro_rules! own_reports {
             }
 
             fn id(&self) -> &'static str {
-                match self {
-                    $(Self::$kind(_) => stringify!($id),)+
-                    $($(Self::$label(_) => $decl.id,)+)?
-                }
+                self.kind().id()
             }
 
             fn header(
