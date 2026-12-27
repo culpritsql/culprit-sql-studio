@@ -2,7 +2,7 @@
 use crate::{
     SnapshotDraft,
     facts::EngineFact,
-    telemetry::{CapturedOperationalRead, EngineInterval, NativeDataset, SnapshotDataset},
+    telemetry::{CapturedOperationalRead, CollectionDescription, EngineInterval, NativeDataset, SnapshotDataset},
 };
 use culprit_protocol::saved_report::{Archive, SavedHistoryReport, SavedReport, SavedWindow, WithoutQueryGrant};
 use serde::{Deserialize, Serialize};
@@ -64,13 +64,14 @@ impl EngineReportKind {
         SAVED.iter().find(|saved| saved.kind == self)
     }
 
-    /// What a window over the archive shows of a capture of this dataset.
+    /// The reports that a window over the archive shows of a capture, whether or not anybody can explain them.
     pub(crate) fn in_windows(
-        dataset: SnapshotDataset,
+        source: &CollectionDescription,
     ) -> impl Iterator<Item = (Self, &'static SavedWindow<EngineReport>)> {
+        let (engine, header) = (source.target.engine(), source.observation.snapshot());
         SAVED
             .iter()
-            .filter(move |saved| saved.datasets.contains(&dataset))
+            .filter(move |saved| saved.engine == engine && header.is_some_and(|header| saved.is_asked_in(header)))
             .filter_map(|saved| Some((saved.kind, saved.window.as_ref()?)))
     }
 

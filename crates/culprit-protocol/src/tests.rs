@@ -662,6 +662,7 @@ fn export_protocol_declarations() {
     recipes::RecipeDescriptor::<(), (), ()>::export(&config).unwrap();
     recipes::RecipeExecutionAdmission::<(), (), ()>::export(&config).unwrap();
     WindowActivityPoint::<()>::export(&config).unwrap();
+    WindowEngineReport::<()>::export(&config).unwrap();
     WindowWaitDelta::export(&config).unwrap();
     WindowWaitInterval::export(&config).unwrap();
     DiagnosticAncestryRole::export(&config).unwrap();

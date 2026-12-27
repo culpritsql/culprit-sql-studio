@@ -448,6 +448,16 @@ pub struct WindowReplicationPoint {
     pub report: crate::reports::replication_report::ReplicationReport,
 }
 
+/// One capture that its engine explains with a report of its own.
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowEngineReport<Report> {
+    pub original: DiagnosticCaptureRef,
+    pub native_clock: WindowNativeClock,
+    pub read_complete: bool,
+    pub report: Report,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
 #[serde(rename_all = "kebab-case")]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]

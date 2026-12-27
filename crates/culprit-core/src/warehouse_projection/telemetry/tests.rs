@@ -6,9 +6,10 @@ use crate::telemetry::{
 use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
-    MeasurementScope,
+    DatabaseIdentity, MeasurementScope, StateSourceCoverage,
     resources::{DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
 };
+use culprit_mssql::own_reports::MssqlReportKind;
 
 fn resource(at: &str, value: f64) -> ResourceMeasurement {
     ResourceMeasurement {
@@ -37,10 +38,15 @@ fn a_window_reads_every_capture_that_an_engines_own_report_puts_into_it() {
     let listed: Vec<_> = reports.filter(|saved| saved.window.is_some()).collect();
     assert!(!listed.is_empty());
     for saved in listed {
+        source.target = DatabaseIdentity::server(saved.engine.clone(), "orders", "server.invalid", 1, None).into();
         for &dataset in &saved.datasets {
-            let header = StateSnapshotDescription { dataset, ..header.clone() };
+            let mut header = StateSnapshotDescription { dataset, ..header.clone() };
+            if let Some(only) = saved.only_sources() {
+                header.sources = vec![StateSourceCoverage::collected(only[0].into(), 0)];
+            }
             source.observation = SourceObservation::plain_snapshot(header);
             assert!(tells_of(&source, &BuiltinWarehouseProjection), "{:?}: {dataset:?}", saved.kind);
+            assert!(EngineReportKind::in_windows(&source).any(|(kind, _)| kind == saved.kind), "{:?}", saved.kind);
         }
     }
 }
@@ -224,8 +230,13 @@ async fn window((source, rows): Read, refused: Option<OriginalRefusal>) -> (crat
 /// These reads used to disappear from the window without a word when one of their rows was damaged.
 #[tokio::test]
 async fn a_window_names_the_read_that_it_cannot_explain() {
+    let listed = |telemetry: &crate::WindowTelemetry, kind| {
+        telemetry.engine_reports.iter().filter(|one| one.report.kind() == EngineReportKind::Mssql(kind)).count()
+    };
     let told = |telemetry: &crate::WindowTelemetry| {
-        [telemetry.storage.len(), telemetry.memory_clerks.len(), telemetry.memory_grants.len()]
+        let [storage, clerks] = [MssqlReportKind::Storage, MssqlReportKind::MemoryClerks];
+        assert_eq!(telemetry.engine_reports.len(), listed(telemetry, storage) + listed(telemetry, clerks));
+        [listed(telemetry, storage), listed(telemetry, clerks), telemetry.memory_grants.len()]
     };
     let late = "2020-01-01T12:00:02Z";
     let clock = Some(OriginalRefusal::UnscopedSample);

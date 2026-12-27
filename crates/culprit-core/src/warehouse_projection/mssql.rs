@@ -1,17 +1,14 @@
 use crate::telemetry::NativeDataset;
 use crate::{
-    EngineReportKind, WindowSpillPoint, WindowTelemetry,
-    collected_resource_analysis::{CollectedCompletedSpillAnalysis, CollectedResourceAnalysis},
+    WindowSpillPoint, WindowTelemetry,
+    collected_resource_analysis::CollectedCompletedSpillAnalysis,
     evidence::EvidenceCapture,
     facts::{EngineFact, MssqlFact},
-    retained_synthesis::collected_resources::{completed_spills_in, engine_report_in},
+    retained_synthesis::collected_resources::completed_spills_in,
     telemetry::{CollectionDescription, SnapshotDataset, SourceObservation},
 };
-use culprit_check_kit::own_reports::OwnReport;
-use culprit_model::{GenericSection, Result, error_detail::DeliveryProblem};
-use culprit_mssql::{
-    own_reports::MssqlReportKind, read_sources::resources::MEMORY_CLERKS, warehouse_replay::PrimaryObservation,
-};
+use culprit_model::Result;
+use culprit_mssql::warehouse_replay::PrimaryObservation;
 use culprit_protocol::{OperationalWindowRead, WarehouseWindowGap};
 
 impl CollectionDescription {
@@ -34,20 +31,6 @@ impl CollectionDescription {
 }
 
 impl super::operational::WindowCapture<'_> {
-    /// `None` when the capture holds no memory clerks.
-    pub(super) fn memory_clerks(
-        &self,
-        sources: &[culprit_model::StateSourceCoverage],
-    ) -> Option<Result<CollectedResourceAnalysis<Box<GenericSection>>>> {
-        let holds_clerks = sources.iter().any(|read| read.source == MEMORY_CLERKS.id);
-        holds_clerks.then(|| {
-            let kind = EngineReportKind::Mssql(MssqlReportKind::MemoryClerks);
-            let CollectedResourceAnalysis { context, report } = engine_report_in(self.capture, self.roster, kind)?;
-            let report = report.into_labels().map_err(|_| DeliveryProblem::Integrity.error())?;
-            Ok(CollectedResourceAnalysis { context, report })
-        })
-    }
-
     /// Its read that a window explains by itself.
     pub(super) fn append_native(
         &self,

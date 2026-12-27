@@ -9,8 +9,8 @@ use culprit_model::{
     sql::redact_sql_for_grammar,
 };
 use culprit_protocol::{
-    DiagnosticCaptureRef, WarehouseAnalysisLimitations, WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock,
-    WindowPublishedRules, WindowReplicationPoint, WindowRowPlacement, WindowWaitInterval,
+    DiagnosticCaptureRef, WarehouseAnalysisLimitations, WindowEngineReport, WindowJobsPoint, WindowMemoryGrantPoint,
+    WindowNativeClock, WindowPublishedRules, WindowReplicationPoint, WindowRowPlacement, WindowWaitInterval,
 };
 use serde::Serialize;
 use ts_rs::TS;
@@ -111,26 +111,6 @@ pub type WindowActivityPoint = culprit_protocol::WindowActivityPoint<crate::Bloc
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
-pub struct WindowStoragePoint {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-    pub read_complete: bool,
-    pub report: culprit_mssql::resources::space::report::StorageReport,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct WindowMemoryClerkPoint {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-    pub read_complete: bool,
-    pub report: culprit_model::GenericSection,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
 pub struct WindowSpillPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -195,10 +175,9 @@ pub struct WindowTelemetry {
     pub activity: Vec<WindowActivityPoint>,
     pub deadlocks: Vec<culprit_model::deadlock::Deadlock>,
     pub replication: Vec<WindowReplicationPoint>,
+    /// What only one engine has, such as how full SQL Server's files are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub storage: Vec<WindowStoragePoint>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub memory_clerks: Vec<WindowMemoryClerkPoint>,
+    pub engine_reports: Vec<WindowEngineReport<crate::EngineReport>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory_grants: Vec<WindowMemoryGrantPoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -218,8 +197,7 @@ impl WindowTelemetry {
             && self.activity.is_empty()
             && self.deadlocks.is_empty()
             && self.replication.is_empty()
-            && self.storage.is_empty()
-            && self.memory_clerks.is_empty()
+            && self.engine_reports.is_empty()
             && self.memory_grants.is_empty()
             && self.spills.is_empty()
             && self.jobs.is_empty()

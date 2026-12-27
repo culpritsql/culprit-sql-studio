@@ -1,17 +1,14 @@
 use crate::retained_synthesis::collected_resources::engine_report_in;
 use crate::{
-    EngineReport, EngineReportKind, WindowMemoryClerkPoint, WindowStoragePoint,
-    telemetry::{SnapshotDataset, StorageRead},
+    EngineReport, EngineReportKind, WindowTelemetry, evidence::EvidenceCapture, telemetry::SnapshotDataset,
+    warehouse_projection::BuiltinWarehouseProjection,
 };
-use crate::{WindowTelemetry, evidence::EvidenceCapture, warehouse_projection::BuiltinWarehouseProjection};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::error::Result;
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
-use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_protocol::{
-    DiagnosticCaptureRef, WarehouseWindowGap, WindowMemoryGrantKind, WindowMemoryGrantPoint, WindowNativeClock,
+    DiagnosticCaptureRef, WarehouseProjection, WarehouseWindowGap, WindowEngineReport, WindowJobsPoint,
+    WindowMemoryGrantPoint, WindowNativeClock, saved_report::SavedWindow,
 };
-use culprit_protocol::{WarehouseProjection, WindowJobsPoint};
 
 pub(super) struct WindowCapture<'a> {
     pub capture: &'a EvidenceCapture,
@@ -38,29 +35,6 @@ impl WindowCapture<'_> {
             && let Some(snap) = source.observation.snapshot()
         {
             match snap.dataset {
-                SnapshotDataset::Operational => {
-                    let holds_storage = snap.sources.iter().any(|read| StorageRead::recognizes(&read.source));
-                    let kind = EngineReportKind::Mssql(MssqlReportKind::Storage);
-                    let read = holds_storage.then(|| engine_report_in(capture, roster, kind));
-                    if let Some(analysis) = self.explained(read, gaps)?
-                        && let EngineReport::Mssql(MssqlReport::Storage(report)) = analysis.report
-                    {
-                        telemetry.storage.push(WindowStoragePoint {
-                            original: self.reference()?,
-                            native_clock: self.native_clock.clone(),
-                            read_complete: capture.is_read_complete(),
-                            report: *report,
-                        });
-                    }
-                    if let Some(analysis) = self.explained(self.memory_clerks(&snap.sources), gaps)? {
-                        telemetry.memory_clerks.push(WindowMemoryClerkPoint {
-                            original: self.reference()?,
-                            native_clock: self.native_clock.clone(),
-                            read_complete: capture.is_read_complete(),
-                            report: *analysis.report,
-                        });
-                    }
-                }
                 SnapshotDataset::Jobs => {
                     let analysis = crate::retained_synthesis::collected_resources::jobs_in(capture, roster)?;
                     telemetry.jobs.push(WindowJobsPoint {
@@ -71,10 +45,8 @@ impl WindowCapture<'_> {
                     });
                 }
                 dataset => {
-                    for (kind, window) in EngineReportKind::in_windows(dataset) {
-                        let report = engine_report_in(capture, roster, kind)
-                            .and_then(|analysis| window.participants(&analysis.report).cloned());
-                        self.append_memory(window.kind, report, telemetry, gaps)?;
+                    for (kind, part) in EngineReportKind::in_windows(source) {
+                        self.append_report(kind, part, telemetry, gaps)?;
                     }
                     if let Some(read) = projection.operational_read(dataset) {
                         self.append_native(read, captures, projection, telemetry, gaps)?;
@@ -99,21 +71,32 @@ impl WindowCapture<'_> {
         }
     }
 
-    fn append_memory(
+    /// A report that only this capture's engine has, where its declaration says that a window shows it.
+    fn append_report(
         &self,
-        kind: WindowMemoryGrantKind,
-        report: Result<MemoryParticipantsReport>,
+        kind: EngineReportKind,
+        part: &SavedWindow<EngineReport>,
         telemetry: &mut WindowTelemetry,
         gaps: &mut Vec<WarehouseWindowGap>,
     ) -> Result<()> {
-        if let Some(report) = self.explained(Some(report), gaps)? {
-            telemetry.memory_grants.push(WindowMemoryGrantPoint {
-                original: self.reference()?,
-                native_clock: self.native_clock.clone(),
-                read_complete: self.capture.is_read_complete(),
-                kind,
-                report,
-            });
+        let report = engine_report_in(self.capture, self.roster, kind).map(|analysis| analysis.report);
+        let (native_clock, read_complete) = (self.native_clock.clone(), self.capture.is_read_complete());
+        match part {
+            SavedWindow::Listed => {
+                if let Some(report) = self.explained(Some(report), gaps)? {
+                    let original = self.reference()?;
+                    let point = WindowEngineReport { original, native_clock, read_complete, report };
+                    telemetry.engine_reports.push(point);
+                }
+            }
+            SavedWindow::Memory(memory) => {
+                let held = report.and_then(|report| memory.participants(&report).cloned());
+                if let Some(report) = self.explained(Some(held), gaps)? {
+                    let (original, kind) = (self.reference()?, memory.kind);
+                    let point = WindowMemoryGrantPoint { original, native_clock, read_complete, kind, report };
+                    telemetry.memory_grants.push(point);
+                }
+            }
         }
         Ok(())
     }

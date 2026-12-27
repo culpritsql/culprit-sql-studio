@@ -103,7 +103,14 @@ pub struct LocalReport<Own: SavedReports> {
     pub json: ShowLocal<Own>,
 }
 
-/// Who holds memory, as a window over the archive lists it beside what other reads found.
+/// What a window over the archive shows of a report.
+pub enum WindowPart<Report> {
+    /// The report as it is, among the reports that only one engine has.
+    Listed,
+    /// Who holds memory, beside what the reads of other engines found.
+    Memory(WindowMemory<Report>),
+}
+
 pub struct WindowMemory<Report> {
     pub kind: WindowMemoryGrantKind,
     /// `None` is another report of the same engine.
@@ -121,7 +128,7 @@ pub struct SavedReportDecl<Own: SavedReports> {
     /// `None` is a report that only the archive offers.
     pub local: Option<LocalReport<Own>>,
     /// `None` is a report that a window over the archive doesn't show.
-    pub window: Option<WindowMemory<Own::Report>>,
+    pub window: Option<WindowPart<Own::Report>>,
     pub explain: Explain<Own>,
 }
 
@@ -180,12 +187,17 @@ impl<Fact, Report> SavedLocal<Fact, Report> {
 type HostParticipants<Report> = Box<dyn Fn(&Report) -> Option<&MemoryParticipantsReport> + Send + Sync>;
 
 /// What a window shows of a report of any engine.
-pub struct SavedWindow<Report> {
+pub enum SavedWindow<Report> {
+    Listed,
+    Memory(SavedWindowMemory<Report>),
+}
+
+pub struct SavedWindowMemory<Report> {
     pub kind: WindowMemoryGrantKind,
     participants: HostParticipants<Report>,
 }
 
-impl<Report> SavedWindow<Report> {
+impl<Report> SavedWindowMemory<Report> {
     pub fn participants<'a>(&self, report: &'a Report) -> Result<&'a MemoryParticipantsReport> {
         (self.participants)(report).ok_or_else(|| DeliveryProblem::Integrity.error())
     }
@@ -217,12 +229,17 @@ impl<Fact, Kind, Dataset: PartialEq, Report> SavedReport<Fact, Kind, Dataset, Re
         target: &CollectionTarget,
         header: &StateSnapshotDescription<DatasetFields<Dataset>>,
     ) -> Result<()> {
-        let asked = |only: &[&str]| header.sources.iter().any(|coverage| only.contains(&coverage.source.as_str()));
         self.is_about(target, &header.dataset)?;
-        if self.only_sources().is_some_and(|only| !asked(only)) {
+        if !self.is_asked_in(header) {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
         Ok(())
+    }
+
+    /// Whether the capture asked for what the report is made from. Its target can still be one that the report isn't about.
+    pub fn is_asked_in(&self, header: &StateSnapshotDescription<DatasetFields<Dataset>>) -> bool {
+        let asked = |only: &[&str]| header.sources.iter().any(|coverage| only.contains(&coverage.source.as_str()));
+        self.datasets.contains(&header.dataset) && self.only_sources().is_none_or(asked)
     }
 
     fn is_about(&self, target: &CollectionTarget, dataset: &DatasetFields<Dataset>) -> Result<()> {
@@ -307,11 +324,14 @@ where
                     }) as HostLocal<Fact, Report>,
                 }
             }),
-            window: declared.window.as_ref().map(|window| {
-                let participants = window.participants;
-                SavedWindow {
-                    kind: window.kind,
-                    participants: Box::new(move |made: &Report| participants(own_report(made)?)),
+            window: declared.window.as_ref().map(|window| match window {
+                WindowPart::Listed => SavedWindow::Listed,
+                WindowPart::Memory(memory) => {
+                    let participants = memory.participants;
+                    SavedWindow::Memory(SavedWindowMemory {
+                        kind: memory.kind,
+                        participants: Box::new(move |made: &Report| participants(own_report(made)?)),
+                    })
                 }
             }),
             place: declared.place,

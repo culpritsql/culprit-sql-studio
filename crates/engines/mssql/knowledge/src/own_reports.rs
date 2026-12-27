@@ -88,7 +88,7 @@ use culprit_protocol::{
     own_scan::{RowOf, ScanFacts, TakesReads},
     saved_report::{
         Archive, Keep, LocalReport, ReadSources, ReportPlace, SavedHistories, SavedHistoryDecl, SavedReportDecl,
-        SavedReports, WindowMemory, WithoutQueryGrant,
+        SavedReports, WindowMemory, WindowPart, WithoutQueryGrant,
     },
     settings::SettingObservation,
     source_observation::CollectionSource,
@@ -460,7 +460,7 @@ where
             sources: ReadSources::Only(labels::CLERKS),
             archive: Archive::Original("memory-clerks"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: labels::local }),
-            window: None,
+            window: Some(WindowPart::Listed),
             explain: |read| Ok(MssqlReport::MemoryClerks(Box::new(memory_clerks::explain_saved::<Row>(read)?))),
         },
         SavedReportDecl {
@@ -516,10 +516,10 @@ where
             sources: ReadSources::One,
             archive: Archive::Original("request-memory"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: request_memory::local }),
-            window: Some(WindowMemory {
+            window: Some(WindowPart::Memory(WindowMemory {
                 kind: WindowMemoryGrantKind::RequestGrants,
                 participants: request_memory::in_window,
-            }),
+            })),
             explain: request_memory::saved,
         },
         SavedReportDecl {
@@ -529,7 +529,7 @@ where
             sources: ReadSources::Only(&CAPACITY_SOURCES),
             archive: Archive::Original("storage"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: storage::local }),
-            window: None,
+            window: Some(WindowPart::Listed),
             explain: storage::saved,
         },
         SavedReportDecl {

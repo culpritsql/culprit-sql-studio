@@ -1,5 +1,5 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
-//! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
+//! engine reports, memory grants, spills, scheduled jobs, and schema catalogs).
 mod schema;
 use super::operational::{WindowCapture, name_unexplained};
 use crate::engines::machines;
@@ -42,7 +42,7 @@ pub(super) fn tells_of(
                     SnapshotDataset::Operational | SnapshotDataset::Jobs | SnapshotDataset::Replication
                 )
                 || dataset.stream() == culprit_protocol::TelemetryStream::WaitCounterSamples
-                || EngineReportKind::in_windows(dataset).next().is_some()
+                || EngineReportKind::in_windows(source).next().is_some()
                 || projection.operational_read(dataset).is_some()
                 || projection.spill_definitions(dataset)
         }
@@ -239,8 +239,7 @@ fn order_telemetry(telemetry: &mut WindowTelemetry) {
     order_by_clock(&mut telemetry.resources, |point| &point.native_clock);
     order_by_clock(&mut telemetry.activity, |point| &point.native_clock);
     order_by_clock(&mut telemetry.replication, |point| &point.native_clock);
-    order_by_clock(&mut telemetry.storage, |point| &point.native_clock);
-    order_by_clock(&mut telemetry.memory_clerks, |point| &point.native_clock);
+    order_by_clock(&mut telemetry.engine_reports, |point| &point.native_clock);
     order_by_clock(&mut telemetry.memory_grants, |point| &point.native_clock);
     order_by_clock(&mut telemetry.spills, |point| &point.native_clock);
     order_by_clock(&mut telemetry.jobs, |point| &point.native_clock);

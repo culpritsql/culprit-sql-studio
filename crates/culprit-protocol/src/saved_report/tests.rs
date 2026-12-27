@@ -129,10 +129,10 @@ impl SavedReports for RiverFact {
             sources: ReadSources::All,
             archive: Archive::NoRoute,
             local: None,
-            window: Some(WindowMemory {
+            window: Some(WindowPart::Memory(WindowMemory {
                 kind: WindowMemoryGrantKind::SessionMemory,
                 participants: |made| (made.0 == RiverReport::Basin).then(|| &*DAMS),
-            }),
+            })),
             explain: |read| {
                 let Some(RiverFact::Basin(name)) = read.scope else {
                     return Err(DeliveryProblem::UnsupportedSchema.error());
@@ -148,7 +148,7 @@ impl SavedReports for RiverFact {
             sources: ReadSources::Only(&["lower"]),
             archive: Archive::NoRoute,
             local: None,
-            window: None,
+            window: Some(WindowPart::Listed),
             explain: |read| {
                 // What the read recorded about itself has to fit all of its sources.
                 if !read.header().is_valid() || read.header().sources.len() != 2 {
@@ -581,11 +581,12 @@ fn a_local_report_shows_the_original_row_and_only_where_it_is_offered() {
 #[test]
 fn a_window_lists_who_holds_memory_for_a_report_that_says_so_and_never_for_another_one() {
     let made = |kind| (kind, vec![], vec![]);
-    let window = report(RiverReport::Basin).window.unwrap();
+    let Some(SavedWindow::Memory(window)) = report(RiverReport::Basin).window else { panic!("the basin's memory") };
     assert_eq!(window.kind, WindowMemoryGrantKind::SessionMemory);
     assert_eq!(window.participants(&made(RiverReport::Basin)).unwrap(), &*DAMS);
     assert_refused(window.participants(&made(RiverReport::Flood)), DeliveryProblem::Integrity);
     assert!(report(RiverReport::Flood).window.is_none());
+    assert!(matches!(report(RiverReport::Mouth).window, Some(SavedWindow::Listed)));
 }
 
 /// A reading as the river's engine records it. An older one keeps the host's rows inside.

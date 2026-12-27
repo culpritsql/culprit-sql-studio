@@ -776,7 +776,7 @@ async fn a_window_says_which_read_it_could_not_explain() {
         let roster = culprit_portable_roster::builtin_roster();
         let window = ["2020-01-01T11:45:00Z", "2020-01-01T12:15:00Z"];
         let report = open_window(source, rows, roster, window).await.unwrap();
-        let told = report.telemetry.map_or(0, |telemetry| telemetry.storage.len() + telemetry.memory_clerks.len());
+        let told = report.telemetry.map_or(0, |telemetry| telemetry.engine_reports.len());
         let unexplained = |gap: &&WarehouseWindowGap| matches!(gap, WarehouseWindowGap::UnsupportedOriginal { .. });
         assert_eq!((told, report.gaps.iter().filter(unexplained).count()), (explained, 1 - explained));
     }

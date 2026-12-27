@@ -318,7 +318,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ConnectionSecurity ConnectionSecurityInfo
     SaveWarehouseConnection WarehouseAnalysisLimitations WarehouseAwsProfile WarehouseAzureProfile
     WarehouseConnectionInfo WarehouseConnectionRef WarehouseConnectionSettings WarehouseEndpoint WarehouseRecovery
-    WindowJobsPoint WindowMemoryGrantKind WindowMemoryGrantPoint WindowReplicationPoint
+    WindowEngineReport WindowJobsPoint WindowMemoryGrantKind WindowMemoryGrantPoint WindowReplicationPoint
     RecipeQualificationState SessionActionRequest SessionActionRoute ResourceDiscoveryRequest
     ReadableSecondaryRecoveryAnswer NativeReadSettlement
     protocol/CollectionResourceFields protocol/OutboxEntryFields protocol/OutboxStatusFields

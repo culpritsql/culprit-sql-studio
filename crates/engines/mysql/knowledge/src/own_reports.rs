@@ -25,7 +25,7 @@ use culprit_protocol::{
     own_scan::{ScanFacts, TakesReads},
     saved_report::{
         Archive, Keep, LendsRead, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports, WindowMemory,
-        WithoutQueryGrant,
+        WindowPart, WithoutQueryGrant,
     },
 };
 
@@ -118,10 +118,10 @@ where
             sources: ReadSources::One,
             archive: Archive::Original("session-memory"),
             local: None,
-            window: Some(WindowMemory {
+            window: Some(WindowPart::Memory(WindowMemory {
                 kind: WindowMemoryGrantKind::SessionMemory,
                 participants: session_memory::in_window,
-            }),
+            })),
             explain: session_memory::saved,
         },
         SavedReportDecl {
