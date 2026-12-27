@@ -306,6 +306,15 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
             }
             Focused::PageTaskHolders => record_selection(saved::page_task_holders().0),
             Focused::PageWaitWriters => record_selection(saved::page_writers().0),
+            Focused::BlockingStatements => {
+                let (source, _) = recorded::mssql_metadata_queue_evidence(MssqlMetadataQueueCase::RunningHolder);
+                let Some(DiagnosticFocus::Blocking { focus, chain }) = source.diagnostic_focus() else {
+                    panic!("a blocking receipt names its original participants")
+                };
+                DiagnosticFocus::own(culprit_core::telemetry::MssqlDiagnosticFocus::BlockingStatements { focus, chain })
+                    .activity_selection()
+                    .unwrap()
+            }
             Focused::RequestMemory => {
                 session_wait_selection(saved::request_memory_wait(), MssqlDataset::CurrentRequestMemory)
             }
