@@ -216,3 +216,6 @@ fn schema_of(table: AdviceRelation<'_>) -> Option<&str> {
         AdviceRelation::Parts(parts) => parts.iter().rev().nth(1).copied(),
     }
 }
+
+#[cfg(test)]
+mod tests;
