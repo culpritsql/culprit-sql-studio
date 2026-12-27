@@ -47,10 +47,7 @@ where
                 if !read.rows.is_empty() || !read.poll.is_some_and(|poll| result.matches_poll(poll)) {
                     return Err(locate_error!(invalid()));
                 }
-                let found = match result.issue() {
-                    Some(issue) => FocusResult::partial(None, issue),
-                    None => FocusResult::awaiting_context(),
-                };
+                let found = FocusResult::awaiting_context(result.issue());
                 AnswerOf { found, texts: Some(result.read(read.capture)) }
             }
             MssqlFact::FocusedPageWaitScope { result } => {

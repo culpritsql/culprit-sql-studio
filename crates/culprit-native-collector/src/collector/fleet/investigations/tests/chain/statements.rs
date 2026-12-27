@@ -12,7 +12,7 @@ use culprit_model::{
 use culprit_mssql::activity::blocking::statements::{BlockingStatements, SOURCE};
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlFocusedRecipeKind};
 use culprit_protocol::activity::{AskedChain, ChainAnswer, ChainAnswers, ChainMember};
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, SourceWorkState};
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, SourceWorkState};
 use tokio_util::sync::CancellationToken;
 
 const STATEMENTS: &str = "fixture.blocking-statements";
@@ -84,10 +84,7 @@ async fn a_procedure_alone_goes_directly_to_the_lock_question() {
     assert_eq!(read.recipe_id, runtime.fixture.backend.recipe.id);
 }
 
-#[tokio::test]
-async fn the_statement_capture_is_durable_before_the_lock_question_gets_its_turn() {
-    let mut runtime = both_questions().await;
-    let original = incident(&runtime).await;
+async fn capture_statements(runtime: &mut Runtime) -> DiagnosticCaptureRef {
     assert!(runtime.enroll().await);
     let read = runtime.take_focus().await;
     assert_eq!(read.recipe_id, STATEMENTS);
@@ -100,10 +97,18 @@ async fn the_statement_capture_is_durable_before_the_lock_question_gets_its_turn
     let consumed =
         analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     assert_eq!(consumed, 1);
+    capture
+}
+
+#[tokio::test]
+async fn the_statement_capture_is_durable_before_the_lock_question_gets_its_turn() {
+    let mut runtime = both_questions().await;
+    let original = incident(&runtime).await;
+    let capture = capture_statements(&mut runtime).await;
     let saved = incident(&runtime).await;
     assert_eq!(saved.first, original.first);
     assert_eq!(saved.id, original.id);
-    assert_eq!(saved.analysis, DiagnosticAnalysisStatus::Partial);
+    assert_eq!(saved.analysis, DiagnosticAnalysisStatus::Pending);
     assert_eq!(saved.answers.len(), 1);
     assert_eq!(saved.answers[0].capture, capture);
     assert!(saved.has_owed_question());
@@ -112,6 +117,32 @@ async fn the_statement_capture_is_durable_before_the_lock_question_gets_its_turn
     let context = runtime.take_focus().await;
     assert_eq!(context.recipe_id, runtime.fixture.backend.recipe.id);
     assert!(context.live.is_none(), "read the remaining context at normal priority");
+}
+
+#[tokio::test]
+async fn a_wait_that_ends_after_the_statement_capture_still_gets_its_first_lock_question() {
+    let mut runtime = both_questions().await;
+    let capture = capture_statements(&mut runtime).await;
+    runtime.reconcile().await;
+    let before = incident(&runtime).await;
+    assert!(before.can_be_named_later && before.has_owed_question());
+
+    runtime.baseline_after(chrono::Duration::minutes(1), vec![]).await;
+    let revisions = runtime.revisions_of_last_poll().await;
+    let [resolved] = revisions.as_slice() else { panic!("one wait ended") };
+    let ended = &resolved.episode;
+    assert_eq!(ended.id, before.id);
+    assert_eq!(ended.lifecycle, DiagnosticLifecycle::Resolved);
+    let [statement] = ended.answers.as_slice() else { panic!("only the statement lookup ran") };
+    assert_eq!(statement.capture, capture);
+    assert_eq!(ended.primary_questions(), [RecipeSelector::Focused(FocusedRecipeKind::Blocking)]);
+    assert!(ended.has_owed_question(), "the SQL lookup left the lock question unanswered");
+
+    runtime.reconcile().await;
+    assert!(runtime.enroll().await);
+    let context = runtime.take_focus().await;
+    assert_eq!(context.recipe_id, runtime.fixture.backend.recipe.id);
+    assert!(context.live.is_none());
 }
 
 #[tokio::test]

@@ -176,7 +176,8 @@ fn the_first_read_saves_sql_without_finishing_the_investigation_even_across_a_re
         let episode = &restored.episodes[0];
         assert_eq!(episode.first, original.first);
         assert_eq!(episode.latest, original.latest);
-        assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Partial);
+        assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
+        assert_eq!(episode.issue.as_ref().is_some_and(|issue| issue.is_not_in_time()), partial);
         assert_eq!(episode.answers.len(), 1);
         assert_eq!(episode.answers[0].capture, input);
         assert!(episode.has_owed_question());

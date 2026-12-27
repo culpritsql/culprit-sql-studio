@@ -187,7 +187,7 @@ impl Runtime {
         self.baseline_after(chrono::Duration::seconds(1), records).await;
     }
 
-    async fn baseline_after(&mut self, pause: chrono::Duration, records: Vec<TelemetryRecord>) {
+    pub(super) async fn baseline_after(&mut self, pause: chrono::Duration, records: Vec<TelemetryRecord>) {
         self.poll_after(pause, records, |_| {}).await;
     }
 
