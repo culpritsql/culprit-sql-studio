@@ -3,7 +3,7 @@ use crate::test_support::recorded_labels;
 use culprit_model::{Counter, ErrorCode, GenericSection, MeasurementScope, SectionCell, SectionStatus, message};
 use culprit_model::{
     coverage::StateSourceCoverage,
-    error_detail::CollectionStop,
+    error_detail::{CollectionStop, DeliveryProblem},
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     time::SourceContinuity,
@@ -263,8 +263,9 @@ fn partial_source_or_archive_visibility_retains_positive_consumers_and_independe
     );
 }
 
+/// Its rows contradict its receipt. No server stopped a read, so nobody may read that one did.
 #[test]
-fn mismatched_coverage_and_missing_profile_retained_the_same_stop_with_distinct_locators() {
+fn a_capture_with_a_missing_row_or_without_the_profile_is_damaged_and_the_error_names_the_broken_rule() {
     let rows = rows(vec![consumer(Some(8192), Some(4096))]);
     let [coverage_mismatch, missing_profile] = [2, 1].map(|count| {
         explain(Saved {
@@ -276,13 +277,12 @@ fn mismatched_coverage_and_missing_profile_retained_the_same_stop_with_distinct_
         .unwrap_err()
     });
     for error in [&coverage_mismatch, &missing_profile] {
-        assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
+        assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
     }
     let [coverage_rule, profile_rule] =
         [&coverage_mismatch, &missing_profile].map(|error| error.diagnostic().unwrap().locator_in_test().unwrap());
-    assert!(coverage_rule.starts_with("culprit_mssql::resources::tempdb_metadata_memory::report:"));
-    assert!(profile_rule.starts_with("culprit_mssql::resources::tempdb_metadata_memory::report:"));
-    assert_ne!(coverage_rule, profile_rule);
+    assert!(coverage_rule.starts_with("culprit_protocol::saved_report::read:"), "{coverage_rule}");
+    assert!(profile_rule.starts_with("culprit_mssql::resources::tempdb_metadata_memory::report:"), "{profile_rule}");
 }
 
 #[test]
