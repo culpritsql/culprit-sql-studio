@@ -7,6 +7,10 @@ use culprit_mysql_knowledge::lock_capture::{METADATA_INSTRUMENT_SQL, metadata_lo
 const INSTRUMENT: &str =
     "UPDATE performance_schema.setup_instruments SET ENABLED='{}', TIMED='{}' WHERE NAME='wait/lock/metadata/sql/mdl'";
 
+/// What the process list calls somebody who waits for a table, and somebody who reads one.
+const WAITS: &str = "'Waiting for table metadata lock'";
+const READS: &str = "'executing','Sending data'";
+
 /// What the answer to the incident's question says that this session runs, or ran last.
 fn statement_of(answer: &Captured, session: &str) -> Option<String> {
     let runs = answer.records.iter().find_map(|record| match &record.record {
@@ -58,8 +62,8 @@ impl Queue {
             InTheWay::LongSelect => {
                 let mut line = Self { holder: fixture.control().await, waiters: Vec::new(), waiting: JoinSet::new() };
                 line.add(fixture, in_the_way.statement().into()).await;
+                line.until_everybody(READS, fixture).await;
                 let reads = line.waiters.remove(0);
-                tokio::time::sleep(Duration::from_millis(500)).await;
                 line.change_the_table(fixture, readers).await;
                 (line, reads)
             }
@@ -79,7 +83,8 @@ impl Queue {
 
     async fn change_the_table(&mut self, fixture: &OwnedServer, readers: usize) {
         self.add(fixture, "ALTER TABLE culprit_queues ADD COLUMN late INT NULL".into()).await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        // Whoever reads before the change waits doesn't wait at all.
+        self.until_everybody(WAITS, fixture).await;
         self.add_readers(fixture, readers).await;
     }
 
@@ -87,6 +92,25 @@ impl Queue {
         for _ in 0..readers {
             self.add(fixture, "SELECT SUM(n) FROM culprit_queues".into()).await;
         }
+        self.until_everybody(WAITS, fixture).await;
+    }
+
+    /// Waits until the server says it of each of them. On a busy machine that takes hundreds of sessions several seconds,
+    /// and a poll that comes earlier is right not to call them blocked.
+    async fn until_everybody(&self, states: &str, fixture: &OwnedServer) {
+        let ids = self.waiters.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let count =
+            format!("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID IN ({ids}) AND STATE IN ({states})");
+        let (mut control, everybody) = (fixture.control().await, self.waiters.len());
+        let mut there = 0;
+        for _ in 0..600 {
+            there = control.query_first::<usize, _>(&count).await.unwrap().unwrap();
+            if there == everybody {
+                return control.disconnect().await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{there} of {everybody} are in {states} after a minute");
     }
 
     /// The change comes last. As soon as it's gone, the others don't wait any more.
