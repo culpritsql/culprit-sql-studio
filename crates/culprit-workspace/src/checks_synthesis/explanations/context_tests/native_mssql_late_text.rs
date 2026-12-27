@@ -12,7 +12,7 @@ use culprit_native_collector::collector::analytical::test_support::native_captur
 use culprit_native_collector::collector::synthesis::{SynthesisCapture, SynthesisInput};
 use culprit_protocol::activity::{AnswerPart, MissingPart, MissingReason};
 use culprit_protocol::collector_fleet::ActivityPolicy;
-use culprit_protocol::derived_diagnosis::participants::DerivedParticipant;
+use culprit_protocol::derived_diagnosis::participants::{DerivedActor, DerivedParticipant};
 use tokio_util::sync::CancellationToken;
 
 const TOO_LATE: &str = "ran out of time";
@@ -49,8 +49,6 @@ async fn prove(fixture: &mut LateTextFixture<'_>, cancellation: &CancellationTok
     }
 
     assert_only_the_text_is_late(&first)?;
-    let waited = waiter_statement(&second)?;
-    assert!(waited.whole_text().is_some_and(|sql| sql.contains("page_fixture_select")), "{waited:#?}");
     let originals = reopen_all(&captures, &[&poll, &first, &second]).await?;
     let [poll, first, second] = originals.captures().collect::<Vec<_>>()[..] else { panic!() };
     let (after_the_first, incident) = incident(&originals, poll, first, case, 996_200).await?;
@@ -61,6 +59,17 @@ async fn prove(fixture: &mut LateTextFixture<'_>, cancellation: &CancellationTok
     // The next poll asks again, and this time nobody changes the procedure.
     let (_, incident) = self::incident(&originals, poll, second, after_the_first.episode, 996_201).await?;
     assert_holder_batch(&incident);
+    // When the follow-up sees that exact request again, its row can supply the SQL.
+    // The incident must show it even when the chain receipt avoids a duplicate.
+    let waiting = incident
+        .case
+        .participants
+        .entries
+        .iter()
+        .find(|actor| matches!(&actor.actor, Some(DerivedActor::Activity(key)) if key.session == waiter))
+        .unwrap();
+    let mut recovered = waiting.statements.iter().filter_map(|one| one.statement().sql.whole_text());
+    assert!(recovered.any(|sql| sql.contains("page_fixture_select")), "{:#?}", waiting.statements);
     let words = serde_json::to_string(&incident).unwrap();
     assert!(!words.contains(TOO_LATE), "{words}");
     Ok(())
@@ -87,14 +96,9 @@ fn chain_question(poll: &Captured, case: &DiagnosticEpisode) -> culprit_model::R
 }
 
 fn assert_holder_batch(incident: &DerivedIncident) {
-    let shown = serde_json::to_string(&head(incident).statements).unwrap();
-    assert!(shown.contains("UPDATE dbo.page_fixture_select"), "{shown}");
-}
-
-fn waiter_statement(answer: &Captured) -> culprit_model::Result<DefinitionPayload> {
-    let (_, result) = answer.source()?.observation.focused_blocking_result().unwrap();
-    let waiter = result.chain.answers.iter().find(|one| one.waited_for.is_some()).unwrap();
-    Ok(waiter.statement.clone())
+    let statements = &head(incident).statements;
+    let mut batches = statements.iter().filter_map(|entry| entry.statement().code.as_ref()?.batch()?.whole_text());
+    assert!(batches.any(|sql| sql.contains("UPDATE dbo.page_fixture_select")), "{statements:#?}");
 }
 
 /// The holder's client batch came before the stalled module read. The lock proof came after it.
@@ -103,7 +107,8 @@ fn assert_only_the_text_is_late(answer: &Captured) -> culprit_model::Result<()> 
     assert_eq!(result.chain.missing, [MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime }]);
     let head = result.chain.answers.iter().find(|one| one.key.request.is_none()).unwrap();
     let too_late = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotInTime };
-    assert_eq!(waiter_statement(answer)?, too_late);
+    let waiter = result.chain.answers.iter().find(|one| one.waited_for.is_some()).unwrap();
+    assert_eq!(waiter.statement, too_late);
     assert_eq!(head.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
     let batch = head.code.as_ref().and_then(|code| code.batch()).and_then(DefinitionPayload::whole_text);
     assert!(batch.is_some_and(|sql| sql.contains("UPDATE dbo.page_fixture_select")), "{head:#?}");
