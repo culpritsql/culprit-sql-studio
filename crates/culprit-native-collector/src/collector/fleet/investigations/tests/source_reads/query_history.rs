@@ -77,14 +77,24 @@ pub(super) async fn fixture_with(
 
 /// The analysis of the hour finds that its queries failed more often than ever before. That opens an incident.
 pub(super) async fn follow_failing_hour(outbox: &mut Outbox, inventory: &FleetInventory, sample: &str, frame: &Frame) {
-    let (sample, hour) = (sample.to_owned(), failing_hour(&frame.source, &frame.records));
-    let save = move |files: &mut Files| files.journal.with_accounted_tx(|tx| save_hour(tx, &sample, &hour));
+    let (id, hour) = (sample.to_owned(), failing_hour(&frame.source, &frame.records));
+    let save = move |files: &mut Files| files.journal.with_accounted_tx(|tx| save_hour(tx, &id, &hour));
     outbox.files.run(|| save).await.unwrap();
     let policies = DiagnosticPolicies::from_inventory(inventory, "one").unwrap();
     let is_followed = follow_hour(outbox, &std::sync::Arc::new(policies)).await.unwrap();
-    // It waits for the diagnosis of its capture. If that rests after an error, only this names the error.
-    let (failing, undiagnosed) = (outbox.records().failing(), outbox.returning().undiagnosed());
-    assert!(is_followed, "nobody follows the hour: {failing:?}, without a diagnosis: {undiagnosed:?}");
+    if !is_followed {
+        // It waits for the diagnosis of its capture. If that rests after an error, only this names the error.
+        let (failing, undiagnosed) = (outbox.records().failing(), outbox.returning().undiagnosed());
+        let (stale, refused) = (outbox.delivery().stale_input().await, outbox.delivery().newest_refusals());
+        let of_the_hour = "SELECT json_group_array(json_array(i.rowid,i.acknowledged,i.evidence_only,i.broken_rule,i.controller_version,
+            i.observation_id=?1,(SELECT count(*) FROM diagnostic_hours h WHERE h.observation_id=i.observation_id))) FROM diagnostic_inputs i";
+        let id = sample.to_owned();
+        let read = move |files: &mut Files| {
+            Ok(files.journal.test_conn().query_row(of_the_hour, [id], |row| row.get::<_, String>(0)).unwrap())
+        };
+        let inputs = outbox.files.run(|| read).await.unwrap();
+        panic!("nobody follows the hour: {failing:?}, {undiagnosed:?}, {stale:?}, {refused:?}, inputs {inputs}");
+    }
 }
 
 /// The only incident, which is about the failures of a statement.
