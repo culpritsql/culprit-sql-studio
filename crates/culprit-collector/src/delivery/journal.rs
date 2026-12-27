@@ -54,6 +54,10 @@ impl HydrationPriority {
     }
 }
 const BACKLOG_QUERY: &str = "SELECT phase,count(*),min(captured_at) FROM deliveries GROUP BY phase";
+/// Select by the indexed phase, then verify retirement in the saved state before deleting the manifest.
+const COMPACT_RETIRED_QUERY: &str = "DELETE FROM delivery_manifests WHERE id IN (
+    SELECT id FROM deliveries WHERE phase=json_extract(?1,'$') AND json_extract(state,'$.phase')=phase
+    ORDER BY ordinal LIMIT ?2)";
 /// Looks at one range of each phase, unless many are being sent again.
 const UNSENT_QUERY: &str = "SELECT min((SELECT captured_at FROM deliveries WHERE phase=before.column1 AND json_extract(state,'$.times.dispatched_ms') IS NULL ORDER BY captured_at LIMIT 1)) FROM (VALUES('captured'),('committed'),('dispatch-pending')) AS before";
 const LONGEST_DUE_QUERY: &str = "SELECT id,manifest_bytes,json_extract(state,'$.retry_at_ms') FROM deliveries WHERE phase NOT IN ('retired','quarantined') AND json_extract(state,'$.retry_at_ms')<=?1 ORDER BY json_extract(state,'$.retry_at_ms'),ordinal LIMIT ?2";
@@ -845,12 +849,7 @@ impl DeliveryJournal {
                 move |journal| {
                     journal
                         .connection
-                        .execute(
-                            "DELETE FROM delivery_manifests WHERE id IN (
-                SELECT id FROM deliveries WHERE json_extract(state,'$.phase')=json_extract(?1,'$')
-                ORDER BY ordinal LIMIT ?2)",
-                            params![encode(&DeliveryPhase::Retired)?, limit],
-                        )
+                        .execute(COMPACT_RETIRED_QUERY, params![encode(&DeliveryPhase::Retired)?, limit])
                         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     Ok(())
                 }
@@ -1001,6 +1000,7 @@ mod health_tests {
         assert_eq!((backlog.oldest_pending_collection_ms, backlog.oldest_unsent_collection_ms), (collected, None));
         for (query, index, parameters) in [
             (BACKLOG_QUERY, "COVERING INDEX delivery_backlog", 0),
+            (COMPACT_RETIRED_QUERY, "INDEX retired_delivery", 2),
             (UNSENT_QUERY, "INDEX delivery_backlog", 0),
             (LONGEST_DUE_QUERY, "INDEX due_delivery", 2),
         ] {
@@ -1014,6 +1014,35 @@ mod health_tests {
             assert!(plan.contains(index), "{plan}");
             assert!(!plan.contains("TEMP B-TREE"), "{plan}");
         }
+    }
+
+    #[tokio::test]
+    async fn compaction_removes_only_the_oldest_confirmed_retirements_up_to_the_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let mut journal = Journal::create(&root.path().join("journal"), contract()).unwrap();
+        let mut register = |sequence, phase| {
+            let capture = prepared(root.path(), sequence);
+            journal.register(&capture).unwrap();
+            let id = capture.manifest().range_id.clone();
+            let mut entry = journal.load::<FixtureDomain>(&id).unwrap();
+            entry.state.phase = phase;
+            journal.save(&id, &entry.state, entry.version).unwrap();
+            id
+        };
+        let pending = register(1, DeliveryPhase::Captured);
+        let quarantined = register(2, DeliveryPhase::Quarantined);
+        let damaged = register(3, DeliveryPhase::Retired);
+        let oldest = register(4, DeliveryPhase::Retired);
+        let newer = register(5, DeliveryPhase::Retired);
+        // A missing phase makes the SQLite CHECK evaluate to NULL, even with an indexed phase of retired.
+        journal
+            .connection
+            .execute("UPDATE deliveries SET state=json_remove(state,'$.phase') WHERE id=?1", [&damaged])
+            .unwrap();
+        let journal = DeliveryJournal::from_journal(journal).unwrap();
+        journal.compact_retired(1).await.unwrap();
+        assert_eq!(journal.first_unknown(vec![oldest.clone()]).await.unwrap(), Some(oldest));
+        assert_eq!(journal.first_unknown(vec![pending, quarantined, damaged, newer]).await.unwrap(), None);
     }
 }
 
