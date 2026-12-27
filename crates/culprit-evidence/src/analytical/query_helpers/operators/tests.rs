@@ -68,3 +68,13 @@ fn scoped_translations_change_presentation_without_changing_namespace_or_rule_id
     assert_eq!(english.dashboard["uid"], spanish.dashboard["uid"]);
     assert_eq!(english.alerts["groups"][0]["rules"][0]["uid"], spanish.alerts["groups"][0]["rules"][0]["uid"]);
 }
+
+#[test]
+fn the_incident_rule_tells_operators_when_both_clocks_matter_and_when_news_expires() {
+    let deployed = culprit_model::i18n::scope("en", || assets(&binding()));
+    let incident = &deployed.alerts["groups"][0]["rules"][0];
+    let guidance = incident["annotations"]["description"].as_str().unwrap();
+    assert!(guidance.contains("more than 10 minutes before it arrived"), "{guidance}");
+    assert!(guidance.contains("older than 24 hours when it arrives"), "{guidance}");
+    assert_eq!(OperatorAlert::DataUnavailable.looks_back_seconds(), 86_400);
+}

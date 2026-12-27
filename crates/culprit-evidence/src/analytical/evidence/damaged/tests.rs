@@ -41,3 +41,12 @@ fn a_time_that_is_damaged_too_is_not_repeated() {
     let told = met.told().unwrap().explanation();
     assert!(told.starts_with("3 rows of the archive are damaged and aren't shown here. They were recorded between "));
 }
+
+#[test]
+fn only_an_integrity_failure_can_be_treated_as_an_unusable_row() {
+    use culprit_model::error_detail::DeliveryProblem;
+    assert_eq!(super::intact(Ok(7)).unwrap(), Some(7));
+    assert_eq!(super::intact::<u8>(Err(DeliveryProblem::Integrity.error())).unwrap(), None);
+    let unavailable = DeliveryProblem::NotReady.error();
+    assert_eq!(super::intact::<u8>(Err(unavailable.clone())).unwrap_err().detail, unavailable.detail);
+}
