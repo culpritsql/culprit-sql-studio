@@ -113,6 +113,13 @@ fn the_text_of_a_batch_has_the_same_limit() {
         let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
         ChainAnswer { code: Some(code), ..answer(id, missing) }
     };
+    let mut known = batch(1, 10);
+    assert!(known.saved_text_key().is_none(), "the request names a statement inside this batch");
+    let mut asked_batch = member(1);
+    asked_batch.statement = None;
+    asked_batch.code = Some(known.code.as_ref().unwrap().identity.clone());
+    known.ran = asked_batch.work_name();
+    assert!(known.saved_text_key().is_some(), "the request names the entire batch");
     let asked = [key(1), key(2)];
     let shared = room::share(vec![batch(1, 2 * MAX_ANSWER_BYTES), batch(2, 10)], &asked.iter().collect::<Vec<_>>());
     let text = |answer: &ChainAnswer| answer.code.as_ref().and_then(RequestCode::batch).cloned().unwrap();

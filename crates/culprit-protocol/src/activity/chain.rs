@@ -344,10 +344,18 @@ impl AskedChain {
 
 impl ChainAnswer {
     pub(crate) fn saved_text_key(&self) -> Option<OriginalDigest> {
-        if !self.has_text() {
+        let ran = self.ran.as_ref()?;
+        // A surrounding batch does not identify which of its statements ran.
+        let saved = match ran.kind {
+            WorkKind::Statement => self.statement.is_available(),
+            WorkKind::Code | WorkKind::LastRequest => {
+                self.code.as_ref().and_then(RequestCode::batch).is_some_and(DefinitionPayload::is_available)
+            }
+        };
+        if !saved {
             return None;
         }
-        text_key(&self.key, self.ran.as_ref(), self.query_hash.as_deref())
+        text_key(&self.key, Some(ran), self.query_hash.as_deref())
     }
 
     /// Nothing is known yet.
