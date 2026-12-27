@@ -13,9 +13,3 @@ pub trait NativeSourceScope: Send + Sync {
 }
 
 impl NativeSourceScope for super::Portable {}
-
-impl dyn NativeSourceScope {
-    pub(crate) fn for_target(target: &culprit_protocol::CollectionTarget) -> &'static dyn NativeSourceScope {
-        super::registry::builtin().select(&target.engine(), |entry| entry.source_scope())
-    }
-}
