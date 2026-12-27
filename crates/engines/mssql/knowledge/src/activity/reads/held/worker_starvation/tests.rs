@@ -1,5 +1,5 @@
 use super::fixture::{
-    CHECKED_AFTER, CHECKED_BEFORE, EPOCH, SERVER, TASKS, TEXTS, checked, context_from_owner, replies, row,
+    CHECKED_AFTER, CHECKED_BEFORE, EPOCH, LOAD, SERVER, TASKS, TEXTS, checked, context_from_owner, replies, row,
 };
 use super::*;
 use crate::activity::reads::held::telemetry::resources::MAX_WORKER_QUERIES;
@@ -38,10 +38,10 @@ async fn one_batch_says_who_has_the_workers_and_that_their_requests_ran_on() {
     assert_eq!(point.requests.len(), 1);
     assert!(point.requests[0].is_qualified());
     assert!(point.requests[0].observation.statement.is_available());
-    assert_eq!(reader.query_count(), 8, "source proofs, worker batch, and text");
+    assert_eq!(reader.query_count(), 7, "source proofs, load, worker batch, and text");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.session().closed, 1);
-    let inventory = &reader.session().calls[3].sql;
+    let inventory = &reader.session().calls[CHECKED_BEFORE].sql;
     for native in
         ["sys.dm_os_workers", "sys.dm_os_tasks", "sys.dm_os_waiting_tasks", "worker.worker_address=task.worker_address"]
     {
@@ -66,6 +66,32 @@ async fn changed_worker_scope_stops_before_querying_the_population() {
 }
 
 #[tokio::test]
+async fn the_first_worker_read_requires_a_fresh_load_sample_before_asking_for_workers() {
+    for (edition, index, high) in
+        [(3, LOAD, ("runnable_tasks", Val::Int(10))), (5, LOAD - 1, ("avg_cpu_percent", Val::Float(95.0)))]
+    {
+        let context = context_from_owner(edition, false).await;
+        let expected = WorkerReadScope::Local(LocalResourceReadScope::from_context(&context).unwrap());
+        for stop in [CollectionStop::Pressure, CollectionStop::PressureUnavailable] {
+            let mut answers = replies(edition);
+            let load = answers[index].as_mut().unwrap();
+            if stop == CollectionStop::Pressure {
+                load[0] = replace(&load[0], std::slice::from_ref(&high));
+            } else {
+                load.clear();
+            }
+            let mut reader = activity_reader(answers);
+            let error = reader.capture_worker_starvation(&expected).await.err().unwrap();
+            assert_eq!(CollectionStop::from_error(&error), stop);
+            assert_eq!(reader.session().calls.len(), index + 1);
+            assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.dm_os_workers")));
+            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+            assert_eq!(reader.session().closed, 1);
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_error_in_a_question_that_the_answer_needs_ends_it_there() {
     for index in [CHECKED_BEFORE, TASKS, CHECKED_AFTER, SERVER] {
         let mut replies = replies(3);
@@ -75,7 +101,7 @@ async fn an_error_in_a_question_that_the_answer_needs_ends_it_there() {
         assert!(reader.capture_worker_starvation(&expected).await.is_err());
         assert_eq!(
             reader.session().calls.len(),
-            if index == SERVER { 7 } else { 4 },
+            if index == SERVER { 6 } else { 5 },
             "nothing is asked after a failed question"
         );
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -92,11 +118,11 @@ async fn texts_that_come_too_late_or_are_refused_cost_only_the_texts() {
     let late = || Err(ReadError::Stopped(CollectionStop::TimedOut));
     let being_changed = || Err(refusal(ErrorCode::Timeout, 1222));
     for (texts, reason, queries) in [
-        (vec![late()], PayloadUnavailable::NotInTime, 8),
-        (vec![being_changed(), late()], PayloadUnavailable::NotInTime, 9),
-        (vec![being_changed(), being_changed()], PayloadUnavailable::SourceUnavailable, 9),
-        (vec![Err(refusal(ErrorCode::PermissionDenied, 300))], PayloadUnavailable::Restricted, 8),
-        (vec![Err(refusal(ErrorCode::QueryFailed, 208))], PayloadUnavailable::SourceUnavailable, 8),
+        (vec![late()], PayloadUnavailable::NotInTime, 7),
+        (vec![being_changed(), late()], PayloadUnavailable::NotInTime, 8),
+        (vec![being_changed(), being_changed()], PayloadUnavailable::SourceUnavailable, 8),
+        (vec![Err(refusal(ErrorCode::PermissionDenied, 300))], PayloadUnavailable::Restricted, 7),
+        (vec![Err(refusal(ErrorCode::QueryFailed, 208))], PayloadUnavailable::SourceUnavailable, 7),
     ] {
         let mut answers = replies(3);
         answers.splice(TEXTS..=TEXTS, texts);
@@ -124,7 +150,7 @@ async fn a_batch_that_comes_too_late_ends_the_answer() {
     let mut reader = reader_with_io(FakeRead::new(answers).with_generation(1).with_binding(Pinned));
     let error = reader.capture_worker_starvation(&expected).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
-    assert_eq!(reader.query_count(), 4);
+    assert_eq!(reader.query_count(), 5);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 /// The batch also checks requests that the read doesn't keep, such as those of the server itself. But a request that it
@@ -172,7 +198,7 @@ async fn permission_unknown_role_and_transport_generation_change_cannot_publish_
     changed[TASKS] = Ok(vec![row(3), replace(&row(3), &[("worker_visibility", Val::Int(0))])]);
     let mut reader = activity_reader(changed);
     assert!(reader.capture_worker_starvation(&expected).await.is_err());
-    assert_eq!(reader.session().calls.len(), 4);
+    assert_eq!(reader.session().calls.len(), 5);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut reader = reader_with_io(FakeRead::new(replies(3)).with_generation(1).change_generation_at(4));
     assert!(reader.capture_worker_starvation(&expected).await.is_err());
@@ -231,7 +257,7 @@ async fn a_login_without_server_rights_learns_which_right_shows_the_workers() {
         let error = reader.capture_worker_starvation(&expected).await.err().unwrap();
         assert_eq!(error.code, ErrorCode::PermissionDenied);
         assert!(error.hint.as_ref().is_some_and(|hint| hint.contains("##MS_ServerStateReader##")), "{error:?}");
-        assert_eq!(reader.query_count(), 3, "nothing is asked after the batch");
+        assert_eq!(reader.query_count(), 4, "nothing is asked after the batch");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -249,7 +275,7 @@ async fn workers_shown_without_the_documented_right_are_kept_as_a_part() {
         assert_eq!(point.is_complete_scope(), complete);
         assert_eq!(point.coverage().state == SourceState::Collected, complete);
         assert_eq!(WorkerStarvationEvidence::from_point(&point).unwrap().partly_visible, !complete);
-        let sql = &reader.session().calls[3].sql;
+        let sql = &reader.session().calls[CHECKED_BEFORE].sql;
         assert!(!sql.contains("@worker_visibility=1"), "SQL Server decides what it shows");
     }
     // With the right, an empty answer means that there was nothing.
@@ -312,14 +338,14 @@ async fn unknown_role_unsupported_layout_and_native_denial_refuse_without_follow
     malformed[TASKS] = Ok(vec![missing]);
     let mut reader = activity_reader(malformed);
     assert!(reader.capture_worker_starvation(&expected).await.is_err());
-    assert_eq!(reader.query_count(), 4);
+    assert_eq!(reader.query_count(), 5);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut denied = replies(3);
     denied[TASKS] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut reader = activity_reader(denied);
     let error = reader.capture_worker_starvation(&expected).await.err().unwrap();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
-    assert_eq!(reader.query_count(), 4);
+    assert_eq!(reader.query_count(), 5);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 

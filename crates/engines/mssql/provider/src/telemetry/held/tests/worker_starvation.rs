@@ -20,7 +20,10 @@ fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 fn answering(server: Server, task: &Rec) -> ScriptedSession {
     let results = batch(&server.reports(task)).to_vec();
     let texts = vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")];
-    server.answering(vec![(&["sys.dm_exec_sql_text("], texts)]).with_batch("sys.dm_os_workers", results)
+    server
+        .answering(vec![server.load(), (&["sys.dm_exec_sql_text("], texts)])
+        .with_batch("sys.dm_os_workers", results)
+        .with_final_proof(culprit_mssql_knowledge::local_source::Detail::Activity)
 }
 
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> {
@@ -116,10 +119,10 @@ async fn a_read_whose_time_is_over_keeps_what_the_batch_said() {
 #[tokio::test]
 async fn one_setup_is_inside_the_total_and_the_answer_needs_no_final_verification() {
     let budget = bounded_budget(&CollectionBudget::upper_limits());
-    assert_eq!(budget.max_queries, 10);
-    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 9);
-    // Both source proofs fit in eight including setup. One more dispatch also gets the SQL.
-    for (total, answered) in [(9, true), (8, true), (7, false)] {
+    assert_eq!(budget.max_queries, 9);
+    assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 8);
+    // Both source proofs and the load check fit in seven including setup. One more dispatch also gets the SQL.
+    for (total, answered) in [(8, true), (7, true), (6, false)] {
         let mut budget = budget.clone();
         budget.max_queries = total;
         let reader = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
@@ -131,7 +134,7 @@ async fn one_setup_is_inside_the_total_and_the_answer_needs_no_final_verificatio
                 assert!(answered && source.verify().await.unwrap());
                 assert_eq!(source.query_count(), total - 1);
                 assert_eq!((read.point.tasks.len(), read.point.requests.len()), (1, 1));
-                assert_eq!(read.point.requests[0].observation.statement.is_available(), total == 9);
+                assert_eq!(read.point.requests[0].observation.statement.is_available(), total == 8);
             }
             Err(error) => {
                 assert!(!answered);
@@ -230,9 +233,9 @@ async fn capped_native_rosters_stay_partial_and_azure_asks_once_more_which_serve
             1433,
         );
         source.observe().await.unwrap();
-        assert_eq!(source.query_count(), 5);
+        assert_eq!(source.query_count(), 6);
         assert!(source.verify().await.unwrap());
-        assert_eq!(source.query_count(), 5);
+        assert_eq!(source.query_count(), 6);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

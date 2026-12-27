@@ -44,9 +44,8 @@ impl HeldProof for CompilerProof {
         reader.verify_compiler_admission(&proof.0).await
     }
 }
-/// Three statements establish the instance and database on each side of the worker batch.
-/// The batch brackets its inventory with participant checks while holding the same worker.
-const WORKER_QUERIES: u32 = 3 + 1 + 3;
+/// One load reading precedes the worker batch. The batch brackets its inventory with participant checks.
+const WORKER_QUERIES: u32 = super::super::database_context::CHECKED_SOURCE_QUERIES + 1 + 1;
 /// Text is optional and last. Nothing follows it if the deadline expires.
 pub const MAX_WORKER_QUERIES: u32 = WORKER_QUERIES + statement_texts::MOST_QUERIES;
 

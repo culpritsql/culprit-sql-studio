@@ -202,14 +202,7 @@ pub(super) fn answers(server: Server) -> Vec<Answer> {
     sessions[1] = replace(&sessions[1], &[("sql_handle", super::server::procedure())]);
     let sessions = sessions.iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
     vec![
-        (
-            &["sys.dm_os_schedulers"],
-            vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()],
-        ),
-        (
-            &["sys.dm_db_resource_stats"],
-            vec![culprit_mssql_knowledge::query_store::reads::history::fixture::pressure()],
-        ),
+        server.load(),
         (&["@locks table"], locks()),
         (&["sys.dm_exec_sql_text("], vec![details(1, "SELECT id FROM dbo.orders")]),
         (&["sys.dm_exec_sessions", "@targets xml"], vec![participant(position(&sessions, "42"), &sessions[0])]),
@@ -252,7 +245,10 @@ pub(super) fn statement_answers(server: Server) -> Vec<Answer> {
 /// A fresh authority and pressure check precede a single query for the recorded client text.
 pub(super) async fn statements(read: &CaptureRead, server: Server) -> Captured {
     use culprit_mssql_knowledge::activity::blocking::statements::SOURCE;
-    capture(read, statement_question(server).await, server.answering(statement_answers(server)), |read| {
+    let session = server
+        .answering(statement_answers(server))
+        .with_final_proof(culprit_mssql_knowledge::local_source::Detail::Authority);
+    capture(read, statement_question(server).await, session, |read| {
         assert_eq!(read.texts.answers.len(), 1);
         assert!(read.texts.answers[0].has_text());
         vec![SOURCE.to_string()]

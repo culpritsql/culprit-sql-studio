@@ -69,6 +69,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !expected.matches_context(&initial) {
             return Err(CollectionStop::SourceChanged.error());
         }
+        self.admit_investigation(&owner).await?;
         self.options.identity = super::IdentityDetail::for_native_edition(owner.activity.edition);
         let Answer { mut population, before, after, owner: final_owner } = self.worker_answer(&owner).await?;
         let context = execution_context(&owner, &final_owner, expected)?;
@@ -121,7 +122,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let population = self.worker_population(owner, cap, &tasks)?;
         let before = checks_in_a_batch(&population.frame, &before)?;
         let after = checks_in_a_batch(&population.frame, &after)?;
-        let owner = super::database_context::recheck(self, owner).await?;
+        let owner = super::database_context::final_proof(self, owner, crate::local_source::Detail::Activity).await?;
         Ok(Answer { population, before, after, owner })
     }
     pub async fn selected_worker_point(

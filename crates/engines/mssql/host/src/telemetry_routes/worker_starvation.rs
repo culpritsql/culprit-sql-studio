@@ -228,8 +228,8 @@ async fn one_setup_is_inside_the_total_and_the_answer_needs_no_final_verificatio
         ))))
         .matches(&base)
     );
-    // Both source proofs fit in eight including setup. One more dispatch also gets the SQL.
-    for (total, answered) in [(9, true), (8, true), (7, false)] {
+    // Both source proofs and the load check fit in seven including setup. One more dispatch also gets the SQL.
+    for (total, answered) in [(8, true), (7, true), (6, false)] {
         let mut req = base.clone();
         req.budget.max_queries = total;
         let (mut source, _) = source(replies(3), &req, Some(1));
@@ -331,10 +331,10 @@ async fn capped_native_rosters_stay_partial_and_azure_asks_once_more_which_serve
             if shared { shared_azure_node_worker_request().await } else { database_worker_request(5, true).await };
         let (mut source, _) = self::source(replies(5), &req, Some(1));
         source.describe().await.unwrap();
-        assert_eq!(source.query_count(), 5);
+        assert_eq!(source.query_count(), 6);
         drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 5);
+        assert_eq!(source.query_count(), 6);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

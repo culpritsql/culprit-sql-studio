@@ -117,14 +117,28 @@ impl Server {
             })
     }
 
+    pub(super) fn load(self) -> Answer {
+        match self {
+            Self::AzureDatabase(_) => (
+                &["sys.dm_db_resource_stats"],
+                vec![culprit_mssql_knowledge::query_store::reads::history::fixture::pressure()],
+            ),
+            _ => (
+                &["sys.dm_os_schedulers"],
+                vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()],
+            ),
+        }
+    }
+
+    fn instance_proof(self, detail: Detail) -> Vec<Vec<Rec>> {
+        let database = local_source::query(IdentityDetail::Endpoint, detail);
+        AUTHORITY_CHECKS.into_iter().chain([database.as_str()]).map(|query| vec![self.proves(query).unwrap()]).collect()
+    }
+
     /// The optional detail and the three source results that settle it.
     pub(super) fn with_instance_proof(self, detail: Vec<Rec>) -> Vec<Vec<Rec>> {
         let mut results = vec![detail];
-        for query in AUTHORITY_CHECKS {
-            results.push(vec![self.proves(query).unwrap()]);
-        }
-        let database = local_source::query(IdentityDetail::Endpoint, Detail::Activity);
-        results.push(vec![self.proves(&database).unwrap()]);
+        results.extend(self.instance_proof(Detail::Activity));
         results
     }
 
@@ -175,6 +189,14 @@ pub(in crate::telemetry) struct ScriptedSession {
 }
 
 impl ScriptedSession {
+    pub(super) fn with_final_proof(self, detail: Detail) -> Self {
+        let server = self.server;
+        if matches!(server, Server::AzureDatabase(_)) {
+            return self;
+        }
+        self.with_batch(AUTHORITY_CHECKS[0], server.instance_proof(detail))
+    }
+
     pub(in crate::telemetry) fn with_batch(mut self, part: &'static str, results: Vec<Vec<Rec>>) -> Self {
         self.batches.push((part, results));
         self

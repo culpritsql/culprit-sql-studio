@@ -1,5 +1,5 @@
-//! Optional details that extend a completed observation must prove the same instance and
-//! database at their own end. The proof shares the detail's statement and all its limits.
+//! Once the edition is known, the instance, its start and the database can be checked in one round trip.
+//! The proof has three separate, single-row results even when a detail shares the same call.
 use super::{Address, Context, Detail, IdentityDetail, instance, observe_context_result, projection, query};
 use crate::row::{NativeRow, invalid_data};
 use crate::session::{ReadError, SqlServerSession, results};
@@ -7,14 +7,25 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 
+pub(crate) fn proof(detail: Detail) -> String {
+    format!("{};\n{};\n{}", instance::IDENTITY, instance::EPOCH, query(IdentityDetail::Endpoint, detail))
+}
+
 /// The proof uses @P1 for the one database row. The detail's parameters start at @P2.
 pub(crate) fn sql(detail: &str) -> String {
-    format!(
-        "{detail};\n{};\n{};\n{}",
-        instance::IDENTITY,
-        instance::EPOCH,
-        query(IdentityDetail::Endpoint, Detail::Activity),
-    )
+    format!("{detail};\n{}", proof(Detail::Activity))
+}
+
+pub(crate) async fn recheck<R: SqlServerSession>(
+    reader: &mut R,
+    host: &str,
+    port: u16,
+    detail: Detail,
+) -> Result<Context> {
+    reader.observe_session_work(crate::session_work::Observation::Started);
+    let response =
+        results(reader, &proof(detail), vec![SqlParameter::Integer(1)], [1, 1, 1]).await.map_err(ReadError::into_error);
+    finish(reader, host, port, response)
 }
 
 pub(crate) async fn read<R: SqlServerSession>(
@@ -29,13 +40,21 @@ pub(crate) async fn read<R: SqlServerSession>(
     reader.observe_session_work(crate::session_work::Observation::Started);
     let response = results(reader, statement, parameters, [limit, 1, 1, 1]).await.map_err(ReadError::into_error);
     let (detail, proof) = match response {
-        Ok([detail, platform, epoch, database]) => {
-            (detail, decode(reader, Address { host, port }, &platform, &epoch, database))
-        }
+        Ok([detail, platform, epoch, database]) => (detail, Ok([platform, epoch, database])),
         Err(error) => (Vec::new(), Err(error)),
     };
-    let (owner, _) = observe_context_result(reader, proof)?;
-    Ok((detail, owner))
+    Ok((detail, finish(reader, host, port, proof)?))
+}
+
+fn finish<R: SqlServerSession>(
+    reader: &mut R,
+    host: &str,
+    port: u16,
+    proof: Result<[Vec<NativeRow>; 3]>,
+) -> Result<Context> {
+    let owner = proof
+        .and_then(|[platform, epoch, database]| decode(reader, Address { host, port }, &platform, &epoch, database));
+    observe_context_result(reader, owner).map(|(owner, _)| owner)
 }
 
 fn decode<R: SqlServerSession>(

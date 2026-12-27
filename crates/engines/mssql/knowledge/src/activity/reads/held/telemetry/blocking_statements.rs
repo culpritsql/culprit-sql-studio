@@ -12,8 +12,7 @@ use culprit_model::Result;
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, activity::MAX_CHAIN_MEMBERS};
 
 /// Before and after proofs, one current load reading and one request for all client texts.
-const AUTHORITY_QUERIES: u32 = 3;
-const MAX_QUERIES: u32 = 2 * AUTHORITY_QUERIES + 1 + 1 + super::participants::AFTER_A_STOP_QUERIES;
+const MAX_QUERIES: u32 = database_context::CHECKED_SOURCE_QUERIES + 1 + 1 + super::participants::AFTER_A_STOP_QUERIES;
 
 pub fn budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
@@ -47,17 +46,15 @@ impl HeldRequest for StatementRequest {
         }
         reader.observed = true;
         let (before, _) = database_context::read_initial(reader, Detail::Authority).await?;
-        let scope = BlockingScope::resolve(&before, lookup)?;
+        BlockingScope::resolve(&before, lookup)?;
         if !RequestLocator::belongs_to(lookup.origin.as_origin().work(), before.database_id)
             || !lookup.recorded.iter().all(|work| work.belongs_to(before.database_id))
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        reader.admit_blocking(&scope).await?;
-        before.check_transport(reader.connection_generation())?;
+        reader.admit_investigation(&before).await?;
         let texts = reader.read_client_texts(&lookup.recorded).await?;
-        before.check_transport(reader.connection_generation())?;
-        let (after, _) = database_context::read_again(reader, &before, Detail::Authority).await?;
+        let after = database_context::final_proof(reader, &before, Detail::Authority).await?;
         BlockingScope::resolve(&after, lookup)?;
         let context = before.completed(&after)?;
         Ok((StatementRead { context, texts }, ()))

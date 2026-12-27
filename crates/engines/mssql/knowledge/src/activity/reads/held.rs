@@ -354,12 +354,16 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let details = sql::chosen_sessions(self.options.identity, self.request_fields());
         self.observe_sessions(None, &details, None).await
     }
-    async fn admit_blocking(&mut self, scope: &blocking::BlockingScope) -> Result<()> {
-        match scope {
-            blocking::BlockingScope::AzureDatabase => admit_resources(&mut self.io).await,
-            blocking::BlockingScope::Instance => admit_instance_resources(&mut self.io).await,
+    /// Each optional investigation checks the current load on its own verified connection.
+    async fn admit_investigation(&mut self, owner: &crate::local_source::Context) -> Result<()> {
+        owner.check_transport(self.connection_generation())?;
+        if owner.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
+            admit_resources(&mut self.io).await
+        } else {
+            admit_instance_resources(&mut self.io).await
         }
-        .map_err(ReadError::into_error)
+        .map_err(ReadError::into_error)?;
+        owner.check_transport(self.connection_generation())
     }
 
     async fn observe_blocking_baseline(
@@ -368,7 +372,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         owner: &crate::local_source::Context,
     ) -> Result<ActivityBaseline> {
         let scope = blocking::BlockingScope::resolve(owner, focus)?;
-        self.admit_blocking(&scope).await?;
+        self.admit_investigation(owner).await?;
         if !focus.waits_for_lock {
             return Ok(ActivityBaseline::of_nobody(owner));
         }

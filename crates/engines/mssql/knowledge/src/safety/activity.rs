@@ -63,12 +63,18 @@ pub(crate) fn blocking(admission: Admission) -> Vec<String> {
     statements
 }
 
-pub(crate) fn blocking_statements() -> Vec<String> {
-    vec![
+fn load_and_final_proof(detail: crate::local_source::Detail) -> [String; 3] {
+    [
         crate::resources::reads::sql::DATABASE.latest(),
         crate::resources::instance::pressure::instance_pressure_sql(),
-        statement_texts::client_query(),
+        crate::local_source::instance_batch::proof(detail),
     ]
+}
+
+pub(crate) fn blocking_statements() -> Vec<String> {
+    let mut statements = Vec::from(load_and_final_proof(crate::local_source::Detail::Authority));
+    statements.push(statement_texts::client_query());
+    statements
 }
 
 pub(crate) fn current_work() -> Vec<String> {
@@ -154,6 +160,7 @@ pub(crate) fn task_space() -> Vec<String> {
 
 pub(crate) fn worker_starvation() -> Vec<String> {
     let mut statements = projections(workers::answer);
+    statements.extend(load_and_final_proof(crate::local_source::Detail::Activity));
     statements.push(statement_texts::client_query());
     statements.push(statement_texts::query());
     statements
