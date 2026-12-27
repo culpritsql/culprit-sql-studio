@@ -65,8 +65,9 @@ pub trait FocusedQuestion: Sized {
     fn whole_poll(&self) -> Option<&NativeReadContext>;
     /// The rows that it builds on.
     fn references(&self) -> Vec<&DiagnosticEvidenceRef>;
-    /// Name the others whose statements the answer shall show. A question without room for them stays as it is.
-    fn ask_about(&mut self, others: AskedChain);
+    /// Complete the question with the participants that the poll identified. Return `None` if
+    /// the question cannot add evidence for any of them, including the original request.
+    fn with_participants(self, others: AskedChain) -> Option<Self>;
     /// What the login needs before the source answers.
     fn missing_right(&self) -> Option<Message>;
     /// The words for what [`QuestionRead::found`] counted.

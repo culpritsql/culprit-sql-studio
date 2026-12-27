@@ -2,8 +2,7 @@
 use super::{
     CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus, MssqlDataset, NativeDataset,
-    NativeIdentity, SnapshotDataset, SourceObservation, StateSnapshotDescription, actor, analyze_diagnostic_own_answer,
-    digest,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, actor, analyze_diagnostic_own_answer, digest,
     limits::lock_waiters,
     observe,
     request_memory::{Poll, qualified_frame},
@@ -16,20 +15,29 @@ use crate::{
     },
 };
 use culprit_mssql::activity::blocking::statements::{BlockingStatements, SOURCE};
+use culprit_mssql::request_work::mssql_request_statement_identity;
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, AnswerPart, ChainAnswer, ChainAnswers, ChainMember, MissingPart, MissingReason,
 };
 
-/// Session 42 waits for 51. A different request, 73, is visible in the very same poll.
+const MODULE: &str = "03000500E1A3B20E";
+const CLIENT: &str = "020000004B6C2D11";
+const HOLDER: &str = "02000000D4E561A2";
+
 fn polling() -> Poll {
+    waiting(Some(CLIENT), Some(HOLDER))
+}
+
+/// Session 42 waits for 51. A different request, 73, has client SQL in the very same poll.
+fn waiting(waiter: Option<&str>, blocker: Option<&str>) -> Poll {
     let mut rows = lock_waiters(42, 1, 30_000);
     let mut unrelated = actor();
     unrelated.key.session.id = "73".into();
     unrelated.wait = None;
     rows.push(unrelated);
-    for (row, id) in rows.iter_mut().zip(["A", "B", "C"]) {
-        row.statement_identity = Some(NativeIdentity::new(id.repeat(128)));
+    for ((row, handle), id) in rows.iter_mut().zip([waiter, blocker, Some("02000000AB123456")]).zip(["A", "B", "C"]) {
+        row.statement_identity = handle.map(|handle| mssql_request_statement_identity(handle, 0, -1, 5).unwrap());
         row.query_hash = Some(id.repeat(16));
         row.session_context = Some(Box::new(culprit_mssql::test_support::long_request::session(
             &row.key,
@@ -112,6 +120,34 @@ fn captured(question: &DiagnosticFocus, partial: bool) -> (CollectionDescription
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     (source, input)
+}
+
+#[test]
+fn only_a_readable_participant_can_justify_the_early_lookup() {
+    for (waiter, blocker, can_read) in [
+        (Some(MODULE), Some(MODULE), false),
+        (Some(MODULE), None, false),
+        (None, None, false),
+        (Some(MODULE), Some(HOLDER), true),
+        (Some(CLIENT), Some(MODULE), true),
+    ] {
+        let poll = waiting(waiter, blocker);
+        let frame = frame(&poll);
+        let checkpoint = observe(&poll, None).checkpoint;
+        let episode = &checkpoint.episodes[0];
+        let early = episode.plan_from_poll(&statements(), &frame).unwrap();
+        if can_read {
+            let DiagnosticFocusPlan::Ready(asked) = early else { panic!("expected participant SQL") };
+            assert!(is_proven(asked.as_ref(), &frame, None).unwrap());
+        } else {
+            assert_eq!(early, DiagnosticFocusPlan::NotRequired);
+        }
+        let context = question(episode, &locks(), &frame);
+        let (parent, waiter) = &poll.2[0];
+        assert!(context.matches_parent(&poll.0, waiter, parent));
+        let DiagnosticFocus::Blocking { chain, .. } = context else { panic!("lock investigation") };
+        assert_eq!(chain.members, [ChainMember::of(&poll.2[1].1)]);
+    }
 }
 
 #[test]

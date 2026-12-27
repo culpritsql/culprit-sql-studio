@@ -35,18 +35,18 @@ impl DiagnosticEpisode {
 
     /// The question also names the others of the chain, or those who wait for the same, because a server can still name
     /// their statements when they are gone.
-    pub(super) fn name_the_others(
+    pub(super) fn include_participants(
         &self,
-        question: &mut DiagnosticFocus,
+        question: DiagnosticFocus,
         asked: &ActivityKey,
         poll: &ActivityFrameEvidence<'_>,
-    ) {
+    ) -> Option<DiagnosticFocus> {
         // A question about a lock also asks who has it. Any other would only bring the same texts again.
         let brings_more = matches!(self.signal, DiagnosticSignal::LockWait { .. });
         if brings_more || !self.has_every_text && self.answers.is_empty() {
             let contended = self.signal.contended();
             let mut chain = culprit_checks::blocking::rest_of_the_chain(&poll.into(), asked, contended.as_ref());
-            if let DiagnosticFocus::Blocking { focus, .. } = question
+            if let DiagnosticFocus::Blocking { focus, .. } = &question
                 && !self.answers.is_empty()
             {
                 let known = self
@@ -57,8 +57,9 @@ impl DiagnosticEpisode {
                     .collect();
                 chain.skip_saved_texts(&ChainMember::of(&focus.original), &known);
             }
-            question.ask_about(chain);
+            return question.with_participants(chain);
         }
+        Some(question)
     }
 
     pub(super) fn plan_blocking_focus(

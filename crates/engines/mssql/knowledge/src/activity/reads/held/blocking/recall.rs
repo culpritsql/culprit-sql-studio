@@ -55,6 +55,10 @@ impl RecordedWork {
         Some(Self { known, ..Self::of(asked)? })
     }
 
+    pub(crate) fn can_read_client_text(&self) -> bool {
+        !self.known && self.wanted().is_some_and(|text| text.can_read_client_text())
+    }
+
     fn already_known(&self, row: &ActivityRecord) -> bool {
         if !self.known || self.asked.key != row.facts.key {
             return false;

@@ -124,6 +124,16 @@ fn last(ordinal: i64, missing: Option<&str>, text: Option<&str>, handle: Option<
     ])
 }
 
+#[test]
+fn the_early_lookup_can_read_client_batches_but_no_procedure_or_zero_byte_request() {
+    assert!(!statement(MODULE, 0, 10).can_read_client_text());
+    assert!(last_batch("2026-12-25T15:21:45.39").unwrap().can_read_client_text());
+    let mut statement = statement(BATCH, 0, -1);
+    assert!(statement.can_read_client_text());
+    statement.limit_bytes(0);
+    assert!(!statement.can_read_client_text());
+}
+
 #[tokio::test]
 async fn the_last_batch_of_an_idle_session_comes_with_its_handle() {
     let wanted = [last_batch("2026-12-25T15:21:45.39").unwrap(), statement(BATCH, 0, -1)];

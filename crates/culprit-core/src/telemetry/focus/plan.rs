@@ -136,20 +136,22 @@ impl DiagnosticEpisode {
         if seen.reference != Some(reference) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let mut plan = if matches!(selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking)) {
+        let plan = if matches!(selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking)) {
             self.plan_blocking_focus(poll.source(), seen.observation, reference)?
         } else {
             self.plan_engine_question(poll.source(), seen.observation, reference, Some(poll))?
         };
-        if let DiagnosticFocusPlan::Ready(question) = &mut plan {
-            if question.selector() != *selector {
-                return Err(culprit_model::locate_error!(invalid()));
-            }
-            if whole == WholePoll::Latest {
-                self.name_the_others(question, key, poll);
-            }
+        let DiagnosticFocusPlan::Ready(mut question) = plan else { return Ok(plan) };
+        if question.selector() != *selector {
+            return Err(culprit_model::locate_error!(invalid()));
         }
-        Ok(plan)
+        if whole == WholePoll::Latest {
+            let Some(complete) = self.include_participants(*question, key, poll) else {
+                return Ok(DiagnosticFocusPlan::NotRequired);
+            };
+            question = Box::new(complete);
+        }
+        Ok(DiagnosticFocusPlan::Ready(question))
     }
 
     fn plan_engine_question(

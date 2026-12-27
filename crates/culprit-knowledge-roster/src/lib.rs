@@ -2869,8 +2869,8 @@ macro_rules! engine_focuses {
                 match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::references(own), }
             }
 
-            pub(crate) fn ask_about(&mut self, others: ::culprit_protocol::activity::AskedChain) {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::ask_about(own, others), }
+            pub(crate) fn with_participants(self, others: ::culprit_protocol::activity::AskedChain) -> Option<Self> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::with_participants(own, others).map(Self::Mssql), }
             }
 
             pub(crate) fn missing_right(&self) -> Option<::culprit_model::i18n::Message> {

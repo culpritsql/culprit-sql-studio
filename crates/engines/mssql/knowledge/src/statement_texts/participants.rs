@@ -29,6 +29,13 @@ fn module(handle: &str) -> bool {
     handle.starts_with("03")
 }
 
+impl WantedText {
+    /// An idle session may still identify its last client batch. Procedure handles require the later module read.
+    pub(crate) fn can_read_client_text(&self) -> bool {
+        self.largest > 0 && !matches!(&self.source, Source::Handle(handle) if module(handle))
+    }
+}
+
 fn needs_module(wanted: &WantedText, captured: &StatementText) -> bool {
     match &wanted.source {
         Source::Handle(handle) => module(handle),

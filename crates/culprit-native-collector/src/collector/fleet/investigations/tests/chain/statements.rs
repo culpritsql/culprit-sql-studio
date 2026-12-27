@@ -18,6 +18,10 @@ use tokio_util::sync::CancellationToken;
 const STATEMENTS: &str = "fixture.blocking-statements";
 
 async fn both_questions() -> Runtime {
+    waiting_for_lock("020000004B6C2D11").await
+}
+
+async fn waiting_for_lock(handle: &str) -> Runtime {
     let mut source = investigation_fixture().baseline_source;
     let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("original poll") };
     source.partition = run(&snapshot.epoch);
@@ -25,6 +29,8 @@ async fn both_questions() -> Runtime {
     let mut waiter = waits_behind_the_blocker();
     let TelemetryRecord::Activity(row) = &mut waiter else { panic!("waiting request") };
     row.session_context = Some(Box::new(session(&row.key, None, SessionNativeContext::Mssql)));
+    row.statement_identity =
+        Some(culprit_mssql::request_work::mssql_request_statement_identity(handle, 0, -1, 5).unwrap());
     row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     let mut fixture = with_lock_recipe(Frame { source, records: vec![waiter] }).await;
     let mut recipe = fixture.backend.recipe.clone();
@@ -68,6 +74,14 @@ pub(in crate::collector::fleet::investigations::tests) fn answer(
         SourceObservation::engine_snapshot(snapshot, scope),
     );
     Frame { source, records: vec![] }
+}
+
+#[tokio::test]
+async fn a_procedure_alone_goes_directly_to_the_lock_question() {
+    let mut runtime = waiting_for_lock("03000500E1A3B20E").await;
+    assert!(runtime.enroll().await);
+    let read = runtime.take_focus().await;
+    assert_eq!(read.recipe_id, runtime.fixture.backend.recipe.id);
 }
 
 #[tokio::test]

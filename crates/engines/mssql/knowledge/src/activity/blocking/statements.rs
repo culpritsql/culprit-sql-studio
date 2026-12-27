@@ -1,5 +1,6 @@
 //! SQL fetched for participants of one recorded wait. The original poll alone says who waited for whom.
 use super::validate_blocking_focus;
+use crate::activity::reads::held::blocking::RecordedWork;
 use crate::request_work::asked_texts::AskedTexts;
 use culprit_model::{ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::{
@@ -35,6 +36,18 @@ pub(crate) fn accepts<N: RequestSession, L: ActivityLock>(
     chain: &AskedChain,
 ) -> bool {
     accepts_focus(focus) && focus.accepts_chain(chain)
+}
+
+/// Decide only after the poll has named the whole chain. A client batch on either side is worth saving.
+pub(crate) fn can_read_any<N: RequestSession, L: ActivityLock>(
+    focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+    chain: &AskedChain,
+) -> bool {
+    let waiter = ChainMember::of(&focus.original);
+    std::iter::once(&waiter)
+        .chain(&chain.members)
+        .filter_map(|member| RecordedWork::in_chain(member, chain))
+        .any(|work| work.can_read_client_text())
 }
 
 /// The host checks the chain selection. Here every identity, including unnamed and skipped work,

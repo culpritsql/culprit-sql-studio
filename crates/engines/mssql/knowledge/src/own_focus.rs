@@ -113,16 +113,20 @@ where
         }
     }
 
-    /// Only a question of the whole poll has room for what the others ran.
-    fn ask_about(&mut self, others: AskedChain) {
-        if let Self::BlockingStatements { chain, .. } = self {
-            *chain = others;
-        } else if let Self::PageWait { waiters: named, .. }
-        | Self::CompilationAdmission { waiters: named, .. }
-        | Self::RequestMemory { others: named, .. } = self
-        {
-            *named = Some(others);
+    fn with_participants(mut self, others: AskedChain) -> Option<Self> {
+        match &mut self {
+            Self::BlockingStatements { focus, chain } => {
+                if !crate::activity::blocking::statements::can_read_any(focus, &others) {
+                    return None;
+                }
+                *chain = others;
+            }
+            Self::PageWait { waiters, .. }
+            | Self::CompilationAdmission { waiters, .. }
+            | Self::RequestMemory { others: waiters, .. } => *waiters = Some(others),
+            Self::PageWaitWriters { .. } | Self::PageTaskHolders { .. } | Self::PageWaitTasks { .. } => {}
         }
+        Some(self)
     }
 
     fn missing_right(&self) -> Option<Message> {

@@ -125,11 +125,11 @@ impl DiagnosticFocus {
         let question = self.of_its_engine()?;
         question.whole_poll().map(|_| question.participant())
     }
-    pub(super) fn ask_about(&mut self, others: AskedChain) {
+    pub(super) fn with_participants(self, others: AskedChain) -> Option<Self> {
         match self {
-            Self::Blocking { chain, .. } => *chain = others,
-            Self::Engine(question) => question.ask_about(others),
-            Self::RecordedExecution { .. } | Self::SourceRead { .. } | Self::CurrentRequestWork { .. } => {}
+            Self::Blocking { focus, .. } => Some(Self::Blocking { focus, chain: others }),
+            Self::Engine(question) => question.with_participants(others).map(Self::Engine),
+            Self::RecordedExecution { .. } | Self::SourceRead { .. } | Self::CurrentRequestWork { .. } => Some(self),
         }
     }
     /// What the login needs before the source answers this question.
