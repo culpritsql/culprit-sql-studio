@@ -73,6 +73,8 @@ impl Emulator {
         let agent = culprit_http::direct_agent(false, Duration::from_secs(45));
         let mut response = agent
             .post(format!("http://127.0.0.1:{}/v1/rest/mgmt", self.port))
+            // Ask Kusto for the same structured errors as the warehouse client.
+            .header("Accept", "application/json")
             .header("Content-Type", "application/json")
             .send(body.to_string())
             .map_err(|_| DeliveryProblem::Transport.error())?;
