@@ -228,6 +228,13 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
     let users = assets.commands.iter().filter(|command| command.contains("PilotShownAnalyses(Rows)"));
     let users = users.map(|command| defined_by(command)).collect::<Vec<_>>();
     assert_eq!(users, ["PilotEpisodeCensus", "PilotHeadBasis", "PilotHistoryWindow", "PilotNewIncidentWindow"]);
+    // Copies of an analysis share a turn. A change to any part of the rank starts another.
+    let overruled = definition("OverruledFindings");
+    assert!(overruled.contains(&format!("order by JudgedRead asc,{SHOWN_FIRST}")));
+    for term in SHOWN_FIRST.split(',') {
+        let column = term.split_whitespace().next().unwrap();
+        assert!(overruled.contains(&format!("{column} != prev({column})")), "{column}");
+    }
     let cases = definition("AnswerCases");
     let analysis = cases.find(&format!("| order by CaseId asc,Revision asc,{SHOWN_FIRST},"));
     assert!(analysis.unwrap() < cases.find("Seen=Found").unwrap(), "one analysis of a revision is one reading");
