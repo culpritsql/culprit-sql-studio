@@ -48,7 +48,10 @@ use culprit_store_clickhouse::{
     schema::Schema,
 };
 
-use std::{collections::VecDeque, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{LazyLock, Mutex},
+};
 
 #[derive(Default)]
 struct Queries {
@@ -67,17 +70,38 @@ impl QueryTransport for Queries {
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
         assert!(response_bytes <= request.byte_limit);
         let columns = request.columns.clone();
-        let aliases = aliases(&request.text);
-        assert_no_alias_hides_a_column(&request.text, aliases, columns.iter().map(|column| column.name.as_str()));
+        if let Some(table) = TABLES.tables().find(|table| table.verification_columns() == columns) {
+            assert_no_alias_hides_a_column(&request.text, &aliases(&request.text), table);
+        }
         self.requests.lock().unwrap().push(request);
         Ok(QueryTable { columns, rows, response_bytes })
     }
 }
 
-/// The names that a statement gives itself. `Rows.RangeId AS RangeId` gives none, it's still that column.
+static TABLES: LazyLock<SchemaCatalog> = LazyLock::new(|| SchemaCatalog::new().unwrap());
+
+/// The names that a statement gives itself. `Rows.RangeId AS RangeId` gives none, it's still that column. The names in
+/// `IN (…)` are those of another statement, and nothing outside of it can see them.
 fn aliases(text: &str) -> Vec<&str> {
-    let given = text.match_indices(" AS ").map(|(at, word)| (&text[..at], name_at_the_start(&text[at + word.len()..])));
+    let compared = text.match_indices(" IN (").map(|(at, word)| {
+        let mut open = 1;
+        let inside = text[at + word.len()..].char_indices().find(|(_, letter)| {
+            open += i32::from(*letter == '(') - i32::from(*letter == ')');
+            open == 0
+        });
+        at..inside.map_or(text.len(), |(length, _)| at + word.len() + length)
+    });
+    let compared = compared.collect::<Vec<_>>();
+    let given = text.match_indices(" AS ").filter(|(at, _)| !compared.iter().any(|inside| inside.contains(at)));
+    let given = given.map(|(at, word)| (&text[..at], name_at_the_start(&text[at + word.len()..])));
     given.filter(|(before, alias)| name_at_the_end(before) != *alias).map(|(_, alias)| alias).collect()
+}
+
+#[test]
+fn the_names_in_a_comparison_belong_to_another_statement() {
+    let text = "SELECT RangeId FROM (SELECT R.RangeId AS RangeId, max(Until) AS CollectedUntil FROM R \
+                WHERE (RangeId,1) IN (SELECT (argMax(RangeId,Until) AS Newest).1 AS SourceId, 1 FROM R)) AS Rows";
+    assert_eq!(aliases(text), ["CollectedUntil", "Rows"]);
 }
 
 fn returned(schema: &Schema, encoded: &Value) -> Vec<Value> {

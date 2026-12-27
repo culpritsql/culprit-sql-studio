@@ -95,10 +95,11 @@ pub async fn assert_the_read_begins_with_the_worst(
     }
 }
 
-/// An answer that is made of a table's own columns can't have a second meaning for one of their names. The store would
+/// A statement that answers with the columns of this table can't give one of their names a second meaning. The store would
 /// answer with that one, and then every answer is refused, because the column has another type.
-pub fn assert_no_alias_hides_a_column<'a>(text: &str, aliases: Vec<&str>, answered: impl Iterator<Item = &'a str>) {
-    let hidden = answered.filter(|column| aliases.contains(column)).collect::<Vec<_>>();
+pub fn assert_no_alias_hides_a_column(text: &str, aliases: &[&str], table: &dyn RowProjection) {
+    let columns = table.columns().iter().map(|column| column.name.as_str());
+    let hidden = columns.filter(|column| aliases.contains(column)).collect::<Vec<_>>();
     assert!(hidden.is_empty(), "{hidden:?} mean something else in: {text}");
 }
 /// The name that a text begins or ends with.
