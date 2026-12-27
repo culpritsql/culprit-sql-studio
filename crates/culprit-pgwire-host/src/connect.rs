@@ -777,6 +777,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_driver_deadline_and_a_transport_timeout_both_end_the_connection_attempt() {
+        use std::{
+            io,
+            pin::Pin,
+            task::{Context, Poll},
+        };
+        use tokio::io::{AsyncRead, ReadBuf};
+
+        struct FailedLogin(io::ErrorKind, &'static str);
+        impl AsyncRead for FailedLogin {
+            fn poll_read(self: Pin<&mut Self>, _: &mut Context<'_>, _: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Err(io::Error::new(self.0, self.1)))
+            }
+        }
+
+        for (kind, message, expired) in [
+            (io::ErrorKind::TimedOut, "deadline reached", true),
+            (io::ErrorKind::Other, "Login TIMEOUT", true),
+            (io::ErrorKind::ConnectionReset, "connection reset", false),
+        ] {
+            let stream = tokio::io::join(FailedLogin(kind, message), tokio::io::sink());
+            let mut config = tokio_postgres::Config::new();
+            config.user("monitor").ssl_mode(SslMode::Disable);
+            let error = config.connect_raw(stream, tokio_postgres::NoTls).await.err().unwrap();
+            assert_eq!(ran_out_of_time(&error), expired, "{error:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_database_that_refuses_the_login_names_the_right_to_enter_it_and_not_the_one_of_the_read() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -788,7 +817,8 @@ mod tests {
             let (mut client, _) = listener.accept().await.unwrap();
             let length = client.read_u32().await.unwrap();
             client.read_exact(&mut vec![0; length as usize - 4]).await.unwrap();
-            let fields = b"SFATAL\0VFATAL\0C42501\0Mpermission denied for database\0\0";
+            // Even a database named timeout is an explicit refusal when it reports insufficient privileges.
+            let fields = b"SFATAL\0VFATAL\0C42501\0Mpermission denied for database timeout\0\0";
             client.write_u8(b'E').await.unwrap();
             client.write_u32(fields.len() as u32 + 4).await.unwrap();
             client.write_all(fields).await.unwrap();

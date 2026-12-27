@@ -481,3 +481,20 @@ async fn settings_that_were_sent_and_never_answered_may_still_run() {
         assert!(server.log()[0].contains("SET default_transaction_read_only"), "{:?}", server.log());
     }
 }
+
+#[test]
+fn abandoning_setup_closes_admission_only_after_the_server_can_run_our_statements() {
+    for (step, shutdown) in [
+        (ConnectionStep::Connecting, SourceShutdown::Quiescent),
+        (ConnectionStep::SigningIn, SourceShutdown::Quiescent),
+        (ConnectionStep::SettingUp, SourceShutdown::Unconfirmed),
+    ] {
+        let mut reader = ReadSession::new(connector(), CollectionBudget::default());
+        let fence = reader.fence.clone();
+        let opening = Connecting::to("fixture");
+        assert!(opening.reached(step));
+        reader.connecting = Some(opening);
+        drop(reader);
+        assert_eq!(fence.shutdown(), shutdown, "{step:?}");
+    }
+}
