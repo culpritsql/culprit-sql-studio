@@ -181,3 +181,18 @@ impl<'a> Diagnosis for MultixactAgeDiagnosis<'a> {
 }
 
 culprit_check_kit::diagnose!(MultixactAgeDiagnosis<'_>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_database_must_supply_a_limit_before_a_safe_age_can_be_established() {
+        let first = FreezeAge { subject: "shop".into(), age: 2_000.0, freeze_max_age: Some(400_000_000.0) };
+        let second = FreezeAge { subject: "analytics".into(), age: 1_000.0, freeze_max_age: None };
+        assert!(!every_limit_is_known([]));
+        assert!(every_limit_is_known([&first]));
+        assert!(!every_limit_is_known([&first, &second]));
+        assert!(!every_limit_is_known([&second]));
+    }
+}

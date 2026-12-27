@@ -320,9 +320,11 @@ mod tests {
         let unrelated = cold_updates_from(&tables, &catalog, &[&other_table, &other_schema], TAKEN_AT);
         assert_eq!(unrelated[0].referencing, 0);
         assert_eq!(unrelated[0].severity, Severity::Low);
+        assert!(matches!(unrelated[0].counted_for, Some(Some(_))));
         let parent = reference("public", "orders");
         let related = cold_updates_from(&tables, &catalog, &[&other_table, &parent, &other_schema], TAKEN_AT);
         assert_eq!(related[0].referencing, 1);
         assert_eq!(related[0].severity, Severity::Medium);
+        assert!(related[0].counted_for.is_none());
     }
 }

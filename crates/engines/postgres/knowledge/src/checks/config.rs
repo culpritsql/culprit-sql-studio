@@ -817,9 +817,8 @@ mod tests {
         assert_eq!(per_round_at(5.0), 5.0);
     }
 
-    #[test]
-    fn shared_buffers_slow_io_counts_only_typed_io_waits() {
-        let mut fields = culprit_model::SnapshotBaseFields {
+    fn server_fields() -> culprit_model::SnapshotBaseFields {
+        culprit_model::SnapshotBaseFields {
             id: "s1".into(),
             connection: "pg".into(),
             environment: culprit_model::Environment::Production,
@@ -939,7 +938,33 @@ mod tests {
             notes: Vec::new(),
             sources: Vec::new(),
             closed: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn wal_buffers_need_a_measured_rate_of_a_thousand_full_writes_an_hour() {
+        use crate::fixtures::scripted::row;
+        use crate::scan::pressure::{ScanPressure, push_wal_buffers_full_signal};
+
+        let warns = |full, reset| {
+            let mut fields = server_fields();
+            let mut pressure = ScanPressure::default();
+            let native = row(&[("wal_buffers_full", Some(full)), ("stats_reset", reset)]);
+            push_wal_buffers_full_signal(&native, "2026-10-15T12:00:00Z", &mut pressure);
+            fields.pressure = Some(pressure.base);
+            let base = SnapshotBase::assemble(fields, culprit_model::Coverage::default()).unwrap();
+            health(&base, None).iter().any(|case| matches!(case, Case::WalBuffers { .. }))
         };
+        let two_hours = Some("2026-10-15T10:00:00Z");
+        assert!(warns("2000", two_hours));
+        assert!(!warns("1999", two_hours));
+        assert!(!warns("2000", Some("2026-10-15T11:30:00Z")));
+        assert!(!warns("2000", None));
+    }
+
+    #[test]
+    fn shared_buffers_slow_io_counts_only_typed_io_waits() {
+        let mut fields = server_fields();
         let base_non_io = SnapshotBase::assemble(fields.clone(), culprit_model::Coverage::default()).unwrap();
         let non_io_case = decide(&base_non_io, None)
             .into_iter()
