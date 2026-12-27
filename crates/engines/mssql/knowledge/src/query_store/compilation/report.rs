@@ -500,6 +500,7 @@ pub(super) mod tests {
                 qualifiers: [
                     ("context_settings_id".into(), "5".into()),
                     ("object_id".into(), "1999".into()),
+                    ("query_hash".into(), "0123456789ABCDEF".into()),
                     ("initial_compile_at".into(), "2020-01-01T06:00:00Z".into()),
                 ]
                 .into(),
