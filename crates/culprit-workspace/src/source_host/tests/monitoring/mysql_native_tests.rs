@@ -52,6 +52,19 @@ impl Completion {
 }
 const BASELINES: [&str; 5] =
     ["mysql.activity", "mysql.deadlock-history", "mysql.indexes", "mysql.settings", "mysql.tables"];
+/// Only the other urgent poll may run between the triggering sample and its one question.
+fn assert_prompt_question<'a>(schedules: impl Iterator<Item = &'a str>) {
+    let read = schedules.collect::<Vec<_>>();
+    assert!(
+        matches!(
+            read.as_slice(),
+            ["mysql.activity", "mysql.blocking", ..]
+                | ["mysql.activity", "mysql.deadlock-history", "mysql.blocking", ..]
+        ),
+        "{read:?}"
+    );
+    assert_eq!(read.iter().filter(|&&id| id == "mysql.blocking").count(), 1, "{read:?}");
+}
 /// The most queries a scheduled read may send, with its setup.
 fn query_limit(schedule: &str) -> u32 {
     let read = DECLARED.iter().find(|read| read.id == schedule).expect("a declared read");

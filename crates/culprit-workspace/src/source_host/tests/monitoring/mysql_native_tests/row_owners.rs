@@ -24,7 +24,7 @@ async fn told(fixture: &mut BlockingFixture, is_over_first: bool) -> Vec<Warehou
         }
     };
     let read = Box::pin(watch.read_everything(meanwhile)).await;
-    assert_eq!(read[..2], ["mysql.activity", "mysql.blocking"], "{read:?}");
+    assert_prompt_question(read.iter().map(String::as_str));
     if !is_over_first {
         Box::pin(fixture.release_and_complete()).await;
     }
