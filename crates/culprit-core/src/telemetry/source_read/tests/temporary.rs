@@ -115,7 +115,7 @@ fn fixture(snapshot_protector: bool) -> Fixture {
     assert!(episode.is_valid());
     Fixture { source, original, episode, focus, execution }
 }
-fn capture(id: &str) -> CaptureIdentity {
+pub(super) fn capture(id: &str) -> CaptureIdentity {
     CaptureIdentity {
         observation_id: id.into(),
         revision: Some(CaptureRevision {

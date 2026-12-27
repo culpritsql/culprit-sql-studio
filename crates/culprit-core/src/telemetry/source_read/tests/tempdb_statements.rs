@@ -1,9 +1,9 @@
 //! An incident about tempdb asks for the plan of the statement that its own row names.
 use super::{
-    CaptureIdentity, CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocusPlan,
-    DiagnosticOriginalRow, ExportedRecord, MssqlPrerequisite, NativeDataset, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, digest,
+    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocusPlan, DiagnosticOriginalRow,
+    ExportedRecord, MssqlPrerequisite, NativeDataset, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord, digest, temporary::capture,
 };
 use crate::{
     Observation, ObservationBody,
@@ -38,7 +38,7 @@ fn read(task: &TaskSpaceObservation) -> (CollectionDescription, DiagnosticEviden
     };
     let fact = ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TaskSpace(Box::new(task.clone()))));
     let record = TelemetryRecord::Operational(Observation::sample(task.source.clone(), task.key().unwrap(), fact));
-    let capture = CaptureIdentity { observation_id: "space-of-every-task".into(), revision: None };
+    let capture = capture("space-of-every-task");
     let owner = crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &source.target.engine());
     let row = ExportedRecord::new_in(&source, &capture, record, owner).unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"tasks"), &row, 0).unwrap();
