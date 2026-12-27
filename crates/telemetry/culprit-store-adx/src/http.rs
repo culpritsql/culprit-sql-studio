@@ -8,8 +8,10 @@ use crate::response::QueryTable;
 use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_model::{error::FailureClass, locate_error};
+use flate2::read::MultiGzDecoder;
 use ring::rand::SecureRandom;
 use serde_json::Value;
+use std::io::Read;
 use std::sync::Arc;
 use std::{sync::OnceLock, time::Duration};
 use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore};
@@ -181,7 +183,7 @@ pub(crate) fn query(
         .post(format!("{origin}/v2/rest/query"))
         .header("Accept", "application/json")
         .header("Content-Type", "application/json; charset=utf-8")
-        .header("Accept-Encoding", "identity")
+        .header("Accept-Encoding", "gzip")
         .header("Authorization", auth.as_str())
         .header("x-ms-client-request-id", request_id)
         .header("x-ms-app", "Culprit")
@@ -191,13 +193,34 @@ pub(crate) fn query(
     if response.status().as_u16() != 200 {
         return Err(locate_error!(SignIn::Warehouse.refused(rejection_class(&response))));
     }
-    let bytes = response
-        .body_mut()
-        .with_config()
-        .limit(byte_limit as u64)
-        .read_to_vec()
-        .map_err(|_| DeliveryProblem::Transport.error())?;
+    let bytes = query_bytes(&mut response, byte_limit)?;
     response::parse(&bytes, columns, row_limit, byte_limit)
+}
+
+// Bound both the HTTP body and the inflated Kusto response. A truncated
+// member, an invalid trailer or a second member must never let a partial
+// collection of frames masquerade as a complete result.
+fn query_bytes(response: &mut ureq::http::Response<ureq::Body>, limit: usize) -> Result<Vec<u8>> {
+    let mut encodings = response.headers().get_all("content-encoding").iter();
+    let compressed = match (encodings.next(), encodings.next()) {
+        (None, None) => false,
+        (Some(value), None) if value.as_bytes().eq_ignore_ascii_case(b"identity") => false,
+        (Some(value), None) if value.as_bytes().eq_ignore_ascii_case(b"gzip") => true,
+        _ => return Err(DeliveryProblem::Transport.error()),
+    };
+    let body = response.body_mut().with_config().limit(limit as u64);
+    if !compressed {
+        return body.read_to_vec().map_err(|_| DeliveryProblem::Transport.error());
+    }
+    let mut bytes = Vec::new();
+    MultiGzDecoder::new(body.reader())
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| DeliveryProblem::Transport.error())?;
+    if bytes.len() > limit {
+        return Err(DeliveryProblem::Capacity.error());
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> FailureClass {

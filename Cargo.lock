@@ -1883,6 +1883,7 @@ dependencies = [
  "culprit-http",
  "culprit-model",
  "culprit-protocol",
+ "flate2",
  "ring",
  "serde",
  "serde_json",
