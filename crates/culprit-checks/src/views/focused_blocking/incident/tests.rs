@@ -235,7 +235,8 @@ fn an_incident_behind_a_prepared_transaction_says_which_one_it_is_and_how_to_end
 /// blocker doesn't learn what would show it.
 #[test]
 fn an_incident_names_the_right_that_would_show_its_blocker_only_if_the_server_withholds_it() {
-    let the_right = || message!("view.blocking.limit.session");
+    // No report says this by itself.
+    let the_right = || message!("view.request_code.compiling");
     let other = |_: &str| message!("view.case.role.holder");
     let policy = RequestPolicy {
         waits_between_statements: false,
