@@ -244,6 +244,6 @@ pinned = "Workspace's standard_builtin_mssql_enrollment_needs_no_operator_receip
 [[step]]
 name = "catalog-count"
 file = "crates/engines/mssql/host/src/recipes/tests.rs"
-within = "fn durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_caller_limits() {"
+within = "fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keeps_his() {"
 after = "        .collect::<Vec<_>>();"
-pinned = "The host package's durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_caller_limits"
+pinned = "The host package's a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keeps_his"
