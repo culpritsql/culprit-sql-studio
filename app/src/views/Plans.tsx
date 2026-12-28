@@ -27,7 +27,7 @@ import {
   type LoadedPlan,
 } from "../lib/plans";
 import { deliver, exportOptions } from "../lib/share";
-import { shownConnection, toast } from "../lib/store";
+import { toast } from "../lib/store";
 import { EngineBoundary } from "../components/EngineBoundary";
 import { engineFacts } from "../lib/engines";
 import { keys } from "../lib/keys";
@@ -273,10 +273,9 @@ function Single({ item }: { item: LoadedPlan }) {
                   );
                 }
                 const source = item.source!;
-                const target = item.target ?? shownConnection(source.connection);
                 return deliver(
                   api().then((client) =>
-                    client.exportQueryPlan(target, source.reportId, source.queryId, source.planId, "native", exportOptions(redact)),
+                    client.exportQueryPlan(source.target, source.reportId, source.queryId, source.planId, "native", exportOptions(redact)),
                   ),
                   "save",
                   redact,

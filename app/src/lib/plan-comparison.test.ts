@@ -11,7 +11,7 @@ function side(id: string): LoadedPlan & { source: PlanSource } {
   return {
     id, name: "same", origin: id,
     plan: partial<Plan>({ engine: "postgres", raw: id }),
-    source: { connection: "scan", reportId: id, queryId: "query", planId: null },
+    source: { target: { name: "scan", preference_scope: "saved-1" }, reportId: id, queryId: "query", planId: null },
   };
 }
 

@@ -17,6 +17,7 @@ import { workloadSource } from "../../lib/rates";
 import type { QueryStat } from "../../lib/report-workload";
 import { LatestRequest } from "../../lib/requests";
 import { shownConnection, toast } from "../../lib/store";
+import type { SavedConnectionTarget } from "../../lib/saved-target";
 import { comparisonOrder, PlanVariants } from "./PlanVariants";
 
 type PlanState =
@@ -103,6 +104,7 @@ export function QueryPlans(props: {
   const comparisonRequests = useRef(new LatestRequest()).current;
   const retireComparison = () => {
     comparisonRequests.invalidate();
+    setComparing(false);
     setComparisonFailure(null);
   };
   const mounted = useRef(true);
@@ -116,11 +118,11 @@ export function QueryPlans(props: {
   const statement = queryLabel(query, { predicate: false }) ?? t("ui.queries.untitled");
   const origin = connection;
   const nameOf = (id: string | null) => (id ? t("ui.queries.plan_named", { id, query: statement }) : statement);
-  const planOrigin = (id: string | null) => ({ connection, reportId, queryId, planId: id });
-  const comparisonOrigin = (plan: Plan) => {
+  const planOrigin = (target: SavedConnectionTarget, id: string | null) => ({ target, reportId, queryId, planId: id });
+  const comparisonOrigin = (target: SavedConnectionTarget, plan: Plan) => {
     const history = query.plan_history;
-    if (history?.captured_plan === plan && history.captured_plan_id != null) return planOrigin(history.captured_plan_id);
-    if (query.plan === plan) return planOrigin(null);
+    if (history?.captured_plan === plan && history.captured_plan_id != null) return planOrigin(target, history.captured_plan_id);
+    if (query.plan === plan) return planOrigin(target, null);
     return undefined;
   };
 
@@ -144,25 +146,25 @@ export function QueryPlans(props: {
               : client.queryPlan(target, query.id, id, report.snapshot.id, true);
       const order = comparisonOrder(variants, dominant, other);
       const [first, second] = await Promise.all([load(order[0]), load(order[1])]);
-      if (!mounted.current) return;
+      if (!mounted.current || !currentComparison()) return;
       const side = (id: string, plan: Plan) => ({
         plan,
         name: nameOf(id),
         origin,
-        target,
-        source: planOrigin(id),
-        comparisonSource: comparisonOrigin(plan),
+        source: planOrigin(target, id),
+        comparisonSource: comparisonOrigin(target, plan),
         query: query.plan_history?.kind === "cache" ? undefined : { ...query, plan_id: id },
       });
       compare(side(order[0], first), side(order[1], second));
     } catch (e) {
+      if (!mounted.current || !currentComparison()) return;
       const { error, nativeDetail } = operationError(e);
       toast(error.message);
-      if (mounted.current && currentComparison() && nativeDetail !== undefined) {
+      if (nativeDetail !== undefined) {
         setComparisonFailure({ selection, error, nativeDetail });
       }
     } finally {
-      setComparing(false);
+      if (mounted.current && currentComparison()) setComparing(false);
     }
   };
 
@@ -221,9 +223,8 @@ export function QueryPlans(props: {
                 try {
                   const target = shownConnection(connection);
                   addPlan(ready, nameOf(planId), origin, {
-                    target,
-                    source: planOrigin(planId),
-                    comparisonSource: comparisonOrigin(ready),
+                    source: planOrigin(target, planId),
+                    comparisonSource: comparisonOrigin(target, ready),
                     query: planQuery ? { ...planQuery, plan_id: planId } : undefined,
                   });
                 } catch (e) {

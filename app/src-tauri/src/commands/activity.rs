@@ -69,8 +69,7 @@ pub(crate) async fn waits(
     report_id: String,
 ) -> Result<Option<culprit_model::waits::WaitsReport>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let connections = ws.connections();
-        ws.waits_for(&target.select(&connections)?, culprit_workspace::ReportTarget::Exact(&report_id))
+        target.report(ws)?.waits(culprit_workspace::ReportTarget::Exact(&report_id))
     })
     .await
 }

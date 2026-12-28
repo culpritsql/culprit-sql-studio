@@ -144,8 +144,7 @@ pub(crate) async fn brief(
     finding_id: String,
 ) -> Result<String> {
     blocking_workspace(ws.inner().clone(), culprit_model::i18n::LanguageContext::english(), move |ws| {
-        let connections = ws.connections();
-        ws.finding_brief_for(&target.select(&connections)?, &report_id, &finding_id)
+        target.report(ws)?.finding_brief(&report_id, &finding_id)
     })
     .await
 }
@@ -160,9 +159,7 @@ pub(crate) async fn export_finding(
     options: ExportOptions,
 ) -> Result<Disclosed<ExportFile>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let connections = ws.connections();
-        ws.export_finding_for(
-            &target.select(&connections)?,
+        target.report(ws)?.export_finding(
             culprit_workspace::ReportTarget::Exact(&report_id),
             &finding_id,
             format,
@@ -212,9 +209,7 @@ pub(crate) async fn index_advice(
     report_id: String,
 ) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let connections = ws.connections();
-        let advice =
-            ws.index_advice_for(&target.select(&connections)?, culprit_workspace::ReportTarget::Exact(&report_id))?;
+        let advice = target.report(ws)?.index_advice(culprit_workspace::ReportTarget::Exact(&report_id))?;
         presentation::granted(ws.roster(), &advice)
     })
     .await

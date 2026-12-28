@@ -32,7 +32,7 @@ cut-lists = 0
 guard-lines = 18031
 # Places in Workspace that find a connection by its name. A name can move to another server at any time, so take the
 # connection that was already chosen (`SelectedConnection`, `SavedRoute`) instead.
-name-lookups = 36
+name-lookups = 35
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
 # Files named after an engine don't count here. engine-lines counts them.

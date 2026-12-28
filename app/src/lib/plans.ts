@@ -26,13 +26,21 @@ export type LoadedPlan = {
   /** The scan the plan came from, when it came from one: scenarios read that scan's statistics, and exports can fetch
    * the plan's original text (.sqlplan). */
   source?: PlanSource;
-  /** The connection endpoint that was on screen when this plan was opened from a scan. */
-  target?: SavedConnectionTarget;
   /** Present only for a plan selected from a recorded workload row. */
   comparisonSource?: PlanSource;
 };
 
-export type PlanSource = { connection: string; reportId: string; queryId: string; planId: string | null };
+export type PlanSource = { target: SavedConnectionTarget; reportId: string; queryId: string; planId: string | null };
+
+function retainSource(source: PlanSource | undefined): PlanSource | undefined {
+  return source && { ...source, target: savedConnectionTarget(source.target) };
+}
+
+function sameSource(a: PlanSource | undefined, b: PlanSource | undefined): boolean {
+  if (!a || !b) return a === b;
+  return a.target.name === b.target.name && a.target.preference_scope === b.target.preference_scope
+    && a.reportId === b.reportId && a.queryId === b.queryId && a.planId === b.planId;
+}
 
 export type PlansState = {
   items: LoadedPlan[];
@@ -73,12 +81,11 @@ export function addPlan(
   plan: Plan,
   name: string,
   origin: string,
-  options: { show?: boolean; source?: PlanSource; target?: SavedConnectionTarget; comparisonSource?: PlanSource; query?: QueryStat } = {},
+  options: { show?: boolean } & Pick<LoadedPlan, "source" | "comparisonSource" | "query"> = {},
 ): string {
   sampleRequest.invalidate();
-  const existing = state.items.find((p) => p.plan === plan && p.source?.connection === options.source?.connection
-    && p.source?.reportId === options.source?.reportId && p.source?.queryId === options.source?.queryId
-    && p.source?.planId === options.source?.planId);
+  const existing = state.items.find((item) => item.plan === plan && sameSource(item.source, options.source)
+    && sameSource(item.comparisonSource, options.comparisonSource));
   const id = existing?.id ?? `p${++counter}`;
   if (!existing) {
     update({
@@ -89,9 +96,8 @@ export function addPlan(
           name,
           origin,
           plan,
-          source: options.source && { ...options.source },
-          target: options.target && savedConnectionTarget(options.target),
-          comparisonSource: options.comparisonSource && { ...options.comparisonSource },
+          source: retainSource(options.source),
+          comparisonSource: retainSource(options.comparisonSource),
           query: options.query && structuredClone(options.query),
         },
       ],
@@ -144,7 +150,7 @@ export function swapSides(): void {
 }
 
 /** Open two plans side by side (from Queries' plan variants). */
-type Side = { plan: Plan; name: string; origin: string; source?: PlanSource; target?: SavedConnectionTarget; comparisonSource?: PlanSource; query?: QueryStat };
+type Side = Omit<LoadedPlan, "id">;
 
 export function compare(a: Side, b: Side): void {
   const idA = addPlan(a.plan, a.name, a.origin, { ...a, show: false });

@@ -1,4 +1,4 @@
-import { test } from "bun:test";
+import { expect, test } from "bun:test";
 import samples from "../../../fixtures/plan-view.sample.json";
 import type { QueryStat } from "./report-workload";
 import type { Plan } from "../gen/Plan";
@@ -44,7 +44,7 @@ test("Plan renderer preserves Rust's explanations, variants and retained measure
 
 test("One plan object opened from two execution-group reports retains independent immutable source references", () => {
   const value = fromRust<{ plan: Plan; query: QueryStat }>(samples.find((sample) => sample.name === "retained-old")!);
-  const firstSource = { connection: "fixture", reportId: "saved-group-17", queryId: value.query.id, planId: value.query.plan_id ?? null };
+  const firstSource = { target: { name: "fixture", preference_scope: "initial" }, reportId: "saved-group-17", queryId: value.query.id, planId: value.query.plan_id ?? null };
   const secondSource = { ...firstSource, reportId: "saved-group-18" };
   const first = addPlan(value.plan, "First group", "Captured fixture", { show: false, source: firstSource, query: value.query });
   const second = addPlan(value.plan, "Second group", "Captured fixture", { show: false, source: secondSource, query: value.query });
@@ -56,4 +56,24 @@ test("One plan object opened from two execution-group reports retains independen
     if (getPlans().items.find((plan) => plan.id === second)?.source?.reportId !== "saved-group-18") throw new Error("The second group borrowed the first report");
     if (addPlan(value.plan, "First group again", "Captured fixture", { show: false, source: { ...secondSource, reportId: "saved-group-17" }, query: value.query }) !== first) throw new Error("An exact repeated source duplicated its own captured plan");
   } finally { removePlan(first); removePlan(second); }
+});
+
+test("An alias reused for another endpoint cannot inherit the original plan's export or comparison", () => {
+  const { plan, query } = fromRust<{ plan: Plan; query: QueryStat }>(samples.find((sample) => sample.name === "retained-old")!);
+  const target = { name: "shop", preference_scope: "original" };
+  const source = { target, reportId: "same-report", queryId: query.id, planId: null };
+  const open = () => addPlan(plan, "Plan", "shop", { show: false, source, comparisonSource: source });
+  const first = open();
+  target.preference_scope = "replacement";
+  const second = open();
+  try {
+    expect(second).not.toBe(first);
+    const saved = getPlans().items.find((item) => item.id === first);
+    expect(saved?.source?.target.preference_scope).toBe("original");
+    expect(saved?.comparisonSource?.target.preference_scope).toBe("original");
+    expect(open()).toBe(second);
+  } finally {
+    removePlan(first);
+    removePlan(second);
+  }
 });
